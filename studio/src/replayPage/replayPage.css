@@ -1,11 +1,13 @@
 /* The replay page (#1). Everything is under .rp (or body.rp-lock), and the page's own tokens are set on .rp, so
    Studio's global header, button, .panel, .pill and .tag rules do not reach it and these do not reach the setup screens.
    Class names that Studio also uses globally carry an rp- prefix instead of being reset one property at a time. */
-.rp{
+.rp,.rp-ov{
   --bg:#141414; --panel:#1e1e1e; --panel2:#262626; --line:#333; --line2:#444;
   --text:#ececec; --dim:#a0a0a0; --faint:#6b6b6b;
   --teal:#1ec8c8; --tealText:#062a2a; --red:#ef4b4b; --green:#2bd46b; --amber:#ffc531; --lime:#b6e34a;
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+.rp{
   display:grid; grid-template-rows:auto 1fr; height:100vh;
   background:var(--bg); color:var(--text); font:14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;
 }

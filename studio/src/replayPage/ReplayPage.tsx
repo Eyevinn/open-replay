@@ -5,6 +5,7 @@ import { href } from '../app/router'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import { startFit } from './layout'
+import { OverlayHost } from './overlays'
 import './replayPage.css'
 
 /**
@@ -22,48 +23,51 @@ export function ReplayPage({ title, client }: { title: string; client: ReplayV3C
   useLayoutEffect(() => startFit(app.current!), [])
 
   return (
-    <div className="rp" ref={app}>
-      <header className="rp-head">
-        <h1>{title}</h1>
-        <span className="ch" />
-        <span className="sp" />
-        {connected ? (
-          <span className="rp-pill ok">
+    <>
+      <div className="rp" ref={app}>
+        <header className="rp-head">
+          <h1>{title}</h1>
+          <span className="ch" />
+          <span className="sp" />
+          {connected ? (
+            <span className="rp-pill ok">
+              <i />
+              Connected
+            </span>
+          ) : (
+            <span className="rp-pill">
+              <i />
+              Offline
+            </span>
+          )}
+          <span className="rp-pill air">
             <i />
-            Connected
+            <span>NOT ON AIR</span>
           </span>
-        ) : (
-          <span className="rp-pill">
-            <i />
-            Offline
-          </span>
-        )}
-        <span className="rp-pill air">
-          <i />
-          <span>NOT ON AIR</span>
-        </span>
-        <a className="gear" href={href('settings')} title="Settings" aria-label="Settings">
-          <Icon name="gear" size={17} />
-        </a>
-      </header>
-      <main>
-        <div className="a-top">
-          <section className="rp-panel" id="viewer">
-            <div id="vid" />
-          </section>
-          <section className="rp-panel a-speed" />
-        </div>
-        <section className="rp-panel a-snab" />
-        <section className="rp-panel a-ang">
-          <div id="angles" />
-        </section>
-        <section className="rp-panel a-pl" />
-        <section className="rp-panel a-ut">
-          <div className="phead">
-            <h2>Output</h2>
+          <a className="gear" href={href('settings')} title="Settings" aria-label="Settings">
+            <Icon name="gear" size={17} />
+          </a>
+        </header>
+        <main>
+          <div className="a-top">
+            <section className="rp-panel" id="viewer">
+              <div id="vid" />
+            </section>
+            <section className="rp-panel a-speed" />
           </div>
-        </section>
-      </main>
-    </div>
+          <section className="rp-panel a-snab" />
+          <section className="rp-panel a-ang">
+            <div id="angles" />
+          </section>
+          <section className="rp-panel a-pl" />
+          <section className="rp-panel a-ut">
+            <div className="phead">
+              <h2>Output</h2>
+            </div>
+          </section>
+        </main>
+      </div>
+      <OverlayHost />
+    </>
   )
 }

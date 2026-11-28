@@ -84,3 +84,21 @@ describe('reading a command result', () => {
     expect(errorOf({ motion: {} })).toBeNull()
   })
 })
+
+describe('reading the ramp', () => {
+  const ramp = { from: 1, to: 0.5, duration_ms: 510, remaining_ms: 200 }
+  const motion = (r: unknown) => view({ motion: { speed: 1, ramp: r } }).motion
+  it('maps a full ramp', () => {
+    expect(motion(ramp)).toMatchObject({ ramping: true, ramp: { from: 1, to: 0.5, durationMs: 510, remainingMs: 200 } })
+  })
+  it('gives null, still ramping, for a missing, mistyped or non-finite field', () => {
+    const { remaining_ms: _gone, ...missing } = ramp
+    for (const bad of [missing, { ...ramp, to: '0.5' }, { ...ramp, from: Infinity }, { ...ramp, duration_ms: NaN }]) {
+      expect(motion(bad)).toMatchObject({ ramping: true, ramp: null })
+    }
+  })
+  it('gives null and not ramping without a ramp', () => {
+    expect(motion(null)).toMatchObject({ ramping: false, ramp: null })
+    expect(view({}).motion).toMatchObject({ ramping: false, ramp: null })
+  })
+})

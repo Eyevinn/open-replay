@@ -42,8 +42,17 @@ export function motion(v: unknown): ReplayView['motion'] {
     live: bool(o?.['live']),
     cue: cueIn && cueOut ? { in: cueIn, out: cueOut, endAction: endAction(cue?.['end_action']) } : null,
     ramping: obj(o?.['ramp']) !== null,
+    ramp: ramp(obj(o?.['ramp'])),
     cursor: at ? { at, frame: frame(cursor?.['frame']) } : null,
   }
+}
+
+function ramp(r: Record<string, unknown> | null): ReplayView['motion']['ramp'] {
+  const from = num(r?.['from'])
+  const to = num(r?.['to'])
+  const durationMs = num(r?.['duration_ms'])
+  const remainingMs = num(r?.['remaining_ms'])
+  return from !== null && to !== null && durationMs !== null && remainingMs !== null ? { from, to, durationMs, remainingMs } : null
 }
 
 function angle(v: unknown): AngleView | null {

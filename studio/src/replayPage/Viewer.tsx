@@ -11,8 +11,10 @@ import { angleText, clipTagText, liveTagText, type ClipInfo, type PlaylistInfo }
 import { dbToVolume, loadSoundPrefs, MAX_VOLUME_DB, MIN_VOLUME_DB, saveSound, saveVolumeDb } from './viewerPrefs'
 import './viewer.css'
 
-/** The speed Play resumes at while paused. There is no speed fader yet (#5), so it is normal speed. */
+/** The speed Play resumes at before the fader is touched. */
 export const DEFAULT_RESUME_SPEED = 1
+
+const noop = () => {}
 
 export interface ViewerProps {
   client: Pick<ReplayV3Client, 'send'>
@@ -28,12 +30,14 @@ export interface ViewerProps {
   cued?: boolean
   /** The director has the replay on air (#11): a red frame on the picture. */
   onAir?: boolean
-  /** The speed Play resumes at, shown while paused (#5). */
+  /** The fader's set speed: where Play resumes, shown while paused (#5). */
   resumeSpeed?: number
+  /** Moves the fader's cap at once; the page owns the value. */
+  setResumeSpeed?: (factor: number) => void
 }
 
 /** The "Live / program" panel body: sound controls and meters, the program picture with its tags, and full screen. */
-export function Viewer({ client, view, programUrl, angle, clip = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED }: ViewerProps) {
+export function Viewer({ client, view, programUrl, angle, clip = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop }: ViewerProps) {
   const vid = useRef<HTMLDivElement>(null)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
   const { live, speed, cursor } = view.motion
@@ -144,7 +148,7 @@ export function Viewer({ client, view, programUrl, angle, clip = null, playlist 
         </div>
       </div>
       <Timeline client={client} view={view} />
-      <Transport client={client} view={view} resumeSpeed={resumeSpeed} />
+      <Transport client={client} view={view} resumeSpeed={resumeSpeed} setResumeSpeed={setResumeSpeed} />
     </>
   )
 }

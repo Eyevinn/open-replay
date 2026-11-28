@@ -6,7 +6,7 @@ const EMPTY: ReplayView = {
   timeDomain: null,
   ready: null,
   angles: [],
-  motion: { speed: null, live: null, cue: null, ramping: false, cursor: null },
+  motion: { speed: null, live: null, cue: null, ramping: false, ramp: null, cursor: null },
   range: { start: null, liveEdge: null, liveEdgeEstimate: null, end: null },
   onAir: { behindLiveMs: null, behindLiveEstimateMs: null, ageMs: null },
   grid: { outputFrameNs: null, sourceFrameNs: null },

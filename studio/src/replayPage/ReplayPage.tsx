@@ -6,6 +6,8 @@ import type { ReplayV3Client } from '../lib/replayV3/client'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import { startFit } from './layout'
 import { OverlayHost } from './overlays'
+import { SpeedFader } from './SpeedFader'
+import { useSetSpeed } from './speedState'
 import { Viewer, type ViewerProps } from './Viewer'
 import './replayPage.css'
 
@@ -25,9 +27,10 @@ export function ReplayPage({
   /** WHEP address of the program video (`programUrl` of the replay status), and the name of the camera on air. */
   programUrl?: string | null
   angle?: string | null
-} & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'resumeSpeed'>>) {
+} & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir'>>) {
   const view = useReplayView(client)
   const { connected } = view
+  const { speed, setSpeed } = useSetSpeed(view.motion.live)
   const app = useRef<HTMLDivElement>(null)
   useFullWindow()
   useEffect(() => {
@@ -65,9 +68,12 @@ export function ReplayPage({
         <main>
           <div className="a-top">
             <section className="rp-panel" id="prog">
-              <Viewer client={client} view={view} programUrl={programUrl} angle={angle} {...viewer} />
+              <Viewer client={client} view={view} programUrl={programUrl} angle={angle} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} />
             </section>
-            <section className="rp-panel a-speed" />
+            <section className="rp-panel a-speed speed">
+              <span className="lbl">Speed</span>
+              <SpeedFader client={client} view={view} speed={speed} setSpeed={setSpeed} />
+            </section>
           </div>
           <section className="rp-panel a-snab" />
           <section className="rp-panel a-ang">

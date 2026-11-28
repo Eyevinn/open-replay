@@ -1,0 +1,21 @@
+.rp .rp-panel.speed{display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 10px}
+.rp .speed .lbl{font-weight:600;font-size:16px}
+.rp .spbox{flex:1;min-height:0;width:100%;border:2px solid transparent;border-radius:12px;display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:10px}
+.rp .spbox b{font-size:16px;font-weight:600}
+.rp #fader{position:relative;flex:1;width:100%;cursor:ns-resize;touch-action:none}
+.rp #fader .slot{position:absolute;left:42%;top:14px;bottom:14px;width:6px;margin-left:-3px;border-radius:3px;background:#3a3a3a;box-shadow:inset 0 1px 2px #000}
+.rp #fader .cap{position:absolute;left:42%;width:42px;height:26px;margin:-13px 0 0 -21px;border-radius:7px;border:1px solid #888;
+  background:linear-gradient(#f4f4f4 0%,#cfcfcf 42%,#a3a3a3 58%,#dcdcdc 100%);box-shadow:0 2px 6px #000b}
+.rp .spbox b#spdV.drag{color:var(--dim)}
+.rp #fader .fil{position:absolute;left:0;right:0;bottom:0;border-radius:3px;background:var(--teal);opacity:.85}
+.rp #fader .fast{position:absolute;left:42%;width:2px;margin-left:-1px;border-radius:1px;background:var(--amber);opacity:.7}
+.rp #fader .fil.over{background:linear-gradient(to top,var(--teal) 0 75%,var(--amber))}
+.rp #spdV.fastv{color:var(--amber)}
+.rp #fader .tk[data-d="100"] span{color:#aaa}
+.rp #fader .tk{position:absolute;left:42%;margin-left:27px;width:4px;height:2px;background:#666;transform:translateY(-1px)}
+.rp #fader .tk span{position:absolute;left:6px;top:-7px;font-size:9px;color:#777}
+.rp #fader .tk[data-d="200"]{background:var(--amber)} .rp #fader .tk[data-d="200"] span{color:var(--amber)}
+.rp #fader .tk.on{background:var(--teal)}.rp #fader .tk.on span{color:var(--teal)}
+.rp #fader .cap.pulse{animation:rp-pulse .22s ease-out}
+@keyframes rp-pulse{0%{box-shadow:0 0 0 0 #1ec8c8aa,0 2px 6px #000b}100%{box-shadow:0 0 0 9px #1ec8c800,0 2px 6px #000b}}
+.rp #fader .cap::after{content:"";position:absolute;left:8px;right:8px;top:12px;height:1px;background:#0005}

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { setScrubbing } from './position'
@@ -27,8 +28,16 @@ const PLAYING = (s = 1000, sp = 1) => viewAt(s, false, sp)
 
 function setup(v: ReplayView, resumeSpeed = 1) {
   const { client, send } = fakeReplayClient(v)
-  const out = render(<Transport client={client} view={v} resumeSpeed={resumeSpeed} />)
-  const again = (next: ReplayView) => out.rerender(<Transport client={client} view={next} resumeSpeed={resumeSpeed} />)
+  let current = v
+  const Host = () => {
+    const [sp, setSp] = useState(resumeSpeed)
+    return <Transport client={client} view={current} resumeSpeed={sp} setResumeSpeed={setSp} />
+  }
+  const out = render(<Host />)
+  const again = (next: ReplayView) => {
+    current = next
+    out.rerender(<Host />)
+  }
   return { send, again }
 }
 const down = (key: string, init: KeyboardEventInit = {}, target: Element = document.body) => fireEvent.keyDown(target, { key, ...init })

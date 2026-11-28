@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { Command, ReplayView } from '../lib/replayV3/types'
 import { RpIcon, toast } from './overlays'
@@ -15,19 +15,20 @@ const FRAME_FALLBACK_MS = 40
 export interface TransportProps {
   client: Pick<ReplayV3Client, 'send'>
   view: ReplayView
-  /** The speed Play resumes at (a factor, 1 is normal). Page state until the fader (#5) owns it. */
+  /** The fader's set speed: where Play resumes (a factor, 1 is normal, negative after J). Page state. */
   resumeSpeed: number
+  /** Moves the fader's cap at once (J, L, Back to live, Play from 0). */
+  setResumeSpeed: (factor: number) => void
 }
 
 /** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). */
-export function Transport({ client, view, resumeSpeed }: TransportProps) {
+export function Transport({ client, view, resumeSpeed, setResumeSpeed }: TransportProps) {
   const { live, speed } = view.motion
   const isLive = live === true
   const playing = isLive || (speed !== null && speed !== 0)
   const pos = positionOf(view)
-  // J and L set the direction and 1x / 2x that Play resumes at; Back to live puts it back.
-  const [shuttled, setShuttled] = useState<number | null>(null)
-  const resume = shuttled ?? (resumeSpeed || 1)
+  // The fader's set speed is where Play resumes; J and L set it, Back to live puts it back, and 0 resumes at 1x.
+  const resume = resumeSpeed || 1
   const kHeld = useRef(false)
   const jogKeys = useRef(new Set<string>()) // J / L presses that began while K was down
   const slow = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -43,7 +44,7 @@ export function Transport({ client, view, resumeSpeed }: TransportProps) {
 
   const goLive = () => {
     if (isLive) return
-    setShuttled(null)
+    setResumeSpeed(1)
     send({ cmd: 'live', margin_ms: pos.marginMs })
   }
   /** Move the playhead by `ms`: the buttons' and Shift+arrows' rule. */
@@ -61,6 +62,7 @@ export function Transport({ client, view, resumeSpeed }: TransportProps) {
   const togglePlay = () => {
     if (isScrubbing()) return
     if (playing) return send({ cmd: 'pause' })
+    if (!resumeSpeed) setResumeSpeed(1)
     send({ cmd: 'play', speed: resume })
   }
   const frameMs = view.grid.outputFrameNs ? view.grid.outputFrameNs / 1e6 : FRAME_FALLBACK_MS
@@ -77,7 +79,7 @@ export function Transport({ client, view, resumeSpeed }: TransportProps) {
     if (dir > 0 && isLive) return toast('Already live')
     const cur = playing && !isLive ? (speed ?? 0) : 0
     const next = Math.sign(cur) === dir && Math.abs(cur) >= 1 ? 2 * dir : dir
-    setShuttled(next)
+    setResumeSpeed(next)
     send({ cmd: 'speed', speed: next })
     toast(`${dir > 0 ? '▶' : '◀'} ${Math.abs(next)}x`)
   }
@@ -91,7 +93,10 @@ export function Transport({ client, view, resumeSpeed }: TransportProps) {
       cancelSlow()
       slow.current = setTimeout(() => {
         slow.current = null
-        if (kHeld.current && jogKeys.current.has(key)) send({ cmd: 'speed', speed: 0.25 * dir })
+        if (kHeld.current && jogKeys.current.has(key)) {
+          setResumeSpeed(0.25 * dir)
+          send({ cmd: 'speed', speed: 0.25 * dir })
+        }
       }, SLOW_HOLD_MS)
     },
     up: () => {

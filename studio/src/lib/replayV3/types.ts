@@ -62,6 +62,8 @@ export interface ReplayView {
     live: boolean | null
     cue: { in: Instant; out: Instant; endAction: EndAction } | null
     ramping: boolean
+    /** Strom's ramp in progress (speeds are factors), for the fader's fill. */
+    ramp: { from: number; to: number; durationMs: number; remainingMs: number } | null
     cursor: { at: Instant; frame: Frame | null } | null
   }
   range: { start: Instant | null; liveEdge: Instant | null; liveEdgeEstimate: Instant | null; end: Instant | null }

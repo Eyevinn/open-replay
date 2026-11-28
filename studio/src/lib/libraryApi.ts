@@ -39,6 +39,11 @@ const clipFromApi = (d: ClipDoc): Clip => {
 const playlistToApi = (p: Playlist): Omit<PlaylistDoc, 'groupId'> => ({ id: p.id, name: p.name, items: p.items, ...(p.endAction ? { endAction: p.endAction } : {}) })
 const playlistFromApi = (d: PlaylistDoc): Playlist => ({ id: d.id, name: d.name, items: d.items, endAction: d.endAction ?? 'freeze' })
 
+export interface TagDoc { name: string; count: number }
+export interface ClipTags { id: string; rev?: string; tags: string[] }
+const tagsPath = (groupId: string) => `/groups/${encodeURIComponent(groupId)}/tags`
+const tagPath = (groupId: string, name: string) => `${tagsPath(groupId)}/${encodeURIComponent(name)}`
+
 const del = (path: string) => api<null>(path, { method: 'DELETE' })
 
 export const libraryApi = {
@@ -68,4 +73,17 @@ export const libraryApi = {
   patchPlaylist: (id: string, patch: { name?: string; items?: Playlist['items']; endAction?: Playlist['endAction'] }) =>
     api<PlaylistDoc>(`/playlists/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
   deletePlaylist: (id: string) => del(`/playlists/${encodeURIComponent(id)}`),
+
+  // Tags of a group (the server holds the list, and `tags[]` on each clip). Renaming to a name that exists is a 409 here.
+  listTags: (groupId: string) => api<TagDoc[]>(`${tagsPath(groupId)}`),
+  createTag: (groupId: string, name: string) => api<TagDoc>(tagsPath(groupId), { method: 'POST', json: { name } }),
+  renameTag: (groupId: string, from: string, to: string) => api<TagDoc>(tagPath(groupId, from), { method: 'PATCH', json: { name: to } }),
+  deleteTag: (groupId: string, name: string) => del(tagPath(groupId, name)),
+  /** The clips of a group with the tags the server holds on them (Studio's `Clip` has one `tag`, so the merge reads the raw docs). */
+  async listClipTags(groupId: string): Promise<ClipTags[]> {
+    const docs = await api<{ id: string; rev?: string; tags?: string[] }[]>(`/clips?groupId=${encodeURIComponent(groupId)}&limit=1000`)
+    return docs.map((d) => ({ id: d.id, rev: d.rev, tags: d.tags ?? [] }))
+  },
+  setClipTags: (id: string, tags: string[], rev?: string) =>
+    api<unknown>(`/clips/${encodeURIComponent(id)}`, { method: 'PATCH', json: { tags, ...(rev ? { rev } : {}) } }),
 }

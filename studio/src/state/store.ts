@@ -287,10 +287,22 @@ function editItems(playlistId: string, fn: (items: Playlist['items']) => Playlis
   write(() => libraryApi.patchPlaylist(playlistId, { items }))
 }
 
+/** Fire and forget: failures are logged and never block creating the group. One at a time, the server keeps the list in one document. */
+async function seedTags(groupId: string, names: string[]) {
+  for (const name of names) {
+    try {
+      await libraryApi.createTag(groupId, name)
+    } catch (err) {
+      console.warn(`could not add the tag "${name}" to the new group`, err)
+    }
+  }
+}
+
 export const actions = {
   createGroup(name: string, members: Member[], rule: TagRule | null): string {
     const id = newId('g')
     update((d) => ({ ...d, groups: [...d.groups, { id, name, members, rule, createdAt: Date.now(), lastOpenedAt: null }] }))
+    void seedTags(id, data.settings.markTags) // a new group's tag list starts as Settings' mark tags; the server does not seed
     return id
   },
   updateGroup(id: string, patch: Partial<Pick<Group, 'name' | 'rule'>>) {

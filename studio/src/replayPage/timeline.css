@@ -1,0 +1,10 @@
+/* The timeline row (#4), from docs/design/openreplaymock.html. Under .rp, with rp- prefixes where Studio also has a global rule. */
+.rp .rp-scrub{display:grid;grid-template-columns:auto 1fr auto auto;gap:18px;align-items:center;margin:14px 0 22px;font-size:15px}
+.rp .rp-bar{position:relative;height:18px;cursor:pointer;touch-action:none}
+.rp .rp-bar::before{content:"";position:absolute;inset:-14px -12px}
+.rp .rp-bar .track{position:absolute;left:0;right:0;top:5px;height:8px;border-radius:3px;background:#3a3a3a}
+.rp .rp-bar .fill{position:absolute;left:0;top:5px;height:8px;border-radius:3px;background:var(--teal)}
+.rp .rp-bar .head{position:absolute;top:0;width:18px;height:18px;margin-left:-9px;box-shadow:0 1px 3px #000;border-radius:50%;background:#eee;transition:transform .1s}
+.rp .rp-bar:hover .head,.rp .rp-bar:active .head{transform:scale(1.2)}
+.rp .rp-bar.off .fill{background:var(--amber);opacity:.8}
+.rp .rp-scrub select{font-size:15px;padding:6px 9px}

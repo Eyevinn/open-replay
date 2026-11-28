@@ -1,0 +1,69 @@
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { Icon } from '../app/icons'
+import { useFullWindow } from '../app/fullWindow'
+import { href } from '../app/router'
+import type { ReplayV3Client } from '../lib/replayV3/client'
+import { useReplayView } from '../lib/replayV3/useReplayV3'
+import { startFit } from './layout'
+import './replayPage.css'
+
+/**
+ * The replay page of a running group: the header and five empty panels, filling the window (#1).
+ * Later issues fill the panels. Every style is under `.rp`, so Studio's global rules stay out and the page's stay in.
+ */
+export function ReplayPage({ title, client }: { title: string; client: ReplayV3Client }) {
+  const { connected } = useReplayView(client)
+  const app = useRef<HTMLDivElement>(null)
+  useFullWindow()
+  useEffect(() => {
+    document.body.classList.add('rp-lock')
+    return () => document.body.classList.remove('rp-lock')
+  }, [])
+  useLayoutEffect(() => startFit(app.current!), [])
+
+  return (
+    <div className="rp" ref={app}>
+      <header className="rp-head">
+        <h1>{title}</h1>
+        <span className="ch" />
+        <span className="sp" />
+        {connected ? (
+          <span className="rp-pill ok">
+            <i />
+            Connected
+          </span>
+        ) : (
+          <span className="rp-pill">
+            <i />
+            Offline
+          </span>
+        )}
+        <span className="rp-pill air">
+          <i />
+          <span>NOT ON AIR</span>
+        </span>
+        <a className="gear" href={href('settings')} title="Settings" aria-label="Settings">
+          <Icon name="gear" size={17} />
+        </a>
+      </header>
+      <main>
+        <div className="a-top">
+          <section className="rp-panel" id="viewer">
+            <div id="vid" />
+          </section>
+          <section className="rp-panel a-speed" />
+        </div>
+        <section className="rp-panel a-snab" />
+        <section className="rp-panel a-ang">
+          <div id="angles" />
+        </section>
+        <section className="rp-panel a-pl" />
+        <section className="rp-panel a-ut">
+          <div className="phead">
+            <h2>Output</h2>
+          </div>
+        </section>
+      </main>
+    </div>
+  )
+}

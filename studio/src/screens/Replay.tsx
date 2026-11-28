@@ -3,6 +3,7 @@ import { Page } from '../app/Page'
 import { href } from '../app/router'
 import { Pill } from '../components/Bits'
 import { App as OperatorScreen } from '../App'
+import { RunningReplay } from './RunningReplay'
 import { replayStatus, startReplay, stopReplay, type ReplayStatus } from '../lib/replayApi'
 import { useData } from '../state/store'
 import { ADHOC_KEY } from './Streams'
@@ -64,7 +65,7 @@ export function Replay({ groupId }: { groupId?: string }) {
     void run(() => startReplay(id, title, output.uri.trim(), members))
   }
 
-  return (
+  const legacy = (
     <Page
       fill={Boolean(running && !running.outdated)}
       title={title}
@@ -136,4 +137,8 @@ export function Replay({ groupId }: { groupId?: string }) {
       {running && !running.outdated && <OperatorScreen key={running.flowId} groupId={id} status={running} />}
     </Page>
   )
+
+  // The new replay page needs Strom's replay API v3; with the first API the earlier operator screen stays (#12 removes it).
+  if (running && !running.outdated) return <RunningReplay key={running.flowId} title={title} status={running} legacy={legacy} />
+  return legacy
 }

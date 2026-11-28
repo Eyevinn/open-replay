@@ -10,6 +10,7 @@ import { Playlists } from '../screens/Playlists'
 import { Outputs } from '../screens/Outputs'
 import { SettingsScreen } from '../screens/Settings'
 import { Replay } from '../screens/Replay'
+import { useIsFullWindow } from './fullWindow'
 import { DevReplayV3 } from '../screens/DevReplayV3'
 
 const NAV: { path: string; label: string; icon: IconName }[] = [
@@ -43,13 +44,14 @@ function Screen({ route }: { route: string[] }) {
 /** The rail, then the current screen. */
 export function Shell() {
   const route = useRoute()
+  const full = useIsFullWindow()
   const active = !route[0] || route[0] === 'replay' ? 'groups' : route[0]
   useEffect(() => {
     if (!window.location.hash) go('groups')
   }, [])
   return (
-    <div className="shell">
-      <nav className="rail" aria-label="Main">
+    <div className={`shell${full ? ' shell-full' : ''}`}>
+      {!full && <nav className="rail" aria-label="Main">
         <a className="rail-mark" href={href('groups')} aria-label="Open Replay, groups" title="Open Replay">
           OR
         </a>
@@ -64,7 +66,7 @@ export function Shell() {
           <Icon name="settings" size={20} />
           <span>Settings</span>
         </a>
-      </nav>
+      </nav>}
       <main className="content">
         <Screen route={route} />
       </main>

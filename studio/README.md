@@ -14,7 +14,7 @@ Early. The studio has a shell and the screens around the replay screen, **readin
 | Library | `#/library` | Clips and marks, tags, stars, add to a playlist |
 | Playlists | `#/playlists` | Ordered clips, each with its own speed |
 | Outputs | `#/outputs` | Named SRT destinations to choose from when starting a replay (two Open Live replay slots to begin with) |
-| Replay | `#/replay/<group id>` | Choose an output and start the group's replay. Then: a preview window, a program monitor with a Take button, and a strip of every source on its own video. Click a source (or press 1-9) to preview it, even the one on air. The control bar at the bottom of the page holds the transport and Take (or Enter). Each source shows how far it is behind the leading one, read from the bit strip burned into its picture |
+| Replay | `#/replay/<group id>` | Choose an output and start the group's replay. Then, when Strom serves replay API v3, the new replay page (frame only so far: header and empty panels, filling the window; Stop replay is on the group's screen, `#/groups/<id>`). With the first API, the earlier view: a preview window, a program monitor with a Take button, and a strip of every source on its own video. Click a source (or press 1-9) to preview it, even the one on air. The control bar at the bottom of the page holds the transport and Take (or Enter). Each source shows how far it is behind the leading one, read from the bit strip burned into its picture |
 | Settings | `#/settings` | Store status, mark tags, optional Open Live link, clear studio data |
 
 The earlier operator screen shows the multiview and lets the operator jump back 10 seconds, scrub within the last 10 seconds, and go back to live. Cue, marks and clips on that screen are not built yet.

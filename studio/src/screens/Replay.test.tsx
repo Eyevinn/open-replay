@@ -1,0 +1,67 @@
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { running, apiVersion } = vi.hoisted(() => {
+  const running = {
+    running: true as const,
+    stromUrl: 'http://api.test/strom',
+    flowId: 'f1',
+    state: 'playing',
+    group: 'g1',
+    previewUrl: '',
+    sources: [],
+    clipPlayers: [],
+    mixer: { program: 0, preview: 1 },
+    liveMarginMs: 1000,
+    srtUri: null,
+    outdated: false,
+  }
+  return { running, apiVersion: { v: 2 as 1 | 2 | undefined } }
+})
+
+vi.mock('../lib/replayApi', () => ({
+  replayStatus: vi.fn().mockResolvedValue(running),
+  startReplay: vi.fn(),
+  stopReplay: vi.fn(),
+}))
+vi.mock('../lib/replayV3/useReplayV3', () => ({
+  useReplayApi: () => (apiVersion.v ? { version: apiVersion.v, features: [] } : undefined),
+  useReplayClient: () => ({ subscribe: () => () => {}, getView: () => ({ connected: true }) }),
+  useReplayView: (c: { getView: () => unknown }) => c.getView(),
+}))
+vi.mock('../App', () => ({ App: () => <div>earlier operator screen</div> }))
+vi.mock('../state/store', () => ({
+  useData: () => ({ groups: [{ id: 'g1', name: 'Semi-final', members: [], rule: null, createdAt: 0, lastOpenedAt: null }], outputs: [] }),
+}))
+
+import { Replay } from './Replay'
+
+class FakeResizeObserver {
+  observe() {}
+  disconnect() {}
+}
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+  apiVersion.v = 2
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('the replay route while a replay runs', () => {
+  it('shows the new page instead of the earlier operator screen', async () => {
+    render(<Replay groupId="g1" />)
+    expect(await screen.findByText('Connected')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Semi-final')
+    expect(screen.queryByText('earlier operator screen')).toBeNull()
+    expect(screen.queryByText('Stop replay')).toBeNull() // Stop is on the group's detail screen
+  })
+
+  it('keeps the earlier operator screen when Strom has only the first replay API', async () => {
+    apiVersion.v = 1
+    render(<Replay groupId="g1" />)
+    await waitFor(() => expect(screen.getByText('earlier operator screen')).toBeTruthy())
+  })
+})

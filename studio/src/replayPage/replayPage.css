@@ -1,0 +1,57 @@
+/* The replay page (#1). Everything is under .rp (or body.rp-lock), and the page's own tokens are set on .rp, so
+   Studio's global header, button, .panel, .pill and .tag rules do not reach it and these do not reach the setup screens.
+   Class names that Studio also uses globally carry an rp- prefix instead of being reset one property at a time. */
+.rp{
+  --bg:#141414; --panel:#1e1e1e; --panel2:#262626; --line:#333; --line2:#444;
+  --text:#ececec; --dim:#a0a0a0; --faint:#6b6b6b;
+  --teal:#1ec8c8; --tealText:#062a2a; --red:#ef4b4b; --green:#2bd46b; --amber:#ffc531; --lime:#b6e34a;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  display:grid; grid-template-rows:auto 1fr; height:100vh;
+  background:var(--bg); color:var(--text); font:14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+.rp *{box-sizing:border-box}
+body.rp-lock{overflow:hidden}
+
+.rp button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap;display:inline-block}
+.rp button:disabled{opacity:.35;cursor:default}
+.rp button:hover:not(:disabled){border-color:#666}
+.rp input,.rp select{font:inherit;color:var(--text);background:#151515;border:1px solid var(--line2);border-radius:8px;padding:6px 9px}
+.rp .mono{font-family:var(--mono)}
+.rp .dim{color:var(--dim)}
+.rp a{color:inherit}
+
+.rp .rp-head{display:flex;justify-content:flex-start;align-items:center;gap:12px;margin:0;padding:14px 39px 12px}
+.rp .rp-head h1{margin:0;font-size:19px;font-weight:700}
+.rp .rp-head .ch{color:var(--dim);font-size:14px}
+.rp .rp-head .sp{flex:1}
+.rp .rp-head .rp-pill{font-size:13px;padding:4px 11px;gap:7px;border-radius:7px}
+.rp .rp-head .rp-pill i{width:7px;height:7px}
+.rp .rp-head .gear{width:32px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line2);border-radius:7px;background:#202020;color:var(--dim);text-decoration:none}
+.rp .rp-head .gear:hover{color:var(--text);border-color:#666}
+
+.rp .rp-pill{display:inline-flex;align-items:center;gap:9px;border:1px solid var(--line2);border-radius:9px;padding:7px 16px;font-size:16px;font-weight:600;background:#202020;color:var(--text)}
+.rp .rp-pill i{width:8px;height:8px;border-radius:50%;background:#fff}
+.rp .rp-pill.ok{background:#14301f;border-color:#1f5a35;color:var(--green)}
+.rp .rp-pill.ok i{background:var(--green)}
+
+.rp main{display:grid;grid-template-columns:minmax(0,1.58fr) minmax(0,1fr);grid-template-rows:auto auto 1fr;
+  grid-template-areas:"top pl" "snab pl" "ang ut";gap:12px;padding:0 22px 16px;min-height:0}
+.rp .a-top{grid-area:top;display:grid;grid-template-columns:minmax(0,1fr) 98px;gap:10px}
+.rp .a-snab{grid-area:snab}
+.rp .a-ang{grid-area:ang}
+.rp .a-pl{grid-area:pl;min-height:0;contain:size}
+.rp .a-ut{grid-area:ut}
+.rp .rp-panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}
+.rp .rp-panel h2{margin:0;font-size:18px;font-weight:600}
+.rp .phead{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.rp .phead .sp{flex:1}
+/* the program picture: 16:9, its width is set by the fit (layout.ts) */
+.rp #vid{aspect-ratio:16/9;width:460px;max-width:100%;background:#000;margin:0 auto}
+
+/* phone width: one column, the page scrolls */
+@media (max-width:700px){
+  body.rp-lock{overflow:auto}
+  .rp{height:auto}
+  .rp main{grid-template-columns:1fr;grid-template-areas:"top" "snab" "ang" "pl" "ut"}
+  .rp .a-pl{contain:none}
+}

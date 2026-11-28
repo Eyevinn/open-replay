@@ -1,18 +1,34 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Empty, Page } from '../app/Page'
 import { go, href } from '../app/router'
 import { Icon } from '../app/icons'
 import { RecordedState } from '../components/Bits'
+import { ConfirmDialog } from '../components/ConfirmDialog'
+import { replayStatus, stopReplay } from '../lib/replayApi'
 import { useNow } from '../lib/useNow'
 import { actions, getStreams, matchingStreams, streamById, useData } from '../state/store'
 
 /** Edit what is in a group: its rule, and each stream's key, label and offset. */
 export function GroupDetail({ id }: { id: string }) {
-  const { groups } = useData()
+  const { groups, outputs } = useData()
   const now = useNow()
   const group = groups.find((g) => g.id === id)
   const [adding, setAdding] = useState('')
   const [restarted, setRestarted] = useState(false)
+  // Stopping a replay ends the program feed to its output: a setup action, kept off the replay page.
+  const [srtUri, setSrtUri] = useState<string | null | undefined>(undefined) // undefined: not running
+  const [confirming, setConfirming] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const [stopError, setStopError] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    replayStatus(id)
+      .then((st) => !cancelled && setSrtUri(st.running ? (st.srtUri ?? null) : undefined))
+      .catch(() => !cancelled && setSrtUri(undefined)) // no backend, or none running: nothing to stop
+    return () => {
+      cancelled = true
+    }
+  }, [id])
 
   if (!group) {
     return (
@@ -31,6 +47,21 @@ export function GroupDetail({ id }: { id: string }) {
   const addable = getStreams().filter((s) => !group.members.some((m) => m.streamId === s.id))
 
   const markChanged = () => setRestarted(false)
+  const outputName = srtUri ? (outputs.find((o) => o.uri.trim() === srtUri)?.name ?? 'its output') : 'its output'
+  const stop = async () => {
+    setStopping(true)
+    setStopError('')
+    try {
+      await stopReplay(id)
+      setSrtUri(undefined)
+      setConfirming(false)
+    } catch (e) {
+      setStopError(e instanceof Error ? e.message : String(e))
+      setConfirming(false)
+    } finally {
+      setStopping(false)
+    }
+  }
 
   return (
     <Page
@@ -164,9 +195,28 @@ export function GroupDetail({ id }: { id: string }) {
         <p className="muted">Changing the streams restarts this group's replay session (about 10 seconds), so do it off air.</p>
         <div className="btn-row">
           <button onClick={() => setRestarted(true)}>Restart replay session</button>
+          {srtUri !== undefined && (
+            <button className="danger" onClick={() => setConfirming(true)}>
+              Stop replay
+            </button>
+          )}
           {restarted && <span className="muted" role="status">Restart requested. This is a prototype: nothing runs yet.</span>}
         </div>
+        {stopError && (
+          <p className="error" role="alert">
+            {stopError}
+          </p>
+        )}
       </div>
+      {confirming && (
+        <ConfirmDialog
+          text={`Stop the replay for ${group.name}? The program output to ${outputName} stops.`}
+          confirmLabel="Stop replay"
+          busy={stopping}
+          onConfirm={() => void stop()}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
     </Page>
   )
 }

@@ -6,14 +6,28 @@ import type { ReplayV3Client } from '../lib/replayV3/client'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import { startFit } from './layout'
 import { OverlayHost } from './overlays'
+import { Viewer, type ViewerProps } from './Viewer'
 import './replayPage.css'
 
 /**
  * The replay page of a running group: the header and five empty panels, filling the window (#1).
  * Later issues fill the panels. Every style is under `.rp`, so Studio's global rules stay out and the page's stay in.
  */
-export function ReplayPage({ title, client }: { title: string; client: ReplayV3Client }) {
-  const { connected } = useReplayView(client)
+export function ReplayPage({
+  title,
+  client,
+  programUrl = null,
+  angle = null,
+  ...viewer
+}: {
+  title: string
+  client: ReplayV3Client
+  /** WHEP address of the program video (`programUrl` of the replay status), and the name of the camera on air. */
+  programUrl?: string | null
+  angle?: string | null
+} & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'resumeSpeed'>>) {
+  const view = useReplayView(client)
+  const { connected } = view
   const app = useRef<HTMLDivElement>(null)
   useFullWindow()
   useEffect(() => {
@@ -50,8 +64,8 @@ export function ReplayPage({ title, client }: { title: string; client: ReplayV3C
         </header>
         <main>
           <div className="a-top">
-            <section className="rp-panel" id="viewer">
-              <div id="vid" />
+            <section className="rp-panel" id="prog">
+              <Viewer client={client} view={view} programUrl={programUrl} angle={angle} {...viewer} />
             </section>
             <section className="rp-panel a-speed" />
           </div>

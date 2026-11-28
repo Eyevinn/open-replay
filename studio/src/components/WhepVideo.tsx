@@ -2,7 +2,23 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { connectWhep, WHEP_CONNECT_DELAY_MS } from '../lib/whep'
 
 /** One video over its own WebRTC connection. Reconnects when `url` changes; an empty `url` shows nothing. */
-export function WhepVideo({ url, label, className, videoRef }: { url: string | null; label?: string; className?: string; videoRef?: RefObject<HTMLVideoElement | null> }) {
+export function WhepVideo({
+  url,
+  label,
+  className,
+  videoRef,
+  muted = true,
+  volume = 1,
+}: {
+  url: string | null
+  label?: string
+  className?: string
+  videoRef?: RefObject<HTMLVideoElement | null>
+  /** Silent by default (the multiview tiles); the program viewer turns the sound on. */
+  muted?: boolean
+  /** 0 to 1, linear. */
+  volume?: number
+}) {
   const own = useRef<HTMLVideoElement>(null)
   const ref = videoRef ?? own
   const [error, setError] = useState<string | null>(null)
@@ -43,9 +59,17 @@ export function WhepVideo({ url, label, className, videoRef }: { url: string | n
     }
   }, [url])
 
+  // `muted` is also set as a property: React only writes the attribute, which does not follow later changes.
+  useEffect(() => {
+    const v = ref.current
+    if (!v) return
+    v.muted = muted
+    v.volume = Math.min(1, Math.max(0, volume))
+  }, [muted, volume])
+
   return (
     <div className={`mv-frame ${className ?? ''}`}>
-      <video ref={ref as RefObject<HTMLVideoElement>} autoPlay playsInline muted className="mv-video" aria-label={label} />
+      <video ref={ref as RefObject<HTMLVideoElement>} autoPlay playsInline muted={muted} className="mv-video" aria-label={label} />
       {error && <div className="mv-badge mv-badge-err">Cannot connect: {error}</div>}
     </div>
   )

@@ -9,6 +9,7 @@ const { running, apiVersion } = vi.hoisted(() => {
     state: 'playing',
     group: 'g1',
     previewUrl: '',
+    programUrl: null,
     sources: [],
     clipPlayers: [],
     mixer: { program: 0, preview: 1 },
@@ -26,7 +27,7 @@ vi.mock('../lib/replayApi', () => ({
 }))
 vi.mock('../lib/replayV3/useReplayV3', () => ({
   useReplayApi: () => (apiVersion.v ? { version: apiVersion.v, features: [] } : undefined),
-  useReplayClient: () => ({ subscribe: () => () => {}, getView: () => ({ connected: true }) }),
+  useReplayClient: () => ({ subscribe: () => () => {}, getView: () => ({ connected: true, motion: { speed: null, live: null, cue: null, ramping: false, cursor: null }, onAir: { behindLiveMs: null, behindLiveEstimateMs: null, ageMs: null } }) }),
   useReplayView: (c: { getView: () => unknown }) => c.getView(),
 }))
 vi.mock('../App', () => ({ App: () => <div>earlier operator screen</div> }))

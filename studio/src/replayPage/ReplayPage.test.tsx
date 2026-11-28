@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { ReplayView } from '../lib/replayV3/types'
 import { ReplayPage } from './ReplayPage'
+import { makeView } from './testView'
 
 class FakeResizeObserver {
   observe() {}
@@ -10,7 +11,7 @@ class FakeResizeObserver {
 }
 
 function fakeClient(connected: boolean) {
-  const v = { connected } as ReplayView
+  const v = makeView({ connected })
   return { subscribe: () => () => {}, getView: () => v } as unknown as ReplayV3Client
 }
 

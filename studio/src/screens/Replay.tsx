@@ -139,6 +139,6 @@ export function Replay({ groupId }: { groupId?: string }) {
   )
 
   // The new replay page needs Strom's replay API v3; with the first API the earlier operator screen stays (#12 removes it).
-  if (running && !running.outdated) return <RunningReplay key={running.flowId} title={title} status={running} legacy={legacy} />
+  if (running && !running.outdated) return <RunningReplay key={running.flowId} groupId={id} title={title} status={running} legacy={legacy} />
   return legacy
 }

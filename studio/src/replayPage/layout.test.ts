@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appHeightFor, zoomFor } from './layout'
+import { appHeightFor, meterOffset, zoomFor } from './layout'
 
 describe('zoomFor', () => {
   it('is 1 at the design size', () => expect(zoomFor(1440, 880)).toBe(1))
@@ -21,4 +21,12 @@ describe('appHeightFor', () => {
     expect(appHeightFor(800, 1280 / 1440)).toBeCloseTo(900, 5)
     expect(appHeightFor(800, 1280 / 1440) * (1280 / 1440)).toBeCloseTo(800, 5)
   })
+})
+
+describe('meterOffset', () => {
+  it('centres the meter box and the picture as a pair', () => {
+    // the design size: 551 wide picture in a 727 wide viewer, 96 wide meters: 40 px each side of the pair
+    expect(meterOffset(727, 551, 96)).toBe(40)
+  })
+  it('is 0 when they do not fit', () => expect(meterOffset(600, 551, 96)).toBe(0))
 })

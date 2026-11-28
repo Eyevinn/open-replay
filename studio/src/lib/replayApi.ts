@@ -25,13 +25,13 @@ export interface ClipPlayerInput {
 
 export type ReplayStatus =
   | { running: false }
-  | { running: true; stromUrl: string; flowId: string; state: string; group: string; previewUrl: string; sources: ReplaySource[]; clipPlayers: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
+  | { running: true; stromUrl: string; flowId: string; state: string; group: string; previewUrl: string; programUrl: string | null; sources: ReplaySource[]; clipPlayers: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
 
 type Playback =
   | { running: false }
-  | { running: true; flowId: string; state: string; group: string; stromPath: string; previewPath: string; sources: { index: number; label: string; path: string }[]; clipPlayers?: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
+  | { running: true; flowId: string; state: string; group: string; stromPath: string; previewPath: string; programPath?: string; sources: { index: number; label: string; path: string }[]; clipPlayers?: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
 
-/** The API hands out paths on itself; the controller and the video players want full addresses. */
+/** The API hands out paths on itself (under its Strom proxy prefix); the controller and the video players want full addresses. */
 const resolve = (p: Playback): ReplayStatus =>
   p.running
     ? {
@@ -41,6 +41,7 @@ const resolve = (p: Playback): ReplayStatus =>
         group: p.group,
         stromUrl: `${API_URL}${p.stromPath}`,
         previewUrl: `${API_URL}${p.previewPath}`,
+        programUrl: p.programPath ? `${API_URL}${p.programPath}` : null, // absent on a backend from before the program video
         sources: p.sources.map((s) => ({ index: s.index, label: s.label, url: `${API_URL}${s.path}` })),
         mixer: p.mixer,
         clipPlayers: p.clipPlayers ?? [],

@@ -13,6 +13,9 @@ export function zoomFor(width: number, height: number): number {
 /** The page's height in its own (zoomed) pixels, so that it still fills the window. */
 export const appHeightFor = (windowHeight: number, zoom: number): number => windowHeight / zoom
 
+/** How far the meter box sits from the viewer's left edge so that the pair (meters, then picture) is centred in it. */
+export const meterOffset = (viewerWidth: number, pictureWidth: number, meterWidth: number): number => Math.max(0, (viewerWidth - pictureWidth - meterWidth) / 2)
+
 interface Box {
   bottom: number
   width: number
@@ -44,8 +47,14 @@ export function startFit(app: HTMLElement): () => void {
     const ang = app.querySelector<HTMLElement>('.a-ang')
     const angles = app.querySelector<HTMLElement>('#angles')
     if (!v || !viewer || !main || !ang || !angles) return
+    const meters = viewer.querySelector<HTMLElement>('.rp-vleft')
+    // meters and picture are joined, and the pair is centred in the panel (mockup: centerVid)
+    const centre = () => {
+      if (meters) meters.style.marginLeft = `${meterOffset(viewer.clientWidth, v.offsetWidth, meters.offsetWidth)}px`
+    }
     if (window.innerWidth <= PHONE_WIDTH) {
       v.style.width = ''
+      if (meters) meters.style.marginLeft = ''
       return
     }
     const maxW = viewer.clientWidth - 96 // room for the meter box (#3) and space either side of the picture
@@ -60,6 +69,7 @@ export function startFit(app: HTMLElement): () => void {
       if (Math.abs(w - R(v).width) < 1) break
       v.style.width = `${w}px`
     }
+    centre()
     // Still taller than the window at the smallest picture: scale the page down a little more and fit again.
     const over = document.documentElement.scrollHeight - window.innerHeight
     if (over > 1 && tries < 6) {
@@ -71,6 +81,8 @@ export function startFit(app: HTMLElement): () => void {
   const refit = () => requestAnimationFrame(() => fitPlayer())
   const main = app.querySelector('main')
   const observer = new ResizeObserver(refit)
+  const viewerEl = app.querySelector('#viewer')
+  if (viewerEl) observer.observe(viewerEl)
   if (main) observer.observe(main) // the Last clip card (#8) will be observed too when it exists
   window.addEventListener('resize', refit)
   refit()

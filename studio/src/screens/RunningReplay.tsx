@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { useProgramAngle } from '../lib/useProgramAngle'
 import { useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
 import { ReplayPage } from '../replayPage/ReplayPage'
@@ -6,13 +7,14 @@ import { ReplayPage } from '../replayPage/ReplayPage'
 type Running = Extract<ReplayStatus, { running: true }>
 
 /** A running replay: the new page when Strom serves replay API v3, otherwise the earlier operator screen (`legacy`). */
-export function RunningReplay({ title, status, legacy }: { title: string; status: Running; legacy: ReactNode }) {
+export function RunningReplay({ groupId, title, status, legacy }: { groupId: string; title: string; status: Running; legacy: ReactNode }) {
   const api = useReplayApi(status.stromUrl)
   if (!api) return <p className="muted">Connecting to the replay…</p>
-  return api.version >= 2 ? <V3Page title={title} status={status} /> : <>{legacy}</>
+  return api.version >= 2 ? <V3Page groupId={groupId} title={title} status={status} /> : <>{legacy}</>
 }
 
-function V3Page({ title, status }: { title: string; status: Running }) {
+function V3Page({ groupId, title, status }: { groupId: string; title: string; status: Running }) {
+  const angle = useProgramAngle(groupId, status)
   const client = useReplayClient({ baseUrl: status.stromUrl, flowId: status.flowId, group: status.group })
-  return <ReplayPage title={title} client={client} />
+  return <ReplayPage title={title} client={client} programUrl={status.programUrl} angle={angle} />
 }

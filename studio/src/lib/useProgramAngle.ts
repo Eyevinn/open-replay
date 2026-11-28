@@ -11,11 +11,10 @@ export function programLabel(status: Running, mixer: Mixer): string | null {
 }
 
 /**
- * The name of the camera on air, for the program viewer: `mixer.program` looked up in the status's sources, and read
- * again now and then because a take can come from another operator or from Strom. Read-only: it has no keys (the
- * source keys are #6's).
+ * The page's one mixer poll: the status's mixer, read again every 3 s because a take can come from another operator
+ * or from Strom. The program viewer's camera name and the Angles row both read this one value.
  */
-export function useProgramAngle(groupId: string, status: Running, everyMs = 3000): string | null {
+export function useMixerPoll(groupId: string, status: Running, everyMs = 3000): [Mixer, (m: Mixer) => void] {
   const [mixer, setMixer] = useState<Mixer>(status.mixer)
   useEffect(() => {
     const id = setInterval(() => {
@@ -23,5 +22,5 @@ export function useProgramAngle(groupId: string, status: Running, everyMs = 3000
     }, everyMs)
     return () => clearInterval(id)
   }, [groupId, everyMs])
-  return programLabel(status, mixer)
+  return [mixer, setMixer]
 }

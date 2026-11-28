@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useProgramAngle } from '../lib/useProgramAngle'
+import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
 import { useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
 import { ReplayPage } from '../replayPage/ReplayPage'
@@ -14,7 +14,15 @@ export function RunningReplay({ groupId, title, status, legacy }: { groupId: str
 }
 
 function V3Page({ groupId, title, status }: { groupId: string; title: string; status: Running }) {
-  const angle = useProgramAngle(groupId, status)
+  const [mixer, setMixer] = useMixerPoll(groupId, status)
   const client = useReplayClient({ baseUrl: status.stromUrl, flowId: status.flowId, group: status.group })
-  return <ReplayPage title={title} client={client} programUrl={status.programUrl} angle={angle} />
+  return (
+    <ReplayPage
+      title={title}
+      client={client}
+      programUrl={status.programUrl}
+      angle={programLabel(status, mixer)}
+      angles={{ groupId, sources: status.sources, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }) }}
+    />
+  )
 }

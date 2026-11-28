@@ -8,6 +8,7 @@ import { startFit } from './layout'
 import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
 import { useSetSpeed } from './speedState'
+import { Angles, type AnglesProps } from './Angles'
 import { Viewer, type ViewerProps } from './Viewer'
 import './replayPage.css'
 
@@ -20,6 +21,7 @@ export function ReplayPage({
   client,
   programUrl = null,
   angle = null,
+  angles,
   ...viewer
 }: {
   title: string
@@ -27,6 +29,8 @@ export function ReplayPage({
   /** WHEP address of the program video (`programUrl` of the replay status), and the name of the camera on air. */
   programUrl?: string | null
   angle?: string | null
+  /** The Angles row's cameras and the camera on program; without it the panel stays empty. */
+  angles?: AnglesProps
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir'>>) {
   const view = useReplayView(client)
   const { connected } = view
@@ -77,7 +81,7 @@ export function ReplayPage({
           </div>
           <section className="rp-panel a-snab" />
           <section className="rp-panel a-ang">
-            <div id="angles" />
+            {angles && <Angles {...angles} />}
           </section>
           <section className="rp-panel a-pl" />
           <section className="rp-panel a-ut">

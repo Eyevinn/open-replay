@@ -58,6 +58,20 @@ describe('the times and the look', () => {
   it('off live: the bar has the off class', () => {
     expect(setup(viewAt(3000, false)).bar.classList.contains('off')).toBe(true)
   })
+  it('is teal until Strom says whether it is live', () => {
+    expect(setup(viewAt(3600, null)).bar.classList.contains('off')).toBe(false)
+  })
+  it('keeps the knob where it was let go until the cursor moves', () => {
+    const v = viewAt(3600) // window 3000..3600 s, bar x 100..500
+    const { bar, rerender, send } = setup(v)
+    fireEvent.pointerDown(bar, pt(300))
+    fireEvent.pointerUp(bar, pt(300))
+    expect(bar.querySelector<HTMLElement>('.head')!.style.left).toBe('50%') // no snap-back to the old cursor
+    expect(send).toHaveBeenCalled()
+    const next = viewAt(3300, false)
+    rerender(<Timeline client={fakeReplayClient(next).client} view={next} />)
+    expect(bar.querySelector<HTMLElement>('.head')!.style.left).toBe('50%')
+  })
   it('follows the playhead back past the left part: end earlier than live, knob 10 % in', () => {
     const { bar } = setup(viewAt(1800, false))
     expect(document.getElementById('barL')!.textContent).toBe('12:29:00')

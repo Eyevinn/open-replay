@@ -1,0 +1,6 @@
+/* The transport row (#4), from docs/design/openreplaymock.html. */
+.rp .rp-transport{display:flex;flex-wrap:nowrap;gap:6px;align-items:center;justify-content:flex-start}
+.rp .rp-transport button{font-size:15px;padding:8px 9px;min-height:40px;flex-shrink:0}
+.rp .rp-transport .play{background:var(--teal);border-color:var(--teal);color:var(--tealText);width:64px}
+.rp .rp-transport .play:hover:not(:disabled){border-color:var(--teal)}
+.rp .rp-transport .play .ic{width:20px;height:20px}

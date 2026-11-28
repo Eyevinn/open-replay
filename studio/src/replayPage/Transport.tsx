@@ -1,0 +1,158 @@
+import { useEffect, useRef, useState } from 'react'
+import type { ReplayV3Client } from '../lib/replayV3/client'
+import type { Command, ReplayView } from '../lib/replayV3/types'
+import { RpIcon, toast } from './overlays'
+import { usePageKeys } from './pageKeys'
+import { isScrubbing, positionOf } from './position'
+import './transport.css'
+
+/** A jump that lands within this many ms of the live point goes live instead. */
+const NEAR_LIVE_MS = 50
+/** How long J or L must be held with K before it plays in slow motion. */
+export const SLOW_HOLD_MS = 300
+const FRAME_FALLBACK_MS = 40
+
+export interface TransportProps {
+  client: Pick<ReplayV3Client, 'send'>
+  view: ReplayView
+  /** The speed Play resumes at (a factor, 1 is normal). Page state until the fader (#5) owns it. */
+  resumeSpeed: number
+}
+
+/** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). */
+export function Transport({ client, view, resumeSpeed }: TransportProps) {
+  const { live, speed } = view.motion
+  const isLive = live === true
+  const playing = isLive || (speed !== null && speed !== 0)
+  const pos = positionOf(view)
+  // J and L set the direction and 1x / 2x that Play resumes at; Back to live puts it back.
+  const [shuttled, setShuttled] = useState<number | null>(null)
+  const resume = shuttled ?? (resumeSpeed || 1)
+  const kHeld = useRef(false)
+  const jogKeys = useRef(new Set<string>()) // J / L presses that began while K was down
+  const slow = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => void (slow.current && clearTimeout(slow.current)), [])
+
+  const send = (cmd: Command) => {
+    void Promise.resolve(client.send(cmd)).catch((e: unknown) => toast(`Could not send: ${e instanceof Error ? e.message : String(e)}`))
+  }
+  const cancelSlow = () => {
+    if (slow.current) clearTimeout(slow.current)
+    slow.current = null
+  }
+
+  const goLive = () => {
+    if (isLive) return
+    setShuttled(null)
+    send({ cmd: 'live', margin_ms: pos.marginMs })
+  }
+  /** Move the playhead by `ms`: the buttons' and Shift+arrows' rule. */
+  const jump = (ms: number) => {
+    if (isScrubbing()) return
+    if (ms > 0) {
+      if (isLive) return
+      if (pos.known && pos.cursorMs + ms >= pos.liveMs - NEAR_LIVE_MS) return goLive()
+    }
+    // no lower than the start of the recording
+    const rel = Math.round(pos.known && ms < 0 ? Math.max(ms, -pos.cursorMs) : ms)
+    if (isLive) send({ cmd: 'pause' }) // from live the output pauses at the new point
+    send({ cmd: 'seek', to: { rel_ms: rel } })
+  }
+  const togglePlay = () => {
+    if (isScrubbing()) return
+    if (playing) return send({ cmd: 'pause' })
+    send({ cmd: 'play', speed: resume })
+  }
+  const frameMs = view.grid.outputFrameNs ? view.grid.outputFrameNs / 1e6 : FRAME_FALLBACK_MS
+  const step = (dir: 1 | -1) => {
+    if (isScrubbing()) return
+    if (dir > 0) {
+      if (isLive) return
+      if (pos.known && pos.cursorMs + frameMs >= pos.liveMs - NEAR_LIVE_MS) return goLive()
+    }
+    if (playing && !isLive) return jump(dir * frameMs) // playing goes on
+    send({ cmd: 'jog', frames: dir })
+  }
+  const shuttle = (dir: 1 | -1) => {
+    if (dir > 0 && isLive) return toast('Already live')
+    const cur = playing && !isLive ? (speed ?? 0) : 0
+    const next = Math.sign(cur) === dir && Math.abs(cur) >= 1 ? 2 * dir : dir
+    setShuttled(next)
+    send({ cmd: 'speed', speed: next })
+    toast(`${dir > 0 ? '▶' : '◀'} ${Math.abs(next)}x`)
+  }
+  const jkl = (key: 'j' | 'l') => ({
+    down: (e: KeyboardEvent) => {
+      if (e.repeat) return
+      const dir = key === 'l' ? 1 : -1
+      if (!kHeld.current) return shuttle(dir)
+      jogKeys.current.add(key)
+      send({ cmd: 'jog', frames: dir })
+      cancelSlow()
+      slow.current = setTimeout(() => {
+        slow.current = null
+        if (kHeld.current && jogKeys.current.has(key)) send({ cmd: 'speed', speed: 0.25 * dir })
+      }, SLOW_HOLD_MS)
+    },
+    up: () => {
+      if (!jogKeys.current.delete(key)) return
+      cancelSlow()
+      send({ cmd: 'pause' })
+    },
+  })
+  // A focused range slider (the volume) keeps its arrows.
+  const onSlider = (e: KeyboardEvent) => (e.target as HTMLElement | null)?.closest?.('input[type="range"]') != null
+  const arrow = (dir: 1 | -1) => (e: KeyboardEvent) => {
+    if (onSlider(e)) return false
+    if (e.shiftKey) jump(dir * 10_000)
+    else step(dir)
+    return undefined
+  }
+
+  usePageKeys({
+    ' ': (e) => {
+      if (e.shiftKey) goLive()
+      else togglePlay()
+    },
+    n: goLive,
+    j: jkl('j'),
+    l: jkl('l'),
+    k: {
+      down: (e) => {
+        if (e.repeat) return
+        kHeld.current = true
+        send({ cmd: 'pause' })
+      },
+      up: () => {
+        kHeld.current = false
+        cancelSlow()
+      },
+    },
+    arrowleft: arrow(-1),
+    arrowright: arrow(1),
+  })
+
+  return (
+    <div className="rp-transport">
+      <button type="button" onClick={() => jump(-10_000)}>
+        -10 s
+      </button>
+      <button type="button" onClick={() => jump(-1_000)}>
+        -1 s
+      </button>
+      <button type="button" className="play" id="playBtn" title="Play / pause (Space)" aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
+        <RpIcon name={playing ? 'pause' : 'play'} size={20} />
+      </button>
+      <button type="button" onClick={() => jump(1_000)}>
+        +1 s
+      </button>
+      <button type="button" onClick={() => jump(10_000)}>
+        +10 s
+      </button>
+      <button type="button" id="liveBtn" title="Back to live (Shift+Space)" disabled={isLive} onClick={goLive}>
+        Back to live
+      </button>
+      {/* #7: the marks group, Mark In and Mark Out, goes here (margin-left:auto) */}
+    </div>
+  )
+}

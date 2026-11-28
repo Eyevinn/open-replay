@@ -6,6 +6,7 @@ import type { ReplayView } from '../lib/replayV3/types'
 import { RpIcon, toast } from './overlays'
 import { usePageKeys } from './pageKeys'
 import { Timeline } from './Timeline'
+import { Transport } from './Transport'
 import { angleText, clipTagText, liveTagText, type ClipInfo, type PlaylistInfo } from './viewerText'
 import { dbToVolume, loadSoundPrefs, MAX_VOLUME_DB, MIN_VOLUME_DB, saveSound, saveVolumeDb } from './viewerPrefs'
 import './viewer.css'
@@ -143,6 +144,7 @@ export function Viewer({ client, view, programUrl, angle, clip = null, playlist 
         </div>
       </div>
       <Timeline client={client} view={view} />
+      <Transport client={client} view={view} resumeSpeed={resumeSpeed} />
     </>
   )
 }

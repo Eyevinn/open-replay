@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
-import { addMs, diffMs } from '../lib/replayV3/ns'
+import { addMs } from '../lib/replayV3/ns'
 import type { ReplayView } from '../lib/replayV3/types'
 import { toast } from './overlays'
 import { barWin, clockAt, percentOf, timeAt, WINDOW_CHOICES, type ClipWindow } from './timelineMath'
+import { DEFAULT_LIVE_MARGIN_MS, positionOf, setScrubbing } from './position'
 import { loadWindow, saveWindow } from './timelinePrefs'
 import './timeline.css'
 
-/** The live margin when the backend has not reported one (Strom's default, 1500 ms). */
-export const DEFAULT_LIVE_MARGIN_MS = 1500
+export { DEFAULT_LIVE_MARGIN_MS }
 
 export interface TimelineProps {
   client: Pick<ReplayV3Client, 'send'>
@@ -27,17 +27,33 @@ export function Timeline({ client, view, clip = null, entry = null }: TimelinePr
   const drag = useRef<{ lastMs: number; raf: number | null } | null>(null)
   const win = useRef<[number, number]>([0, 0])
 
-  const start = view.range.start
-  const edge = view.range.liveEdge ?? view.range.liveEdgeEstimate
+  const pos = positionOf(view)
+  const { start, known, liveMs } = pos
   const cursor = view.motion.cursor
-  const known = start !== null && edge !== null
-  const liveMs = known ? Math.max(0, diffMs(edge.t, start.t) - (view.liveMargin.ms ?? DEFAULT_LIVE_MARGIN_MS)) : 0
-  const cursorMs = known && cursor ? diffMs(cursor.at.t, start.t) : liveMs
-  const tMs = dragMs ?? cursorMs
+  const cursorKey = cursor?.at.t ?? null
+  // Between state messages the knob goes on at the current speed (the mockup's clock()).
+  const speed = view.motion.speed ?? 0
+  const running = known && cursor !== null && view.motion.live !== true && speed !== 0
+  const base = useRef({ view, at: performance.now() })
+  if (base.current.view !== view) base.current = { view, at: performance.now() }
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!running) return
+    const id = setInterval(() => setTick((n) => n + 1), 50)
+    return () => clearInterval(id)
+  }, [running])
+  const cursorMs = running ? Math.max(0, Math.min(liveMs, pos.cursorMs + (performance.now() - base.current.at) * speed)) : pos.cursorMs
+  // After a release the knob stays where it was let go until the view's cursor moves (no snap-back).
+  const [hold, setHold] = useState<{ ms: number; key: string | null } | null>(null)
+  useEffect(() => {
+    if (hold && hold.key !== cursorKey) setHold(null)
+  }, [hold, cursorKey])
+  const held = hold && hold.key === cursorKey ? hold.ms : null
+  const tMs = dragMs ?? held ?? cursorMs
   const w = barWin({ liveMs, tMs, winS, clip, entry })
   win.current = w
   const pct = known ? percentOf(tMs, w) : 0
-  const off = view.motion.live !== true
+  const off = view.motion.live === false // teal until Strom has said where it is
 
   const send = (cmd: Parameters<ReplayV3Client['send']>[0]) => {
     void Promise.resolve(client.send(cmd)).catch((e: unknown) => toast(`Could not move: ${e instanceof Error ? e.message : String(e)}`))
@@ -55,6 +71,7 @@ export function Timeline({ client, view, clip = null, entry = null }: TimelinePr
   useEffect(
     () => () => {
       if (drag.current?.raf != null) cancelAnimationFrame(drag.current.raf)
+      setScrubbing(false)
     },
     [],
   )
@@ -64,6 +81,8 @@ export function Timeline({ client, view, clip = null, entry = null }: TimelinePr
     e.currentTarget.setPointerCapture?.(e.pointerId)
     const ms = pointerMs(e)
     drag.current = { lastMs: ms, raf: null }
+    setScrubbing(true)
+    setHold(null)
     setDragMs(ms)
     seek(ms, 0) // go there and pause in one step
   }
@@ -84,6 +103,8 @@ export function Timeline({ client, view, clip = null, entry = null }: TimelinePr
     if (!d) return
     if (d.raf !== null) cancelAnimationFrame(d.raf)
     drag.current = null
+    setScrubbing(false)
+    setHold({ ms: d.lastMs, key: cursorKey })
     setDragMs(null)
     seek(d.lastMs) // the last position always goes
   }
@@ -97,14 +118,14 @@ export function Timeline({ client, view, clip = null, entry = null }: TimelinePr
 
   return (
     <div className="rp-scrub">
-      <span id="barL">{known ? clockAt(start.utc, w[0]) : '--:--:--'}</span>
+      <span id="barL">{known && start ? clockAt(start.utc, w[0]) : '--:--:--'}</span>
       <div id="bar" className={`rp-bar${off ? ' off' : ''}`} ref={bar} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <div className="track" />
         <div className="fill" style={{ width: `${pct}%` }} />
         {/* #7: clip bars, In/Out range and flags, marks go here, under the knob */}
         <div className="head" style={{ left: `${pct}%` }} />
       </div>
-      <span id="barR">{known ? clockAt(start.utc, w[1]) : '--:--:--'}</span>
+      <span id="barR">{known && start ? clockAt(start.utc, w[1]) : '--:--:--'}</span>
       <select id="winSel" aria-label="Timeline window" title="How much time the timeline shows" value={winS} onChange={(e) => pick(e.target.value, e.target)}>
         {WINDOW_CHOICES.map((c) => (
           <option key={c.value} value={c.value}>

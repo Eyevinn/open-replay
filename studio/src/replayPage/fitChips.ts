@@ -3,13 +3,13 @@
 // browser knows how wide the chips are; the test stubs `scrollHeight` and `clientHeight`.
 
 /**
- * `row` holds the chips `.pt[data-tag]` (not "All": it has no data-tag), the `.pt.more` chip and the "+" chip.
+ * `row` holds the chips `.pt[data-tag]` or `.pt[data-pl]` (the Playlist tab's; not "All": it has neither), the `.pt.more` chip and the "+" chip.
  * Resets every chip first, so it is safe to call after any render or resize. Returns how many chips are hidden.
  */
 export function fitChips(row: HTMLElement): number {
   const more = row.querySelector<HTMLElement>('.pt.more')
   if (!more) return 0
-  const chips = [...row.querySelectorAll<HTMLElement>('.pt[data-tag]')]
+  const chips = [...row.querySelectorAll<HTMLElement>('.pt[data-tag], .pt[data-pl]')]
   chips.forEach((c) => (c.style.display = ''))
   more.style.display = 'none'
   more.textContent = ''

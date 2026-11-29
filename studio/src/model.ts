@@ -71,9 +71,18 @@ export interface Clip {
   tags: string[]
 }
 
+/** The four audio-track switches of an entry, Track 1 to 4. Stored only: the replay flow has no audio yet. */
+export type AudioTracks = [boolean, boolean, boolean, boolean]
+/** A new entry has Track 1 and 2 on, 3 and 4 off (ADR-0004). */
+export const DEFAULT_AUDIO_TRACKS: AudioTracks = [true, true, false, false]
+
 export interface PlaylistItem {
   clipId: string
+  /** The camera to play the clip from; the clip's own when left out. */
+  streamId?: string
+  /** A fraction of real time, 1 (100 %) by default. Its own: there is no control for it yet (ADR-0004). */
   speed: number
+  audioTracks: AudioTracks
 }
 
 export interface Playlist {
@@ -82,7 +91,7 @@ export interface Playlist {
   /** The group the playlist belongs to (ADR-0004); the API requires it on create. */
   groupId: string
   items: PlaylistItem[]
-  /** Start playing when the playlist is loaded (stored on the server; the Auto-play control is #10's). */
+  /** The Auto-play switch (#10). Stored on the server; no run reads it yet. */
   autoPlay?: boolean
   /** What happens after the last item: hold the last frame (the default), play the list again, or go live. */
   endAction?: EndAction
@@ -112,6 +121,8 @@ export interface UserData {
   playlists: Playlist[]
   outputs: Output[]
   settings: Settings
+  /** The playlist open on the Playlist tab, per group, kept in this browser (#10). */
+  openPlaylists?: Record<string, string>
 }
 
 export const SPEEDS = [0.25, 0.5, 0.75, 1] as const

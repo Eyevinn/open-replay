@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { Clip, Group, Mark, Member, Output, Playlist, Settings, Stream, TagRule, UserData } from '../model'
+import { DEFAULT_AUDIO_TRACKS, type Clip, type Group, type Mark, type Member, type Output, type Playlist, type Settings, type Stream, type TagRule, type UserData } from '../model'
 import { fetchStreams } from './tams'
 import { ApiError } from '../lib/api'
 import { libraryApi, libraryId } from '../lib/libraryApi'
@@ -340,6 +340,7 @@ export const actions = {
   createGroup(name: string, members: Member[], rule: TagRule | null): string {
     const id = newId('g')
     update((d) => ({ ...d, groups: [...d.groups, { id, name, members, rule, createdAt: Date.now(), lastOpenedAt: null }] }))
+    actions.createPlaylist('New playlist', id, { autoPlay: true }) // a group always has at least one playlist (#10)
     void seedTags(id, data.settings.markTags) // a new group's tag list starts as Settings' mark tags; the server does not seed
     return id
   },
@@ -491,7 +492,7 @@ export const actions = {
     write(() => libraryApi.createPlaylist(playlist))
     return playlist.id
   },
-  updatePlaylist(id: string, patch: Partial<Pick<Playlist, 'name' | 'endAction'>>) {
+  updatePlaylist(id: string, patch: Partial<Pick<Playlist, 'name' | 'endAction' | 'autoPlay'>>) {
     update((d) => ({ ...d, playlists: d.playlists.map((p) => (p.id === id ? { ...p, ...patch } : p)) }))
     write(() => libraryApi.patchPlaylist(id, patch))
   },
@@ -502,7 +503,7 @@ export const actions = {
   addItem(playlistId: string, clipId: string): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
     // A playlist entry starts at 100 % (ADR-0004): not the fader's speed, and a clip has none.
-    return editItems(playlistId, (items) => [...items, { clipId, speed: 1 }])
+    return editItems(playlistId, (items) => [...items, { clipId, speed: 1, audioTracks: [...DEFAULT_AUDIO_TRACKS] }])
   },
   /** Take every entry of a clip out of a playlist (#8 Playlist row). */
   removeClipFromPlaylist(playlistId: string, clipId: string): Promise<void> {
@@ -521,6 +522,50 @@ export const actions = {
       next[index + by] = a
       return next
     })
+  },
+  /** Drag and drop (#10): the entry at `from` lands just above the entry that was at `target` (`target` may be the length: the end). */
+  moveItemAbove(playlistId: string, from: number, target: number) {
+    editItems(playlistId, (items) => {
+      if (!items[from] || target === from || target === from + 1) return items
+      const next = [...items]
+      const [it] = next.splice(from, 1)
+      next.splice(from < target ? target - 1 : target, 0, it!)
+      return next
+    })
+  },
+  /** Track 1 to 4 (`track` 0 to 3) of one entry. */
+  setItemTrack(playlistId: string, index: number, track: number, on: boolean) {
+    editItems(playlistId, (items) =>
+      items.map((it, i) => (i === index ? { ...it, audioTracks: it.audioTracks.map((v, t) => (t === track ? on : v)) as Playlist['items'][number]['audioTracks'] } : it)),
+    )
+  },
+  /** Empty a playlist; the clips stay. */
+  clearItems(playlistId: string) {
+    editItems(playlistId, (items) => (items.length ? [] : items))
+  },
+  /** The Auto-play switch of a playlist: stored only. */
+  setAutoPlay(playlistId: string, autoPlay: boolean) {
+    update((d) => ({ ...d, playlists: d.playlists.map((p) => (p.id === playlistId ? { ...p, autoPlay } : p)) }))
+    write(() => libraryApi.patchPlaylist(playlistId, { autoPlay }))
+  },
+  /**
+   * Save as (#10): the server copies the playlist (entries, cameras and Track choices) under a new name. Earlier changes
+   * are sent first, so the copy sees them. Answers with the new playlist's id; rejects when the server refused.
+   */
+  async copyPlaylist(playlistId: string, name: string): Promise<string> {
+    pending++ // a library read meanwhile must not drop the copy
+    try {
+      await queue
+      const copy = await libraryApi.copyPlaylist(playlistId, name)
+      update((d) => ({ ...d, playlists: [...d.playlists, copy] }))
+      return copy.id
+    } finally {
+      pending--
+    }
+  },
+  /** The playlist open on the Playlist tab of a group: kept in this browser, not on the server. */
+  openPlaylist(groupId: string, playlistId: string) {
+    update((d) => ({ ...d, openPlaylists: { ...d.openPlaylists, [groupId]: playlistId } }))
   },
   setItemSpeed(playlistId: string, index: number, speed: number) {
     editItems(playlistId, (items) => items.map((it, i) => (i === index ? { ...it, speed } : it)))

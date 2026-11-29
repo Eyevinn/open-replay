@@ -1,4 +1,4 @@
-import type { Clip, Mark, Playlist } from '../model'
+import { DEFAULT_AUDIO_TRACKS, type AudioTracks, type Clip, type Mark, type Playlist, type PlaylistItem } from '../model'
 import { api } from './api'
 
 /**
@@ -10,7 +10,7 @@ import { api } from './api'
 
 interface MarkDoc { id: string; groupId: string; t: string; utcMs?: number }
 interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; inT: string; outT: string; utcMs?: number; tags?: string[] }
-interface PlaylistDoc { id: string; name: string; groupId: string; items: { clipId: string; speed: number }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
+interface PlaylistDoc { id: string; name: string; groupId: string; items: { clipId: string; streamId?: string; speed?: number; audioTracks?: AudioTracks }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
 
 /** TAI runs ahead of UTC by this much (leap seconds). Only used to show a time for an item the API holds no wall clock for. */
 const TAI_AHEAD_OF_UTC_MS = 37_000
@@ -37,8 +37,14 @@ const clipFromApi = (d: ClipDoc): Clip => {
   }
 }
 
+const itemFromApi = (i: NonNullable<PlaylistDoc['items']>[number]): PlaylistItem => ({
+  clipId: i.clipId,
+  ...(i.streamId ? { streamId: i.streamId } : {}),
+  speed: i.speed ?? 1,
+  audioTracks: i.audioTracks ?? [...DEFAULT_AUDIO_TRACKS],
+})
 const playlistToApi = (p: Playlist): Omit<PlaylistDoc, never> => ({ id: p.id, name: p.name, groupId: p.groupId, items: p.items, ...(p.autoPlay !== undefined ? { autoPlay: p.autoPlay } : {}), ...(p.endAction ? { endAction: p.endAction } : {}) })
-const playlistFromApi = (d: PlaylistDoc): Playlist => ({ id: d.id, name: d.name, groupId: d.groupId, items: d.items, autoPlay: d.autoPlay ?? false, endAction: d.endAction ?? 'freeze' })
+const playlistFromApi = (d: PlaylistDoc): Playlist => ({ id: d.id, name: d.name, groupId: d.groupId, items: d.items.map(itemFromApi), autoPlay: d.autoPlay ?? false, endAction: d.endAction ?? 'freeze' })
 
 export interface TagDoc { name: string; count: number }
 export interface ClipTags { id: string; rev?: string; tags: string[] }
@@ -72,9 +78,13 @@ export const libraryApi = {
   deleteClip: (id: string) => del(`/clips/${encodeURIComponent(id)}`),
 
   createPlaylist: (p: Playlist) => api<PlaylistDoc>('/playlists', { method: 'POST', json: playlistToApi(p) }),
-  patchPlaylist: (id: string, patch: { name?: string; items?: Playlist['items']; endAction?: Playlist['endAction'] }) =>
+  patchPlaylist: (id: string, patch: { name?: string; items?: Playlist['items']; autoPlay?: boolean; endAction?: Playlist['endAction'] }) =>
     api<PlaylistDoc>(`/playlists/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
   deletePlaylist: (id: string) => del(`/playlists/${encodeURIComponent(id)}`),
+  /** "Save as": the server makes a new playlist in the same group with the same entries (cameras and Track choices too). */
+  async copyPlaylist(id: string, name: string): Promise<Playlist> {
+    return playlistFromApi(await api<PlaylistDoc>(`/playlists/${encodeURIComponent(id)}/copy`, { method: 'POST', json: { name } }))
+  },
 
   // Tags of a group (the server holds the list, and `tags[]` on each clip). Renaming to a name that exists is a 409 here.
   listTags: (groupId: string) => api<TagDoc[]>(`${tagsPath(groupId)}`),

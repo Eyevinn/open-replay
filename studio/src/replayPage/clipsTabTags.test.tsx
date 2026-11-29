@@ -432,8 +432,8 @@ describe('the + box', () => {
   it('a playlist tap applies at once: the clip goes in at entry speed 1, the box stays open, and #10 hears of it', async () => {
     const box = await open()
     fireEvent.click(within(pv(box, 'Playlist')).getByText('Highlights'))
-    await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { items: [{ clipId: 'clip:1', speed: 1 }] } }]))
-    // tracks are left to the API's default (Tracks 1 and 2 on); the Studio sends no `audioTracks`
+    await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { items: [{ clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }] } }]))
+    // a new entry is sent with Tracks 1 and 2 on, as the API's default is
     await vi.waitFor(() => expect(within(pv(box, 'Playlist')).getByText('✓ Highlights')).toBeTruthy())
     expect(hooks.onPlaylistJoin).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' }))
     expect(screen.getByRole('dialog')).toBeTruthy()
@@ -469,7 +469,7 @@ describe('the + box', () => {
     expect(post!.path).toBe('/playlists')
     expect(post!.json).toMatchObject({ name: 'Best of', groupId: 'g1', autoPlay: true, items: [] })
     const created = (post!.json as { id: string }).id
-    expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: `/playlists/${encodeURIComponent(created)}`, json: { items: [{ clipId: 'clip:1', speed: 1 }] } })
+    expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: `/playlists/${encodeURIComponent(created)}`, json: { items: [{ clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }] } })
     expect(getOverlayState().toast.text).toBe('Clip 1 → Best of')
   })
   it('"+ Playlist" matches an existing name without regard to case: no new playlist', async () => {
@@ -480,7 +480,7 @@ describe('the + box', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
     expect(calls('POST')).toHaveLength(0)
-    expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: '/playlists/p2', json: { items: [{ clipId: 'clip:3', speed: 1 }, { clipId: 'clip:1', speed: 1 }] } })
+    expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: '/playlists/p2', json: { items: [{ clipId: 'clip:3', speed: 1, audioTracks: [true, true, false, false] }, { clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }] } })
   })
   it('"+ Playlist" does not match a playlist of another group', async () => {
     const box = await open()

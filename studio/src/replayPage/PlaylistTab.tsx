@@ -1,0 +1,302 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { diffMs } from '../lib/replayV3/ns'
+import type { ReplayV3Client } from '../lib/replayV3/client'
+import { useReplayView } from '../lib/replayV3/useReplayV3'
+import type { Clip, Playlist, PlaylistItem } from '../model'
+import { actions, useData } from '../state/store'
+import { openPlaylistMenu, renamePlaylist } from './chipMenus'
+import { fitChips } from './fitChips'
+import { RpIcon, ask, modal, toast } from './overlays'
+import { chipTitle, clipOf, clips as clipsText, NEW_PLAYLIST, totalMs } from './playlistTabLogic'
+import { isCued, mmss } from './quickLogic'
+import { RowName } from './RowName'
+import type { CardCtl } from './useCardClip'
+import type { ClippingCtl } from './useClipping'
+import { openOf, type PlaylistCtl } from './usePlaylistCtl'
+import './playlistTab.css'
+
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+interface Row {
+  item: PlaylistItem
+  index: number
+  clip: Clip
+}
+
+/**
+ * The body of the Playlist tab (#10 part A): the playlist chips and Auto-play, the entries as rows, Total / Played / Left,
+ * the Next line, and Clear, Save as and Cue. Playing (Play playlist, Stop, the run's progress and countdown) is part B.
+ */
+export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string; card: CardCtl; ctl: PlaylistCtl }) {
+  const clips = clipping.clips
+  const view = useReplayView(client)
+  const { open, next } = ctl
+  const items = open?.items ?? []
+
+  // While a name field is open the rows are not redrawn: they keep what they were when the field opened.
+  const [editing, setEditing] = useState<number | null>(null)
+  const frozen = useRef<Row[] | null>(null)
+  const live: Row[] = items.flatMap((item, index) => {
+    const clip = clipOf(clips, item.clipId)
+    return clip ? [{ item, index, clip }] : []
+  })
+  if (editing === null) frozen.current = null
+  else frozen.current ??= live
+  const rows = frozen.current ?? live
+
+  const [dragFrom, setDragFrom] = useState<number | null>(null)
+  const [dropAt, setDropAt] = useState<number | null>(null)
+  const endDrag = () => {
+    setDragFrom(null)
+    setDropAt(null)
+  }
+
+  const nextEntry = next !== null ? items[next] : undefined
+  const nextClip = nextEntry ? clipOf(clips, nextEntry.clipId) : undefined
+  const nextText = nextClip ? `Next: ${nextClip.name} (${mmss(nextClip.durationMs)})` : 'Next: –'
+  const total = open ? totalMs(open, clips) : 0
+  const selected = card.clip?.id ?? null
+
+  const cueEntry = items[next ?? 0]
+  const cueClip = cueEntry ? clipOf(clips, cueEntry.clipId) : undefined
+  const cued = cueClip ? isCued(view, cueClip) : false
+  const cue = () => {
+    if (!cueEntry || !cueClip) return void toast('The playlist is empty')
+    card.pick(cueClip.id)
+    // The entry's own camera when it has one, else the clip's; Next stays where it is.
+    const clip = cueEntry.streamId ? { ...cueClip, streamId: cueEntry.streamId } : cueClip
+    void clipping.openClip(clip).then(() => toast(`Cued ${cueClip.name}. Space rolls it.`))
+  }
+
+  const clear = () => {
+    if (!items.length) return
+    ask({ title: 'Clear the playlist?', text: 'The clips stay under Clips.', ok: 'Clear', danger: true }, () => ctl.clear())
+  }
+  const saveAs = () => {
+    if (!open) return
+    const from = open
+    ask({ title: 'Save the playlist as', text: 'Saves a copy under a new name and opens it. The original stays in the folder.', input: true, value: `${from.name} (copy)`, ok: 'Save' }, (name) => {
+      actions.copyPlaylist(from.id, name).then(
+        (id) => {
+          if (ctl.switchTo(id)) toast(`Saved "${name}"`)
+        },
+        (e: unknown) => toast(`Could not save the playlist: ${why(e)}`),
+      )
+    })
+  }
+  const takeOut = (r: Row) =>
+    ask({ title: `Take "${r.clip.name}" out of the playlist?`, text: 'The clip stays under Clips.', ok: 'Take out' }, () => ctl.removeEntry(r.index))
+
+  return (
+    <>
+      <PlaylistChips ctl={ctl} clips={clips} groupId={groupId} />
+      <div className="thead">
+        <span />
+        <span />
+        <span className="num">#</span>
+        <span style={{ gridColumn: '4/6' }}>Clip</span>
+        <span>Length</span>
+        {[1, 2, 3, 4].map((n) => (
+          <span key={n} className="trk">
+            Track {n}
+          </span>
+        ))}
+        <span />
+      </div>
+      <div className="list">
+        {items.length === 0 && <div className="empty">The playlist is empty. Add clips from Clips.</div>}
+        {rows.map((r) => (
+          <div
+            key={r.index}
+            className={`prow${r.clip.id === selected ? ' sel' : ''}${dragFrom !== null && dropAt === r.index && dragFrom !== r.index ? ' drop' : ''}`}
+            data-index={r.index}
+            draggable={editing !== r.index}
+            onDragStart={(e) => {
+              setDragFrom(r.index)
+              if (e.dataTransfer) {
+                e.dataTransfer.effectAllowed = 'move'
+                e.dataTransfer.setData('text/plain', String(r.index)) // Firefox only starts a drag that carries data
+              }
+            }}
+            onDragOver={(e) => {
+              if (dragFrom === null) return
+              e.preventDefault()
+              if (dropAt !== r.index) setDropAt(r.index)
+            }}
+            onDrop={(e) => {
+              e.preventDefault()
+              if (dragFrom !== null) ctl.moveAbove(dragFrom, r.index)
+              endDrag()
+            }}
+            onDragEnd={endDrag}
+          >
+            <span className="grip" aria-hidden="true">
+              <RpIcon name="grip" />
+            </span>
+            <span style={{ color: 'var(--teal)' }} />
+            <span className="num">{r.index + 1}</span>
+            <div className="thumb" />
+            <div className="mid">
+              <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />
+              <div className="c">{cameraName(r.item.streamId ?? r.clip.streamId)}</div>
+            </div>
+            <span className="mono">{mmss(diffMs(r.clip.outT, r.clip.inT))}</span>
+            {r.item.audioTracks.map((on, t) => (
+              <button key={t} type="button" className={`ck${on ? ' on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Track ${t + 1}`} onClick={() => open && actions.setItemTrack(open.id, r.index, t, !on)}>
+                {on && <RpIcon name="check" />}
+              </button>
+            ))}
+            <button type="button" className="more" title="Take out of the playlist" aria-label="Take out of the playlist" onClick={() => takeOut(r)}>
+              <RpIcon name="more" />
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="times">
+        <span>
+          Total:<b>{mmss(total)}</b>
+        </span>
+        <i className="sep" />
+        <span>
+          Played:<b>{mmss(0)}</b>
+        </span>
+        <i className="sep" />
+        <span>
+          Left:<b>{mmss(total)}</b>
+        </span>
+      </div>
+      <div className="nextl">
+        <div className="box">
+          <RpIcon name="play" />
+          <span>{nextText}</span>
+        </div>
+        <button type="button" className="icon" title="Make the previous one next" aria-label="Make the previous one next" onClick={() => ctl.step(-1)}>
+          <RpIcon name="chevUp" size={14} strokeWidth={2.6} />
+        </button>
+        <button type="button" className="icon" title="Make the following one next" aria-label="Make the following one next" onClick={() => ctl.step(1)}>
+          <RpIcon name="chevDown" size={14} strokeWidth={2.6} />
+        </button>
+      </div>
+      <div className="foot">
+        <button type="button" onClick={clear}>
+          <RpIcon name="bin" /> Clear
+        </button>
+        <button type="button" onClick={saveAs}>
+          <RpIcon name="save" /> Save as…
+        </button>
+        <span className="sp" />
+        <button type="button" id="cuePl" className={cued ? 'on' : ''} title="Park the output on the Next clip's first frame, ready to roll" onClick={cue}>
+          <RpIcon name="cue" size={14} /> {cued ? 'Cued' : 'Cue'}
+        </button>
+      </div>
+    </>
+  )
+}
+
+/** Playlist chips fitted to two rows, "+ More (n)", "+", and the Auto-play switch of the open playlist. */
+function PlaylistChips({ ctl, clips, groupId }: { ctl: PlaylistCtl; clips: Clip[]; groupId: string }) {
+  const { playlists, open } = ctl
+  const row = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (row.current) fitChips(row.current)
+  })
+  useEffect(() => {
+    const el = row.current
+    const body = el?.closest('.sidebody')
+    if (!el || !body || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => fitChips(el))
+    ro.observe(body)
+    return () => ro.disconnect()
+  }, [])
+
+  const rename = (p: Playlist) => renamePlaylist(p, ctl.menus)
+  const add = () =>
+    ask({ title: 'New playlist', input: true, value: NEW_PLAYLIST, ok: 'Create' }, (name) => {
+      const id = actions.createPlaylist(name, groupId, { autoPlay: true })
+      if (ctl.switchTo(id)) toast(`Created "${name}"`)
+    })
+  const more = () => modal(({ close }) => <PlaylistsBox ctl={ctl} groupId={groupId} close={close} />)
+  const on = open?.autoPlay ?? false
+  const toggle = () => open && actions.setAutoPlay(open.id, !on)
+  return (
+    <div className="plbar">
+      <div className="pltabs" ref={row}>
+        {playlists.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            className={`pt${p.id === open?.id ? ' on' : ''}`}
+            data-pl={p.id}
+            title={chipTitle(p, clips)}
+            onClick={() => ctl.switchTo(p)}
+            onDoubleClick={() => rename(p)}
+            onContextMenu={(e) => openPlaylistMenu(e, p, ctl.menus)}
+          >
+            <span>{p.name}</span>
+            <b>{p.items.length}</b>
+          </button>
+        ))}
+        <button type="button" className="pt more" title="All playlists" onClick={more} />
+        <button type="button" className="pt add" title="New playlist" aria-label="New playlist" onClick={add}>
+          <RpIcon name="plus" />
+        </button>
+      </div>
+      <label className="plauto" htmlFor="plAuto">
+        <span>Auto-play</span>
+        <button type="button" id="plAuto" role="switch" aria-checked={on} className={`sw${on ? ' on' : ''}`} title="Play the next clip automatically" onClick={toggle} />
+      </label>
+    </div>
+  )
+}
+
+/** The Playlists box: every playlist of the group with its size; a click opens one, the bin deletes (asking once, in place). */
+function PlaylistsBox({ ctl, groupId, close }: { ctl: PlaylistCtl; groupId: string; close: () => void }) {
+  const { playlists, clips: all, openPlaylists } = useData() // live: the box outlives the render that opened it
+  const list = playlists.filter((p) => p.groupId === groupId)
+  const clips = all.filter((c) => c.groupId === groupId)
+  const openId = openOf(list, openPlaylists, groupId)?.id
+  const [sure, setSure] = useState<string | null>(null)
+  const bin = (p: Playlist) => {
+    if (ctl.isPlaying(p)) return void toast(`"${p.name}" is playing. Pause it first.`)
+    if (sure !== p.id) return setSure(p.id)
+    const remaining = list.filter((x) => x.id !== p.id)
+    actions.deletePlaylist(p.id)
+    ctl.menus.afterDelete?.(p, remaining)
+    setSure(null)
+  }
+  return (
+    <>
+      <h3>Playlists</h3>
+      <p>Click one to open it under the Playlist tab.</p>
+      <div className="mlist">
+        {list.map((p) => (
+          <div
+            key={p.id}
+            className={`mrow${p.id === openId ? ' cur' : ''}${sure === p.id ? ' sure' : ''}`}
+            data-pl={p.id}
+            onClick={() => {
+              close()
+              if (ctl.switchTo(p) || p.id === openId) toast(`Opened "${p.name}"`)
+            }}
+            onContextMenu={(e) => openPlaylistMenu(e, p, ctl.menus)}
+          >
+            <span className="mn">{p.name}</span>
+            <span className="dim">
+              {clipsText(p.items.length)} · {mmss(totalMs(p, clips))}
+            </span>
+            {list.length > 1 && (
+              <button type="button" className="mdel bare" title="Delete this playlist" aria-label="Delete this playlist" onClick={(e) => (e.stopPropagation(), bin(p))}>
+                {sure === p.id ? 'Delete?' : <RpIcon name="bin" />}
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="rp-row" style={{ marginTop: 14 }}>
+        <button type="button" data-close>
+          Close
+        </button>
+      </div>
+    </>
+  )
+}

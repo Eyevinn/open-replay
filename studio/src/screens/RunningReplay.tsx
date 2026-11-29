@@ -6,6 +6,7 @@ import { useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import { useData } from '../state/store'
+import { usePlaylistCtl } from '../replayPage/usePlaylistCtl'
 import { useCardClip, type CardCtl } from '../replayPage/useCardClip'
 import { useClipping } from '../replayPage/useClipping'
 import { useMarks } from '../replayPage/useMarks'
@@ -47,9 +48,11 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
   const card = useCardClip(groupClips, clipping.open?.id ?? null)
   cardRef.current = card
   // One tag list and one set of playlist-run hooks for the whole page: the Last clip card and the Clips tab share them.
-  // #10 fills `hooks` (stop the open playlist's run, the Next pointer rules, isPlaying, afterPlaylistDelete).
+  // #10 part A: the open playlist, its Next pointer and the hooks about them (onPlaylistJoin, afterPlaylistDelete). The hooks
+  // about a running playlist (onPlaylistLeave, isPlaying) are part B's.
   const tagStore = useMemo(() => createTagStore(groupId), [groupId])
-  const hooks = useMemo<CardRowHooks>(() => ({}), [])
+  const playlist = usePlaylistCtl(groupId)
+  const hooks: CardRowHooks = playlist.hooks
   const marks = useMarks(groupId, client, view, clipping.gotoMark)
   return (
     <ReplayPage
@@ -59,7 +62,7 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
       client={client}
       programUrl={status.programUrl}
       quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
-      side={{ groupId, card, tagStore, hooks, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
+      side={{ groupId, card, tagStore, hooks, playlist, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
       angle={programLabel(status, mixer)}
       angles={{ groupId, sources: status.sources, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }) }}
     />

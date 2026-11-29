@@ -33,7 +33,7 @@ describe('the library on the API', () => {
     expect(lib.clips[0]).not.toHaveProperty('speed')
     expect(lib.clips[0]).not.toHaveProperty('starred')
     expect(lib.clips[0]).not.toHaveProperty('tag')
-    expect(lib.playlists[0]).toEqual({ id: 'playlist:1', name: 'Highlights', items: [{ clipId: 'clip:1', speed: 0.5 }], autoPlay: true, endAction: 'loop' })
+    expect(lib.playlists[0]).toEqual({ id: 'playlist:1', name: 'Highlights', items: [{ clipId: 'clip:1', speed: 0.5, audioTracks: [true, true, false, false] }], autoPlay: true, endAction: 'loop' })
   })
 
   it('shows a wall-clock time for an item the API holds none for, 37 s behind the axis', async () => {
@@ -82,11 +82,34 @@ describe('the library on the API', () => {
   it('sends a mark with its exact time and a playlist with its entries and end action', async () => {
     const sent = stubFetch({ '/marks': {}, '/playlists': {} })
     const mark: Mark = { id: 'mark:9', groupId: 'g1', t: '123', at: 5 }
-    const playlist: Playlist = { id: 'playlist:9', name: 'P', groupId: 'g1', items: [{ clipId: 'clip:1', speed: 1 }], endAction: 'live' }
+    const playlist: Playlist = { id: 'playlist:9', name: 'P', groupId: 'g1', items: [{ clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }], endAction: 'live' }
     await libraryApi.createMark(mark)
     await libraryApi.createPlaylist(playlist)
     expect(sent[0]?.body).toEqual({ id: 'mark:9', groupId: 'g1', t: '123', utcMs: 5 })
-    expect(sent[1]?.body).toMatchObject({ id: 'playlist:9', groupId: 'g1', items: [{ clipId: 'clip:1', speed: 1 }], endAction: 'live' })
+    expect(sent[1]?.body).toMatchObject({ id: 'playlist:9', groupId: 'g1', items: [{ clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }], endAction: 'live' })
+  })
+
+  it('reads entries with their camera and Track choices, and fills what an older entry lacks', async () => {
+    stubFetch({
+      '/marks': [],
+      '/clips': [],
+      '/playlists': [{ id: 'playlist:2', name: 'P', groupId: 'g1', items: [{ clipId: 'clip:1', streamId: 'cam-2', speed: 1, audioTracks: [false, true, true, false] }, { clipId: 'clip:2' }] }],
+    })
+    const [p] = (await libraryApi.load()).playlists
+    expect(p!.items).toEqual([
+      { clipId: 'clip:1', streamId: 'cam-2', speed: 1, audioTracks: [false, true, true, false] },
+      { clipId: 'clip:2', speed: 1, audioTracks: [true, true, false, false] },
+    ])
+  })
+
+  it('patches Auto-play, and Save as posts the new name to the copy route and reads the copy', async () => {
+    const sent = stubFetch({ '/playlists/playlist%3A1/copy': { id: 'playlist:7', name: 'P (copy)', groupId: 'g1', autoPlay: true, items: [{ clipId: 'clip:1', streamId: 'cam-2', speed: 1, audioTracks: [true, false, false, false] }] }, '/playlists/playlist%3A1': {} })
+    await libraryApi.patchPlaylist('playlist:1', { autoPlay: false })
+    expect(sent[0]).toMatchObject({ url: '/playlists/playlist%3A1', method: 'PATCH', body: { autoPlay: false } })
+    const copy = await libraryApi.copyPlaylist('playlist:1', 'P (copy)')
+    expect(sent[1]).toMatchObject({ url: '/playlists/playlist%3A1/copy', method: 'POST', body: { name: 'P (copy)' } })
+    expect(copy).toMatchObject({ id: 'playlist:7', name: 'P (copy)', groupId: 'g1', autoPlay: true })
+    expect(copy.items[0]).toEqual({ clipId: 'clip:1', streamId: 'cam-2', speed: 1, audioTracks: [true, false, false, false] })
   })
 
   it('reads a clip with no tags as an empty list, and sends only the fields the API takes when a clip is patched', async () => {

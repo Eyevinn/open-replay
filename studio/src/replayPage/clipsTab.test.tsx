@@ -19,6 +19,7 @@ vi.mock('../state/store', async () => {
       ),
       marks: [],
       playlists: lists,
+      library: { status: 'loading' },
       settings: { markTags: [] },
     }),
   }
@@ -81,17 +82,17 @@ describe('logic', () => {
   it('builds the second line, the badge names and the play speed', () => {
     expect(subLine('Cam', [])).toBe('Cam')
     expect(subLine('Cam', ['Goal', 'Foul'])).toBe('Cam · Goal, Foul')
-    expect(playlistNamesOf('c', [{ name: 'A', items: [{ clipId: 'c', speed: 1 }] }, { name: 'B', items: [] }, { name: 'C', items: [{ clipId: 'x', speed: 1 }, { clipId: 'c', speed: 1 }] }])).toEqual(['A', 'C'])
+    expect(playlistNamesOf('c', [{ name: 'A', items: [{ clipId: 'c', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }] }, { name: 'B', items: [] }, { name: 'C', items: [{ clipId: 'x', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }, { clipId: 'c', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }] }])).toEqual(['A', 'C'])
     expect(playSpeed(0)).toBe(1)
     expect(playSpeed(0.5)).toBe(0.5)
   })
 })
 
 describe('tabs', () => {
-  it('opens the Playlist tab on a first visit, with an empty body and no counts', () => {
+  it('opens the Playlist tab on a first visit, with no counts on the tabs', () => {
     setup()
     expect(document.querySelector('#tPl')!.className).toContain('on')
-    expect(document.querySelector('#sideBody')!.children).toHaveLength(0)
+    expect(document.querySelector('#sideBody .plbar')).toBeTruthy()
     expect(document.querySelector('#tClips')!.textContent?.trim()).toBe('Clips')
     expect(document.querySelectorAll('.tabs button')).toHaveLength(2)
   })

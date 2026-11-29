@@ -1,0 +1,179 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Playlist } from '../model'
+import { actions, useData } from '../state/store'
+import type { CardRowHooks } from './CardRows'
+import type { PlaylistActions } from './chipMenus'
+import { toast } from './overlays'
+import { NEW_PLAYLIST, nextAfterMove, nextAfterRemove, reconcileNext, stepNext } from './playlistTabLogic'
+
+/** The open playlist of a group and its Next pointer (#10 part A). */
+export interface PlaylistCtl {
+  /** The group's playlists, in the order the API gives them. */
+  playlists: Playlist[]
+  /** The open playlist: the one kept for this group in this browser, else the first. Null only before the first load. */
+  open: Playlist | null
+  /** A position in the open playlist, or null (empty, or after the last entry). */
+  next: number | null
+  /** True while this playlist is playing out. Part B (the run) fills it in; nothing plays yet. */
+  isPlaying: (p: Playlist) => boolean
+  /** Opens a playlist; refused with a toast while the open one is playing out. Answers whether it opened. */
+  switchTo: (p: Playlist | string) => boolean
+  setNext: (n: number | null) => void
+  /** ↑ and ↓ on the Next line. */
+  step: (by: -1 | 1) => void
+  /** The entry at `from` lands above the entry that was at `target`; Next follows its entry. */
+  moveAbove: (from: number, target: number) => void
+  /** Takes the entry at `index` out; Next stays on its entry. */
+  removeEntry: (index: number) => void
+  /** Empties the open playlist. */
+  clear: () => void
+  /** For `CardRows` and the + box: the open playlist's Next pointer rules. */
+  hooks: CardRowHooks
+  /** The rename and delete flows of #2, for the chips and the Playlists box. Reads the newest playlists when it runs. */
+  menus: PlaylistActions
+}
+
+/** The open playlist of a group: the one kept in this browser if it still exists, else the first. */
+export const openOf = (playlists: Playlist[], openPlaylists: Record<string, string> | undefined, groupId: string): Playlist | null => playlists.find((p) => p.id === openPlaylists?.[groupId]) ?? playlists[0] ?? null
+
+const ids = (p: Playlist | null) => (p ? p.items.map((i) => i.clipId) : [])
+
+/**
+ * `ensureOne`: a group always has at least one playlist, so a group that has none (made before playlists existed) gets
+ * "New playlist" once the library has loaded. Only one hook of a page should ask for it. `isPlaying` is part B's: whether a
+ * playlist is playing out (default: nothing is).
+ */
+export function usePlaylistCtl(groupId: string, { ensureOne = true, isPlaying: playing }: { ensureOne?: boolean; isPlaying?: (p: Playlist) => boolean } = {}): PlaylistCtl {
+  const { playlists: all, openPlaylists, library } = useData()
+  const playlists = useMemo(() => all.filter((p) => p.groupId === groupId), [all, groupId])
+  const open = openOf(playlists, openPlaylists, groupId)
+  const [nexts, setNexts] = useState<Record<string, number | null>>({})
+  const length = open?.items.length ?? 0
+  const raw = open ? (open.id in nexts ? nexts[open.id]! : length ? 0 : null) : null
+  const next = raw !== null && raw >= length ? null : raw
+
+  // The newest values, for callbacks that outlive a render.
+  const live = useRef({ open, next, raw, playlists })
+  live.current = { open, next, raw, playlists }
+
+  const made = useRef(false)
+  useEffect(() => {
+    if (!ensureOne || made.current || library.status !== 'ok' || playlists.length > 0) return
+    made.current = true
+    actions.createPlaylist(NEW_PLAYLIST, groupId, { autoPlay: true })
+  }, [ensureOne, library.status, playlists.length, groupId])
+
+  // Clips taken out of the open playlist from elsewhere: Next stays on its entry. The tab's own edits set `seen` first.
+  const seen = useRef<{ id: string; clips: string[] } | null>(null)
+  useEffect(() => {
+    if (!open) {
+      seen.current = null
+      return
+    }
+    const clips = ids(open)
+    const prev = seen.current
+    seen.current = { id: open.id, clips }
+    if (!prev || prev.id !== open.id || prev.clips.join('\n') === clips.join('\n')) return
+    const cur = live.current.raw // before the clamp: the list has already shrunk
+    const n = reconcileNext(prev.clips, clips, cur)
+    if (n !== cur) setNexts((m) => ({ ...m, [open.id]: n }))
+  })
+
+  const setNext = useCallback((n: number | null) => {
+    const o = live.current.open
+    if (o) setNexts((m) => ({ ...m, [o.id]: n }))
+  }, [])
+
+  const playingRef = useRef(playing)
+  playingRef.current = playing
+  const isPlaying = useCallback((p: Playlist) => playingRef.current?.(p) ?? false, [])
+
+  const switchTo = useCallback(
+    (p: Playlist | string) => {
+      const o = live.current.open
+      const id = typeof p === 'string' ? p : p.id
+      if (o && id === o.id) return false
+      if (o && isPlaying(o)) {
+        toast(`"${o.name}" is playing. Pause it first (Space).`)
+        return false
+      }
+      actions.openPlaylist(groupId, id)
+      setNexts((m) => {
+        const { [id]: _gone, ...rest } = m // opening starts at the first entry
+        return rest
+      })
+      return true
+    },
+    [groupId, isPlaying],
+  )
+
+  const step = useCallback(
+    (by: -1 | 1) => {
+      const { open: o, next: n } = live.current
+      if (o && o.items.length) setNext(stepNext(n, by, o.items.length))
+    },
+    [setNext],
+  )
+
+  const moveAbove = useCallback(
+    (from: number, target: number) => {
+      const { open: o, next: n } = live.current
+      if (!o || !o.items[from] || target === from || target === from + 1) return
+      const to = from < target ? target - 1 : target
+      const clips = ids(o)
+      const [x] = clips.splice(from, 1)
+      clips.splice(to, 0, x!)
+      seen.current = { id: o.id, clips }
+      setNext(nextAfterMove(n, from, to, o.items.length))
+      actions.moveItemAbove(o.id, from, target)
+    },
+    [setNext],
+  )
+
+  const removeEntry = useCallback(
+    (index: number) => {
+      const { open: o, next: n } = live.current
+      if (!o || !o.items[index]) return
+      seen.current = { id: o.id, clips: ids(o).filter((_, i) => i !== index) }
+      setNext(nextAfterRemove(n, index, o.items.length - 1))
+      actions.removeItem(o.id, index)
+    },
+    [setNext],
+  )
+
+  const clear = useCallback(() => {
+    const o = live.current.open
+    if (!o) return
+    seen.current = { id: o.id, clips: [] }
+    setNext(null)
+    actions.clearItems(o.id)
+  }, [setNext])
+
+  const hooks = useMemo<CardRowHooks>(
+    () => ({
+      // The clip was put into a playlist from the card or the + box: an open playlist with no Next gets its first entry.
+      onPlaylistJoin: (p) => {
+        const { open: o, next: n } = live.current
+        if (o && p.id === o.id && n === null) setNext(0)
+      },
+      // After a delete, the first playlist that is left opens when the open one was deleted.
+      afterPlaylistDelete: (deleted, remaining) => {
+        if (live.current.open?.id === deleted.id && remaining[0]) actions.openPlaylist(groupId, remaining[0].id)
+      },
+    }),
+    [groupId, setNext],
+  )
+
+  const menus = useMemo<PlaylistActions>(
+    () => ({
+      playlists: () => live.current.playlists,
+      isPlaying: (p) => isPlaying(p),
+      updatePlaylist: actions.updatePlaylist,
+      deletePlaylist: actions.deletePlaylist,
+      afterDelete: hooks.afterPlaylistDelete,
+    }),
+    [isPlaying, hooks],
+  )
+
+  return { playlists, open, next, isPlaying, switchTo, setNext, step, moveAbove, removeEntry, clear, hooks, menus }
+}

@@ -7,6 +7,10 @@ import { createTagStore, openTagMenu, type TagStore } from './chipMenus'
 import { CardRows, type CardRowHooks } from './CardRows'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
+import { RowName } from './RowName'
+import { PlaylistTab } from './PlaylistTab'
+import type { PlaylistCtl } from './usePlaylistCtl'
+import { usePlaylistCtl } from './usePlaylistCtl'
 import { mmss } from './quickLogic'
 import { filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, subLine, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
@@ -23,19 +27,35 @@ export interface ClipsTabProps {
   tagStore?: TagStore
   /** The playlist run's hooks (#10), for the + box: stop the open playlist's run, the Next pointer rules. None does anything yet. */
   hooks?: CardRowHooks
+  /** The open playlist and its Next pointer (#10), shared with `hooks`. Without it the tab keeps its own. */
+  playlist?: PlaylistCtl
 }
 
 const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-/** The panel's tab row and body (#9): Clips and Playlist (the Playlist tab's content is #10). */
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS }: ClipsTabProps & { client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void }) {
+/** The panel's tab row and body (#9): Clips and Playlist and the Playlist tab (#10). */
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS, playlist }: ClipsTabProps & { client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void }) {
   const [tab, setTab] = useState<SideTab>(loadTab)
   const open = (t: SideTab) => {
     setTab(t)
     saveTab(t)
   }
   const { playlists } = useData()
+  const own = usePlaylistCtl(groupId, { ensureOne: !playlist })
+  const ctl = playlist ?? own
+  // Without a shared controller the tab's own Next rules run beside the caller's hooks.
+  const wired = useMemo<CardRowHooks>(
+    () =>
+      playlist
+        ? hooks
+        : {
+            ...hooks,
+            onPlaylistJoin: (p) => (hooks.onPlaylistJoin?.(p), own.hooks.onPlaylistJoin?.(p)),
+            afterPlaylistDelete: (d, r) => (hooks.afterPlaylistDelete?.(d, r), own.hooks.afterPlaylistDelete?.(d, r)),
+          },
+    [playlist, hooks, own.hooks],
+  )
   const tags = useMemo(() => tagStore ?? createTagStore(groupId), [tagStore, groupId])
   // The filter lives here, so it survives a switch to the Playlist tab and back.
   const [filter, setFilter] = useState<string | null>(null)
@@ -60,7 +80,8 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
         </button>
       </div>
       <div id="sideBody" className="sidebody">
-        {tab === 'clips' && <ClipList client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} card={card} tags={tags} hooks={hooks} filter={filter} setFilter={setFilter} playlists={playlists} />}
+        {tab === 'clips' && <ClipList client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} />}
+        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} card={card} ctl={ctl} />}
       </div>
     </div>
   )
@@ -154,48 +175,6 @@ function ClipList({ client, clipping, speed, setSpeed, groupId, cameraName, card
       })}
       </div>
     </>
-  )
-}
-
-function RowName({ clip, editing, onEdit, onDone }: { clip: Clip; editing: boolean; onEdit: () => void; onDone: () => void }) {
-  const done = useRef(false)
-  useEffect(() => {
-    if (editing) done.current = false
-  }, [editing])
-  if (!editing) {
-    return (
-      <div className="n" title="Double-click the name to rename" onDoubleClick={(e) => (e.stopPropagation(), onEdit())}>
-        {clip.name}
-      </div>
-    )
-  }
-  const finish = (text: string, save: boolean) => {
-    if (done.current) return
-    done.current = true
-    onDone()
-    const name = text.trim()
-    if (!save || !name || name === clip.name) return
-    actions.renameClip(clip.id, name).then(
-      () => toast(`Renamed to ${name}`),
-      (e: unknown) => toast(`Could not rename the clip: ${why(e)}`),
-    )
-  }
-  return (
-    <input
-      className="nedit"
-      autoFocus
-      aria-label="Clip name"
-      defaultValue={clip.name}
-      onFocus={(e) => e.currentTarget.select()}
-      onClick={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        e.stopPropagation() // typing in a field never triggers page shortcuts
-        if (e.key === 'Enter') finish(e.currentTarget.value, true)
-        else if (e.key === 'Escape') finish('', false)
-      }}
-      onBlur={(e) => finish(e.currentTarget.value, true)}
-    />
   )
 }
 

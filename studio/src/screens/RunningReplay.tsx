@@ -3,6 +3,8 @@ import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
 import { useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
+import { useData } from '../state/store'
+import { useClipping } from '../replayPage/useClipping'
 import { useMarks } from '../replayPage/useMarks'
 import { ReplayPage } from '../replayPage/ReplayPage'
 
@@ -18,11 +20,17 @@ export function RunningReplay({ groupId, title, status, legacy }: { groupId: str
 function V3Page({ groupId, title, status }: { groupId: string; title: string; status: Running }) {
   const [mixer, setMixer] = useMixerPoll(groupId, status)
   const client = useReplayClient({ baseUrl: status.stromUrl, flowId: status.flowId, group: status.group })
-  const marks = useMarks(groupId, client, useReplayView(client))
+  const view = useReplayView(client)
+  const marks = useMarks(groupId, client, view)
+  // The camera selected now is the one on program; the sources run in the order of the group's members.
+  const { groups } = useData()
+  const program = mixer.program
+  const clipping = useClipping(groupId, client, () => (program === null ? null : (groups.find((g) => g.id === groupId)?.members[program]?.streamId ?? null)))
   return (
     <ReplayPage
       title={title}
       marks={marks}
+      clipping={clipping}
       client={client}
       programUrl={status.programUrl}
       angle={programLabel(status, mixer)}

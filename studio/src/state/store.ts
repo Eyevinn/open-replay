@@ -112,10 +112,22 @@ function write(op: () => Promise<unknown>) {
     })
 }
 
-/** Create a clip on the API and take the number the server gave it. */
-async function createClipOnServer(clip: Clip) {
+/** The name a clip shows until the server has given it a number; the saved name is `Clip N`. */
+export const PENDING_CLIP_NAME = 'Clip'
+
+/**
+ * Create a clip on the API and take the number the server gave it. A clip left with the placeholder name is named
+ * `Clip N` from that number (the server only stores the name it is sent). Answers with the clip as saved.
+ */
+async function createClipOnServer(clip: Clip): Promise<Clip> {
   const doc = await libraryApi.createClip(clip)
-  if (typeof doc?.number === 'number') update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, number: doc.number } : c)) }))
+  if (typeof doc?.number !== 'number') return clip
+  const number = doc.number
+  const name = clip.name === PENDING_CLIP_NAME ? `Clip ${number}` : clip.name
+  const saved = { ...clip, number, name }
+  update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, number, name } : c)) }))
+  if (name !== clip.name) await libraryApi.patchClip(clip.id, { name })
+  return saved
 }
 
 /**
@@ -368,7 +380,7 @@ export const actions = {
     const mark = data.marks.find((m) => m.id === markId)
     const first = mark && data.groups.find((g) => g.id === mark.groupId)?.members[0]
     if (!mark || !first) return
-    const clip: Clip = { id: libraryId('clip'), groupId: mark.groupId, number: 0, name: 'Clip', streamId: first.streamId, at: mark.at, durationMs: 10_000, tags: [], inT: mark.t, outT: addMs(mark.t, 10_000) }
+    const clip: Clip = { id: libraryId('clip'), groupId: mark.groupId, number: 0, name: PENDING_CLIP_NAME, streamId: first.streamId, at: mark.at, durationMs: 10_000, tags: [], inT: mark.t, outT: addMs(mark.t, 10_000) }
     update((d) => ({ ...d, marks: d.marks.filter((m) => m.id !== markId), clips: [...d.clips, clip] }))
     write(async () => {
       await createClipOnServer(clip)
@@ -387,6 +399,24 @@ export const actions = {
     update((d) => ({ ...d, clips: [...d.clips, full] }))
     write(() => createClipOnServer(full))
     return full.id
+  },
+  /**
+   * Save a clip (#7; #8's Clip button saves through the same call). It shows at once; the promise answers with the
+   * clip as the server saved it, named `Clip N` from the server's number, and rejects if the server refused.
+   */
+  saveClip(clip: Pick<Clip, 'groupId' | 'streamId' | 'inT' | 'outT' | 'at' | 'durationMs'>): Promise<Clip> {
+    const full: Clip = { ...clip, id: libraryId('clip'), number: 0, name: PENDING_CLIP_NAME, tags: [] }
+    update((d) => ({ ...d, clips: [...d.clips, full] }))
+    return new Promise<Clip>((resolve, reject) => {
+      write(async () => {
+        try {
+          resolve(await createClipOnServer(full))
+        } catch (e) {
+          reject(e)
+          throw e
+        }
+      })
+    })
   },
   deleteMark(markId: string) {
     update((d) => ({ ...d, marks: d.marks.filter((m) => m.id !== markId) }))

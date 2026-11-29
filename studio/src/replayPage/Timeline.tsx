@@ -4,6 +4,9 @@ import { addMs, diffMs } from '../lib/replayV3/ns'
 import type { ReplayView } from '../lib/replayV3/types'
 import { toast } from './overlays'
 import type { MarksCtl } from './useMarks'
+import type { ClippingCtl } from './useClipping'
+import { frameClock, spanWidth } from './clipsLogic'
+import { lenOf } from './viewerText'
 import { barWin, clockAt, percentOf, timeAt, WINDOW_CHOICES, type ClipWindow } from './timelineMath'
 import { DEFAULT_LIVE_MARGIN_MS, positionOf, setScrubbing } from './position'
 import { loadWindow, saveWindow } from './timelinePrefs'
@@ -19,10 +22,12 @@ export interface TimelineProps {
   entry?: ClipWindow | null
   /** The group's marks (#7), drawn on the bar. */
   marks?: MarksCtl
+  /** Mark In / Mark Out and the group's clips (#7), drawn as the range, the flags and the clip bars. */
+  clipping?: ClippingCtl
 }
 
 /** The timeline row: start time, the bar you scrub, end time, and the window menu. */
-export function Timeline({ client, view, clip = null, entry = null, marks }: TimelineProps) {
+export function Timeline({ client, view, clip = null, entry = null, marks, clipping }: TimelineProps) {
   const [winS, setWinS] = useState(loadWindow)
   /** While dragging: the pointer's time (ms from the start), so the knob follows at once. */
   const [dragMs, setDragMs] = useState<number | null>(null)
@@ -125,7 +130,49 @@ export function Timeline({ client, view, clip = null, entry = null, marks }: Tim
       <div id="bar" className={`rp-bar${off ? ' off' : ''}`} ref={bar} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <div className="track" />
         <div className="fill" style={{ width: `${pct}%` }} />
-        {/* #7 part B: clip bars, In/Out range and flags go here */}
+        {known && start && clipping && !clip && !entry
+          ? clipping.clips.flatMap((c) => {
+              const a = diffMs(c.inT, start.t)
+              const b = diffMs(c.outT, start.t)
+              if (b <= w[0] || a >= w[1]) return [] // not in the window
+              const left = percentOf(a, w)
+              return [
+                <div
+                  key={c.id}
+                  className="cb"
+                  data-cid={c.id}
+                  style={{ left: `${left.toFixed(3)}%`, width: spanWidth(left, percentOf(b, w)) }}
+                  title={`${c.name} · ${clockAt(start.utc, a)} · ${lenOf((b - a) / 1000)}`}
+                  onPointerDown={(e) => {
+                    e.stopPropagation() // a press on a clip bar does not scrub
+                    if (e.button === 0) clipping.openClip(c) // #7 part C opens it in edit mode
+                  }}
+                />,
+              ]
+            })
+          : null}
+        {known && start && clipping && clipping.inT !== null
+          ? (() => {
+              const inMs = diffMs(clipping.inT, start.t)
+              const outMs = clipping.outT !== null ? diffMs(clipping.outT, start.t) : null
+              const frameMs = view.grid.outputFrameNs ? view.grid.outputFrameNs / 1e6 : 40
+              const a = percentOf(inMs, w)
+              const e = outMs !== null ? percentOf(outMs, w) : percentOf(tMs, w)
+              return [
+                <div key="rng" className="rng" style={{ left: `${Math.min(a, e).toFixed(3)}%`, width: spanWidth(Math.min(a, e), Math.max(a, e)) }} />,
+                <div key="in" className="io in" data-h="in" style={{ left: `${a.toFixed(3)}%` }} title={`In ${frameClock(start.utc, inMs, frameMs)}`}>
+                  IN
+                </div>,
+                ...(outMs !== null
+                  ? [
+                      <div key="out" className="io out" data-h="out" style={{ left: `${e.toFixed(3)}%` }} title={`Out ${frameClock(start.utc, outMs, frameMs)}`}>
+                        OUT
+                      </div>,
+                    ]
+                  : []),
+              ]
+            })()
+          : null}
         {known && start && marks
           ? marks.marks.flatMap((m) => {
               const ms = diffMs(m.t, start.t)

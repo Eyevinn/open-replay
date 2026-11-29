@@ -33,7 +33,7 @@ vi.mock('../lib/replayV3/useReplayV3', () => ({
 vi.mock('../App', () => ({ App: () => <div>earlier operator screen</div> }))
 vi.mock('../state/store', () => ({
   actions: {},
-  useData: () => ({ marks: [], groups: [{ id: 'g1', name: 'Semi-final', members: [], rule: null, createdAt: 0, lastOpenedAt: null }], outputs: [] }),
+  useData: () => ({ marks: [], clips: [], groups: [{ id: 'g1', name: 'Semi-final', members: [], rule: null, createdAt: 0, lastOpenedAt: null }], outputs: [] }),
 }))
 
 import { Replay } from './Replay'

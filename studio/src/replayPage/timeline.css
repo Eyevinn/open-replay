@@ -13,3 +13,11 @@
 .rp .rp-bar .mk b{font:700 10px/13px var(--mono);min-width:15px;padding:0 3px;text-align:center;border-radius:3px;background:var(--amber);color:#2a2000}
 .rp .rp-bar .mk i{width:2px;height:22px;background:var(--amber)}
 .rp .rp-bar .mk:hover b{background:#fff}
+/* Clip bars, the In / Out range and flags (#7): between the fill and the marks. */
+.rp .rp-bar .cb{position:absolute;top:-4px;height:6px;min-width:5px;border-radius:2px;background:#ff8a3d;opacity:.9;cursor:pointer}
+.rp .rp-bar .cb:hover{opacity:1}
+.rp .rp-bar .io{position:absolute;top:20px;transform:translateX(-50%);font:700 9px/13px system-ui;padding:0 4px;border-radius:3px;pointer-events:none}
+.rp .rp-bar .io::before{content:"";position:absolute;left:50%;top:-16px;width:2px;height:16px;margin-left:-1px;background:inherit}
+.rp .rp-bar .io.in{background:var(--red);color:#fff}
+.rp .rp-bar .io.out{background:var(--teal);color:var(--tealText)}
+.rp .rp-bar .rng{position:absolute;top:4px;height:11px;background:#1ec8c833;border:1px solid #1ec8c899;border-radius:3px}

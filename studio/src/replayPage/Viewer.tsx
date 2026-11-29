@@ -8,6 +8,7 @@ import { usePageKeys } from './pageKeys'
 import { Timeline } from './Timeline'
 import { Transport } from './Transport'
 import type { MarksCtl } from './useMarks'
+import type { ClippingCtl } from './useClipping'
 import { angleText, clipTagText, liveTagText, type ClipInfo, type PlaylistInfo } from './viewerText'
 import { dbToVolume, loadSoundPrefs, MAX_VOLUME_DB, MIN_VOLUME_DB, saveSound, saveVolumeDb } from './viewerPrefs'
 import './viewer.css'
@@ -37,10 +38,12 @@ export interface ViewerProps {
   setResumeSpeed?: (factor: number) => void
   /** The group's marks (#7). */
   marks?: MarksCtl
+  /** Mark In, Mark Out and the clips (#7). */
+  clipping?: ClippingCtl
 }
 
 /** The "Live / program" panel body: sound controls and meters, the program picture with its tags, and full screen. */
-export function Viewer({ client, view, programUrl, angle, clip = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks }: ViewerProps) {
+export function Viewer({ client, view, programUrl, angle, clip = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping }: ViewerProps) {
   const vid = useRef<HTMLDivElement>(null)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
   const { live, speed, cursor } = view.motion
@@ -150,8 +153,8 @@ export function Viewer({ client, view, programUrl, angle, clip = null, playlist 
           </button>
         </div>
       </div>
-      <Timeline client={client} view={view} marks={marks} />
-      <Transport client={client} view={view} resumeSpeed={resumeSpeed} setResumeSpeed={setResumeSpeed} marks={marks} />
+      <Timeline client={client} view={view} marks={marks} clipping={clipping} />
+      <Transport client={client} view={view} resumeSpeed={resumeSpeed} setResumeSpeed={setResumeSpeed} marks={marks} clipping={clipping} />
     </>
   )
 }

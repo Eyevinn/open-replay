@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { Command, ReplayView } from '../lib/replayV3/types'
 import type { MarksCtl } from './useMarks'
+import type { ClippingCtl } from './useClipping'
 import { RpIcon, toast } from './overlays'
 import { usePageKeys } from './pageKeys'
 import { isScrubbing, positionOf } from './position'
@@ -22,10 +23,12 @@ export interface TransportProps {
   setResumeSpeed: (factor: number) => void
   /** The group's marks (#7): the ◀ ◆ ▶ group and the keys M, [ and ]. Without it neither is there. */
   marks?: MarksCtl
+  /** Mark In and Mark Out (#7): the two buttons and the keys I and O. Without it neither is there. */
+  clipping?: ClippingCtl
 }
 
 /** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). */
-export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks }: TransportProps) {
+export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, clipping }: TransportProps) {
   const { live, speed } = view.motion
   const isLive = live === true
   const playing = isLive || (speed !== null && speed !== 0)
@@ -146,6 +149,7 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks }: 
           'code:BracketRight': () => marks.step(1),
         }
       : {}),
+    ...(clipping ? { i: () => clipping.markIn(), o: () => clipping.markOut() } : {}),
   })
 
   return (
@@ -185,7 +189,16 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks }: 
           </button>
         </span>
       )}
-      {/* #7 part B: Mark In and Mark Out go after the group */}
+      {clipping && (
+        <>
+          <button type="button" id="markIn" className={clipping.inT !== null ? 'set' : undefined} title="Mark In (I)" onClick={() => clipping.markIn()}>
+            Mark In
+          </button>
+          <button type="button" id="markOut" title="Mark Out (O). With Mark In set, this saves the clip." onClick={() => clipping.markOut()}>
+            Mark Out
+          </button>
+        </>
+      )}
     </div>
   )
 }

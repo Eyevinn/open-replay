@@ -60,7 +60,7 @@ export function renamePlaylist(playlist: Playlist, actions: PlaylistActions): vo
 /** Both refusals come before any dialog, from the menu and from the bin in the Playlists box alike. */
 export function deletePlaylist(playlist: Playlist, actions: PlaylistActions): void {
   if (actions.playlists().length < 2) return toast("The last playlist can't be deleted")
-  if (actions.isPlaying(playlist)) return toast(`"${playlist.name}" is playing. Pause it first.`)
+  if (actions.isPlaying(playlist)) return toast(`"${playlist.name}" is playing. Stop the playlist first.`)
   ask(
     {
       title: `Delete the playlist "${playlist.name}"?`,

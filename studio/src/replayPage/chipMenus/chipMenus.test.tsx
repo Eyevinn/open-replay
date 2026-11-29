@@ -192,7 +192,7 @@ describe('delete a playlist', () => {
     const a = fakePl([slams, other], true)
     open(() => deletePlaylist(slams, a))
     expect(dialogOpen()).toBe(false)
-    expect(toastText()).toBe('"Slams" is playing. Pause it first.')
+    expect(toastText()).toBe('"Slams" is playing. Stop the playlist first.')
     expect(a.deletePlaylist).not.toHaveBeenCalled()
   })
   it('the last-playlist refusal comes first when both apply', () => {

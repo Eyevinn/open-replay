@@ -277,7 +277,7 @@ function PlaylistsBox({ ctl, groupId, close }: { ctl: PlaylistCtl; groupId: stri
   const openId = openOf(list, openPlaylists, groupId)?.id
   const [sure, setSure] = useState<string | null>(null)
   const bin = (p: Playlist) => {
-    if (ctl.isPlaying(p)) return void toast(`"${p.name}" is playing. Pause it first.`)
+    if (ctl.isPlaying(p)) return void toast(`"${p.name}" is playing. Stop the playlist first.`)
     if (sure !== p.id) return setSure(p.id)
     const remaining = list.filter((x) => x.id !== p.id)
     actions.deletePlaylist(p.id)

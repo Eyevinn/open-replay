@@ -129,7 +129,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
       const id = typeof p === 'string' ? p : p.id
       if (o && id === o.id) return false
       if (o && isPlaying(o)) {
-        toast(`"${o.name}" is playing. Pause it first (Space).`)
+        toast(`"${o.name}" is playing. Stop the playlist first.`)
         return false
       }
       actions.openPlaylist(groupId, id)

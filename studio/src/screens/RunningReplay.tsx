@@ -53,6 +53,7 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
       client={client}
       programUrl={status.programUrl}
       quick={{ groupId, streamId, card, clipping, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
+      side={{ groupId, card, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
       angle={programLabel(status, mixer)}
       angles={{ groupId, sources: status.sources, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }) }}
     />

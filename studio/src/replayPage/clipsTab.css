@@ -1,0 +1,25 @@
+/* The panel's tab row and the Clips tab (#9 part A). From the mockup's .side, .tabs, .list, .crow. */
+.rp .a-pl .side{flex:1;display:flex;flex-direction:column;min-height:0;height:100%}
+.rp .a-pl .tabs{display:flex;gap:6px;align-items:center;margin-bottom:14px;flex:none}
+.rp .a-pl .tabs .t{flex:0 0 auto;padding:10px 34px;font-size:17px;border-radius:9px;border:1px solid var(--line2);background:var(--panel2);font-weight:600;cursor:pointer}
+.rp .a-pl .tabs .t.on{background:var(--teal);border-color:var(--teal);color:var(--tealText)}
+.rp .a-pl .tabs .t .ic{width:17px;height:17px;margin-right:6px;vertical-align:-2px}
+.rp .a-pl .sidebody{flex:1;display:flex;flex-direction:column;min-height:0}
+.rp .a-pl .list{flex:1 1 auto;overflow:auto;min-height:0}
+.rp .a-pl .crow{display:grid;align-items:center;gap:8px;grid-template-columns:72px minmax(0,1fr) 70px auto;padding:6px 8px;border-radius:9px;border:1px solid transparent;cursor:pointer}
+.rp .a-pl .crow:hover{background:#ffffff08}
+.rp .a-pl .crow.sel{border-color:#1ec8c866;background:#1ec8c80f}
+.rp .a-pl .crow .thumb{width:72px;height:40px;border-radius:5px;background:#000}
+.rp .a-pl .crow .mid{min-width:0}
+.rp .a-pl .crow .n{font-weight:500;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp .a-pl .crow .c{font-size:14px;color:var(--dim)}
+.rp .a-pl .crow .mono{font-family:inherit;font-variant-numeric:tabular-nums;font-size:15px}
+.rp .a-pl .crow .inpl{opacity:0;transition:opacity .12s;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-flex;align-items:center;gap:2px;margin-left:6px;padding:0 6px;border-radius:999px;background:#1ec8c822;color:var(--teal);font-size:11px;font-weight:600;vertical-align:1px}
+.rp .a-pl .crow:hover .inpl{opacity:1}
+.rp .a-pl .crow .inpl .ic{width:9px;height:9px}
+.rp .a-pl .crow .btns{display:flex}
+.rp .a-pl .crow .more{background:none;border:none;color:var(--dim);width:30px;height:28px;border-radius:6px;padding:4px 6px;transition:background .12s,color .12s}
+.rp .a-pl .crow .more:hover{background:#ffffff14;color:var(--text)}
+.rp .a-pl .crow .more[data-a="del"]:hover{color:var(--red)}
+.rp .a-pl .nedit{width:100%;font-size:15px;font-weight:500;padding:2px 6px;border-color:var(--teal)}
+.rp .a-pl .empty{color:var(--dim);text-align:center;padding:30px 10px}

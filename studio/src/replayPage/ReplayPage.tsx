@@ -11,6 +11,7 @@ import { useSetSpeed } from './speedState'
 import { Angles, type AnglesProps } from './Angles'
 import { Viewer, type ViewerProps } from './Viewer'
 import { QuickPanel, type QuickProps } from './QuickPanel'
+import { SidePanel, type ClipsTabProps } from './ClipsTab'
 import './replayPage.css'
 
 /**
@@ -24,6 +25,7 @@ export function ReplayPage({
   angle = null,
   angles,
   quick,
+  side,
   ...viewer
 }: {
   title: string
@@ -35,6 +37,8 @@ export function ReplayPage({
   angles?: AnglesProps
   /** The Quick replay / clip panel and the Last clip card (#8); without it the panel stays empty. */
   quick?: QuickProps
+  /** The right-hand panel's tabs and the Clips tab (#9); without it the panel stays empty. */
+  side?: ClipsTabProps
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
   const view = useReplayView(client)
   const { connected } = view
@@ -89,7 +93,9 @@ export function ReplayPage({
           <section className="rp-panel a-ang">
             {angles && <Angles {...angles} />}
           </section>
-          <section className="rp-panel a-pl" />
+          <section className="rp-panel a-pl">
+            {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} {...side} />}
+          </section>
           <section className="rp-panel a-ut">
             <div className="phead">
               <h2>Output</h2>

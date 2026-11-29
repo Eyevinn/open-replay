@@ -1,14 +1,11 @@
 import { useSyncExternalStore } from 'react'
 import { DEFAULT_AUDIO_TRACKS, type Clip, type Group, type Mark, type Member, type Output, type Playlist, type Settings, type Stream, type TagRule, type UserData } from '../model'
 import { fetchStreams } from './tams'
-import { ApiError } from '../lib/api'
 import { libraryApi, libraryId } from '../lib/libraryApi'
 import { addMs } from '../lib/replayV3/ns'
 
 /** v2: the earlier prototype kept demo groups under v1, which point at streams that do not exist. */
 const KEY = 'open-replay-studio.v2'
-/** Marks, clips and playlists used to live in this browser; they now live on the API. A copy of the old ones is kept here. */
-const BACKUP_KEY = 'open-replay-studio.v2.library-backup'
 
 export const DEFAULT_MARK_TAGS = ['Goal', 'Foul', 'Offside', 'Save']
 
@@ -22,10 +19,6 @@ function emptyUserData(): UserData {
   return { groups: [], marks: [], clips: [], playlists: [], outputs: DEFAULT_OUTPUTS, settings: { markTags: DEFAULT_MARK_TAGS, openLive: { enabled: false, url: '' } } }
 }
 
-type LibraryData = Pick<UserData, 'marks' | 'clips' | 'playlists'>
-/** What this browser held before the library moved to the API, until it has been sent there. */
-let legacy: LibraryData | null = null
-
 function load(): UserData {
   try {
     const raw = localStorage.getItem(KEY)
@@ -34,11 +27,7 @@ function load(): UserData {
       // An earlier version kept these as channels that also held a group.
       if (!saved.outputs) saved.outputs = DEFAULT_OUTPUTS
       delete saved.channels
-      const old = { marks: saved.marks ?? [], clips: saved.clips ?? [], playlists: saved.playlists ?? [] }
-      if (old.marks.length + old.clips.length + old.playlists.length > 0) {
-        legacy = old
-        if (!localStorage.getItem(BACKUP_KEY)) localStorage.setItem(BACKUP_KEY, JSON.stringify(old))
-      }
+      // Marks, clips and playlists used to live here; they live on the API now, and the old ones are dropped.
       return { ...saved, marks: [], clips: [], playlists: [] }
     }
   } catch {
@@ -55,8 +44,8 @@ export type StoreState = { status: 'loading' | 'ok' | 'error'; streams: Stream[]
 let store: StoreState = { status: 'loading', streams: [], error: '', updatedAt: null }
 
 /** Whether marks, clips and playlists have been read from the API, and what went wrong if not. */
-export type LibraryState = { status: 'loading' | 'ok' | 'error'; error: string; notice: string }
-let library: LibraryState = { status: 'loading', error: '', notice: '' }
+export type LibraryState = { status: 'loading' | 'ok' | 'error'; error: string }
+let library: LibraryState = { status: 'loading', error: '' }
 
 /** What components see: the user's data, the store and the library state together, so any of them changing re-renders. */
 /**
@@ -136,67 +125,14 @@ async function createClipOnServer(clip: Clip): Promise<Clip> {
   return saved
 }
 
-/**
- * Send what this browser held before the library moved, once. The new ids come from the old ones, so a
- * migration that stopped half way can run again: an id the API already has is counted as moved.
- * Items without an exact time cannot be placed and stay in the backup.
- */
-async function migrateLegacy(old: LibraryData): Promise<string> {
-  const legacyId = (kind: 'mark' | 'clip' | 'playlist', id: string) => `${kind}:legacy-${id.replace(/[^A-Za-z0-9-]/g, '-')}`
-  /** True when the item is now on the API (created, or already there). False when the API refuses it, so it stays in the backup. */
-  const once = async (create: () => Promise<unknown>): Promise<boolean> => {
-    try {
-      await create()
-      return true
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 409) return true
-      if (err instanceof ApiError && err.status === 400) return false
-      throw err // the API is down or failing: try the whole thing again later
-    }
-  }
-  let moved = 0
-  let skipped = 0
-  for (const m of old.marks) {
-    if (m.t && (await once(() => libraryApi.createMark({ ...m, id: legacyId('mark', m.id) })))) moved++ // a mark's old name and tag are dropped
-    else skipped++
-  }
-  const clipIds = new Map<string, string>()
-  for (const c of old.clips) {
-    const id = legacyId('clip', c.id)
-    // The first shape had one `tag`; it becomes the first of `tags`. Its speed and star are dropped.
-    const oldTag = (c as { tag?: string | null }).tag
-    const tags = c.tags ?? (oldTag ? [oldTag] : [])
-    if (c.inT && c.outT && (await once(() => libraryApi.createClip({ ...c, id, tags })))) {
-      clipIds.set(c.id, id)
-      moved++
-    } else skipped++
-  }
-  for (const p of old.playlists) {
-    const items = p.items.flatMap((i) => (clipIds.has(i.clipId) ? [{ ...i, clipId: clipIds.get(i.clipId)! }] : []))
-    // The first shape had no group: take the group of the playlist's first clip. With none to go by, it stays in the backup.
-    const groupId = p.groupId ?? old.clips.find((c) => c.id === p.items[0]?.clipId)?.groupId
-    if (groupId && (await once(() => libraryApi.createPlaylist({ ...p, groupId, id: legacyId('playlist', p.id), items })))) moved++
-    else skipped++
-  }
-  return skipped > 0
-    ? `Moved ${moved} items from this browser to the API. ${skipped} the API would not take (no exact time, or invalid) stayed in this browser's backup.`
-    : `Moved ${moved} items from this browser to the API.`
-}
-
 /** Read the library from the API. Skipped while a change is still on its way, so it cannot undo it. */
 export async function loadLibrary() {
   if (pending > 0) return
   try {
-    let notice = library.notice
-    if (legacy) {
-      const old = legacy
-      notice = await migrateLegacy(old)
-      legacy = null
-    }
     const lib = await libraryApi.load()
     if (pending > 0) return
     data = { ...data, ...lib }
-    library = { status: 'ok', error: writeError, notice }
+    library = { status: 'ok', error: writeError }
   } catch (err) {
     library = { ...library, status: 'error', error: err instanceof Error ? err.message : String(err) }
   }

@@ -2,9 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Page } from '../app/Page'
 import { href } from '../app/router'
 import { Pill } from '../components/Bits'
-import { App as OperatorScreen } from '../App'
 import { RunningReplay } from './RunningReplay'
-import { replayStatus, startReplay, stopReplay, type ReplayStatus } from '../lib/replayApi'
+import { replayStatus, startReplay, type ReplayStatus } from '../lib/replayApi'
 import { useData } from '../state/store'
 import { ADHOC_KEY } from './Streams'
 import type { Member } from '../model'
@@ -18,7 +17,7 @@ function readAdhoc(): Member[] {
   }
 }
 
-/** Where a group is replayed: choose the output, start the replay, then drive it. */
+/** Where a group is replayed: choose the output and start the replay while it is stopped, then the replay page. */
 export function Replay({ groupId }: { groupId?: string }) {
   const { groups, outputs } = useData()
   const group = groupId && groupId !== 'adhoc' ? groups.find((g) => g.id === groupId) : undefined
@@ -65,18 +64,12 @@ export function Replay({ groupId }: { groupId?: string }) {
     void run(() => startReplay(id, title, output.uri.trim(), members))
   }
 
-  const legacy = (
+  const setup = (
     <Page
-      fill={Boolean(running && !running.outdated)}
       title={title}
       subtitle={members.length > 0 ? `${members.length} stream${members.length === 1 ? '' : 's'}: ${[...members].sort((a, b) => a.key - b.key).map((m) => `${m.key} ${m.label}`).join(' · ')}` : undefined}
       actions={
         <>
-          {running && (
-            <button className="danger" disabled={busy} onClick={() => run(() => stopReplay(id))}>
-              Stop replay
-            </button>
-          )}
           <a className="btn" href={href('groups')}>
             Back to groups
           </a>
@@ -134,11 +127,16 @@ export function Replay({ groupId }: { groupId?: string }) {
           </button>
         </p>
       )}
-      {running && !running.outdated && <OperatorScreen key={running.flowId} groupId={id} status={running} />}
+      {running && !running.outdated && (
+        <p className="notice">
+          This replay runs on a Strom that has only the first replay API, which the replay page cannot drive. Update Strom, or stop the replay on{' '}
+          <a href={href(`groups/${id}`)}>the group's screen</a> and start it again.
+        </p>
+      )}
     </Page>
   )
 
-  // The new replay page needs Strom's replay API v3; with the first API the earlier operator screen stays (#12 removes it).
-  if (running && !running.outdated) return <RunningReplay key={running.flowId} groupId={id} title={title} status={running} legacy={legacy} />
-  return legacy
+  // The replay page needs Strom's replay API v3; with the first API `setup` says so. Stop replay is on the group's screen.
+  if (running && !running.outdated) return <RunningReplay key={running.flowId} groupId={id} title={title} status={running} fallback={setup} />
+  return setup
 }

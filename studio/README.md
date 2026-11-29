@@ -4,25 +4,22 @@ Browser production controller for [Open Replay](https://github.com/Eyevinn/open-
 
 ## Status
 
-Early. The studio has a shell and the screens around the replay screen, **reading the real TAMS store** (streams, their tags and extents) but not yet sending anything to Strom: the replay screen is still the earlier operator view. Groups and outputs are the studio's own data, kept in the browser. Marks, clips and playlists are kept by the Open Replay API. The object model follows ADR-0001 in the dev team repo (`Eyevinn/agent-team-open-replay-dev`, `docs/decisions/`): the core concept is the **group**, a named, ordered set of recorded streams that share one timeline. Open Replay works without Open Live.
+Early. The studio has a shell and the screens around the replay screen, **reading the real TAMS store** (streams, their tags and extents) and the replay page for a running group. Groups and outputs are the studio's own data, kept in the browser. Marks, clips and playlists are kept by the Open Replay API. The object model follows ADR-0001 in the dev team repo (`Eyevinn/agent-team-open-replay-dev`, `docs/decisions/`): the core concept is the **group**, a named, ordered set of recorded streams that share one timeline. Open Replay works without Open Live.
 
 | Screen | Route | What it does |
 |---|---|---|
 | Groups (home) | `#/groups` | The groups you can open, with live state and new streams that match a rule |
 | Group | `#/groups/<id>` | Edit a group: tag rule, and each stream's key, label and offset |
 | Streams | `#/streams` | Browse the store, pick streams, make a group or open them once |
-| Library | `#/library` | Clips and marks, tags, stars, add to a playlist |
-| Playlists | `#/playlists` | Ordered clips, each with its own speed |
 | Outputs | `#/outputs` | Named SRT destinations to choose from when starting a replay (two Open Live replay slots to begin with) |
-| Replay | `#/replay/<group id>` | Choose an output and start the group's replay. Then, when Strom serves replay API v3, the new replay page (frame only so far: header and empty panels, filling the window; Stop replay is on the group's screen, `#/groups/<id>`). With the first API, the earlier view: a preview window, a program monitor with a Take button, and a strip of every source on its own video. Click a source (or press 1-9) to preview it, even the one on air. The control bar at the bottom of the page holds the transport and Take (or Enter). Each source shows how far it is behind the leading one, read from the bit strip burned into its picture |
+| Replay | `#/replay/<group id>` | Choose an output and start the group's replay. Once it runs (Strom serving replay API v3), the replay page: live, scrub, jog, speed, marks, clips and playlists. Stop replay is on the group's screen, `#/groups/<id>`, behind a confirmation |
 | Settings | `#/settings` | Store status, mark tags, optional Open Live link, clear studio data |
 
-The earlier operator screen shows the multiview and lets the operator jump back 10 seconds, scrub within the last 10 seconds, and go back to live. Cue, marks and clips on that screen are not built yet.
+The old Library, Playlists and Desk screens are gone: clips and playlists are on the replay page. `#/library` and `#/playlists` still open, and go to the replay page of the group opened last, or to Groups. Clips and playlists the old screens kept in the browser are not carried over (they were demo data).
 
-- The data layer is `src/state/`: the user's groups and outputs are kept in the browser (`localStorage`); marks, clips and playlists are kept by the API (`src/lib/libraryApi.ts`) and shown at once, sent in order, and put back to what the API holds if a change is refused; what an older version kept in the browser is moved to the API once, with a copy left in `open-replay-studio.v2.library-backup`. `src/state/tams.ts` reads the TAMS store every 5 s. The studio holds no keys: it calls the Open Replay API (`repos/open-replay`, address in `OPEN_REPLAY_API_URL`, `http://localhost:3100` by default), which reads the store, starts and stops each group's replay on Strom, and proxies the operator screen's WebSocket and video. The OSC access token and the Strom key are set on that API. Starting a replay (the Replay screen of a group) sends its program to the chosen output, for example an Open Live replay slot (`srt://127.0.0.1:5031?mode=caller` for a listener on 5031). Streams tagged `replay_group=<name>` (Open Live writes it from the production name) are offered on the Groups screen as ready-made groups.
+- The data layer is `src/state/`: the user's groups and outputs are kept in the browser (`localStorage`); marks, clips and playlists are kept by the API (`src/lib/libraryApi.ts`) and shown at once, sent in order, and put back to what the API holds if a change is refused. `src/state/tams.ts` reads the TAMS store every 5 s. The studio holds no keys: it calls the Open Replay API (`repos/open-replay`, address in `OPEN_REPLAY_API_URL`, `http://localhost:3100` by default), which reads the store, starts and stops each group's replay on Strom, and proxies the operator screen's WebSocket and video. The OSC access token and the Strom key are set on that API. Starting a replay (the Replay screen of a group) sends its program to the chosen output, for example an Open Live replay slot (`srt://127.0.0.1:5031?mode=caller` for a listener on 5031). Streams tagged `replay_group=<name>` (Open Live writes it from the production name) are offered on the Groups screen as ready-made groups.
 - There is no router library: `src/app/router.ts` is a small hash router.
 - The video comes from a WHEP multiview stream when `OPEN_REPLAY_MULTIVIEW_WHEP_URL` is set (untested against Strom so far). Without it the Studio draws a demo source whose clocks run behind real time by the current offset.
-- Playhead commands go through a controller. `MockController` stands in until the Open Replay backend API exists (`src/lib/controller.ts`).
 
 ## Develop
 
@@ -101,10 +98,6 @@ flow has no frame rate and the replay never gets a timeline; `chain:start` retri
 
 Apache-2.0
 
-## Clips and playlists on air
+## Clips and playlists
 
-The Playlists screen has a **Play** panel: pick the group's replay, choose what happens at the end (hold the last frame, play again, go live), and press Play. The backend's playlist runner plays it on clip player A and keeps Strom's queue filled; the panel shows the item playing and how many are queued. The Library has **Cue on B** and **Play on B** on each clip, with a camera choice, so a clip can be checked from another angle at the same moment. Replay flows now have the two clip players (ADR-0002, phase 3), and a clip cued on B or a playlist started on A is shown in preview, so Take sends it to air. Putting a clip on a clip player needs Strom's planned `cue {source}` and queue, which are not in the deployed Strom yet: today Strom refuses the cue and the panel shows its answer. The controls were exercised against a mock of that queue in the backend repo.
-
-### Playlists beside the replay
-
-The Replay screen has a **Playlists** button next to the status chips. It opens a side panel for building and playing playlists while the replay runs: pick or create a playlist, add clips of this group, set each item's speed, reorder or remove items, choose what happens at the end, and press Play. The controls have **Save and add**, which saves the clip cut between In and Out and appends it to the playlist chosen in the panel in one step. While a playlist plays, its current item is highlighted. The camera of a saved clip is read from the replay's own angles, so it works for a replay whose group this browser does not know. The panel is also on the dev page (`#/dev/replay-v3`) against the mock.
+They are on the replay page (the Clips and Playlist tabs). The playlist panel is also on the dev page (`#/dev/replay-v3`), which drives Strom's replay API directly; `scripts/mock-replay-v3.mjs` is a mock of it.

@@ -16,11 +16,11 @@ import { loadTab, type SideTab } from '../replayPage/clipsTabLogic'
 
 type Running = Extract<ReplayStatus, { running: true }>
 
-/** A running replay: the new page when Strom serves replay API v3, otherwise the earlier operator screen (`legacy`). */
-export function RunningReplay({ groupId, title, status, legacy }: { groupId: string; title: string; status: Running; legacy: ReactNode }) {
+/** A running replay: the page when Strom serves replay API v3, otherwise `fallback` (it says what is wrong). */
+export function RunningReplay({ groupId, title, status, fallback }: { groupId: string; title: string; status: Running; fallback: ReactNode }) {
   const api = useReplayApi(status.stromUrl)
   if (!api) return <p className="muted">Connecting to the replay…</p>
-  return api.version >= 2 ? <V3Page groupId={groupId} title={title} status={status} /> : <>{legacy}</>
+  return api.version >= 2 ? <V3Page groupId={groupId} title={title} status={status} /> : <>{fallback}</>
 }
 
 function V3Page({ groupId, title, status }: { groupId: string; title: string; status: Running }) {

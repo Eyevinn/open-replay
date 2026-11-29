@@ -5,29 +5,43 @@ import { Empty } from './Page'
 import { Groups } from '../screens/Groups'
 import { GroupDetail } from '../screens/GroupDetail'
 import { Streams } from '../screens/Streams'
-import { Library } from '../screens/Library'
-import { Playlists } from '../screens/Playlists'
 import { Outputs } from '../screens/Outputs'
 import { SettingsScreen } from '../screens/Settings'
 import { Replay } from '../screens/Replay'
 import { useIsFullWindow } from './fullWindow'
 import { DevReplayV3 } from '../screens/DevReplayV3'
+import { useData } from '../state/store'
+import type { Group } from '../model'
 
 const NAV: { path: string; label: string; icon: IconName }[] = [
   { path: 'groups', label: 'Groups', icon: 'groups' },
   { path: 'streams', label: 'Streams', icon: 'streams' },
-  { path: 'library', label: 'Library', icon: 'library' },
-  { path: 'playlists', label: 'Playlists', icon: 'playlists' },
   { path: 'outputs', label: 'Outputs', icon: 'outputs' },
 ]
+
+/** Where the old `#/library` and `#/playlists` links land: the replay page of the group opened last, else Groups. */
+export function legacyTarget(groups: Group[]): string {
+  let last: Group | undefined
+  for (const g of groups) if (g.lastOpenedAt !== null && (!last || g.lastOpenedAt > (last.lastOpenedAt ?? 0))) last = g
+  return last ? `replay/${encodeURIComponent(last.id)}` : 'groups'
+}
+
+/** Replaces the address (no history entry, so Back does not return to the removed screen). */
+function LegacyRedirect() {
+  const { groups } = useData()
+  const target = legacyTarget(groups)
+  useEffect(() => {
+    window.location.replace(href(target))
+  }, [target])
+  return null
+}
 
 function Screen({ route }: { route: string[] }) {
   const [a, b] = route
   if (!a || (a === 'groups' && !b)) return <Groups />
   if (a === 'groups' && b) return <GroupDetail id={b} />
   if (a === 'streams') return <Streams />
-  if (a === 'library') return <Library />
-  if (a === 'playlists') return <Playlists />
+  if (a === 'library' || a === 'playlists') return <LegacyRedirect />
   if (a === 'outputs') return <Outputs />
   if (a === 'settings') return <SettingsScreen />
   if (a === 'replay') return <Replay groupId={b} />

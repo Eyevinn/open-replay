@@ -31,7 +31,6 @@ vi.mock('../lib/replayV3/useReplayV3', () => ({
   useReplayClient: () => ({ subscribe: () => () => {}, getView: () => ({ connected: true, motion: { speed: null, live: null, cue: null, ramping: false, ramp: null, cursor: null }, onAir: { behindLiveMs: null, behindLiveEstimateMs: null, ageMs: null }, range: { start: null, liveEdge: null, liveEdgeEstimate: null, end: null }, liveMargin: { ms: null, source: null }, grid: { outputFrameNs: null, sourceFrameNs: null } }) }),
   useReplayView: (c: { getView: () => unknown }) => c.getView(),
 }))
-vi.mock('../App', () => ({ App: () => <div>earlier operator screen</div> }))
 vi.mock('../state/store', () => ({
   actions: {},
   useData: () => ({ settings: {}, marks: [], clips: [], playlists: [], library: { status: 'loading' }, groups: [{ id: 'g1', name: 'Semi-final', members: [], rule: null, createdAt: 0, lastOpenedAt: null }], outputs: [] }),
@@ -62,9 +61,11 @@ describe('the replay route while a replay runs', () => {
     expect(screen.queryByText('Stop replay')).toBeNull() // Stop is on the group's detail screen
   })
 
-  it('keeps the earlier operator screen when Strom has only the first replay API', async () => {
+  it('says so, and points to the group screen, when Strom has only the first replay API', async () => {
     apiVersion.v = 1
     render(<Replay groupId="g1" />)
-    await waitFor(() => expect(screen.getByText('earlier operator screen')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/only the first replay API/)).toBeTruthy())
+    expect(screen.getByRole('link', { name: "the group's screen" }).getAttribute('href')).toBe('#/groups/g1')
+    expect(screen.queryByText('Stop replay')).toBeNull()
   })
 })

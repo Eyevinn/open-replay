@@ -1,4 +1,6 @@
 import { useMemo, useRef, type ReactNode } from 'react'
+import { createTagStore } from '../replayPage/chipMenus'
+import type { CardRowHooks } from '../replayPage/CardRows'
 import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
 import { useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
@@ -44,6 +46,10 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
   })
   const card = useCardClip(groupClips, clipping.open?.id ?? null)
   cardRef.current = card
+  // One tag list and one set of playlist-run hooks for the whole page: the Last clip card and the Clips tab share them.
+  // #10 fills `hooks` (stop the open playlist's run, the Next pointer rules, isPlaying, afterPlaylistDelete).
+  const tagStore = useMemo(() => createTagStore(groupId), [groupId])
+  const hooks = useMemo<CardRowHooks>(() => ({}), [])
   const marks = useMarks(groupId, client, view, clipping.gotoMark)
   return (
     <ReplayPage
@@ -52,8 +58,8 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
       clipping={clipping}
       client={client}
       programUrl={status.programUrl}
-      quick={{ groupId, streamId, card, clipping, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
-      side={{ groupId, card, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
+      quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
+      side={{ groupId, card, tagStore, hooks, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
       angle={programLabel(status, mixer)}
       angles={{ groupId, sources: status.sources, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }) }}
     />

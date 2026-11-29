@@ -1,2 +1,2 @@
 export * from './flows'
-export { createTagStore, type TagStore } from './tagStore'
+export { createTagStore, type TagStore, type TagEdit } from './tagStore'

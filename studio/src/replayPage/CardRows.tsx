@@ -15,6 +15,8 @@ export interface CardRowHooks {
   onPlaylistMenu?: (e: React.MouseEvent, playlist: Playlist) => void
   /** The clip was taken out of this playlist from the card: #10 stops that playlist's run when it is the open one. */
   onPlaylistLeave?: (playlist: Playlist) => void
+  /** The clip was put into this playlist: #10 makes the first entry Next when it is the open one and had no Next. */
+  onPlaylistJoin?: (playlist: Playlist) => void
   /** For the default playlist menu: true while this playlist is playing (#10). */
   isPlaying?: (playlist: Playlist) => boolean
   /** For the default playlist menu: after a delete (#10 opens the first playlist). */
@@ -56,7 +58,8 @@ export function useChipOrder(tagStore: TagStore, markTags: string[]) {
   return order.current ? order.current.filter((n) => names.includes(n)) : []
 }
 
-export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks }: { clip: Clip; groupId: string; tagStore: TagStore; fixed: string[]; onSaved: () => void; hooks: CardRowHooks }) {
+/** `playlistFirst`: the + box (#9) lists Playlist before Tags; the Last clip card lists Tags first. */
+export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks, playlistFirst = false }: { clip: Clip; groupId: string; tagStore: TagStore; fixed: string[]; onSaved: () => void; hooks: CardRowHooks; playlistFirst?: boolean }) {
   const { playlists: all } = useData()
   const playlists = useMemo(() => all.filter((p) => p.groupId === groupId), [all, groupId])
   const chips = [...fixed, ...clip.tags.filter((t) => !fixed.includes(t))]
@@ -88,14 +91,19 @@ export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks }: { c
   const togglePlaylist = (p: Playlist) => {
     if (inList(p)) {
       void saved(actions.removeClipFromPlaylist(p.id, clip.id).then(() => hooks.onPlaylistLeave?.(p)))
-    } else void saved(actions.addItem(p.id, clip.id)) // speed 1: an entry starts at 100 % (ADR-0004)
+    } else void saved(actions.addItem(p.id, clip.id).then(() => hooks.onPlaylistJoin?.(p))) // speed 1: an entry starts at 100 % (ADR-0004)
   }
   const addPlaylist = (text: string) => {
     const existing = playlists.find((p) => p.name.toLowerCase() === text.toLowerCase())
     const id = existing?.id ?? actions.createPlaylist(text, groupId, { autoPlay: true })
     const name = existing?.name ?? text
     const put = !existing || !inList(existing) ? actions.addItem(id, clip.id) : Promise.resolve()
-    void saved(put.then(() => void toast(`${clip.name} → ${name}`)))
+    void saved(
+      put.then(() => {
+        if (existing && !inList(existing)) hooks.onPlaylistJoin?.(existing)
+        toast(`${clip.name} → ${name}`)
+      }),
+    )
   }
   const plActions: PlaylistActions = useMemo(
     () => ({
@@ -108,9 +116,8 @@ export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks }: { c
     [playlists, hooks],
   )
 
-  return (
-    <>
-      <div className="pv">
+  const tagsRow = (
+      <div className="pv" key="tags">
         <span className="pvl">Tags</span>
         {chips.map((t) => {
           const on = clip.tags.includes(t)
@@ -122,7 +129,9 @@ export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks }: { c
         })}
         <AddChip key={clip.id} label="+ Tag" placeholder="New or existing tag" list="card-tags" options={known.filter((k) => !chips.includes(k))} onAdd={(t) => void addTag(t)} />
       </div>
-      <div className="pv">
+  )
+  const playlistRow = (
+      <div className="pv" key="playlist">
         <span className="pvl">Playlist</span>
         {playlists.map((p) => {
           const on = inList(p)
@@ -135,8 +144,8 @@ export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks }: { c
         })}
         <AddChip key={clip.id} label="+ Playlist" placeholder="New playlist name" onAdd={addPlaylist} />
       </div>
-    </>
   )
+  return <>{playlistFirst ? [playlistRow, tagsRow] : [tagsRow, playlistRow]}</>
 }
 
 export const BLUR_CLOSE_MS = 150

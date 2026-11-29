@@ -8,6 +8,8 @@ import type { TagActions } from './flows'
 
 type Api = Pick<typeof libraryApi, 'listTags' | 'createTag' | 'renameTag' | 'deleteTag' | 'listClipTags' | 'setClipTags'>
 
+export type TagEdit = { kind: 'rename'; from: string; to: string } | { kind: 'remove'; name: string }
+
 export interface TagStore extends TagActions {
   /** Tags in the server's order (by name) with how many clips carry each. */
   tags(): TagDoc[]
@@ -16,6 +18,8 @@ export interface TagStore extends TagActions {
   /** A tag with no clip yet ("+" in Clips). */
   create(name: string): Promise<void>
   subscribe(listener: () => void): () => void
+  /** A rename or delete was made here (from any menu): the Clips tab's filter follows it. Optional so a fake store may leave it out. */
+  onEdit?(listener: (e: TagEdit) => void): () => void
   /** Resolves when the last rename or delete has been sent. */
   settled(): Promise<void>
 }
@@ -24,6 +28,7 @@ export function createTagStore(groupId: string, api: Api = libraryApi): TagStore
   let tags: TagDoc[] = []
   let queue: Promise<void> = Promise.resolve()
   const listeners = new Set<() => void>()
+  const editors = new Set<(e: TagEdit) => void>()
   const set = (next: TagDoc[]) => {
     tags = next
     listeners.forEach((l) => l())
@@ -52,6 +57,7 @@ export function createTagStore(groupId: string, api: Api = libraryApi): TagStore
     tags: () => tags,
     refresh,
     subscribe: (l) => (listeners.add(l), () => void listeners.delete(l)),
+    onEdit: (l) => (editors.add(l), () => void editors.delete(l)),
     settled: () => queue,
     clipCount: (name) => tags.find((t) => t.name === name)?.count ?? 0,
     async create(name) {
@@ -64,6 +70,7 @@ export function createTagStore(groupId: string, api: Api = libraryApi): TagStore
     },
     rename(from, to) {
       if (from === to) return
+      editors.forEach((l) => l({ kind: 'rename', from, to }))
       const old = tags.find((t) => t.name === from)
       const target = tags.find((t) => t.name === to)
       const merged = target ? { name: to, count: target.count + (old?.count ?? 0) } : { name: to, count: old?.count ?? 0 }
@@ -83,6 +90,7 @@ export function createTagStore(groupId: string, api: Api = libraryApi): TagStore
       })
     },
     remove(name) {
+      editors.forEach((l) => l({ kind: 'remove', name }))
       set(tags.filter((t) => t.name !== name))
       send('delete the tag', async () => {
         await api.deleteTag(groupId, name)

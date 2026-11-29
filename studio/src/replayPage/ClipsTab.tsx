@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { diffMs } from '../lib/replayV3/ns'
 import type { Clip, Playlist } from '../model'
-import { actions, useData } from '../state/store'
-import { RpIcon, ask, toast } from './overlays'
+import { actions, loadLibrary, useData } from '../state/store'
+import { createTagStore, openTagMenu, type TagStore } from './chipMenus'
+import { CardRows, type CardRowHooks } from './CardRows'
+import { fitChips } from './fitChips'
+import { RpIcon, ask, modal, toast } from './overlays'
 import { mmss } from './quickLogic'
-import { loadTab, playlistNamesOf, playSpeed, saveTab, sortClips, subLine, type SideTab } from './clipsTabLogic'
+import { filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, subLine, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
 import type { ClippingCtl } from './useClipping'
 import './clipsTab.css'
@@ -16,20 +19,36 @@ export interface ClipsTabProps {
   cameraName: (streamId: string) => string
   /** The Last clip card (#8): its clip is the selected row. */
   card: CardCtl
-  /** The "+" button of a row (the + box is part B). Without it the button does nothing. */
-  onAdd?: (clip: Clip) => void
+  /** The group's tag list, shared with the Last clip card so a tag made on one shows on the other (default: one for this group). */
+  tagStore?: TagStore
+  /** The playlist run's hooks (#10), for the + box: stop the open playlist's run, the Next pointer rules. None does anything yet. */
+  hooks?: CardRowHooks
 }
 
+const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel's tab row and body (#9): Clips and Playlist (the Playlist tab's content is #10). */
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, onAdd }: ClipsTabProps & { client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void }) {
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS }: ClipsTabProps & { client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void }) {
   const [tab, setTab] = useState<SideTab>(loadTab)
   const open = (t: SideTab) => {
     setTab(t)
     saveTab(t)
   }
   const { playlists } = useData()
+  const tags = useMemo(() => tagStore ?? createTagStore(groupId), [tagStore, groupId])
+  // The filter lives here, so it survives a switch to the Playlist tab and back.
+  const [filter, setFilter] = useState<string | null>(null)
+  useEffect(
+    () =>
+      tags.onEdit?.((e) => {
+        // The filter follows a rename and drops to All when its tag is deleted. The server rewrote the clips' tags, so read them again.
+        if (e.kind === 'rename') setFilter((f) => (f === e.from ? e.to : f))
+        else setFilter((f) => (f === e.name ? null : f))
+        void tags.settled().then(() => loadLibrary())
+      }),
+    [tags],
+  )
   return (
     <div className="side">
       <div className="tabs">
@@ -41,17 +60,34 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
         </button>
       </div>
       <div id="sideBody" className="sidebody">
-        {tab === 'clips' && <ClipList client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} card={card} onAdd={onAdd} playlists={playlists} />}
+        {tab === 'clips' && <ClipList client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} card={card} tags={tags} hooks={hooks} filter={filter} setFilter={setFilter} playlists={playlists} />}
       </div>
     </div>
   )
 }
 
-function ClipList({ client, clipping, speed, setSpeed, cameraName, card, onAdd, playlists }: ClipsTabProps & { client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; playlists: Playlist[] }) {
+function ClipList({ client, clipping, speed, setSpeed, groupId, cameraName, card, tags, hooks, filter, setFilter, playlists }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
+  const tagDocs = useSyncExternalStore(tags.subscribe, tags.tags)
+  const ordered = useMemo(() => orderTags(tagDocs), [tagDocs])
+  const [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    let live = true
+    const done = () => live && setLoaded(true)
+    tags.refresh().then(done, done)
+    return () => {
+      live = false
+    }
+  }, [tags])
+  // An active tag that is gone (deleted, or renamed away elsewhere) drops the filter. Not before the list has loaded.
+  const active = liveFilter(filter, ordered.map((t) => t.name))
+  useEffect(() => {
+    if (loaded && filter !== null && active === null) setFilter(null)
+  }, [loaded, filter, active, setFilter])
+
   const [editing, setEditing] = useState<string | null>(null)
   // While a name field is open the list is not redrawn: it keeps the rows it had when the field opened.
   const frozen = useRef<Clip[] | null>(null)
-  const live = sortClips(clipping.clips)
+  const live = filterClips(sortClips(clipping.clips), active)
   if (editing === null) frozen.current = null
   else frozen.current ??= live
   const rows = frozen.current ?? live
@@ -74,11 +110,17 @@ function ClipList({ client, clipping, speed, setSpeed, cameraName, card, onAdd, 
     ask({ title: `Delete "${c.name}"?`, text: 'It also leaves every playlist.', ok: 'Delete', danger: true }, () => {
       if (clipping.open?.id === c.id) clipping.leave()
       actions.deleteClip(c.id)
+      void tags.refresh().catch(() => {}) // the counts change
     })
 
-  if (rows.length === 0) return <div className="list"><div className="empty">No clips yet.</div></div>
+  const openAdd = (c: Clip) => modal(({ close }) => <AddBox clipId={c.id} groupId={groupId} tags={tags} hooks={hooks} close={close} />)
+
   return (
-    <div className="list">
+    <>
+      <TagRow tags={ordered} total={clipping.clips.length} active={active} setFilter={setFilter} store={tags} />
+      <div className="list">
+        {clipping.clips.length === 0 && <div className="empty">No clips yet.</div>}
+        {clipping.clips.length > 0 && rows.length === 0 && <div className="empty">No clips match.</div>}
       {rows.map((c) => {
         const inPl = playlistNamesOf(c.id, playlists).join(', ')
         return (
@@ -100,7 +142,7 @@ function ClipList({ client, clipping, speed, setSpeed, cameraName, card, onAdd, 
               <button type="button" className="more" data-a="play" title="Play" aria-label="Play" onClick={(e) => (e.stopPropagation(), void play(c))}>
                 <RpIcon name="play" />
               </button>
-              <button type="button" className="more" data-a="add" title="Add to a playlist, set tags" aria-label="Add to a playlist, set tags" onClick={(e) => (e.stopPropagation(), onAdd?.(c))}>
+              <button type="button" className="more" data-a="add" title="Add to a playlist, set tags" aria-label="Add to a playlist, set tags" onClick={(e) => (e.stopPropagation(), openAdd(c))}>
                 <RpIcon name="plus" />
               </button>
               <button type="button" className="more" data-a="del" title="Delete" aria-label="Delete" onClick={(e) => (e.stopPropagation(), del(c))}>
@@ -110,7 +152,8 @@ function ClipList({ client, clipping, speed, setSpeed, cameraName, card, onAdd, 
           </div>
         )
       })}
-    </div>
+      </div>
+    </>
   )
 }
 
@@ -155,3 +198,93 @@ function RowName({ clip, editing, onEdit, onDone }: { clip: Clip; editing: boole
     />
   )
 }
+
+/** Tag chips: All plus one per tag with its count, fitted to two rows (never All or the active chip), "+ More (n)" and "+". */
+function TagRow({ tags, total, active, setFilter, store }: { tags: { name: string; count: number }[]; total: number; active: string | null; setFilter: (t: string | null) => void; store: TagStore }) {
+  const row = useRef<HTMLDivElement>(null)
+  // Fit after every draw, and whenever the panel changes size.
+  useLayoutEffect(() => {
+    if (row.current) fitChips(row.current)
+  })
+  useEffect(() => {
+    const el = row.current
+    const body = el?.parentElement
+    if (!el || !body || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => fitChips(el))
+    ro.observe(body)
+    return () => ro.disconnect()
+  }, [])
+  const menu = (e: React.MouseEvent, tag: string) => openTagMenu(e, tag, store)
+  const more = () => modal(({ close }) => <MoreTags store={store} active={active} pick={(t) => (setFilter(t), close())} />)
+  const add = () =>
+    ask({ title: 'New tag', text: 'It shows up here and on the Last clip card, ready to tap.', input: true, value: '', ok: 'Add' }, (name) => {
+      store.create(name).then(
+        () => toast(`Tag "${name}" added`),
+        (e: unknown) => toast(`Could not add the tag: ${why(e)}`),
+      )
+    })
+  return (
+    <div className="pltabs" ref={row}>
+      <button type="button" className={`pt${active === null ? ' on' : ''}`} onClick={() => setFilter(null)}>
+        <span>All</span>
+        <b>{total}</b>
+      </button>
+      {tags.map((t) => (
+        <button key={t.name} type="button" className={`pt${active === t.name ? ' on' : ''}`} data-tag={t.name} onClick={() => setFilter(t.name)} onContextMenu={(e) => menu(e, t.name)}>
+          <span>{t.name}</span>
+          <b>{t.count}</b>
+        </button>
+      ))}
+      <button type="button" className="pt more" title="All tags" onClick={more} />
+      <button type="button" className="pt add" title="New tag" aria-label="New tag" onClick={add}>
+        <RpIcon name="plus" />
+      </button>
+    </div>
+  )
+}
+
+/** The More tags box: every tag with its count; a click filters by it and closes the box. */
+function MoreTags({ store, active, pick }: { store: TagStore; active: string | null; pick: (tag: string) => void }) {
+  const list = orderTags(useSyncExternalStore(store.subscribe, store.tags))
+  return (
+    <>
+      <h3>Tags</h3>
+      <p>Show only the clips with this tag.</p>
+      <div className="mtags">
+        {list.map((t) => (
+          <button key={t.name} type="button" className={`rp-tag${active === t.name ? ' on' : ''}`} onClick={() => pick(t.name)} onContextMenu={(e) => openTagMenu(e, t.name, store)}>
+            {t.name} {t.count}
+          </button>
+        ))}
+      </div>
+      <div className="rp-row" style={{ marginTop: 14 }}>
+        <button type="button" data-close>
+          Close
+        </button>
+      </div>
+    </>
+  )
+}
+
+/** The + box: the Last clip card's two rows for this clip, Playlist first. Every tap applies at once; there is no OK. */
+function AddBox({ clipId, groupId, tags, hooks, close }: { clipId: string; groupId: string; tags: TagStore; hooks: CardRowHooks; close: () => void }) {
+  const { clips } = useData()
+  const clip = clips.find((c) => c.id === clipId)
+  const known = orderTags(useSyncExternalStore(tags.subscribe, tags.tags)).map((t) => t.name)
+  useEffect(() => {
+    if (!clip) close() // deleted from elsewhere while the box was open
+  }, [clip, close])
+  if (!clip) return null
+  return (
+    <>
+      <div className="addh">
+        <b>{clip.name}</b>
+        <button type="button" className="bare x" data-close title="Close (Esc)" aria-label="Close (Esc)">
+          ×
+        </button>
+      </div>
+      <CardRows clip={clip} groupId={groupId} tagStore={tags} fixed={known} onSaved={noop} hooks={hooks} playlistFirst />
+    </>
+  )
+}
+const noop = () => {}

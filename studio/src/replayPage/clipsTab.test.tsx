@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Clip } from '../model'
 
 let stored: Clip[] = []
-let lists: { name: string; items: { clipId: string }[] }[] = []
+let lists: { name: string; items: { clipId: string; speed: number }[] }[] = []
 const listeners = new Set<() => void>()
 const renameClip = vi.fn()
 const deleteClip = vi.fn()
@@ -11,6 +11,7 @@ vi.mock('../state/store', async () => {
   const { useSyncExternalStore } = await import('react')
   return {
     actions: { renameClip: (id: string, n: string) => renameClip(id, n), deleteClip: (id: string) => deleteClip(id), updateClip: vi.fn(), saveClip: vi.fn() },
+    loadLibrary: vi.fn(),
     useData: () => ({
       clips: useSyncExternalStore(
         (l) => (listeners.add(l), () => void listeners.delete(l)),
@@ -80,7 +81,7 @@ describe('logic', () => {
   it('builds the second line, the badge names and the play speed', () => {
     expect(subLine('Cam', [])).toBe('Cam')
     expect(subLine('Cam', ['Goal', 'Foul'])).toBe('Cam · Goal, Foul')
-    expect(playlistNamesOf('c', [{ name: 'A', items: [{ clipId: 'c' }] }, { name: 'B', items: [] }, { name: 'C', entries: [{ clipId: 'c' }] }])).toEqual(['A', 'C'])
+    expect(playlistNamesOf('c', [{ name: 'A', items: [{ clipId: 'c', speed: 1 }] }, { name: 'B', items: [] }, { name: 'C', items: [{ clipId: 'x', speed: 1 }, { clipId: 'c', speed: 1 }] }])).toEqual(['A', 'C'])
     expect(playSpeed(0)).toBe(1)
     expect(playSpeed(0.5)).toBe(0.5)
   })
@@ -116,7 +117,7 @@ describe('clip rows', () => {
   })
   it('lists newest first with camera, tags, length, badge, placeholder and tooltips', () => {
     stored = [mk(1, 0, 5, { tags: ['Goal', 'Save'] }), mk(2, 100, 3700), mk(3, 50, 60)]
-    lists = [{ name: 'Best', items: [{ clipId: 'clip:1' }] }]
+    lists = [{ name: 'Best', items: [{ clipId: 'clip:1', speed: 1 }] }]
     setup()
     openClips()
     expect(names()).toEqual(['Clip 2', 'Clip 3', 'Clip 1'])

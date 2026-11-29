@@ -114,6 +114,8 @@ function ModalBox({ layer }: { layer: Extract<Layer, { kind: 'modal' }> }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      // Esc in a field inside the box is the field's own (it closes only the field, as the + box's "+ Tag" does)
+      if (e.target instanceof HTMLInputElement && e.target.closest('.mbox')) return
       e.stopPropagation()
       cancelLayer()
     }

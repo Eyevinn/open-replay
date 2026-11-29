@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
-import { addMs } from '../lib/replayV3/ns'
+import { addMs, diffMs } from '../lib/replayV3/ns'
 import type { ReplayView } from '../lib/replayV3/types'
 import { toast } from './overlays'
+import type { MarksCtl } from './useMarks'
 import { barWin, clockAt, percentOf, timeAt, WINDOW_CHOICES, type ClipWindow } from './timelineMath'
 import { DEFAULT_LIVE_MARGIN_MS, positionOf, setScrubbing } from './position'
 import { loadWindow, saveWindow } from './timelinePrefs'
@@ -16,10 +17,12 @@ export interface TimelineProps {
   /** An open clip in edit mode (#7) and a playing playlist entry (#10): unset until those exist. */
   clip?: ClipWindow | null
   entry?: ClipWindow | null
+  /** The group's marks (#7), drawn on the bar. */
+  marks?: MarksCtl
 }
 
 /** The timeline row: start time, the bar you scrub, end time, and the window menu. */
-export function Timeline({ client, view, clip = null, entry = null }: TimelineProps) {
+export function Timeline({ client, view, clip = null, entry = null, marks }: TimelineProps) {
   const [winS, setWinS] = useState(loadWindow)
   /** While dragging: the pointer's time (ms from the start), so the knob follows at once. */
   const [dragMs, setDragMs] = useState<number | null>(null)
@@ -122,7 +125,34 @@ export function Timeline({ client, view, clip = null, entry = null }: TimelinePr
       <div id="bar" className={`rp-bar${off ? ' off' : ''}`} ref={bar} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <div className="track" />
         <div className="fill" style={{ width: `${pct}%` }} />
-        {/* #7: clip bars, In/Out range and flags, marks go here, under the knob */}
+        {/* #7 part B: clip bars, In/Out range and flags go here */}
+        {known && start && marks
+          ? marks.marks.flatMap((m) => {
+              const ms = diffMs(m.t, start.t)
+              if (ms < w[0] || ms > w[1]) return [] // outside the window: kept, not drawn
+              return [
+                <div
+                  key={m.id}
+                  className="mk"
+                  data-mk={m.id}
+                  style={{ left: `${percentOf(ms, w).toFixed(3)}%` }}
+                  title={`Mark ${m.n} · ${clockAt(start.utc, ms)}`}
+                  onPointerDown={(e) => {
+                    e.stopPropagation() // a press on a mark does not scrub
+                    if (e.button === 0) marks.goto(m)
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    marks.remove(m.id)
+                  }}
+                >
+                  <b>{m.n}</b>
+                  <i />
+                </div>,
+              ]
+            })
+          : null}
         <div className="head" style={{ left: `${pct}%` }} />
       </div>
       <span id="barR">{known && start ? clockAt(start.utc, w[1]) : '--:--:--'}</span>

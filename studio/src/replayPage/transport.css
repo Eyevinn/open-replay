@@ -4,3 +4,11 @@
 .rp .rp-transport .play{background:var(--teal);border-color:var(--teal);color:var(--tealText);width:64px}
 .rp .rp-transport .play:hover:not(:disabled){border-color:var(--teal)}
 .rp .rp-transport .play .ic{width:20px;height:20px}
+/* The marks group (#7): three amber buttons joined into one pill, at the right end of the row. */
+.rp .rp-transport .mkgrp{display:inline-flex;margin-left:auto}
+.rp .rp-transport .mkgrp button{color:var(--amber);border-radius:0;padding-left:11px;padding-right:11px}
+.rp .rp-transport .mkgrp button:first-child{border-radius:8px 0 0 8px}
+.rp .rp-transport .mkgrp button:last-child{border-radius:0 8px 8px 0}
+.rp .rp-transport .mkgrp button+button{border-left:none}
+.rp .rp-transport .mkgrp .ic{width:12px;height:12px;vertical-align:-1px}
+.rp .rp-transport #mkAdd{font-size:11px}

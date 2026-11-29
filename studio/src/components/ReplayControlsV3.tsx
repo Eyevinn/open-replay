@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { actions, useData } from '../state/store'
+import { actions } from '../state/store'
 import { diffMs, epochMs, lengthOf, timecodeOf, clockOf } from '../lib/replayV3/ns'
 import { ReplayCommandError, type Command, type EndAction, type Instant, type ReplayEvent, type ReplayView } from '../lib/replayV3/types'
 import type { ReplayV3Client } from '../lib/replayV3/client'
@@ -68,7 +68,6 @@ function describeEvent(e: ReplayEvent): string {
 export function ControlsV3({ client, groupId, programStreamId, addTo, children }: { client: ReplayV3Client; groupId: string; programStreamId: string; /** The playlist "Save clip and add" appends to. */ addTo?: { id: string; name: string } | null; children?: ReactNode }) {
   const view = useReplayView(client)
   const events = useReplayEvents(client)
-  const { settings } = useData()
   const [error, setError] = useState('')
   const [windowMs, setWindowMs] = useState<number>(60_000)
   const [clipSpeed, setClipSpeed] = useState<number>(0.5)
@@ -110,11 +109,11 @@ export function ControlsV3({ client, groupId, programStreamId, addTo, children }
   const canCue = inAt !== null && outAt !== null && inOutLength !== null && inOutLength > 0
 
   const mark = useCallback(
-    async (at?: { rel_ms: number }, name?: string) => {
+    async (at?: { rel_ms: number }) => {
       const r = await run({ cmd: 'mark', ...(label.trim() ? { label: label.trim() } : {}), ...(at ? { at } : {}) })
       if (!r) return
       if (!r.mark) return setError('Strom did not say where the mark is.')
-      actions.addMark({ groupId, name: name ?? (label.trim() || 'Mark'), at: epochMs(r.mark.at), t: r.mark.at.t, tag: null })
+      actions.addMark({ groupId, at: epochMs(r.mark.at), t: r.mark.at.t })
       setNotice(`Marked ${clockOf(r.mark.at)}`)
       setLabel('')
     },
@@ -144,9 +143,7 @@ export function ControlsV3({ client, groupId, programStreamId, addTo, children }
       streamId: programStreamId,
       at: epochMs(inAt),
       durationMs: diffMs(outAt.t, inAt.t),
-      speed: clipSpeed >= 0.25 && clipSpeed <= 1 ? clipSpeed : 1,
-      tag: null,
-      starred: false,
+      tags: [],
       inT: inAt.t,
       outT: outAt.t,
     })
@@ -195,7 +192,6 @@ export function ControlsV3({ client, groupId, programStreamId, addTo, children }
   }, [playing, run, setIn, setOut, cue, mark])
 
   const margin = view.liveMargin
-  const tagNames = settings.markTags
 
   return (
     <div className="controls-v3" aria-label="Replay controls">
@@ -268,14 +264,9 @@ export function ControlsV3({ client, groupId, programStreamId, addTo, children }
               <button onClick={() => void mark()} title="Mark what is playing now (M)">
                 Mark
               </button>
-              <button onClick={() => void mark({ rel_ms: -8000 }, label.trim() || 'Mark −8 s')} title="Mark eight seconds earlier">
+              <button onClick={() => void mark({ rel_ms: -8000 })} title="Mark eight seconds earlier">
                 Mark −8 s
               </button>
-              {tagNames.slice(0, 4).map((t) => (
-                <button key={t} className="ghost" onClick={() => void mark(undefined, t)} title={`Mark as ${t}`}>
-                  {t}
-                </button>
-              ))}
             </span>
             <span className="ctl-group" aria-label="Clip">
               <button className={inAt ? 'on' : ''} onClick={setIn} title="Set in at the playhead (I)">

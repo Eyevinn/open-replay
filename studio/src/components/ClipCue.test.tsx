@@ -19,7 +19,7 @@ const group: Group = {
     { streamId: 'cam-2', key: 2, label: 'Camera 2', offsetMs: 0 },
   ],
 }
-const clip: Clip = { id: 'clip:1', groupId: 'g1', name: 'Goal', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 1, speed: 1, tag: null, starred: false }
+const clip: Clip = { id: 'clip:1', groupId: 'g1', number: 1, name: 'Goal', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 1, tags: [] }
 
 beforeEach(() => {
   cueClip.mockReset()

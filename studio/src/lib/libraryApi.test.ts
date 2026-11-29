@@ -23,18 +23,21 @@ afterEach(() => vi.unstubAllGlobals())
 describe('the library on the API', () => {
   it('reads marks, clips and playlists into the studio\'s shapes, with times left on the group axis', async () => {
     stubFetch({
-      '/marks': [{ id: 'mark:1', groupId: 'g1', name: 'Offside', t: '1800000000123456789', utcMs: 1799999963123, tag: 'Offside' }],
-      '/clips': [{ id: 'clip:1', groupId: 'g1', name: 'Goal', streamId: 'cam-1', inT: '1800000000000000000', outT: '1800000008000000000', utcMs: 1799999963000, speed: 0.5, tag: null, starred: true }],
+      '/marks': [{ id: 'mark:1', groupId: 'g1', t: '1800000000123456789', utcMs: 1799999963123 }],
+      '/clips': [{ id: 'clip:1', groupId: 'g1', number: 7, name: 'Clip 7', streamId: 'cam-1', inT: '1800000000000000000', outT: '1800000008000000000', utcMs: 1799999963000, tags: ['Goal', 'Offside'] }],
       '/playlists': [{ id: 'playlist:1', name: 'Highlights', items: [{ clipId: 'clip:1', speed: 0.5 }], endAction: 'loop' }],
     })
     const lib = await libraryApi.load()
-    expect(lib.marks[0]).toMatchObject({ id: 'mark:1', t: '1800000000123456789', at: 1799999963123, tag: 'Offside' })
-    expect(lib.clips[0]).toMatchObject({ inT: '1800000000000000000', outT: '1800000008000000000', durationMs: 8000, speed: 0.5, starred: true })
+    expect(lib.marks[0]).toEqual({ id: 'mark:1', groupId: 'g1', t: '1800000000123456789', at: 1799999963123 })
+    expect(lib.clips[0]).toMatchObject({ inT: '1800000000000000000', outT: '1800000008000000000', durationMs: 8000, number: 7, tags: ['Goal', 'Offside'] })
+    expect(lib.clips[0]).not.toHaveProperty('speed')
+    expect(lib.clips[0]).not.toHaveProperty('starred')
+    expect(lib.clips[0]).not.toHaveProperty('tag')
     expect(lib.playlists[0]).toEqual({ id: 'playlist:1', name: 'Highlights', items: [{ clipId: 'clip:1', speed: 0.5 }], endAction: 'loop' })
   })
 
   it('shows a wall-clock time for an item the API holds none for, 37 s behind the axis', async () => {
-    stubFetch({ '/marks': [{ id: 'mark:2', groupId: 'g1', name: 'm', t: '1800000000000000000', tag: null }], '/clips': [], '/playlists': [] })
+    stubFetch({ '/marks': [{ id: 'mark:2', groupId: 'g1', t: '1800000000000000000' }], '/clips': [], '/playlists': [] })
     const lib = await libraryApi.load()
     expect(lib.marks[0]?.at).toBe(1_800_000_000_000 - 37_000)
   })
@@ -46,25 +49,40 @@ describe('the library on the API', () => {
 
   it('sends a new clip with its own id and its group-axis range unchanged', async () => {
     const sent = stubFetch({ '/clips': {} })
-    const clip: Clip = { id: libraryId('clip'), groupId: 'g1', name: 'Goal', streamId: 'cam-1', inT: '1800000000000000000', outT: '1800000008000000000', at: 1_799_999_963_000, durationMs: 8000, speed: 0.5, tag: null, starred: false }
+    const clip: Clip = { id: libraryId('clip'), groupId: 'g1', number: 0, name: 'Goal', streamId: 'cam-1', inT: '1800000000000000000', outT: '1800000008000000000', at: 1_799_999_963_000, durationMs: 8000, tags: ['Goal'] }
     await libraryApi.createClip(clip)
     expect(clip.id).toMatch(/^clip:[0-9a-f-]{36}$/)
     expect(sent[0]).toMatchObject({ url: '/clips', method: 'POST' })
-    expect(sent[0]?.body).toMatchObject({ id: clip.id, groupId: 'g1', streamId: 'cam-1', inT: clip.inT, outT: clip.outT, speed: 0.5, utcMs: clip.at })
+    expect(sent[0]?.body).toMatchObject({ id: clip.id, groupId: 'g1', streamId: 'cam-1', inT: clip.inT, outT: clip.outT, tags: ['Goal'], utcMs: clip.at })
+    // The server gives the number, and the clip has no speed, star or single tag.
+    for (const k of ['number', 'speed', 'starred', 'tag']) expect(sent[0]?.body).not.toHaveProperty(k)
   })
 
   it('sends a mark with its exact time and a playlist with its entries and end action', async () => {
     const sent = stubFetch({ '/marks': {}, '/playlists': {} })
-    const mark: Mark = { id: 'mark:9', groupId: 'g1', name: 'm', t: '123', at: 5, tag: 'Goal' }
+    const mark: Mark = { id: 'mark:9', groupId: 'g1', t: '123', at: 5 }
     const playlist: Playlist = { id: 'playlist:9', name: 'P', items: [{ clipId: 'clip:1', speed: 1 }], endAction: 'live' }
     await libraryApi.createMark(mark)
     await libraryApi.createPlaylist(playlist)
-    expect(sent[0]?.body).toMatchObject({ id: 'mark:9', t: '123', utcMs: 5, tag: 'Goal' })
+    expect(sent[0]?.body).toEqual({ id: 'mark:9', groupId: 'g1', t: '123', utcMs: 5 })
     expect(sent[1]?.body).toMatchObject({ id: 'playlist:9', items: [{ clipId: 'clip:1', speed: 1 }], endAction: 'live' })
+  })
+
+  it('reads a clip with no tags as an empty list, and sends only the fields the API takes when a clip is patched', async () => {
+    const sent = stubFetch({ '/clips': [{ id: 'clip:2', groupId: 'g1', number: 1, name: 'Clip 1', streamId: 'cam-1', inT: '1', outT: '2' }], '/marks': [], '/playlists': [] })
+    expect((await libraryApi.load()).clips[0]?.tags).toEqual([])
+    await libraryApi.patchClip('clip:2', { tags: ['Goal'] })
+    expect(sent.at(-1)).toMatchObject({ url: '/clips/clip%3A2', method: 'PATCH', body: { tags: ['Goal'] } })
+  })
+
+  it('hands back the clip number the server gave a new clip', async () => {
+    stubFetch({ '/clips': { id: 'clip:3', groupId: 'g1', number: 12, name: 'Clip 12', streamId: 'cam-1', inT: '1', outT: '2', tags: [] } })
+    const doc = await libraryApi.createClip({ id: 'clip:3', groupId: 'g1', number: 0, name: 'Clip 12', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0, tags: [] })
+    expect(doc.number).toBe(12)
   })
 
   it('turns an error reply into a thrown message, preferring the detail', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'Bad Request', message: 'body/t TAI nanoseconds as a decimal string' }), { status: 400 })))
-    await expect(libraryApi.createMark({ id: 'mark:x', groupId: 'g', name: 'm', t: 'abc', at: 1, tag: null })).rejects.toThrow('body/t TAI nanoseconds as a decimal string')
+    await expect(libraryApi.createMark({ id: 'mark:x', groupId: 'g', t: 'abc', at: 1 })).rejects.toThrow('body/t TAI nanoseconds as a decimal string')
   })
 })

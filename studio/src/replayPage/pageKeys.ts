@@ -18,6 +18,10 @@ import { isOverlayOpen, isShortcutBlocked } from './overlays'
  * Either way the search stops at the first map that names the key (the one registered last, i.e. mounted last); a
  * `false` does not fall through to a lower map.
  *
+ * A map key `code:BracketLeft` names the physical key (`KeyboardEvent.code`) instead of the character, so it works
+ * on any layout (the Swedish Å and ¨ keys are BracketLeft and BracketRight). It is looked up before the character, and
+ * it takes a keydown handler only (no `up`).
+ *
  * `up` is for keys that mean something while held (K plus J or L): it runs on the key's keyup, whatever has focus by
  * then, and also when the window loses focus while the key is down (`blur`; the handler gets the blur event, not a
  * KeyboardEvent), so a key can never stay "held". Auto-repeat keydowns do not register the key again.
@@ -57,10 +61,11 @@ export function handlePageKey(e: KeyboardEvent): void {
   if (isTextTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return
   const key = keyName(e)
   if (isShortcutBlocked(e) || (key === 'escape' && isOverlayOpen())) return
-  const entry = entryOf(key)
+  const byCode = e.code ? entryOf(`code:${e.code}`) : undefined
+  const entry = byCode ?? entryOf(key)
   if (!entry) return
   const { down, up } = typeof entry === 'function' ? { down: entry, up: undefined } : entry
-  if (up && !held.has(key)) held.set(key, up)
+  if (up && !byCode && !held.has(key)) held.set(key, up)
   if (!down || down(e) !== false) e.preventDefault()
 }
 

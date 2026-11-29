@@ -31,7 +31,7 @@ export function ReplayPage({
   angle?: string | null
   /** The Angles row's cameras and the camera on program; without it the panel stays empty. */
   angles?: AnglesProps
-} & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir'>>) {
+} & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks'>>) {
   const view = useReplayView(client)
   const { connected } = view
   const { speed, setSpeed } = useSetSpeed(view.motion.live)

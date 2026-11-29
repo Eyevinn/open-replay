@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
 import { useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
+import { useReplayView } from '../lib/replayV3/useReplayV3'
+import { useMarks } from '../replayPage/useMarks'
 import { ReplayPage } from '../replayPage/ReplayPage'
 
 type Running = Extract<ReplayStatus, { running: true }>
@@ -16,9 +18,11 @@ export function RunningReplay({ groupId, title, status, legacy }: { groupId: str
 function V3Page({ groupId, title, status }: { groupId: string; title: string; status: Running }) {
   const [mixer, setMixer] = useMixerPoll(groupId, status)
   const client = useReplayClient({ baseUrl: status.stromUrl, flowId: status.flowId, group: status.group })
+  const marks = useMarks(groupId, client, useReplayView(client))
   return (
     <ReplayPage
       title={title}
+      marks={marks}
       client={client}
       programUrl={status.programUrl}
       angle={programLabel(status, mixer)}

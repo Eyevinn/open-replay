@@ -8,8 +8,8 @@ import { api } from './api'
  * offset itself, so nothing here converts them.
  */
 
-interface MarkDoc { id: string; groupId: string; name: string; t: string; utcMs?: number; tag: string | null }
-interface ClipDoc { id: string; groupId: string; name: string; streamId: string; inT: string; outT: string; utcMs?: number; speed: number; tag: string | null; starred: boolean }
+interface MarkDoc { id: string; groupId: string; t: string; utcMs?: number }
+interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; inT: string; outT: string; utcMs?: number; tags?: string[] }
 interface PlaylistDoc { id: string; name: string; groupId?: string; items: { clipId: string; speed: number }[]; endAction?: Playlist['endAction'] }
 
 /** TAI runs ahead of UTC by this much (leap seconds). Only used to show a time for an item the API holds no wall clock for. */
@@ -18,21 +18,22 @@ const approxUtcMs = (t: string) => Number(BigInt(t) / 1_000_000n) - TAI_AHEAD_OF
 
 export const libraryId = (kind: 'mark' | 'clip' | 'playlist') => `${kind}:${crypto.randomUUID()}`
 
-const markToApi = (m: Mark): MarkDoc => ({ id: m.id, groupId: m.groupId, name: m.name, t: m.t, utcMs: m.at, tag: m.tag })
-const markFromApi = (d: MarkDoc): Mark => ({ id: d.id, groupId: d.groupId, name: d.name, t: d.t, at: d.utcMs ?? approxUtcMs(d.t), tag: d.tag })
+const markToApi = (m: Mark): MarkDoc => ({ id: m.id, groupId: m.groupId, t: m.t, utcMs: m.at })
+const markFromApi = (d: MarkDoc): Mark => ({ id: d.id, groupId: d.groupId, t: d.t, at: d.utcMs ?? approxUtcMs(d.t) })
 
-const clipToApi = (c: Clip): ClipDoc => ({
+/** The server gives a new clip its number, so none is sent. */
+const clipToApi = (c: Clip): Omit<ClipDoc, 'number'> => ({
   id: c.id, groupId: c.groupId, name: c.name, streamId: c.streamId,
   inT: c.inT, outT: c.outT,
-  utcMs: c.at, speed: c.speed, tag: c.tag, starred: c.starred,
+  utcMs: c.at, tags: c.tags,
 })
 const clipFromApi = (d: ClipDoc): Clip => {
   const { inT, outT } = d
   return {
-    id: d.id, groupId: d.groupId, name: d.name, streamId: d.streamId,
+    id: d.id, groupId: d.groupId, number: d.number, name: d.name, streamId: d.streamId,
     inT, outT, at: d.utcMs ?? approxUtcMs(inT),
     durationMs: Number((BigInt(outT) - BigInt(inT)) / 1_000_000n),
-    speed: d.speed, tag: d.tag, starred: d.starred,
+    tags: d.tags ?? [],
   }
 }
 
@@ -64,8 +65,9 @@ export const libraryApi = {
   createMark: (m: Mark) => api<MarkDoc>('/marks', { method: 'POST', json: markToApi(m) }),
   deleteMark: (id: string) => del(`/marks/${encodeURIComponent(id)}`),
 
+  /** Answers with the clip as the server holds it, which has the clip's `number`. */
   createClip: (c: Clip) => api<ClipDoc>('/clips', { method: 'POST', json: clipToApi(c) }),
-  patchClip: (id: string, patch: { starred?: boolean; name?: string; tag?: string | null; speed?: number }) =>
+  patchClip: (id: string, patch: { name?: string; tags?: string[]; inT?: string; outT?: string; streamId?: string }) =>
     api<ClipDoc>(`/clips/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
   deleteClip: (id: string) => del(`/clips/${encodeURIComponent(id)}`),
 
@@ -79,7 +81,7 @@ export const libraryApi = {
   createTag: (groupId: string, name: string) => api<TagDoc>(tagsPath(groupId), { method: 'POST', json: { name } }),
   renameTag: (groupId: string, from: string, to: string) => api<TagDoc>(tagPath(groupId, from), { method: 'PATCH', json: { name: to } }),
   deleteTag: (groupId: string, name: string) => del(tagPath(groupId, name)),
-  /** The clips of a group with the tags the server holds on them (Studio's `Clip` has one `tag`, so the merge reads the raw docs). */
+  /** The clips of a group with the tags the server holds on them (the tag merge needs each clip's revision, so it reads the raw docs). */
   async listClipTags(groupId: string): Promise<ClipTags[]> {
     const docs = await api<{ id: string; rev?: string; tags?: string[] }[]>(`/clips?groupId=${encodeURIComponent(groupId)}&limit=1000`)
     return docs.map((d) => ({ id: d.id, rev: d.rev, tags: d.tags ?? [] }))

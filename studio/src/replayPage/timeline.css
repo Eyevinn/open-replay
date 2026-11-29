@@ -8,3 +8,8 @@
 .rp .rp-bar:hover .head,.rp .rp-bar:active .head{transform:scale(1.2)}
 .rp .rp-bar.off .fill{background:var(--amber);opacity:.8}
 .rp .rp-scrub select{font-size:15px;padding:6px 9px}
+/* Marks on the bar (#7): a numbered amber flag with a stem, above the knob. */
+.rp .rp-bar .mk{position:absolute;top:-12px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;cursor:pointer;z-index:2}
+.rp .rp-bar .mk b{font:700 10px/13px var(--mono);min-width:15px;padding:0 3px;text-align:center;border-radius:3px;background:var(--amber);color:#2a2000}
+.rp .rp-bar .mk i{width:2px;height:22px;background:var(--amber)}
+.rp .rp-bar .mk:hover b{background:#fff}

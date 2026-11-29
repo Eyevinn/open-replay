@@ -112,6 +112,12 @@ function write(op: () => Promise<unknown>) {
     })
 }
 
+/** Create a clip on the API and take the number the server gave it. */
+async function createClipOnServer(clip: Clip) {
+  const doc = await libraryApi.createClip(clip)
+  if (typeof doc?.number === 'number') update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, number: doc.number } : c)) }))
+}
+
 /**
  * Send what this browser held before the library moved, once. The new ids come from the old ones, so a
  * migration that stopped half way can run again: an id the API already has is counted as moved.
@@ -133,13 +139,16 @@ async function migrateLegacy(old: LibraryData): Promise<string> {
   let moved = 0
   let skipped = 0
   for (const m of old.marks) {
-    if (m.t && (await once(() => libraryApi.createMark({ ...m, id: legacyId('mark', m.id) })))) moved++
+    if (m.t && (await once(() => libraryApi.createMark({ ...m, id: legacyId('mark', m.id) })))) moved++ // a mark's old name and tag are dropped
     else skipped++
   }
   const clipIds = new Map<string, string>()
   for (const c of old.clips) {
     const id = legacyId('clip', c.id)
-    if (c.inT && c.outT && (await once(() => libraryApi.createClip({ ...c, id })))) {
+    // The first shape had one `tag`; it becomes the first of `tags`. Its speed and star are dropped.
+    const oldTag = (c as { tag?: string | null }).tag
+    const tags = c.tags ?? (oldTag ? [oldTag] : [])
+    if (c.inT && c.outT && (await once(() => libraryApi.createClip({ ...c, id, tags })))) {
       clipIds.set(c.id, id)
       moved++
     } else skipped++
@@ -347,12 +356,6 @@ export const actions = {
     }))
   },
 
-  toggleStar(clipId: string) {
-    const clip = data.clips.find((c) => c.id === clipId)
-    if (!clip) return
-    update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, starred: !c.starred } : c)) }))
-    write(() => libraryApi.patchClip(clipId, { starred: !clip.starred }))
-  },
   deleteClip(clipId: string) {
     update((d) => ({
       ...d,
@@ -365,10 +368,10 @@ export const actions = {
     const mark = data.marks.find((m) => m.id === markId)
     const first = mark && data.groups.find((g) => g.id === mark.groupId)?.members[0]
     if (!mark || !first) return
-    const clip: Clip = { id: libraryId('clip'), groupId: mark.groupId, name: mark.name, streamId: first.streamId, at: mark.at, durationMs: 10_000, speed: 1, tag: mark.tag, starred: false, inT: mark.t, outT: addMs(mark.t, 10_000) }
+    const clip: Clip = { id: libraryId('clip'), groupId: mark.groupId, number: 0, name: 'Clip', streamId: first.streamId, at: mark.at, durationMs: 10_000, tags: [], inT: mark.t, outT: addMs(mark.t, 10_000) }
     update((d) => ({ ...d, marks: d.marks.filter((m) => m.id !== markId), clips: [...d.clips, clip] }))
     write(async () => {
-      await libraryApi.createClip(clip)
+      await createClipOnServer(clip)
       await libraryApi.deleteMark(markId)
     })
   },
@@ -378,10 +381,11 @@ export const actions = {
     write(() => libraryApi.createMark(full))
     return full.id
   },
-  addClip(clip: Omit<Clip, 'id'>): string {
-    const full: Clip = { ...clip, id: libraryId('clip') }
+  /** The clip shows at once with number 0; the server's number replaces it when the clip is saved. */
+  addClip(clip: Omit<Clip, 'id' | 'number'>): string {
+    const full: Clip = { ...clip, id: libraryId('clip'), number: 0 }
     update((d) => ({ ...d, clips: [...d.clips, full] }))
-    write(() => libraryApi.createClip(full))
+    write(() => createClipOnServer(full))
     return full.id
   },
   deleteMark(markId: string) {
@@ -404,9 +408,9 @@ export const actions = {
     write(() => libraryApi.deletePlaylist(id))
   },
   addItem(playlistId: string, clipId: string) {
-    const clip = data.clips.find((c) => c.id === clipId)
-    if (!clip) return
-    editItems(playlistId, (items) => [...items, { clipId, speed: clip.speed }])
+    if (!data.clips.some((c) => c.id === clipId)) return
+    // A playlist entry starts at 100 % (ADR-0004): not the fader's speed, and a clip has none.
+    editItems(playlistId, (items) => [...items, { clipId, speed: 1 }])
   },
   removeItem(playlistId: string, index: number) {
     editItems(playlistId, (items) => items.filter((_, i) => i !== index))

@@ -51,26 +51,24 @@ export interface Mark {
   t: string
   id: string
   groupId: string
-  name: string
+  /** Wall-clock time in epoch ms, for showing. The page numbers marks in time order; a mark has no name and no tag (ADR-0004). */
   at: number
-  tag: string | null
 }
 
-/** A range on one stream, with a speed. It points into the recording and is never a copy. */
+/** A range on one stream with tags and no speed (a single clip plays at the fader's). It points into the recording and is never a copy. */
 export interface Clip {
   /** Exact in and out on the group's axis, nanoseconds as decimal strings. */
   inT: string
   outT: string
   id: string
   groupId: string
+  /** A running number per group, given by the server and never reused. 0 until the server has answered a new clip. */
+  number: number
   name: string
   streamId: StreamId
   at: number
   durationMs: number
-  /** 0.25 to 1. */
-  speed: number
-  tag: string | null
-  starred: boolean
+  tags: string[]
 }
 
 export interface PlaylistItem {

@@ -7,6 +7,7 @@ import { RpIcon, toast } from './overlays'
 import { usePageKeys } from './pageKeys'
 import { Timeline } from './Timeline'
 import { Transport } from './Transport'
+import type { MarksCtl } from './useMarks'
 import { angleText, clipTagText, liveTagText, type ClipInfo, type PlaylistInfo } from './viewerText'
 import { dbToVolume, loadSoundPrefs, MAX_VOLUME_DB, MIN_VOLUME_DB, saveSound, saveVolumeDb } from './viewerPrefs'
 import './viewer.css'
@@ -34,10 +35,12 @@ export interface ViewerProps {
   resumeSpeed?: number
   /** Moves the fader's cap at once; the page owns the value. */
   setResumeSpeed?: (factor: number) => void
+  /** The group's marks (#7). */
+  marks?: MarksCtl
 }
 
 /** The "Live / program" panel body: sound controls and meters, the program picture with its tags, and full screen. */
-export function Viewer({ client, view, programUrl, angle, clip = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop }: ViewerProps) {
+export function Viewer({ client, view, programUrl, angle, clip = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks }: ViewerProps) {
   const vid = useRef<HTMLDivElement>(null)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
   const { live, speed, cursor } = view.motion
@@ -147,8 +150,8 @@ export function Viewer({ client, view, programUrl, angle, clip = null, playlist 
           </button>
         </div>
       </div>
-      <Timeline client={client} view={view} />
-      <Transport client={client} view={view} resumeSpeed={resumeSpeed} setResumeSpeed={setResumeSpeed} />
+      <Timeline client={client} view={view} marks={marks} />
+      <Transport client={client} view={view} resumeSpeed={resumeSpeed} setResumeSpeed={setResumeSpeed} marks={marks} />
     </>
   )
 }

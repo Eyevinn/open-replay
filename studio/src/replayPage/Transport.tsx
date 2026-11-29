@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { Command, ReplayView } from '../lib/replayV3/types'
+import type { MarksCtl } from './useMarks'
 import { RpIcon, toast } from './overlays'
 import { usePageKeys } from './pageKeys'
 import { isScrubbing, positionOf } from './position'
@@ -19,10 +20,12 @@ export interface TransportProps {
   resumeSpeed: number
   /** Moves the fader's cap at once (J, L, Back to live, Play from 0). */
   setResumeSpeed: (factor: number) => void
+  /** The group's marks (#7): the ◀ ◆ ▶ group and the keys M, [ and ]. Without it neither is there. */
+  marks?: MarksCtl
 }
 
 /** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). */
-export function Transport({ client, view, resumeSpeed, setResumeSpeed }: TransportProps) {
+export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks }: TransportProps) {
   const { live, speed } = view.motion
   const isLive = live === true
   const playing = isLive || (speed !== null && speed !== 0)
@@ -135,6 +138,14 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed }: Transpo
     },
     arrowleft: arrow(-1),
     arrowright: arrow(1),
+    ...(marks
+      ? {
+          m: () => marks.drop(),
+          // [ and ] go by the physical key: the Å and ¨ keys on a Swedish keyboard, no Option needed.
+          'code:BracketLeft': () => marks.step(-1),
+          'code:BracketRight': () => marks.step(1),
+        }
+      : {}),
   })
 
   return (
@@ -157,7 +168,24 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed }: Transpo
       <button type="button" id="liveBtn" title="Back to live (Shift+Space)" disabled={isLive} onClick={goLive}>
         Back to live
       </button>
-      {/* #7: the marks group, Mark In and Mark Out, goes here (margin-left:auto) */}
+      {marks && (
+        <span className="mkgrp">
+          <button type="button" id="mkPrev" title="Previous mark ([)" aria-label="Previous mark" onClick={() => marks.step(-1)}>
+            <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M17 4.5v15L4.5 12z" fill="currentColor" />
+            </svg>
+          </button>
+          <button type="button" id="mkAdd" title="Drop a mark here (M). Click a mark on the timeline to go there, right-click to delete it." aria-label="Drop a mark" onClick={() => marks.drop()}>
+            ◆
+          </button>
+          <button type="button" id="mkNext" title="Next mark (])" aria-label="Next mark" onClick={() => marks.step(1)}>
+            <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 4.5v15L19.5 12z" fill="currentColor" />
+            </svg>
+          </button>
+        </span>
+      )}
+      {/* #7 part B: Mark In and Mark Out go after the group */}
     </div>
   )
 }

@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react'
 import { WhepVideo } from '../components/WhepVideo'
 import type { ReplayV3Client } from '../lib/replayV3/client'
-import { timecodeOf } from '../lib/replayV3/ns'
+import { diffMs, timecodeOf } from '../lib/replayV3/ns'
 import type { ReplayView } from '../lib/replayV3/types'
 import { RpIcon, toast } from './overlays'
+import { SECONDS_AFTER_MS } from './clipsLogic'
+import { positionOf } from './position'
 import { usePageKeys } from './pageKeys'
 import { Timeline } from './Timeline'
 import { Transport } from './Transport'
@@ -43,11 +45,18 @@ export interface ViewerProps {
 }
 
 /** The "Live / program" panel body: sound controls and meters, the program picture with its tags, and full screen. */
-export function Viewer({ client, view, programUrl, angle, clip = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping }: ViewerProps) {
+export function Viewer({ client, view, programUrl, angle, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping }: ViewerProps) {
   const vid = useRef<HTMLDivElement>(null)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
   const { live, speed, cursor } = view.motion
   const behindMs = view.onAir.behindLiveEstimateMs ?? view.onAir.behindLiveMs
+
+  // A clip open in edit mode (#7) is the clip on the picture, unless the page names another.
+  const open = clipping?.open ?? null
+  const clip: ClipInfo | null = clipProp ?? (open ? { name: open.name, lengthMs: diffMs(open.outT, open.inT) } : null)
+  const { start } = positionOf(view)
+  const clipWindow = open && start ? { inMs: diffMs(open.inT, start.t), outMs: diffMs(open.outT, start.t), endMs: diffMs(open.outT, start.t) + SECONDS_AFTER_MS } : null
+  const cuedNow = cued || (open !== null && view.motion.cue !== null)
 
   const pause = () => {
     void Promise.resolve(client.send({ cmd: 'pause' })).catch((e: unknown) => toast(`Could not pause: ${e instanceof Error ? e.message : String(e)}`))
@@ -56,13 +65,16 @@ export function Viewer({ client, view, programUrl, angle, clip = null, playlist 
   usePageKeys({
     escape: () => {
       if (!clip) return false
-      pause()
-      toast('Left the clip')
+      if (open && clipping) clipping.closeClip('esc')
+      else {
+        pause()
+        toast('Left the clip')
+      }
       return undefined
     },
   })
 
-  const tag = liveTagText({ live, speed, behindMs, clip: clip !== null, cued })
+  const tag = liveTagText({ live, speed, behindMs, clip: clip !== null, cued: cuedNow })
   const clipText = clipTagText(clip, playlist)
   const shownSpeed = speed ? speed : resumeSpeed
 
@@ -138,7 +150,7 @@ export function Viewer({ client, view, programUrl, angle, clip = null, playlist 
             <span className="rp-ctx">
               <span>{clipText}</span>
               {!playlist && (
-                <button type="button" title="Close the clip and stay on this frame (Esc)" aria-label="Close the clip" onClick={pause}>
+                <button type="button" title="Close the clip and stay on this frame (Esc)" aria-label="Close the clip" onClick={() => (open && clipping ? clipping.closeClip('x') : pause())}>
                   ×
                 </button>
               )}
@@ -153,7 +165,7 @@ export function Viewer({ client, view, programUrl, angle, clip = null, playlist 
           </button>
         </div>
       </div>
-      <Timeline client={client} view={view} marks={marks} clipping={clipping} />
+      <Timeline client={client} view={view} clip={clipWindow} marks={marks} clipping={clipping} />
       <Transport client={client} view={view} resumeSpeed={resumeSpeed} setResumeSpeed={setResumeSpeed} marks={marks} clipping={clipping} />
     </>
   )

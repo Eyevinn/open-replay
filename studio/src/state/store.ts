@@ -418,6 +418,18 @@ export const actions = {
       })
     })
   },
+  /** Trim a clip's In and Out (#7 edit mode): shows at once, then the API is told. */
+  updateClip(clipId: string, patch: { inT?: string; outT?: string }) {
+    update((d) => ({
+      ...d,
+      clips: d.clips.map((c) => {
+        if (c.id !== clipId) return c
+        const n = { ...c, ...patch }
+        return { ...n, durationMs: Number((BigInt(n.outT) - BigInt(n.inT)) / 1_000_000n) }
+      }),
+    }))
+    write(() => libraryApi.patchClip(clipId, patch))
+  },
   deleteMark(markId: string) {
     update((d) => ({ ...d, marks: d.marks.filter((m) => m.id !== markId) }))
     write(() => libraryApi.deleteMark(markId))

@@ -38,3 +38,28 @@ export function frameClock(startUtc: string | null | undefined, ms: number, fram
   const p = (n: number) => String(n).padStart(2, '0')
   return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}:${p(Math.floor(d.getUTCMilliseconds() / frameMs))}`
 }
+
+/** The least a dragged handle leaves between In and Out, ms. */
+export const MIN_CLIP_MS = 200
+/** Mark In / Mark Out in edit mode refuse a playhead closer than this to the other end, ms. */
+export const TRIM_GUARD_MS = 100
+/** Seconds after Out that the cue runs on (#11's setting, fixed at 1 s until #11), ms. */
+export const SECONDS_AFTER_MS = 1000
+
+/** Where a dragged handle lands: In stays `MIN_CLIP_MS` before Out, Out `MIN_CLIP_MS` after In. Times in ms from the start. */
+export function dragHandle(h: 'in' | 'out', ms: number, inMs: number, outMs: number): number {
+  return h === 'in' ? Math.min(ms, outMs - MIN_CLIP_MS) : Math.max(ms, inMs + MIN_CLIP_MS)
+}
+
+/** Whether Mark In / Mark Out may move an end of the open clip to `t`; null when it may, else the toast. */
+export function trimRefusal(h: 'in' | 'out', t: Ns, clip: { inT: Ns; outT: Ns }): string | null {
+  const guard = BigInt(TRIM_GUARD_MS) * 1_000_000n
+  if (h === 'in') return BigInt(t) >= BigInt(clip.outT) - guard ? 'In must be before Out' : null
+  return BigInt(t) <= BigInt(clip.inT) + guard ? 'Out must be after In' : null
+}
+
+/** Going to `t` leaves the open clip when it is more than 2 s before In or after Out. */
+export function outsideClip(t: Ns, clip: { inT: Ns; outT: Ns }): boolean {
+  const two = 2_000_000_000n
+  return BigInt(t) < BigInt(clip.inT) - two || BigInt(t) > BigInt(clip.outT) + two
+}

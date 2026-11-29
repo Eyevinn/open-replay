@@ -29,7 +29,7 @@ function playheadT(view: ReplayView): string | null {
 }
 
 /** The marks of a group, kept on the API through the store, and the commands that use them. */
-export function useMarks(groupId: string, client: Pick<ReplayV3Client, 'send'>, view: ReplayView): MarksCtl {
+export function useMarks(groupId: string, client: Pick<ReplayV3Client, 'send'>, view: ReplayView, onGoto?: (t: string) => void): MarksCtl {
   const { marks: all } = useData()
   const mine = useMemo(() => all.filter((m) => m.groupId === groupId), [all, groupId])
   const marks = useMemo(() => numberMarks(mine), [mine])
@@ -44,7 +44,15 @@ export function useMarks(groupId: string, client: Pick<ReplayV3Client, 'send'>, 
     [client],
   )
 
-  const goto = useCallback((m: NumberedMark) => void send({ cmd: 'seek', to: { t: m.t }, speed: 0 }), [send])
+  const gotoRef = useRef(onGoto)
+  gotoRef.current = onGoto
+  const goto = useCallback(
+    (m: NumberedMark) => {
+      gotoRef.current?.(m.t) // an open clip (#7) and a playing playlist (#10) may end here
+      void send({ cmd: 'seek', to: { t: m.t }, speed: 0 })
+    },
+    [send],
+  )
 
   const drop = useCallback(() => {
     void (async () => {

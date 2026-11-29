@@ -230,6 +230,7 @@ describe('clip bars', () => {
     stored = [clip(7, 3500, 3510)]
     const { send } = setup(viewAt(1000), [])
     fireEvent.pointerDown(clipBars()[0]!, { button: 0, clientX: 10 })
-    expect(send).not.toHaveBeenCalled()
+    // it opens the clip (cue) and does not scrub (no seek to the pointer)
+    expect(send.mock.calls.map((c) => c[0].cmd)).toEqual(['cue'])
   })
 })

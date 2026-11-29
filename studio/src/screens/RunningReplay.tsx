@@ -21,11 +21,22 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
   const [mixer, setMixer] = useMixerPoll(groupId, status)
   const client = useReplayClient({ baseUrl: status.stromUrl, flowId: status.flowId, group: status.group })
   const view = useReplayView(client)
-  const marks = useMarks(groupId, client, view)
   // The camera selected now is the one on program; the sources run in the order of the group's members.
   const { groups } = useData()
   const program = mixer.program
-  const clipping = useClipping(groupId, client, () => (program === null ? null : (groups.find((g) => g.id === groupId)?.members[program]?.streamId ?? null)))
+  const members = groups.find((g) => g.id === groupId)?.members ?? []
+  const clipping = useClipping(groupId, client, () => (program === null ? null : (members[program]?.streamId ?? null)), {
+    view,
+    camera: {
+      indexOf: (streamId) => {
+        const i = members.findIndex((m) => m.streamId === streamId)
+        return i < 0 ? null : i
+      },
+      program,
+      onProgram: (p) => setMixer({ ...mixer, program: p }),
+    },
+  })
+  const marks = useMarks(groupId, client, view, clipping.gotoMark)
   return (
     <ReplayPage
       title={title}

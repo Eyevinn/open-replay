@@ -50,6 +50,7 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, cl
 
   const goLive = () => {
     if (isLive) return
+    clipping?.leave() // Back to live, N, Shift+Space and a jump into live end the clip edit
     setResumeSpeed(1)
     send({ cmd: 'live', margin_ms: pos.marginMs })
   }
@@ -69,7 +70,10 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, cl
     if (isScrubbing()) return
     if (playing) return send({ cmd: 'pause' })
     if (!resumeSpeed) setResumeSpeed(1)
-    send({ cmd: 'play', speed: resume })
+    const play = () => send({ cmd: 'play', speed: resume })
+    // Strom drops a cue when the playhead left In..Out: in edit mode it is cued again, back on the playhead, first.
+    if (clipping?.open) void clipping.preparePlay(view.motion.cursor?.at.t ?? null).then(play)
+    else play()
   }
   const frameMs = view.grid.outputFrameNs ? view.grid.outputFrameNs / 1e6 : FRAME_FALLBACK_MS
   const step = (dir: 1 | -1) => {

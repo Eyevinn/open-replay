@@ -5,7 +5,7 @@ import type { ReplayView } from '../lib/replayV3/types'
 import { toast } from './overlays'
 import type { MarksCtl } from './useMarks'
 import type { ClippingCtl } from './useClipping'
-import { frameClock, spanWidth } from './clipsLogic'
+import { dragHandle, frameClock, SECONDS_AFTER_MS, spanWidth } from './clipsLogic'
 import { lenOf } from './viewerText'
 import { barWin, clockAt, percentOf, timeAt, WINDOW_CHOICES, type ClipWindow } from './timelineMath'
 import { DEFAULT_LIVE_MARGIN_MS, positionOf, setScrubbing } from './position'
@@ -27,13 +27,16 @@ export interface TimelineProps {
 }
 
 /** The timeline row: start time, the bar you scrub, end time, and the window menu. */
-export function Timeline({ client, view, clip = null, entry = null, marks, clipping }: TimelineProps) {
+export function Timeline({ client, view, clip: clipProp = null, entry = null, marks, clipping }: TimelineProps) {
   const [winS, setWinS] = useState(loadWindow)
   /** While dragging: the pointer's time (ms from the start), so the knob follows at once. */
   const [dragMs, setDragMs] = useState<number | null>(null)
   const bar = useRef<HTMLDivElement>(null)
   const drag = useRef<{ lastMs: number; raf: number | null } | null>(null)
   const win = useRef<[number, number]>([0, 0])
+  /** While a handle is dragged (#7 edit mode): which, and its time in ms from the start. */
+  const [handle, setHandle] = useState<{ h: 'in' | 'out'; ms: number } | null>(null)
+  const hdrag = useRef<{ h: 'in' | 'out'; ms: number; raf: number | null } | null>(null)
 
   const pos = positionOf(view)
   const { start, known, liveMs } = pos
@@ -58,6 +61,14 @@ export function Timeline({ client, view, clip = null, entry = null, marks, clipp
   }, [hold, cursorKey])
   const held = hold && hold.key === cursorKey ? hold.ms : null
   const tMs = dragMs ?? held ?? cursorMs
+  // The window is worked out again while a handle is dragged, so it follows the trim.
+  const clip: ClipWindow | null =
+    clipProp && handle
+      ? handle.h === 'in'
+        ? { ...clipProp, inMs: handle.ms }
+        : { ...clipProp, outMs: handle.ms, endMs: handle.ms + SECONDS_AFTER_MS }
+      : clipProp
+  const handles = clip !== null && clipping?.open != null && clipping.inT === null
   const w = barWin({ liveMs, tMs, winS, clip, entry })
   win.current = w
   const pct = known ? percentOf(tMs, w) : 0
@@ -84,6 +95,38 @@ export function Timeline({ client, view, clip = null, entry = null, marks, clipp
     [],
   )
 
+  const downHandle = (e: RPointerEvent, h: 'in' | 'out') => {
+    if (e.button !== 0 || !clip) return
+    e.stopPropagation() // a press on a handle does not scrub
+    bar.current?.setPointerCapture?.(e.pointerId)
+    const ms = h === 'in' ? clip.inMs : clip.outMs
+    hdrag.current = { h, ms, raf: null }
+    setScrubbing(true)
+    setHandle({ h, ms })
+    send({ cmd: 'pause' })
+  }
+  const moveHandle = (e: RPointerEvent) => {
+    const d = hdrag.current
+    if (!d || !clip) return
+    d.ms = Math.round(dragHandle(d.h, pointerMs(e), clip.inMs, clip.outMs))
+    setHandle({ h: d.h, ms: d.ms })
+    if (d.raf === null) {
+      d.raf = requestAnimationFrame(() => {
+        d.raf = null
+        seek(d.ms, 0) // the picture shows the frame under the handle
+      })
+    }
+  }
+  const upHandle = () => {
+    const d = hdrag.current
+    if (!d) return
+    if (d.raf !== null) cancelAnimationFrame(d.raf)
+    hdrag.current = null
+    setScrubbing(false)
+    setHandle(null)
+    if (start) clipping?.trim(d.h, addMs(start.t, d.ms)) // saved, cued again, then seek to the handle
+  }
+
   const down = (e: RPointerEvent) => {
     if (e.button !== 0 || !known) return // only the main button scrubs; the right button does not
     e.currentTarget.setPointerCapture?.(e.pointerId)
@@ -95,6 +138,7 @@ export function Timeline({ client, view, clip = null, entry = null, marks, clipp
     seek(ms, 0) // go there and pause in one step
   }
   const move = (e: RPointerEvent) => {
+    if (hdrag.current) return moveHandle(e)
     const d = drag.current
     if (!d) return
     d.lastMs = pointerMs(e)
@@ -107,6 +151,7 @@ export function Timeline({ client, view, clip = null, entry = null, marks, clipp
     }
   }
   const up = () => {
+    if (hdrag.current) return upHandle()
     const d = drag.current
     if (!d) return
     if (d.raf !== null) cancelAnimationFrame(d.raf)
@@ -150,6 +195,22 @@ export function Timeline({ client, view, clip = null, entry = null, marks, clipp
                 />,
               ]
             })
+          : null}
+        {known && start && handles && clip
+          ? (() => {
+              const frameMs = view.grid.outputFrameNs ? view.grid.outputFrameNs / 1e6 : 40
+              const a = percentOf(clip.inMs, w)
+              const e = percentOf(clip.outMs, w)
+              return [
+                <div key="rng" className="rng" style={{ left: `${a.toFixed(3)}%`, width: spanWidth(a, e) }} />,
+                <div key="in" className="io in drag" data-h="in" style={{ left: `${a.toFixed(3)}%` }} title={`In ${frameClock(start.utc, clip.inMs, frameMs)} · drag to trim`} onPointerDown={(ev) => downHandle(ev, 'in')}>
+                  IN
+                </div>,
+                <div key="out" className="io out drag" data-h="out" style={{ left: `${e.toFixed(3)}%` }} title={`Out ${frameClock(start.utc, clip.outMs, frameMs)} · drag to trim`} onPointerDown={(ev) => downHandle(ev, 'out')}>
+                  OUT
+                </div>,
+              ]
+            })()
           : null}
         {known && start && clipping && clipping.inT !== null
           ? (() => {

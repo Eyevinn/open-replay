@@ -1,0 +1,10 @@
+/* The Output panel (#11). From the mockup's .ugrid, select.plain and input.plain. */
+.rp .ugrid{display:grid;grid-template-columns:1fr 1fr 1.5fr 1fr;gap:12px;font-size:15px;margin-top:4px}
+.rp .ugrid span{color:var(--dim)}
+.rp .ugrid b{display:block;margin-top:10px;font-size:16px}
+.rp select.plain,.rp input.plain{background:none;border:none;padding:0;margin-top:10px;font-weight:700;font-size:16px;color:var(--text);-webkit-appearance:none;appearance:none;cursor:pointer}
+.rp input.plain{color:var(--amber);font-size:18px;width:70px;-moz-appearance:textfield}
+.rp input.plain::-webkit-inner-spin-button{display:none}
+.rp .ugrid input{width:60px;margin-top:4px;color:var(--amber);font-weight:700}
+.rp #uQ.cued{color:var(--amber)}
+.rp .rp-pill.air.on{background:var(--red);border-color:var(--red);color:#fff}

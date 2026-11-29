@@ -5,7 +5,8 @@ import type { ReplayView } from '../lib/replayV3/types'
 import { toast } from './overlays'
 import type { MarksCtl } from './useMarks'
 import type { ClippingCtl } from './useClipping'
-import { dragHandle, frameClock, SECONDS_AFTER_MS, spanWidth } from './clipsLogic'
+import { dragHandle, frameClock, spanWidth } from './clipsLogic'
+import { useOutputSettings } from './useOutputSettings'
 import { lenOf } from './viewerText'
 import { barWin, clockAt, percentOf, timeAt, WINDOW_CHOICES, type ClipWindow } from './timelineMath'
 import { DEFAULT_LIVE_MARGIN_MS, positionOf, setScrubbing } from './position'
@@ -38,6 +39,7 @@ export function Timeline({ client, view, clip: clipProp = null, entry = null, ma
   const [handle, setHandle] = useState<{ h: 'in' | 'out'; ms: number } | null>(null)
   const hdrag = useRef<{ h: 'in' | 'out'; ms: number; raf: number | null } | null>(null)
 
+  const afterMs = Number(useOutputSettings(view.grid.outputFrameNs).ns / 1_000_000n)
   const pos = positionOf(view)
   const { start, known, liveMs } = pos
   const cursor = view.motion.cursor
@@ -66,7 +68,7 @@ export function Timeline({ client, view, clip: clipProp = null, entry = null, ma
     clipProp && handle
       ? handle.h === 'in'
         ? { ...clipProp, inMs: handle.ms }
-        : { ...clipProp, outMs: handle.ms, endMs: handle.ms + SECONDS_AFTER_MS }
+        : { ...clipProp, outMs: handle.ms, endMs: handle.ms + afterMs }
       : clipProp
   const handles = clip !== null && clipping?.open != null && clipping.inT === null
   const w = barWin({ liveMs, tMs, winS, clip, entry })

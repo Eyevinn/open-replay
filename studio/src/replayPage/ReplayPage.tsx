@@ -12,6 +12,11 @@ import { Angles, type AnglesProps } from './Angles'
 import { Viewer, type ViewerProps } from './Viewer'
 import { QuickPanel, type QuickProps } from './QuickPanel'
 import { SidePanel, type ClipsTabProps } from './ClipsTab'
+import { OnAirPill } from './OnAirPill'
+import { OutputPanel } from './OutputPanel'
+import type { SideTab } from './clipsTabLogic'
+import type { PlaylistCtl } from './usePlaylistCtl'
+import { useData } from '../state/store'
 import './replayPage.css'
 
 /**
@@ -26,6 +31,7 @@ export function ReplayPage({
   angles,
   quick,
   side,
+  output,
   ...viewer
 }: {
   title: string
@@ -39,8 +45,11 @@ export function ReplayPage({
   quick?: QuickProps
   /** The right-hand panel's tabs and the Clips tab (#9); without it the panel stays empty. */
   side?: ClipsTabProps
+  /** The Output panel's playlist (the open one and its run) and the right-hand tab showing (#11). */
+  output?: { playlist: PlaylistCtl | null; tab: SideTab }
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
   const view = useReplayView(client)
+  const { tally } = useData()
   const { connected } = view
   const { speed, setSpeed } = useSetSpeed(view.motion.live)
   const app = useRef<HTMLDivElement>(null)
@@ -69,10 +78,7 @@ export function ReplayPage({
               Offline
             </span>
           )}
-          <span className="rp-pill air">
-            <i />
-            <span>NOT ON AIR</span>
-          </span>
+          <OnAirPill on={tally} id="tally" />
           <a className="gear" href={href('settings')} title="Settings" aria-label="Settings">
             <Icon name="gear" size={17} />
           </a>
@@ -80,7 +86,7 @@ export function ReplayPage({
         <main>
           <div className="a-top">
             <section className="rp-panel" id="prog">
-              <Viewer client={client} view={view} programUrl={programUrl} angle={angle} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} />
+              <Viewer client={client} view={view} programUrl={programUrl} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} />
             </section>
             <section className="rp-panel a-speed speed">
               <span className="lbl">Speed</span>
@@ -97,9 +103,7 @@ export function ReplayPage({
             {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} {...side} />}
           </section>
           <section className="rp-panel a-ut">
-            <div className="phead">
-              <h2>Output</h2>
-            </div>
+            <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} tally={tally} />
           </section>
         </main>
       </div>

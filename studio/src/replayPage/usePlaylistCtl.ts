@@ -6,7 +6,6 @@ import type { PlaylistActions } from './chipMenus'
 import { toast } from './overlays'
 import { NEW_PLAYLIST, nextAfterMove, nextAfterRemove, nowIndex, reconcileNext, stepNext } from './playlistTabLogic'
 import { usePlaylistRun } from './usePlaylistRun'
-import { SECONDS_AFTER_MS } from './clipsLogic'
 
 /** The open playlist of a group and its Next pointer (#10 part A). */
 export interface PlaylistCtl {
@@ -51,9 +50,9 @@ const ids = (p: Playlist | null) => (p ? p.items.map((i) => i.clipId) : [])
 /**
  * `ensureOne`: a group always has at least one playlist, so a group that has none (made before playlists existed) gets
  * "New playlist" once the library has loaded. Only one hook of a page should ask for it. `run: false` leaves the backend's run alone (a second
- * controller that only wants the Next rules). `isPlaying` replaces the run's answer, for tests.
+ * controller that only wants the Next rules). `isPlaying` replaces the run's answer, for tests. `secondsAfter` (#11, seconds, one by default) goes to the backend with Play: it is held after the last entry's Out.
  */
-export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = true, isPlaying: playing }: { ensureOne?: boolean; run?: boolean; isPlaying?: (p: Playlist) => boolean } = {}): PlaylistCtl {
+export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = true, isPlaying: playing, secondsAfter = 1 }: { ensureOne?: boolean; run?: boolean; isPlaying?: (p: Playlist) => boolean; secondsAfter?: number } = {}): PlaylistCtl {
   const { playlists: all, openPlaylists, library } = useData()
   const playlists = useMemo(() => all.filter((p) => p.groupId === groupId), [all, groupId])
   const open = openOf(playlists, openPlaylists, groupId)
@@ -99,6 +98,8 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   const snapshot = useRef<{ playlistId: string; ids: string[] } | null>(null)
   const runRef = useRef(runCtl)
   runRef.current = runCtl
+  const afterRef = useRef(secondsAfter)
+  afterRef.current = secondsAfter
   const playingRef = useRef(playing)
   playingRef.current = playing
   const isPlaying = useCallback((p: Playlist) => playingRef.current?.(p) ?? (runRef.current.active && runRef.current.run?.playlistId === p.id), [])
@@ -116,7 +117,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     // Earlier edits go to the server first: the runner reads the playlist from there.
     void actions
       .settled()
-      .then(() => runRef.current.play(o.id, SECONDS_AFTER_MS / 1000))
+      .then(() => runRef.current.play(o.id, afterRef.current))
       .then((started) => {
         if (started) snapshot.current = { playlistId: o.id, ids: ids0 }
       })

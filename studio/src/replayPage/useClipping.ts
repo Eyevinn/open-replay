@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { setPreview, take } from '../lib/replayApi'
 import type { ReplayV3Client } from '../lib/replayV3/client'
-import { addMs, epochMs } from '../lib/replayV3/ns'
+import { epochMs } from '../lib/replayV3/ns'
 import type { Command, Ns, ReplayView } from '../lib/replayV3/types'
 import type { Clip } from '../model'
 import { actions, useData } from '../state/store'
-import { markOutAt, NO_MARKING, outsideClip, SECONDS_AFTER_MS, shownOut, trimRefusal, withIn, type Marking } from './clipsLogic'
+import { markOutAt, NO_MARKING, outsideClip, shownOut, trimRefusal, withIn, type Marking } from './clipsLogic'
 import { toast } from './overlays'
+import { outAfter } from './outputLogic'
+import { useOutputSettings } from './useOutputSettings'
 
 /** What the transport and the timeline need for Mark In, Mark Out and the group's clips. */
 export interface ClippingCtl {
@@ -101,6 +103,10 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
   openRef.current = open
   const opts = useRef(options)
   opts.current = options
+  // Seconds after and the end action (#11) for the cue; read when it is sent, so the newest values go.
+  const out = useOutputSettings(options.view?.grid.outputFrameNs)
+  const outRef = useRef(out)
+  outRef.current = out
 
   const send = useCallback(
     async (cmd: Command) => {
@@ -115,7 +121,7 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
   /** `cue` the clip's In to Out plus the seconds after, then `seek` to `at` when given (a cue parks on In). */
   const cue = useCallback(
     async (inT: Ns, outT: Ns, at?: Ns) => {
-      await send({ cmd: 'cue', in: { t: inT }, out: { t: addMs(outT, SECONDS_AFTER_MS) }, end_action: 'freeze' })
+      await send({ cmd: 'cue', in: { t: inT }, out: { t: outAfter(outT, outRef.current.frames, outRef.current.frameNs) }, end_action: outRef.current.endAction })
       await send({ cmd: 'seek', to: { t: at ?? inT }, speed: 0 })
     },
     [send],

@@ -1,8 +1,9 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { ReplayView } from '../lib/replayV3/types'
 import { ReplayPage } from './ReplayPage'
+import { actions } from '../state/store'
 import { makeView } from './testView'
 
 class FakeResizeObserver {
@@ -20,6 +21,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  actions.setTally(false)
   vi.unstubAllGlobals()
 })
 
@@ -39,14 +41,30 @@ describe('the replay page header', () => {
     expect(screen.queryByText('Connected')).toBeNull()
   })
 
-  it('shows NOT ON AIR and clicking it changes nothing', () => {
+  it('shows NOT ON AIR in both pills, which cannot be clicked, and no red frame', () => {
     const { container } = render(<ReplayPage title="G" client={fakeClient(true)} />)
-    const pill = screen.getByText('NOT ON AIR').closest('.rp-pill')!
+    const pills = screen.getAllByText('NOT ON AIR').map((t) => t.closest('.rp-pill')!)
+    expect(pills.map((p) => p.id)).toEqual(['tally', 'tally2'])
     const before = container.innerHTML
-    pill.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(screen.getByText('NOT ON AIR')).toBeTruthy()
-    expect(pill.className).not.toContain('on')
+    for (const p of pills) {
+      expect(p.querySelector('button, a')).toBeNull()
+      expect(p.getAttribute('title')).toBeNull()
+      p.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    }
     expect(container.innerHTML).toBe(before)
+    expect(container.querySelector('#vid')!.className).not.toContain('air')
+  })
+
+  it('turns both pills red with ON AIR and puts the frame on the video when the on-air flag is on', () => {
+    const { container } = render(<ReplayPage title="G" client={fakeClient(true)} />)
+    act(() => actions.setTally(true))
+    expect(screen.queryByText('NOT ON AIR')).toBeNull()
+    const pills = screen.getAllByText('ON AIR').map((t) => t.closest('.rp-pill')!)
+    expect(pills).toHaveLength(2)
+    for (const p of pills) expect(p.className).toContain('on')
+    expect(container.querySelector('#vid')!.className).toContain('air')
+    act(() => actions.setTally(false))
+    expect(screen.getAllByText('NOT ON AIR')).toHaveLength(2)
   })
 
   it('has a gear that goes to Settings', () => {

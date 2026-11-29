@@ -4,7 +4,7 @@ import type { ReplayV3Client } from '../lib/replayV3/client'
 import { diffMs, timecodeOf } from '../lib/replayV3/ns'
 import type { ReplayView } from '../lib/replayV3/types'
 import { RpIcon, toast } from './overlays'
-import { SECONDS_AFTER_MS } from './clipsLogic'
+import { useOutputSettings } from './useOutputSettings'
 import { positionOf } from './position'
 import { usePageKeys } from './pageKeys'
 import { Timeline } from './Timeline'
@@ -55,7 +55,8 @@ export function Viewer({ client, view, programUrl, angle, clip: clipProp = null,
   const open = clipping?.open ?? null
   const clip: ClipInfo | null = clipProp ?? (open ? { name: open.name, lengthMs: diffMs(open.outT, open.inT) } : null)
   const { start } = positionOf(view)
-  const clipWindow = open && start ? { inMs: diffMs(open.inT, start.t), outMs: diffMs(open.outT, start.t), endMs: diffMs(open.outT, start.t) + SECONDS_AFTER_MS } : null
+  const afterMs = Number(useOutputSettings(view.grid.outputFrameNs).ns / 1_000_000n)
+  const clipWindow = open && start ? { inMs: diffMs(open.inT, start.t), outMs: diffMs(open.outT, start.t), endMs: diffMs(open.outT, start.t) + afterMs } : null
   const cuedNow = cued || (open !== null && view.motion.cue !== null)
 
   const pause = () => {

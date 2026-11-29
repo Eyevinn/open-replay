@@ -29,14 +29,17 @@ export interface ClipsTabProps {
   hooks?: CardRowHooks
   /** The open playlist and its Next pointer (#10), shared with `hooks`. Without it the tab keeps its own. */
   playlist?: PlaylistCtl
+  /** Told which tab shows, at first and at every change (#11: the Output panel edits the open playlist's end action while the Playlist tab shows). */
+  onTab?: (t: SideTab) => void
 }
 
 const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel's tab row and body (#9): Clips and Playlist and the Playlist tab (#10). */
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS, playlist }: ClipsTabProps & { client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void }) {
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS, playlist, onTab }: ClipsTabProps & { client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void }) {
   const [tab, setTab] = useState<SideTab>(loadTab)
+  useEffect(() => onTab?.(tab), [tab, onTab])
   const open = (t: SideTab) => {
     setTab(t)
     saveTab(t)

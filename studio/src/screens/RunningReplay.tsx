@@ -1,4 +1,4 @@
-import { useMemo, useRef, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { createTagStore } from '../replayPage/chipMenus'
 import type { CardRowHooks } from '../replayPage/CardRows'
 import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
@@ -11,6 +11,8 @@ import { useCardClip, type CardCtl } from '../replayPage/useCardClip'
 import { useClipping } from '../replayPage/useClipping'
 import { useMarks } from '../replayPage/useMarks'
 import { ReplayPage } from '../replayPage/ReplayPage'
+import { useOutputSettings } from '../replayPage/useOutputSettings'
+import { loadTab, type SideTab } from '../replayPage/clipsTabLogic'
 
 type Running = Extract<ReplayStatus, { running: true }>
 
@@ -54,7 +56,10 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
   // #10: the open playlist, its Next pointer, the backend's run of it (isPlaying) and the hooks about them (onPlaylistJoin,
   // onPlaylistLeave, afterPlaylistDelete).
   const tagStore = useMemo(() => createTagStore(groupId), [groupId])
-  const playlist = usePlaylistCtl(groupId)
+  // Seconds after (#11): a playlist run is started with it, counted in frames at the group's frame rate.
+  const after = useOutputSettings(view.grid.outputFrameNs)
+  const playlist = usePlaylistCtl(groupId, { secondsAfter: after.seconds })
+  const [tab, setTab] = useState<SideTab>(loadTab)
   const hooks: CardRowHooks = playlist.hooks
   stopRun.current = () => {
     if (playlist.open && playlist.isPlaying(playlist.open)) void playlist.stop()
@@ -65,10 +70,11 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
       title={title}
       marks={marks}
       clipping={clipping}
+      output={{ playlist, tab }}
       client={client}
       programUrl={status.programUrl}
       quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
-      side={{ groupId, card, tagStore, hooks, playlist, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
+      side={{ groupId, card, tagStore, hooks, playlist, onTab: setTab, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
       angle={programLabel(status, mixer)}
       angles={{ groupId, sources: status.sources, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }) }}
     />

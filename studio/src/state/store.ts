@@ -59,10 +59,16 @@ export type LibraryState = { status: 'loading' | 'ok' | 'error'; error: string; 
 let library: LibraryState = { status: 'loading', error: '', notice: '' }
 
 /** What components see: the user's data, the store and the library state together, so any of them changing re-renders. */
-type Snapshot = UserData & { store: StoreState; library: LibraryState }
-let snapshot: Snapshot = { ...data, store, library }
+/**
+ * Whether the director has the replay on air (#11). Nothing reports it yet: it stays off, has no control in the UI and is
+ * not kept. A future tally source sets it through `actions.setTally`; tests flip it the same way.
+ */
+let tally = false
+
+type Snapshot = UserData & { store: StoreState; library: LibraryState; tally: boolean }
+let snapshot: Snapshot = { ...data, store, library, tally }
 const publish = () => {
-  snapshot = { ...data, store, library }
+  snapshot = { ...data, store, library, tally }
   listeners.forEach((l) => l())
 }
 
@@ -585,6 +591,12 @@ export const actions = {
   },
   removeOutput(id: string) {
     update((d) => ({ ...d, outputs: d.outputs.filter((o) => o.id !== id) }))
+  },
+
+  /** The on-air light (#11): the source of the replay's tally. Not kept, and no screen calls it yet. */
+  setTally(on: boolean) {
+    tally = on
+    publish()
   },
 
   updateSettings(patch: Partial<Settings>) {

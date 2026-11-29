@@ -43,9 +43,6 @@ export function frameClock(startUtc: string | null | undefined, ms: number, fram
 export const MIN_CLIP_MS = 200
 /** Mark In / Mark Out in edit mode refuse a playhead closer than this to the other end, ms. */
 export const TRIM_GUARD_MS = 100
-/** Seconds after Out that the cue runs on (#11's setting, fixed at 1 s until #11), ms. */
-export const SECONDS_AFTER_MS = 1000
-
 /** Where a dragged handle lands: In stays `MIN_CLIP_MS` before Out, Out `MIN_CLIP_MS` after In. Times in ms from the start. */
 export function dragHandle(h: 'in' | 'out', ms: number, inMs: number, outMs: number): number {
   return h === 'in' ? Math.min(ms, outMs - MIN_CLIP_MS) : Math.max(ms, inMs + MIN_CLIP_MS)

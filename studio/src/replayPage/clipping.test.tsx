@@ -21,6 +21,7 @@ vi.mock('../state/store', async () => {
   return {
     actions: { saveClip: (c: Parameters<typeof saveClipAction>[0]) => saveClipAction(c) },
     useData: () => ({
+      settings: {},
       clips: useSyncExternalStore(
         (l) => (listeners.add(l), () => void listeners.delete(l)),
         () => stored,

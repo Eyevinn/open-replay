@@ -29,6 +29,7 @@ vi.mock('../state/store', async () => {
       },
     },
     useData: () => ({
+      settings: {},
       marks: useSyncExternalStore(
         (l) => (listeners.add(l), () => void listeners.delete(l)),
         () => stored,

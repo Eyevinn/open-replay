@@ -563,6 +563,10 @@ export const actions = {
       pending--
     }
   },
+  /** Resolves when every edit made so far has been sent to the server (the backend runner reads the playlist from there). */
+  async settled(): Promise<void> {
+    await queue
+  },
   /** The playlist open on the Playlist tab of a group: kept in this browser, not on the server. */
   openPlaylist(groupId: string, playlistId: string) {
     update((d) => ({ ...d, openPlaylists: { ...d.openPlaylists, [groupId]: playlistId } }))

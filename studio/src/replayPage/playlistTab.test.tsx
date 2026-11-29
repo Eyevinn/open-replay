@@ -11,6 +11,10 @@ const srv = vi.hoisted(() => ({
   playlists: [] as (Doc & { items: unknown[]; name: string })[],
   calls: [] as { method: string; path: string; json?: unknown }[],
   fail: null as string | null,
+  /** The backend runner's answer to GET, and what PUT does: `refuse` makes it a 409 with that message. */
+  run: { running: false } as Record<string, unknown>,
+  refuse: null as string | null,
+  gets: 0,
 }))
 
 vi.mock('../lib/api', () => {
@@ -26,6 +30,19 @@ vi.mock('../lib/api', () => {
     const method = init?.method ?? 'GET'
     const json = init?.json as Record<string, unknown> | undefined
     if (method !== 'GET') srv.calls.push({ method, path, json })
+    if (path.startsWith('/groups/g1/playback/playlist')) {
+      if (method === 'GET') {
+        srv.gets++
+        return srv.run
+      }
+      if (method === 'PUT') {
+        if (srv.refuse) throw new ApiError(srv.refuse, 409)
+        srv.run = { running: true, state: 'running', playlistId: json!.playlistId, index: 0, total: 3, queued: 1, round: 0 }
+        return srv.run
+      }
+      srv.run = { ...srv.run, running: false, state: 'stopped' }
+      return srv.run
+    }
     if (path.startsWith('/clips?')) return srv.clips
     if (path.startsWith('/playlists?')) return srv.playlists
     if (path.startsWith('/marks?')) return []
@@ -63,14 +80,14 @@ vi.mock('../lib/api', () => {
   }
   return { api, ApiError, API_URL: 'http://api.test' }
 })
-vi.mock('../lib/replayApi', () => ({ setPreview: vi.fn(), take: vi.fn() }))
+vi.mock('../lib/replayApi', async (orig) => ({ ...(await orig<typeof import('../lib/replayApi')>()), setPreview: vi.fn(), take: vi.fn() }))
 
 import { setPreview, take } from '../lib/replayApi'
 import { actions, loadLibrary, useData } from '../state/store'
 import { OverlayHost } from './overlays'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { SidePanel } from './ClipsTab'
-import { chipTitle, totalMs, stepNext, nextAfterMove, nextAfterRemove, reconcileNext } from './playlistTabLogic'
+import { chipTitle, totalMs, stepNext, nextAfterMove, nextAfterRemove, nowIndex, playedMs, reconcileNext } from './playlistTabLogic'
 import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
@@ -118,6 +135,217 @@ const nextText = () => document.querySelector('.nextl .box span')!.textContent
 const times = () => [...document.querySelectorAll('.times b')].map((b) => b.textContent)
 const press = (key: string) => fireEvent.keyDown(document.body, { key })
 
+const run = (over: Record<string, unknown> = {}) => (srv.run = { running: true, state: 'running', playlistId: 'p1', index: 1, total: 3, queued: 1, round: 0, ...over })
+const playBtn = () => document.querySelector<HTMLElement>('#playPl')!
+const nowRows = () => rows().flatMap((r, i) => (r.classList.contains('now') ? [i] : []))
+
+describe('playing a playlist (part B)', () => {
+  it('Play playlist sends PUT with the playlist, preview and Seconds after to clip player A; the button turns into Stop', async () => {
+    await setup()
+    await loaded()
+    expect(playBtn().textContent).toContain('Play playlist')
+    fireEvent.click(playBtn())
+    await vi.waitFor(() => expect(playBtn().textContent).toContain('Stop'))
+    expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toEqual([
+      { method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', preview: true, secondsAfter: 1 } },
+    ])
+  })
+  it('Stop sends DELETE and the button reads Play playlist again', async () => {
+    run({ index: 0 })
+    await setup()
+    await vi.waitFor(() => expect(playBtn().textContent).toContain('Stop'))
+    fireEvent.click(playBtn())
+    await vi.waitFor(() => expect(playBtn().textContent).toContain('Play playlist'))
+    expect(calls('DELETE')).toEqual([{ method: 'DELETE', path: '/groups/g1/playback/playlist?player=a', json: undefined }])
+  })
+  it('an empty playlist toasts "The playlist is empty" and sends nothing', async () => {
+    srv.playlists = [plDoc('p1', 'Highlights', [])]
+    await setup()
+    await vi.waitFor(() => expect(chips().length).toBe(1))
+    fireEvent.click(playBtn())
+    expect(toastText()).toBe('The playlist is empty')
+    expect(calls('PUT')).toEqual([])
+  })
+  it("shows the backend's 409 message and does not start", async () => {
+    srv.refuse = "Strom can't queue clips yet (needs cue_next)."
+    await setup()
+    await loaded()
+    fireEvent.click(playBtn())
+    await vi.waitFor(() => expect(toastText()).toBe("Strom can't queue clips yet (needs cue_next)."))
+    expect(playBtn().textContent).toContain('Play playlist')
+  })
+  it('Play sends the edits made before it first', async () => {
+    await setup()
+    await loaded()
+    fireEvent.click(rows()[0]!.querySelectorAll('.ck')[2]!)
+    fireEvent.click(playBtn())
+    await vi.waitFor(() => expect(calls('PUT').length).toBe(1))
+    const order = srv.calls.map((c) => `${c.method} ${c.path.split('?')[0]}`)
+    expect(order).toEqual(['PATCH /playlists/p1', 'PUT /groups/g1/playback/playlist'])
+  })
+  it('marks the row the GET says plays (now style and marker), the open chip gets the play icon, and Next is the entry after it', async () => {
+    run({ index: 1 })
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    expect(rows()[1]!.querySelector('svg')).not.toBeNull()
+    expect(rows()[0]!.children[1]!.querySelector('svg')).toBeNull()
+    expect(rows()[1]!.children[1]!.querySelector('svg')).not.toBeNull()
+    expect(chip('Highlights').querySelector('svg')).not.toBeNull()
+    expect(chip('Replays').querySelector('svg')).toBeNull()
+    expect(nextText()).toBe('Next: Clip 3 (00:10)')
+  })
+  it('after the last entry Next is empty; a run of another playlist marks nothing here', async () => {
+    run({ index: 2 })
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([2]))
+    expect(nextText()).toBe('Next: –')
+    cleanup()
+    run({ playlistId: 'p2', index: 0 })
+    await setup(undefined, true)
+    await loaded()
+    await vi.waitFor(() => expect(chip('Replays').querySelector('svg')).not.toBeNull())
+    expect(nowRows()).toEqual([])
+  })
+  it('Played is the entries before the one playing and Left the rest; a stopped or never-started run reads 00:00 played', async () => {
+    await setup()
+    await loaded()
+    expect(times()).toEqual(['01:20', '00:00', '01:20'])
+    cleanup()
+    run({ index: 2 })
+    await setup(undefined, true)
+    await vi.waitFor(() => expect(times()).toEqual(['01:20', '01:10', '00:10']))
+    cleanup()
+    run({ running: false, state: 'stopped', index: 2 })
+    await setup(undefined, true)
+    await loaded()
+    expect(times()).toEqual(['01:20', '00:00', '01:20'])
+  })
+  it('a run that finished shows everything played and no now row', async () => {
+    run({ running: false, state: 'finished', index: 2 })
+    await setup()
+    await vi.waitFor(() => expect(times()).toEqual(['01:20', '01:20', '00:00']))
+    expect(nowRows()).toEqual([])
+    expect(playBtn().textContent).toContain('Play playlist')
+  })
+  it('the marker follows its entry when a row is dragged during the run', async () => {
+    await setup()
+    await loaded()
+    fireEvent.click(playBtn()) // started here, so the tab knows which clips the run was started with
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    const dt = { setData: vi.fn(), effectAllowed: '' }
+    fireEvent.dragStart(rows()[0]!, { dataTransfer: dt })
+    fireEvent.dragOver(rows()[2]!, { dataTransfer: dt })
+    fireEvent.drop(rows()[2]!, { dataTransfer: dt })
+    await vi.waitFor(() => expect(rowNames()).toEqual(['Clip 2', 'Clip 1', 'Clip 3']))
+    expect(nowRows()).toEqual([1])
+  })
+})
+
+describe('polling the run', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }))
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+  it('reads once, then every second while a run goes, and the timer is cleared when it ends and on unmount', async () => {
+    run({ index: 0 })
+    const set = vi.spyOn(globalThis, 'setInterval')
+    const clear = vi.spyOn(globalThis, 'clearInterval')
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    const mine = () => set.mock.results.filter((r, i) => set.mock.calls[i]![1] === 1000).map((r) => r.value)
+    expect(mine().length).toBe(1)
+    const base = srv.gets
+    run({ index: 1 })
+    await act(async () => void vi.advanceTimersByTime(1000))
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    expect(srv.gets).toBeGreaterThan(base)
+    srv.run = { running: false, state: 'finished', playlistId: 'p1', index: 2 }
+    await act(async () => void vi.advanceTimersByTime(1000))
+    await vi.waitFor(() => expect(playBtn().textContent).toContain('Play playlist'))
+    const ended = srv.gets
+    await act(async () => void vi.advanceTimersByTime(5000))
+    expect(srv.gets).toBe(ended) // no run, no polling
+    expect(clear.mock.calls.map((c) => c[0])).toContain(mine()[0])
+  })
+  it('stops asking when the tab goes away', async () => {
+    run({ index: 0 })
+    const set = vi.spyOn(globalThis, 'setInterval')
+    const clear = vi.spyOn(globalThis, 'clearInterval')
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    const ids = set.mock.results.filter((_, i) => set.mock.calls[i]![1] === 1000).map((r) => r.value)
+    expect(ids.length).toBe(1)
+    cleanup()
+    expect(clear.mock.calls.map((c) => c[0])).toContain(ids[0])
+  })
+  it('does not ask at all when there was no run', async () => {
+    await setup()
+    await loaded()
+    expect(srv.gets).toBe(1)
+    await act(async () => void vi.advanceTimersByTime(5000))
+    expect(srv.gets).toBe(1)
+  })
+})
+
+describe('a run and the rest of the page', () => {
+  it('while the open playlist runs, switching and deleting are refused with the toasts and nothing changes', async () => {
+    run({ index: 0 })
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    fireEvent.click(chip('Replays'))
+    expect(toastText()).toBe('"Highlights" is playing. Pause it first (Space).')
+    expect(openChip()).toBe('Highlights')
+    fireEvent.contextMenu(chip('Highlights'))
+    fireEvent.click(screen.getByText('Delete playlist'))
+    expect(toastText()).toBe('"Highlights" is playing. Pause it first.')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(calls('DELETE')).toEqual([])
+  })
+  it('switching works once the run has stopped', async () => {
+    run({ index: 0 })
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    fireEvent.click(playBtn())
+    await vi.waitFor(() => expect(playBtn().textContent).toContain('Play playlist'))
+    fireEvent.click(chip('Replays'))
+    expect(openChip()).toBe('Replays')
+  })
+  it('onPlaylistLeave ends the run of that playlist, and only that one', async () => {
+    run({ index: 0 })
+    const { usePlaylistCtl } = await import('./usePlaylistCtl')
+    await prepare()
+    const { result } = renderHook(() => usePlaylistCtl('g1'))
+    await vi.waitFor(() => expect(result.current.isPlaying(result.current.open!)).toBe(true))
+    const [p1, p2] = [result.current.playlists[0]!, result.current.playlists[1]!]
+    act(() => result.current.hooks.onPlaylistLeave?.(p2))
+    expect(calls('DELETE')).toEqual([])
+    await act(async () => result.current.hooks.onPlaylistLeave?.(p1))
+    expect(calls('DELETE').length).toBe(1)
+    await vi.waitFor(() => expect(result.current.isPlaying(p1)).toBe(false))
+  })
+  it('taking a clip out from the Last clip card ends the run through the hook', async () => {
+    run({ index: 0 })
+    const { usePlaylistCtl } = await import('./usePlaylistCtl')
+    await prepare()
+    const { result } = renderHook(() => usePlaylistCtl('g1'))
+    await vi.waitFor(() => expect(result.current.now).toBe(0))
+    await act(async () => result.current.removeEntry(0)) // the playing entry
+    expect(calls('DELETE').length).toBe(1)
+  })
+  it('taking out another entry, or Clear on a run, behave: other entry keeps the run, Clear ends it', async () => {
+    run({ index: 0 })
+    const { usePlaylistCtl } = await import('./usePlaylistCtl')
+    await prepare()
+    const { result } = renderHook(() => usePlaylistCtl('g1'))
+    await vi.waitFor(() => expect(result.current.now).toBe(0))
+    await act(async () => result.current.removeEntry(2))
+    expect(calls('DELETE')).toEqual([])
+    await act(async () => result.current.clear())
+    expect(calls('DELETE').length).toBe(1)
+  })
+})
+
 /** The store is one per module: read the fake server's data into it before a test builds the page, so no test sees the last one's. */
 async function fresh() {
   const hook = renderHook(() => useData())
@@ -138,6 +366,9 @@ beforeEach(() => {
   srv.playlists = [plDoc('p1', 'Highlights', [item(1), item(2), item(3)]), plDoc('p2', 'Replays', [item(3)]), plDoc('px', 'Other group', [item(1)], 'g2')]
   srv.calls = []
   srv.fail = null
+  srv.run = { running: false }
+  srv.refuse = null
+  srv.gets = 0
   program = 0
   localStorage.clear()
   resetOverlays()
@@ -184,6 +415,21 @@ describe('logic', () => {
     expect(reconcileNext(['a', 'b'], ['a'], 1)).toBeNull()
     expect(reconcileNext(['a'], ['a', 'b'], 0)).toBe(0)
     expect(reconcileNext(['a', 'b'], ['a', 'b'], null)).toBeNull()
+  })
+})
+
+describe('run logic', () => {
+  it('maps the runner index to the entry, also after a drag', () => {
+    expect(nowIndex(null, ['a'], null)).toBeNull()
+    expect(nowIndex(1, ['a', 'b'], null)).toBe(1)
+    expect(nowIndex(5, ['a', 'b'], null)).toBeNull()
+    expect(nowIndex(0, ['b', 'a', 'c'], ['a', 'b', 'c'])).toBe(1)
+    expect(nowIndex(0, ['b', 'c'], ['a', 'b', 'c'])).toBeNull()
+  })
+  it('sums the entries before the playing one', () => {
+    expect(playedMs([5, 6, 7], 2, false)).toBe(11)
+    expect(playedMs([5, 6, 7], null, false)).toBe(0)
+    expect(playedMs([5, 6, 7], null, true)).toBe(18)
   })
 })
 
@@ -321,7 +567,7 @@ describe('chips', () => {
 })
 
 describe('switching while one plays out', () => {
-  // Nothing plays in part A, so the page's `isPlaying` says no. Part B hands the controller the real one; the texts are held here.
+  // The `isPlaying` option stands in for the run here; the real one is tested under "playing a playlist" below.
   it('refuses to switch away from a playlist that plays out, with the exact toast, and changes nothing', async () => {
     await prepare()
     const { usePlaylistCtl } = await import('./usePlaylistCtl')
@@ -787,11 +1033,5 @@ describe('footer', () => {
     await vi.waitFor(() => expect(toastText()).toBe('Cued Clip 1. Space rolls it.'))
     expect(setPreview).not.toHaveBeenCalled() // cam-1 is on program already
     expect(send.mock.calls[0]![0]).toMatchObject({ cmd: 'cue', in: { t: ns(100) } })
-  })
-  it('has no Play playlist or Stop button yet: playing is part B', async () => {
-    await setup()
-    await loaded()
-    expect(screen.queryByText('Play playlist')).toBeNull()
-    expect(screen.queryByText('Stop')).toBeNull()
   })
 })

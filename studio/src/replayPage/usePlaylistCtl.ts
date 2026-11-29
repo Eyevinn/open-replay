@@ -4,7 +4,9 @@ import { actions, useData } from '../state/store'
 import type { CardRowHooks } from './CardRows'
 import type { PlaylistActions } from './chipMenus'
 import { toast } from './overlays'
-import { NEW_PLAYLIST, nextAfterMove, nextAfterRemove, reconcileNext, stepNext } from './playlistTabLogic'
+import { NEW_PLAYLIST, nextAfterMove, nextAfterRemove, nowIndex, reconcileNext, stepNext } from './playlistTabLogic'
+import { usePlaylistRun } from './usePlaylistRun'
+import { SECONDS_AFTER_MS } from './clipsLogic'
 
 /** The open playlist of a group and its Next pointer (#10 part A). */
 export interface PlaylistCtl {
@@ -14,8 +16,16 @@ export interface PlaylistCtl {
   open: Playlist | null
   /** A position in the open playlist, or null (empty, or after the last entry). */
   next: number | null
-  /** True while this playlist is playing out. Part B (the run) fills it in; nothing plays yet. */
+  /** True while the backend is playing this playlist (the run's state is `running`). */
   isPlaying: (p: Playlist) => boolean
+  /** The entry of the open playlist that plays now, from the run's `index`; null when the open playlist is not running. */
+  now: number | null
+  /** The run of the open playlist has ended by itself and holds the last frame. */
+  finished: boolean
+  /** Play playlist: from the first entry. Toasts "The playlist is empty", or the backend's refusal. */
+  play: () => void
+  /** Stop: DELETE the run. */
+  stop: () => Promise<void>
   /** Opens a playlist; refused with a toast while the open one is playing out. Answers whether it opened. */
   switchTo: (p: Playlist | string) => boolean
   setNext: (n: number | null) => void
@@ -40,10 +50,10 @@ const ids = (p: Playlist | null) => (p ? p.items.map((i) => i.clipId) : [])
 
 /**
  * `ensureOne`: a group always has at least one playlist, so a group that has none (made before playlists existed) gets
- * "New playlist" once the library has loaded. Only one hook of a page should ask for it. `isPlaying` is part B's: whether a
- * playlist is playing out (default: nothing is).
+ * "New playlist" once the library has loaded. Only one hook of a page should ask for it. `run: false` leaves the backend's run alone (a second
+ * controller that only wants the Next rules). `isPlaying` replaces the run's answer, for tests.
  */
-export function usePlaylistCtl(groupId: string, { ensureOne = true, isPlaying: playing }: { ensureOne?: boolean; isPlaying?: (p: Playlist) => boolean } = {}): PlaylistCtl {
+export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = true, isPlaying: playing }: { ensureOne?: boolean; run?: boolean; isPlaying?: (p: Playlist) => boolean } = {}): PlaylistCtl {
   const { playlists: all, openPlaylists, library } = useData()
   const playlists = useMemo(() => all.filter((p) => p.groupId === groupId), [all, groupId])
   const open = openOf(playlists, openPlaylists, groupId)
@@ -84,9 +94,34 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, isPlaying: p
     if (o) setNexts((m) => ({ ...m, [o.id]: n }))
   }, [])
 
+  const runCtl = usePlaylistRun(groupId, runs)
+  // The clips of the open playlist as they were when Play was pressed: the runner's `index` is a position in that snapshot.
+  const snapshot = useRef<{ playlistId: string; ids: string[] } | null>(null)
+  const runRef = useRef(runCtl)
+  runRef.current = runCtl
   const playingRef = useRef(playing)
   playingRef.current = playing
-  const isPlaying = useCallback((p: Playlist) => playingRef.current?.(p) ?? false, [])
+  const isPlaying = useCallback((p: Playlist) => playingRef.current?.(p) ?? (runRef.current.active && runRef.current.run?.playlistId === p.id), [])
+  const state = runCtl.run?.playlistId === open?.id ? runCtl.run : null
+  const now = open && state?.running ? nowIndex(state.index, ids(open), snapshot.current?.playlistId === open.id ? snapshot.current.ids : null) : null
+  const finished = state?.state === 'finished'
+  const nowRef = useRef(now)
+  nowRef.current = now
+
+  const play = useCallback(() => {
+    const o = live.current.open
+    if (!o) return
+    if (!o.items.length) return void toast('The playlist is empty')
+    const ids0 = ids(o)
+    // Earlier edits go to the server first: the runner reads the playlist from there.
+    void actions
+      .settled()
+      .then(() => runRef.current.play(o.id, SECONDS_AFTER_MS / 1000))
+      .then((started) => {
+        if (started) snapshot.current = { playlistId: o.id, ids: ids0 }
+      })
+  }, [])
+  const stop = useCallback(() => runRef.current.stop(), [])
 
   const switchTo = useCallback(
     (p: Playlist | string) => {
@@ -134,6 +169,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, isPlaying: p
     (index: number) => {
       const { open: o, next: n } = live.current
       if (!o || !o.items[index]) return
+      if (nowRef.current === index) void runRef.current.stop() // the playing entry is gone: the run ends
       seen.current = { id: o.id, clips: ids(o).filter((_, i) => i !== index) }
       setNext(nextAfterRemove(n, index, o.items.length - 1))
       actions.removeItem(o.id, index)
@@ -144,10 +180,11 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, isPlaying: p
   const clear = useCallback(() => {
     const o = live.current.open
     if (!o) return
+    if (isPlaying(o)) void runRef.current.stop()
     seen.current = { id: o.id, clips: [] }
     setNext(null)
     actions.clearItems(o.id)
-  }, [setNext])
+  }, [setNext, isPlaying])
 
   const hooks = useMemo<CardRowHooks>(
     () => ({
@@ -156,12 +193,16 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, isPlaying: p
         const { open: o, next: n } = live.current
         if (o && p.id === o.id && n === null) setNext(0)
       },
+      // A clip was taken out of the playlist from the card or the + box: a run of that playlist ends.
+      onPlaylistLeave: (p) => {
+        if (isPlaying(p)) void runRef.current.stop()
+      },
       // After a delete, the first playlist that is left opens when the open one was deleted.
       afterPlaylistDelete: (deleted, remaining) => {
         if (live.current.open?.id === deleted.id && remaining[0]) actions.openPlaylist(groupId, remaining[0].id)
       },
     }),
-    [groupId, setNext],
+    [groupId, setNext, isPlaying],
   )
 
   const menus = useMemo<PlaylistActions>(
@@ -175,5 +216,5 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, isPlaying: p
     [isPlaying, hooks],
   )
 
-  return { playlists, open, next, isPlaying, switchTo, setNext, step, moveAbove, removeEntry, clear, hooks, menus }
+  return { playlists, open, next, isPlaying, now, finished, play, stop, switchTo, setNext, step, moveAbove, removeEntry, clear, hooks, menus }
 }

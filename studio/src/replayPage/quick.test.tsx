@@ -23,7 +23,7 @@ vi.mock('../state/store', async () => {
   }
 })
 vi.mock('../lib/libraryApi', () => ({ libraryApi: { listTags: vi.fn(async () => []) } }))
-vi.mock('../lib/replayApi', () => ({ setPreview: vi.fn(), take: vi.fn() }))
+vi.mock('../lib/replayApi', () => ({ setPreview: vi.fn(), take: vi.fn(), playlistRun: vi.fn(async () => ({ running: false })) }))
 
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { QuickPanel } from './QuickPanel'

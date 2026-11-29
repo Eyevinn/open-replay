@@ -42,7 +42,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
     saveTab(t)
   }
   const { playlists } = useData()
-  const own = usePlaylistCtl(groupId, { ensureOne: !playlist })
+  const own = usePlaylistCtl(groupId, { ensureOne: !playlist, run: !playlist })
   const ctl = playlist ?? own
   // Without a shared controller the tab's own Next rules run beside the caller's hooks.
   const wired = useMemo<CardRowHooks>(
@@ -52,6 +52,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
         : {
             ...hooks,
             onPlaylistJoin: (p) => (hooks.onPlaylistJoin?.(p), own.hooks.onPlaylistJoin?.(p)),
+            onPlaylistLeave: (p) => (hooks.onPlaylistLeave?.(p), own.hooks.onPlaylistLeave?.(p)),
             afterPlaylistDelete: (d, r) => (hooks.afterPlaylistDelete?.(d, r), own.hooks.afterPlaylistDelete?.(d, r)),
           },
     [playlist, hooks, own.hooks],

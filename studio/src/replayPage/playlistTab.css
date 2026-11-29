@@ -1,4 +1,4 @@
-/* The Playlist tab (#10 part A). From the mockup's .plbar, .pltabs, .thead, .prow, .times, .nextl, .foot, .mlist. */
+/* The Playlist tab (#10 parts A and B). From the mockup's .plbar, .pltabs, .thead, .prow, .times, .nextl, .foot, .mlist. */
 .rp .a-pl .plbar{display:flex;align-items:flex-start;gap:12px;flex:none;margin-bottom:8px}
 .rp .a-pl .plbar .pltabs{flex:1;min-width:0}
 .rp .a-pl .plauto{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);white-space:nowrap;padding-top:1px;cursor:default}
@@ -33,6 +33,7 @@
 .rp .a-pl .foot button{font-size:15px;padding:9px 13px;min-height:42px;white-space:nowrap;flex-shrink:0}
 .rp .a-pl .foot .sp{flex:1}
 .rp .a-pl .foot .ic{margin-right:6px}
+.rp .a-pl .foot button.teal{font-size:16px;padding:10px 18px;flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .rp .a-pl #cuePl .ic{width:14px;height:14px}
 .rp .a-pl #cuePl.on{background:var(--amber);border-color:var(--amber);color:#2a2000}
 

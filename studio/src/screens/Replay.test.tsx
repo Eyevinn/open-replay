@@ -24,6 +24,7 @@ vi.mock('../lib/replayApi', () => ({
   replayStatus: vi.fn().mockResolvedValue(running),
   startReplay: vi.fn(),
   stopReplay: vi.fn(),
+  playlistRun: vi.fn().mockResolvedValue({ running: false }),
 }))
 vi.mock('../lib/replayV3/useReplayV3', () => ({
   useReplayApi: () => (apiVersion.v ? { version: apiVersion.v, features: [] } : undefined),

@@ -56,3 +56,30 @@ export function reconcileNext(prev: readonly string[], cur: readonly string[], n
   const before = kept.slice(0, next).filter((k) => k !== null).length
   return before < cur.length ? before : null
 }
+
+// ---- Part B: a playlist run, as the backend's runner reports it ----
+
+/** How often the tab asks the backend how the run is going, ms. The runner moves on at clip speed: seconds, not frames. */
+export const RUN_POLL_MS = 1000
+
+/** The entry of the open playlist that plays now, or null. `index` is the runner's position in the playlist as it was when the run started (`snapshot`, clip ids). */
+export function nowIndex(index: number | null | undefined, ids: readonly string[], snapshot: readonly string[] | null): number | null {
+  if (index === null || index === undefined || index < 0) return null
+  if (!snapshot) return index < ids.length ? index : null
+  const id = snapshot[index]
+  if (id === undefined) return null
+  if (ids[index] === id) return index
+  // The entries were dragged during the run: the nearest entry of the same clip.
+  let best: number | null = null
+  ids.forEach((x, i) => {
+    if (x === id && (best === null || Math.abs(i - index) < Math.abs(best - index))) best = i
+  })
+  return best
+}
+
+/** Played: the whole entries before the one playing. The run status carries no playhead, so the part of the current entry is not in it. */
+export function playedMs(durations: readonly number[], now: number | null, finished: boolean): number {
+  if (finished) return durations.reduce((a, b) => a + b, 0)
+  if (now === null) return 0
+  return durations.slice(0, now).reduce((a, b) => a + b, 0)
+}

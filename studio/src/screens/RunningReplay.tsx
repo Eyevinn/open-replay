@@ -33,8 +33,11 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
   const groupClips = useMemo(() => all.filter((c) => c.groupId === groupId), [all, groupId])
   const cardRef = useRef<CardCtl | null>(null)
   const streamId = () => (program === null ? null : (members[program]?.streamId ?? null))
+  const stopRun = useRef<() => void>(() => undefined)
   const clipping = useClipping(groupId, client, streamId, {
     view,
+    // Loading a clip from elsewhere, Replay or going back to live ends a playlist run (#10).
+    stopPlaylist: () => stopRun.current(),
     onSaved: (c) => cardRef.current?.saved(c),
     camera: {
       indexOf: (streamId) => {
@@ -48,11 +51,14 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
   const card = useCardClip(groupClips, clipping.open?.id ?? null)
   cardRef.current = card
   // One tag list and one set of playlist-run hooks for the whole page: the Last clip card and the Clips tab share them.
-  // #10 part A: the open playlist, its Next pointer and the hooks about them (onPlaylistJoin, afterPlaylistDelete). The hooks
-  // about a running playlist (onPlaylistLeave, isPlaying) are part B's.
+  // #10: the open playlist, its Next pointer, the backend's run of it (isPlaying) and the hooks about them (onPlaylistJoin,
+  // onPlaylistLeave, afterPlaylistDelete).
   const tagStore = useMemo(() => createTagStore(groupId), [groupId])
   const playlist = usePlaylistCtl(groupId)
   const hooks: CardRowHooks = playlist.hooks
+  stopRun.current = () => {
+    if (playlist.open && playlist.isPlaying(playlist.open)) void playlist.stop()
+  }
   const marks = useMarks(groupId, client, view, clipping.gotoMark)
   return (
     <ReplayPage

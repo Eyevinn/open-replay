@@ -7,7 +7,7 @@ import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
-import { chipTitle, clipOf, clips as clipsText, NEW_PLAYLIST, totalMs } from './playlistTabLogic'
+import { chipTitle, clipOf, clips as clipsText, NEW_PLAYLIST, playedMs, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
 import { RowName } from './RowName'
 import type { CardCtl } from './useCardClip'
@@ -25,7 +25,8 @@ interface Row {
 
 /**
  * The body of the Playlist tab (#10 part A): the playlist chips and Auto-play, the entries as rows, Total / Played / Left,
- * the Next line, and Clear, Save as and Cue. Playing (Play playlist, Stop, the run's progress and countdown) is part B.
+ * the Next line, and Clear, Save as and Cue; part B adds Play playlist and Stop (the backend's runner, from entry 1), the
+ * playing row and marker, and Played / Left from the run's `index`.
  */
 export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string; card: CardCtl; ctl: PlaylistCtl }) {
   const clips = clipping.clips
@@ -53,8 +54,15 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
 
   const nextEntry = next !== null ? items[next] : undefined
   const nextClip = nextEntry ? clipOf(clips, nextEntry.clipId) : undefined
-  const nextText = nextClip ? `Next: ${nextClip.name} (${mmss(nextClip.durationMs)})` : 'Next: –'
+  // While the backend runs the playlist, Next is the entry after the one playing (none after the last).
+  const { now } = ctl
+  const shownNext = now !== null ? items[now + 1] : nextEntry
+  const shownClip = now !== null ? (shownNext ? clipOf(clips, shownNext.clipId) : undefined) : nextClip
+  const nextText = shownClip ? `Next: ${shownClip.name} (${mmss(shownClip.durationMs)})` : 'Next: –'
   const total = open ? totalMs(open, clips) : 0
+  const durations = items.map((i) => clipOf(clips, i.clipId)?.durationMs ?? 0)
+  const played = Math.min(total, playedMs(durations, now, ctl.finished))
+  const running = open ? ctl.isPlaying(open) : false
   const selected = card.clip?.id ?? null
 
   const cueEntry = items[next ?? 0]
@@ -108,7 +116,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
         {rows.map((r) => (
           <div
             key={r.index}
-            className={`prow${r.clip.id === selected ? ' sel' : ''}${dragFrom !== null && dropAt === r.index && dragFrom !== r.index ? ' drop' : ''}`}
+            className={`prow${r.index === now ? ' now' : r.clip.id === selected ? ' sel' : ''}${dragFrom !== null && dropAt === r.index && dragFrom !== r.index ? ' drop' : ''}`}
             data-index={r.index}
             draggable={editing !== r.index}
             onDragStart={(e) => {
@@ -133,7 +141,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
             <span className="grip" aria-hidden="true">
               <RpIcon name="grip" />
             </span>
-            <span style={{ color: 'var(--teal)' }} />
+            <span style={{ color: 'var(--teal)' }}>{r.index === now && <RpIcon name="play" />}</span>
             <span className="num">{r.index + 1}</span>
             <div className="thumb" />
             <div className="mid">
@@ -158,11 +166,11 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
         </span>
         <i className="sep" />
         <span>
-          Played:<b>{mmss(0)}</b>
+          Played:<b>{mmss(played)}</b>
         </span>
         <i className="sep" />
         <span>
-          Left:<b>{mmss(total)}</b>
+          Left:<b>{mmss(total - played)}</b>
         </span>
       </div>
       <div className="nextl">
@@ -187,6 +195,17 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
         <span className="sp" />
         <button type="button" id="cuePl" className={cued ? 'on' : ''} title="Park the output on the Next clip's first frame, ready to roll" onClick={cue}>
           <RpIcon name="cue" size={14} /> {cued ? 'Cued' : 'Cue'}
+        </button>
+        <button type="button" id="playPl" className="teal" onClick={running ? () => void ctl.stop() : ctl.play}>
+          {running ? (
+            <>
+              <RpIcon name="stop" /> Stop
+            </>
+          ) : (
+            <>
+              <RpIcon name="ff" /> Play playlist
+            </>
+          )}
         </button>
       </div>
     </>
@@ -232,6 +251,7 @@ function PlaylistChips({ ctl, clips, groupId }: { ctl: PlaylistCtl; clips: Clip[
             onDoubleClick={() => rename(p)}
             onContextMenu={(e) => openPlaylistMenu(e, p, ctl.menus)}
           >
+            {ctl.isPlaying(p) && <RpIcon name="play" size={9} />}
             <span>{p.name}</span>
             <b>{p.items.length}</b>
           </button>

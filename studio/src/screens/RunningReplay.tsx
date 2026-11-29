@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react'
+import { useMemo, useRef, type ReactNode } from 'react'
 import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
 import { useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import { useData } from '../state/store'
+import { useCardClip, type CardCtl } from '../replayPage/useCardClip'
 import { useClipping } from '../replayPage/useClipping'
 import { useMarks } from '../replayPage/useMarks'
 import { ReplayPage } from '../replayPage/ReplayPage'
@@ -25,8 +26,13 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
   const { groups } = useData()
   const program = mixer.program
   const members = groups.find((g) => g.id === groupId)?.members ?? []
-  const clipping = useClipping(groupId, client, () => (program === null ? null : (members[program]?.streamId ?? null)), {
+  const { clips: all } = useData()
+  const groupClips = useMemo(() => all.filter((c) => c.groupId === groupId), [all, groupId])
+  const cardRef = useRef<CardCtl | null>(null)
+  const streamId = () => (program === null ? null : (members[program]?.streamId ?? null))
+  const clipping = useClipping(groupId, client, streamId, {
     view,
+    onSaved: (c) => cardRef.current?.saved(c),
     camera: {
       indexOf: (streamId) => {
         const i = members.findIndex((m) => m.streamId === streamId)
@@ -36,6 +42,8 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
       onProgram: (p) => setMixer({ ...mixer, program: p }),
     },
   })
+  const card = useCardClip(groupClips, clipping.open?.id ?? null)
+  cardRef.current = card
   const marks = useMarks(groupId, client, view, clipping.gotoMark)
   return (
     <ReplayPage
@@ -44,6 +52,7 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
       clipping={clipping}
       client={client}
       programUrl={status.programUrl}
+      quick={{ groupId, streamId, card, clipping, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
       angle={programLabel(status, mixer)}
       angles={{ groupId, sources: status.sources, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }) }}
     />

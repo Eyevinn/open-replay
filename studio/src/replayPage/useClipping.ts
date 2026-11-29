@@ -41,6 +41,8 @@ export interface ClippingOptions {
   camera?: { indexOf: (streamId: string) => number | null; program: number | null; onProgram?: (index: number) => void }
   /** Stops a playing playlist (#10). No playlist exists yet. */
   stopPlaylist?: () => void
+  /** A clip was saved by Mark Out: #8's card switches to it and flashes. */
+  onSaved?: (clip: Clip) => void
 }
 
 export interface SaveClipInput {
@@ -239,6 +241,7 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
       set(NO_MARKING) // cleared at once, so the next In can be set while the server answers
       try {
         const clip = await saveClip({ groupId, streamId: sid, inT: r.save.inT, outT: r.save.outT, at: r.save.inAt })
+        opts.current.onSaved?.(clip)
         toast(`Saved Clip ${clip.number}`)
       } catch (e) {
         toast(`Could not save the clip: ${e instanceof Error ? e.message : String(e)}`)

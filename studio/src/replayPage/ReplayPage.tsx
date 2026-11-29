@@ -10,6 +10,7 @@ import { SpeedFader } from './SpeedFader'
 import { useSetSpeed } from './speedState'
 import { Angles, type AnglesProps } from './Angles'
 import { Viewer, type ViewerProps } from './Viewer'
+import { QuickPanel, type QuickProps } from './QuickPanel'
 import './replayPage.css'
 
 /**
@@ -22,6 +23,7 @@ export function ReplayPage({
   programUrl = null,
   angle = null,
   angles,
+  quick,
   ...viewer
 }: {
   title: string
@@ -31,6 +33,8 @@ export function ReplayPage({
   angle?: string | null
   /** The Angles row's cameras and the camera on program; without it the panel stays empty. */
   angles?: AnglesProps
+  /** The Quick replay / clip panel and the Last clip card (#8); without it the panel stays empty. */
+  quick?: QuickProps
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
   const view = useReplayView(client)
   const { connected } = view
@@ -79,7 +83,9 @@ export function ReplayPage({
               <SpeedFader client={client} view={view} speed={speed} setSpeed={setSpeed} />
             </section>
           </div>
-          <section className="rp-panel a-snab" />
+          <section className="rp-panel a-snab">
+            {quick && <QuickPanel client={client} view={view} speed={speed} setSpeed={setSpeed} {...quick} />}
+          </section>
           <section className="rp-panel a-ang">
             {angles && <Angles {...angles} />}
           </section>

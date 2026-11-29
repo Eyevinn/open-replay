@@ -1,0 +1,176 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ReplayV3Client } from '../lib/replayV3/client'
+import { diffMs, epochMs } from '../lib/replayV3/ns'
+import type { Command, ReplayView } from '../lib/replayV3/types'
+import type { Clip } from '../model'
+import { actions } from '../state/store'
+import { RpIcon, toast } from './overlays'
+import { isCued, LENGTHS, loadLength, mmss, rangeFromLive, replaySpeed, saveLength } from './quickLogic'
+import { saveClip, type ClippingCtl } from './useClipping'
+import type { CardCtl } from './useCardClip'
+import './quick.css'
+
+export const SAVED_SHOW_MS = 1200
+
+export interface QuickProps {
+  groupId: string
+  /** The camera going out now (its stream id), or null when none is known. */
+  streamId: () => string | null
+  /** The camera's display name for the card's pill. */
+  cameraName: (streamId: string) => string
+  card: CardCtl
+  clipping: ClippingCtl
+}
+
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** The panel under the program viewer (#8): Replay, Clip and the length menu, then the Last clip card. */
+export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, cameraName, card, clipping }: QuickProps & { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; speed: number; setSpeed: (f: number) => void }) {
+  const [length, setLength] = useState(loadLength)
+  const changeLength = (s: number) => {
+    setLength(s)
+    saveLength(s)
+  }
+
+  const send = async (cmd: Command) => {
+    try {
+      await client.send(cmd)
+    } catch (e) {
+      toast(`Could not send: ${why(e)}`)
+    }
+  }
+
+  const replay = () => {
+    clipping.leave() // closes an open clip (and its cue); a playlist run has no owner yet (#10)
+    const to = replaySpeed(speed)
+    if (to !== speed) setSpeed(to)
+    void send({ cmd: 'seek', to: { from_live_ms: length * 1000 }, speed: to })
+  }
+
+  const clip = () => {
+    const edge = view.range.liveEdge
+    const sid = streamId()
+    if (!edge) return void toast('Could not save the clip: the live edge is not known yet')
+    if (!sid) return void toast('Could not save the clip: no camera is selected')
+    const r = rangeFromLive(edge.t, length)
+    void saveClip({ groupId, streamId: sid, inT: r.inT, outT: r.outT, at: epochMs(edge) - length * 1000 }).then(
+      (c) => {
+        card.saved(c)
+        toast(`Saved Clip ${c.number}`)
+      },
+      (e: unknown) => toast(`Could not save the clip: ${why(e)}`),
+    )
+  }
+
+  // "Saved ✓": full at once, 1.2 s, then the CSS fades it over 0.4 s.
+  const [showSaved, setShowSaved] = useState(false)
+  const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const flashSaved = useCallback(() => {
+    clearTimeout(savedTimer.current)
+    setShowSaved(true)
+    savedTimer.current = setTimeout(() => setShowSaved(false), SAVED_SHOW_MS)
+  }, [])
+  useEffect(() => () => clearTimeout(savedTimer.current), [])
+
+  // The saved-clip flash: restarts the CSS animation each time a clip is saved.
+  const lastc = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = lastc.current
+    if (!el || card.flash === 0) return
+    el.classList.remove('flash')
+    void el.offsetWidth
+    el.classList.add('flash')
+  }, [card.flash])
+
+  const c = card.clip
+  return (
+    <>
+      <div className="phead">
+        <div className="qline">
+          <div className="qbtns">
+            <button type="button" id="qReplay" onClick={replay}>
+              <RpIcon name="replay" /> Replay {length} s
+            </button>
+            <button type="button" id="qClip" className="teal" onClick={clip}>
+              <RpIcon name="cut" /> Clip {length} s
+            </button>
+          </div>
+          <select id="qlen" aria-label="Length" title="Length for Replay and Clip" value={length} onChange={(e) => changeLength(Number(e.target.value))}>
+            {LENGTHS.map((s) => (
+              <option key={s} value={s}>
+                {s} s
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <div className="lastc" id="lastC" ref={lastc}>
+        {c ? (
+          <>
+            <CardHeader key={c.id} clip={c} isLast={card.isLast} cameraName={cameraName} cued={isCued(view, c)} saved={showSaved} onSaved={flashSaved} onCue={() => {
+              card.pick(c.id)
+              void clipping.openClip(c).then(() => toast(`Cued ${c.name}. Space rolls it.`))
+            }} />
+            {/* Part B of #8 goes here: the Tags row and the Playlist row (`.pv`). */}
+          </>
+        ) : (
+          <div className="none">Press Clip or Mark Out. The clip shows up here to tag and put in a playlist.</div>
+        )}
+      </div>
+    </>
+  )
+}
+
+function CardHeader({ clip, isLast, cameraName, cued, saved, onSaved, onCue }: { clip: Clip; isLast: boolean; cameraName: (id: string) => string; cued: boolean; saved: boolean; onSaved: () => void; onCue: () => void }) {
+  const [editing, setEditing] = useState(false)
+  const done = useRef(false)
+
+  const finish = (text: string, save: boolean) => {
+    if (done.current) return
+    done.current = true
+    setEditing(false)
+    const name = text.trim()
+    if (!save || !name || name === clip.name) return
+    actions.renameClip(clip.id, name).then(onSaved, (e: unknown) => toast(`Could not save the clip: ${why(e)}`))
+  }
+
+  return (
+    <div className="lcn" title="Double-click the name to rename">
+      <span className="lcl">{isLast ? 'Last clip' : 'Selected'}</span>
+      {editing ? (
+        <input
+          autoFocus
+          aria-label="Clip name"
+          defaultValue={clip.name}
+          onFocus={(e) => e.currentTarget.select()}
+          onKeyDown={(e) => {
+            e.stopPropagation() // typing in a field never triggers page shortcuts
+            if (e.key === 'Enter') finish(e.currentTarget.value, true)
+            else if (e.key === 'Escape') finish('', false)
+          }}
+          onBlur={(e) => finish(e.currentTarget.value, true)}
+        />
+      ) : (
+        <b
+          onDoubleClick={() => {
+            done.current = false
+            setEditing(true)
+          }}
+        >
+          {clip.name}
+        </b>
+      )}
+      <span className="lcm">
+        {cameraName(clip.streamId)}
+        <i />
+        <span className="mono">{mmss(diffMs(clip.outT, clip.inT))}</span>
+      </span>
+      <span className={`lcsaved${saved ? ' show' : ''}`} data-testid="saved">
+        Saved ✓
+      </span>
+      <button type="button" className={`lccue${cued ? ' on' : ''}`} title="Park the output on this clip's first frame, ready to roll (Space plays it)" onClick={onCue}>
+        <RpIcon name="cue" size={14} /> {cued ? 'Cued' : 'Cue'}
+      </button>
+    </div>
+  )
+}

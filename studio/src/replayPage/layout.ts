@@ -83,7 +83,9 @@ export function startFit(app: HTMLElement): () => void {
   const observer = new ResizeObserver(refit)
   const viewerEl = app.querySelector('#viewer')
   if (viewerEl) observer.observe(viewerEl)
-  if (main) observer.observe(main) // the Last clip card (#8) will be observed too when it exists
+  if (main) observer.observe(main)
+  const card = app.querySelector('#lastC')
+  if (card) observer.observe(card) // the Last clip card (#8) grows and shrinks with its rows
   window.addEventListener('resize', refit)
   refit()
   const t1 = setTimeout(() => fitPlayer(), 300) // fonts and layout settling

@@ -430,6 +430,24 @@ export const actions = {
     }))
     write(() => libraryApi.patchClip(clipId, patch))
   },
+  /**
+   * Rename a clip (#8): shows at once; the promise resolves when the API has stored it and rejects when it refused
+   * (the library is read again then, which puts the old name back).
+   */
+  renameClip(clipId: string, name: string): Promise<void> {
+    update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, name } : c)) }))
+    return new Promise<void>((resolve, reject) => {
+      write(async () => {
+        try {
+          await libraryApi.patchClip(clipId, { name })
+          resolve()
+        } catch (e) {
+          reject(e)
+          throw e
+        }
+      })
+    })
+  },
   deleteMark(markId: string) {
     update((d) => ({ ...d, marks: d.marks.filter((m) => m.id !== markId) }))
     write(() => libraryApi.deleteMark(markId))

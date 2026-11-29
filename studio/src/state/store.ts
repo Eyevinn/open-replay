@@ -298,14 +298,29 @@ function nextKey(members: Member[]): number {
 
 const memberOf = (s: Stream, members: Member[]): Member => ({ streamId: s.id, key: nextKey(members), label: s.label, offsetMs: 0 })
 
-/** Change a playlist's items here and on the API. */
-function editItems(playlistId: string, fn: (items: Playlist['items']) => Playlist['items']) {
+/**
+ * Change a playlist's items here and on the API. The promise settles when the write does (rejects when the API
+ * refused); it resolves at once when nothing changes. Callers that don't care may ignore it.
+ */
+function editItems(playlistId: string, fn: (items: Playlist['items']) => Playlist['items']): Promise<void> {
   const cur = data.playlists.find((p) => p.id === playlistId)
-  if (!cur) return
+  if (!cur) return Promise.resolve()
   const items = fn(cur.items)
-  if (items === cur.items) return
+  if (items === cur.items) return Promise.resolve()
   update((d) => ({ ...d, playlists: d.playlists.map((p) => (p.id === playlistId ? { ...p, items } : p)) }))
-  write(() => libraryApi.patchPlaylist(playlistId, { items }))
+  const done = new Promise<void>((resolve, reject) => {
+    write(async () => {
+      try {
+        await libraryApi.patchPlaylist(playlistId, { items })
+        resolve()
+      } catch (e) {
+        reject(e)
+        throw e
+      }
+    })
+  })
+  done.catch(() => {}) // a caller that ignores the promise must not raise an unhandled rejection
+  return done
 }
 
 /** Fire and forget: failures are logged and never block creating the group. One at a time, the server keeps the list in one document. */
@@ -448,13 +463,28 @@ export const actions = {
       })
     })
   },
+  /** Set a clip's tags (#8 Tags row): shows at once; resolves when the API has stored it, rejects when it refused. */
+  setClipTags(clipId: string, tags: string[]): Promise<void> {
+    update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, tags } : c)) }))
+    return new Promise<void>((resolve, reject) => {
+      write(async () => {
+        try {
+          await libraryApi.patchClip(clipId, { tags })
+          resolve()
+        } catch (e) {
+          reject(e)
+          throw e
+        }
+      })
+    })
+  },
   deleteMark(markId: string) {
     update((d) => ({ ...d, marks: d.marks.filter((m) => m.id !== markId) }))
     write(() => libraryApi.deleteMark(markId))
   },
 
-  createPlaylist(name: string): string {
-    const playlist: Playlist = { id: libraryId('playlist'), name, items: [] }
+  createPlaylist(name: string, opts: { autoPlay?: boolean } = {}): string {
+    const playlist: Playlist = { id: libraryId('playlist'), name, items: [], ...(opts.autoPlay !== undefined ? { autoPlay: opts.autoPlay } : {}) }
     update((d) => ({ ...d, playlists: [...d.playlists, playlist] }))
     write(() => libraryApi.createPlaylist(playlist))
     return playlist.id
@@ -467,10 +497,14 @@ export const actions = {
     update((d) => ({ ...d, playlists: d.playlists.filter((p) => p.id !== id) }))
     write(() => libraryApi.deletePlaylist(id))
   },
-  addItem(playlistId: string, clipId: string) {
-    if (!data.clips.some((c) => c.id === clipId)) return
+  addItem(playlistId: string, clipId: string): Promise<void> {
+    if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
     // A playlist entry starts at 100 % (ADR-0004): not the fader's speed, and a clip has none.
-    editItems(playlistId, (items) => [...items, { clipId, speed: 1 }])
+    return editItems(playlistId, (items) => [...items, { clipId, speed: 1 }])
+  },
+  /** Take every entry of a clip out of a playlist (#8 Playlist row). */
+  removeClipFromPlaylist(playlistId: string, clipId: string): Promise<void> {
+    return editItems(playlistId, (items) => (items.some((i) => i.clipId === clipId) ? items.filter((i) => i.clipId !== clipId) : items))
   },
   removeItem(playlistId: string, index: number) {
     editItems(playlistId, (items) => items.filter((_, i) => i !== index))

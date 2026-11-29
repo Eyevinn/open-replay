@@ -80,6 +80,8 @@ export interface Playlist {
   id: string
   name: string
   items: PlaylistItem[]
+  /** Start playing when the playlist is loaded (stored on the server; the Auto-play control is #10's). */
+  autoPlay?: boolean
   /** What happens after the last item: hold the last frame (the default), play the list again, or go live. */
   endAction?: EndAction
 }

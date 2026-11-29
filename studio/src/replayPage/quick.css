@@ -24,3 +24,14 @@
 .rp .lastc .lccue:hover{border-color:#666}
 .rp .lastc .lccue.on{background:var(--amber);border-color:var(--amber);color:#2a2000}
 .rp .lastc .none{align-self:center;color:var(--dim);font-size:13px}
+
+/* Tags row and Playlist row (#8 part B). */
+.rp .lastc .pv{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.rp .lastc .pv .pvl{width:52px;flex:0 0 52px;font-size:12px;color:var(--dim)}
+.rp .lastc .pchip{font-size:13px;padding:3px 11px;border-radius:999px;border:1px solid var(--line2);background:var(--panel2);color:var(--text);white-space:nowrap}
+.rp .lastc .pchip:hover{border-color:#666}
+.rp .lastc .pchip.on{background:var(--teal);border-color:var(--teal);color:var(--tealText);font-weight:600}
+.rp .lastc .pchip.pl{border-radius:7px}
+.rp .lastc .pchip.pl.on{background:#1ec8c833;border-color:var(--teal);color:var(--text);font-weight:400}
+.rp .lastc .pchip.add{border-style:dashed;background:none;color:var(--dim)}
+.rp .lastc .padd{width:150px;font-size:13px;padding:3px 9px;border-radius:999px;border-color:var(--teal)}

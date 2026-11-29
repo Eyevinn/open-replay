@@ -17,9 +17,12 @@ vi.mock('../state/store', async () => {
         () => stored,
       ),
       marks: [],
+      playlists: [],
+      settings: { markTags: ['Goal', 'Foul', 'Offside', 'Save'] },
     }),
   }
 })
+vi.mock('../lib/libraryApi', () => ({ libraryApi: { listTags: vi.fn(async () => []) } }))
 vi.mock('../lib/replayApi', () => ({ setPreview: vi.fn(), take: vi.fn() }))
 
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'

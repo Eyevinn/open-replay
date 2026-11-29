@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { diffMs, epochMs } from '../lib/replayV3/ns'
 import type { Command, ReplayView } from '../lib/replayV3/types'
 import type { Clip } from '../model'
-import { actions } from '../state/store'
+import { actions, useData } from '../state/store'
+import { createTagStore, type TagStore } from './chipMenus'
+import { CardRows, useChipOrder, type CardRowHooks } from './CardRows'
 import { RpIcon, toast } from './overlays'
 import { isCued, LENGTHS, loadLength, mmss, rangeFromLive, replaySpeed, saveLength } from './quickLogic'
 import { saveClip, type ClippingCtl } from './useClipping'
@@ -20,12 +22,20 @@ export interface QuickProps {
   cameraName: (streamId: string) => string
   card: CardCtl
   clipping: ClippingCtl
+  /** The group's tag list (default: one for this group, read from the server). */
+  tagStore?: TagStore
+  /** No-op hooks for #9's and #10's menus and for stopping #10's run. */
+  hooks?: CardRowHooks
 }
 
+const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel under the program viewer (#8): Replay, Clip and the length menu, then the Last clip card. */
-export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, cameraName, card, clipping }: QuickProps & { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; speed: number; setSpeed: (f: number) => void }) {
+export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, cameraName, card, clipping, tagStore, hooks = NO_HOOKS }: QuickProps & { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; speed: number; setSpeed: (f: number) => void }) {
+  const tags = useMemo(() => tagStore ?? createTagStore(groupId), [tagStore, groupId])
+  const { settings } = useData()
+  const fixedTags = useChipOrder(tags, settings?.markTags ?? [])
   const [length, setLength] = useState(loadLength)
   const changeLength = (s: number) => {
     setLength(s)
@@ -111,7 +121,7 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
               card.pick(c.id)
               void clipping.openClip(c).then(() => toast(`Cued ${c.name}. Space rolls it.`))
             }} />
-            {/* Part B of #8 goes here: the Tags row and the Playlist row (`.pv`). */}
+            <CardRows clip={c} tagStore={tags} fixed={fixedTags} onSaved={flashSaved} hooks={hooks} />
           </>
         ) : (
           <div className="none">Press Clip or Mark Out. The clip shows up here to tag and put in a playlist.</div>

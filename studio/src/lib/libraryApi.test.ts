@@ -25,7 +25,7 @@ describe('the library on the API', () => {
     stubFetch({
       '/marks': [{ id: 'mark:1', groupId: 'g1', t: '1800000000123456789', utcMs: 1799999963123 }],
       '/clips': [{ id: 'clip:1', groupId: 'g1', number: 7, name: 'Clip 7', streamId: 'cam-1', inT: '1800000000000000000', outT: '1800000008000000000', utcMs: 1799999963000, tags: ['Goal', 'Offside'] }],
-      '/playlists': [{ id: 'playlist:1', name: 'Highlights', items: [{ clipId: 'clip:1', speed: 0.5 }], endAction: 'loop' }],
+      '/playlists': [{ id: 'playlist:1', name: 'Highlights', items: [{ clipId: 'clip:1', speed: 0.5 }], autoPlay: true, endAction: 'loop' }],
     })
     const lib = await libraryApi.load()
     expect(lib.marks[0]).toEqual({ id: 'mark:1', groupId: 'g1', t: '1800000000123456789', at: 1799999963123 })
@@ -33,7 +33,7 @@ describe('the library on the API', () => {
     expect(lib.clips[0]).not.toHaveProperty('speed')
     expect(lib.clips[0]).not.toHaveProperty('starred')
     expect(lib.clips[0]).not.toHaveProperty('tag')
-    expect(lib.playlists[0]).toEqual({ id: 'playlist:1', name: 'Highlights', items: [{ clipId: 'clip:1', speed: 0.5 }], endAction: 'loop' })
+    expect(lib.playlists[0]).toEqual({ id: 'playlist:1', name: 'Highlights', items: [{ clipId: 'clip:1', speed: 0.5 }], autoPlay: true, endAction: 'loop' })
   })
 
   it('shows a wall-clock time for an item the API holds none for, 37 s behind the axis', async () => {
@@ -42,6 +42,15 @@ describe('the library on the API', () => {
     expect(lib.marks[0]?.at).toBe(1_800_000_000_000 - 37_000)
   })
 
+  it('defaults a playlist\'s autoPlay to false', async () => {
+    stubFetch({ '/marks': [], '/clips': [], '/playlists': [{ id: 'playlist:4', name: 'P', items: [] }] })
+    expect((await libraryApi.load()).playlists[0]?.autoPlay).toBe(false)
+  })
+  it('sends autoPlay when a playlist has it', async () => {
+    const sent = stubFetch({ '/playlists': {} })
+    await libraryApi.createPlaylist({ id: 'playlist:5', name: 'P', items: [], autoPlay: true })
+    expect(sent[0]?.body).toMatchObject({ autoPlay: true })
+  })
   it('defaults a playlist\'s end action to freeze', async () => {
     stubFetch({ '/marks': [], '/clips': [], '/playlists': [{ id: 'playlist:3', name: 'P', items: [] }] })
     expect((await libraryApi.load()).playlists[0]?.endAction).toBe('freeze')

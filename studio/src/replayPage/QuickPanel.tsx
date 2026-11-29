@@ -121,7 +121,7 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
               card.pick(c.id)
               void clipping.openClip(c).then(() => toast(`Cued ${c.name}. Space rolls it.`))
             }} />
-            <CardRows clip={c} tagStore={tags} fixed={fixedTags} onSaved={flashSaved} hooks={hooks} />
+            <CardRows clip={c} groupId={groupId} tagStore={tags} fixed={fixedTags} onSaved={flashSaved} hooks={hooks} />
           </>
         ) : (
           <div className="none">Press Clip or Mark Out. The clip shows up here to tag and put in a playlist.</div>

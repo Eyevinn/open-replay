@@ -48,8 +48,20 @@ describe('the library on the API', () => {
   })
   it('sends autoPlay when a playlist has it', async () => {
     const sent = stubFetch({ '/playlists': {} })
-    await libraryApi.createPlaylist({ id: 'playlist:5', name: 'P', items: [], autoPlay: true })
+    await libraryApi.createPlaylist({ id: 'playlist:5', name: 'P', groupId: 'g1', items: [], autoPlay: true })
     expect(sent[0]?.body).toMatchObject({ autoPlay: true })
+  })
+  it('reads a playlist\'s group', async () => {
+    stubFetch({ '/marks': [], '/clips': [], '/playlists': [{ id: 'playlist:6', name: 'P', groupId: 'g7', items: [] }] })
+    expect((await libraryApi.load()).playlists[0]?.groupId).toBe('g7')
+  })
+  it('contract: a playlist create body has what the API requires (id, name, groupId), and items and autoPlay only as the API takes them', async () => {
+    const sent = stubFetch({ '/playlists': {} })
+    await libraryApi.createPlaylist({ id: 'playlist:8', name: 'P', groupId: 'g1', items: [] })
+    const body = sent[0]?.body as Record<string, unknown>
+    for (const k of ['id', 'name', 'groupId', 'items']) expect(body).toHaveProperty(k)
+    expect(body.groupId).toBe('g1')
+    expect(body.id).toMatch(/^playlist:/)
   })
   it('defaults a playlist\'s end action to freeze', async () => {
     stubFetch({ '/marks': [], '/clips': [], '/playlists': [{ id: 'playlist:3', name: 'P', items: [] }] })
@@ -70,11 +82,11 @@ describe('the library on the API', () => {
   it('sends a mark with its exact time and a playlist with its entries and end action', async () => {
     const sent = stubFetch({ '/marks': {}, '/playlists': {} })
     const mark: Mark = { id: 'mark:9', groupId: 'g1', t: '123', at: 5 }
-    const playlist: Playlist = { id: 'playlist:9', name: 'P', items: [{ clipId: 'clip:1', speed: 1 }], endAction: 'live' }
+    const playlist: Playlist = { id: 'playlist:9', name: 'P', groupId: 'g1', items: [{ clipId: 'clip:1', speed: 1 }], endAction: 'live' }
     await libraryApi.createMark(mark)
     await libraryApi.createPlaylist(playlist)
     expect(sent[0]?.body).toEqual({ id: 'mark:9', groupId: 'g1', t: '123', utcMs: 5 })
-    expect(sent[1]?.body).toMatchObject({ id: 'playlist:9', items: [{ clipId: 'clip:1', speed: 1 }], endAction: 'live' })
+    expect(sent[1]?.body).toMatchObject({ id: 'playlist:9', groupId: 'g1', items: [{ clipId: 'clip:1', speed: 1 }], endAction: 'live' })
   })
 
   it('reads a clip with no tags as an empty list, and sends only the fields the API takes when a clip is patched', async () => {

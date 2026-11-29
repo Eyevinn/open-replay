@@ -14,6 +14,7 @@ export function Playlists() {
   const [newName, setNewName] = useState('')
   const [error, setError] = useState('')
   const [adding, setAdding] = useState('')
+  const [newGroup, setNewGroup] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const current = playlists.find((p) => p.id === selected) ?? playlists[0]
@@ -26,7 +27,9 @@ export function Playlists() {
   const create = () => {
     const name = newName.trim()
     if (!name) return setError('Give the playlist a name.')
-    setSelected(actions.createPlaylist(name))
+    const groupId = groups.some((g) => g.id === newGroup) ? newGroup : groups[0]?.id
+    if (!groupId) return setError('Make a group first: a playlist belongs to a group.')
+    setSelected(actions.createPlaylist(name, groupId))
     setNewName('')
     setError('')
   }
@@ -53,6 +56,15 @@ export function Playlists() {
           <label className="field">
             <span>New playlist</span>
             <input type="text" value={newName} placeholder="Half-time" onChange={(e) => { setNewName(e.target.value); setError('') }} onKeyDown={(e) => e.key === 'Enter' && create()} />
+          </label>
+          <label className="field">
+            <span>Group</span>
+            <select value={groups.some((g) => g.id === newGroup) ? newGroup : (groups[0]?.id ?? '')} aria-label="Group of the new playlist" onChange={(e) => setNewGroup(e.target.value)}>
+              {groups.length === 0 && <option value="">No group yet</option>}
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+            </select>
           </label>
           {error && (
             <p className="error" role="alert">

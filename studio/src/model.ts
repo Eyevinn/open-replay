@@ -79,6 +79,8 @@ export interface PlaylistItem {
 export interface Playlist {
   id: string
   name: string
+  /** The group the playlist belongs to (ADR-0004); the API requires it on create. */
+  groupId: string
   items: PlaylistItem[]
   /** Start playing when the playlist is loaded (stored on the server; the Auto-play control is #10's). */
   autoPlay?: boolean

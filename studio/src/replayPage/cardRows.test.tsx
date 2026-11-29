@@ -29,8 +29,8 @@ vi.mock('../state/store', async () => {
       h.playlists = pl().map((x) => (x.id === p ? { ...x, items: x.items.filter((i) => i.clipId !== clipId) } : x))
       bump()
     }),
-    createPlaylist: vf((name: string) => {
-      h.playlists = [...pl(), { id: `pl-${name}`, name, items: [] }]
+    createPlaylist: vf((name: string, groupId: string) => {
+      h.playlists = [...pl(), { id: `pl-${name}`, name, groupId, items: [] }]
       bump()
       return `pl-${name}`
     }),
@@ -89,7 +89,7 @@ type Hooks = Parameters<typeof CardRows>[0]['hooks']
 function Host({ store, hooks = {} }: { store: TagStore; hooks?: Hooks }) {
   const fixed = useChipOrder(store, MARK)
   const { clips: cs } = useData()
-  return <CardRows clip={cs[0]!} tagStore={store} fixed={fixed} onSaved={onSaved} hooks={hooks} />
+  return <CardRows clip={cs[0]!} groupId="g" tagStore={store} fixed={fixed} onSaved={onSaved} hooks={hooks} />
 }
 
 function show(store: TagStore, hooks?: Hooks) {
@@ -99,8 +99,9 @@ function show(store: TagStore, hooks?: Hooks) {
 beforeEach(() => {
   h.clips = [mk()]
   h.playlists = [
-    { id: 'p1', name: 'Highlights', items: [] },
-    { id: 'p2', name: 'Replays', items: [{ clipId: 'c1', speed: 1 }] },
+    { id: 'p1', name: 'Highlights', groupId: 'g', items: [] },
+    { id: 'other', name: 'Other group list', groupId: 'g2', items: [] },
+    { id: 'p2', name: 'Replays', groupId: 'g', items: [{ clipId: 'c1', speed: 1 }] },
   ]
   Object.values(A).forEach((f) => f.mockClear())
   onSaved.mockReset()
@@ -257,6 +258,11 @@ describe('Playlist row', () => {
     fireEvent.click(screen.getByText('+ Playlist'))
     return screen.getByPlaceholderText('New playlist name') as HTMLInputElement
   }
+  it('lists only the playlists of the current group', async () => {
+    await open()
+    expect(screen.queryByText('Other group list')).toBeNull()
+    expect(screen.getByText('Highlights')).toBeTruthy()
+  })
   it('one chip per playlist in order; on shows a tick', async () => {
     await open()
     const row = document.querySelectorAll('.pv')[1]!
@@ -307,7 +313,7 @@ describe('Playlist row', () => {
     const input = await open()
     fireEvent.change(input, { target: { value: 'Best of' } })
     fireEvent.keyDown(input, { key: 'Enter' })
-    expect(A.createPlaylist).toHaveBeenCalledWith('Best of', { autoPlay: true })
+    expect(A.createPlaylist).toHaveBeenCalledWith('Best of', 'g', { autoPlay: true })
     expect(A.addItem).toHaveBeenCalledWith('pl-Best of', 'c1')
     await vi.waitFor(() => expect(getOverlayState().toast.text).toBe('Clip 1 → Best of'))
   })

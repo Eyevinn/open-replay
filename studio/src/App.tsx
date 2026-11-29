@@ -96,9 +96,10 @@ function AppV1({ groupId, status }: { groupId: string; status: Running }) {
 function AppV3({ groupId, status }: { groupId: string; status: Running }) {
   const client = useReplayClient({ baseUrl: status.stromUrl, flowId: status.flowId, group: status.group })
   const m = useMixer(groupId, status)
-  const { groups, playlists } = useData()
+  const { groups, playlists: allPlaylists } = useData()
   // A replay whose group this browser does not know (deleted, or made in another browser) still gets its playlists.
   const group = groups.find((g) => g.id === groupId) ?? { id: groupId, name: 'This replay', members: [], rule: null, createdAt: 0, lastOpenedAt: null }
+  const playlists = allPlaylists.filter((p) => p.groupId === groupId)
   const [panelOpen, setPanelOpen] = useStoredFlag('open-replay-studio.playlist-panel', window.innerWidth >= 1100) // open at first on a screen wide enough to spare the room
   const [activeId, setActiveId] = useState<string | null>(null)
   const active = playlists.find((p) => p.id === activeId) ?? playlists[0]

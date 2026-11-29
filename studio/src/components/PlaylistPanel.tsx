@@ -12,7 +12,8 @@ import { PlaylistPlayer } from './PlaylistPlayer'
  * the controls with "Save clip and add".
  */
 export function PlaylistPanel({ group, activeId, onActive, onClose }: { group: Group; activeId: string | null; onActive: (id: string) => void; onClose: () => void }) {
-  const { playlists, clips } = useData()
+  const { playlists: all, clips } = useData()
+  const playlists = all.filter((p) => p.groupId === group.id)
   const [name, setName] = useState('')
   const [adding, setAdding] = useState('')
   const [run, setRun] = useState<PlaylistRun>({ running: false })
@@ -26,7 +27,7 @@ export function PlaylistPanel({ group, activeId, onActive, onClose }: { group: G
   const create = () => {
     const n = name.trim()
     if (!n) return
-    onActive(actions.createPlaylist(n))
+    onActive(actions.createPlaylist(n, group.id))
     setName('')
   }
 

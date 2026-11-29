@@ -56,8 +56,9 @@ export function useChipOrder(tagStore: TagStore, markTags: string[]) {
   return order.current ? order.current.filter((n) => names.includes(n)) : []
 }
 
-export function CardRows({ clip, tagStore, fixed, onSaved, hooks }: { clip: Clip; tagStore: TagStore; fixed: string[]; onSaved: () => void; hooks: CardRowHooks }) {
-  const { playlists } = useData()
+export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks }: { clip: Clip; groupId: string; tagStore: TagStore; fixed: string[]; onSaved: () => void; hooks: CardRowHooks }) {
+  const { playlists: all } = useData()
+  const playlists = useMemo(() => all.filter((p) => p.groupId === groupId), [all, groupId])
   const chips = [...fixed, ...clip.tags.filter((t) => !fixed.includes(t))]
   const known = tagStore.tags().map((t) => t.name)
 
@@ -91,7 +92,7 @@ export function CardRows({ clip, tagStore, fixed, onSaved, hooks }: { clip: Clip
   }
   const addPlaylist = (text: string) => {
     const existing = playlists.find((p) => p.name.toLowerCase() === text.toLowerCase())
-    const id = existing?.id ?? actions.createPlaylist(text, { autoPlay: true })
+    const id = existing?.id ?? actions.createPlaylist(text, groupId, { autoPlay: true })
     const name = existing?.name ?? text
     const put = !existing || !inList(existing) ? actions.addItem(id, clip.id) : Promise.resolve()
     void saved(put.then(() => void toast(`${clip.name} → ${name}`)))

@@ -167,7 +167,9 @@ async function migrateLegacy(old: LibraryData): Promise<string> {
   }
   for (const p of old.playlists) {
     const items = p.items.flatMap((i) => (clipIds.has(i.clipId) ? [{ ...i, clipId: clipIds.get(i.clipId)! }] : []))
-    if (await once(() => libraryApi.createPlaylist({ ...p, id: legacyId('playlist', p.id), items }))) moved++
+    // The first shape had no group: take the group of the playlist's first clip. With none to go by, it stays in the backup.
+    const groupId = p.groupId ?? old.clips.find((c) => c.id === p.items[0]?.clipId)?.groupId
+    if (groupId && (await once(() => libraryApi.createPlaylist({ ...p, groupId, id: legacyId('playlist', p.id), items })))) moved++
     else skipped++
   }
   return skipped > 0
@@ -483,8 +485,8 @@ export const actions = {
     write(() => libraryApi.deleteMark(markId))
   },
 
-  createPlaylist(name: string, opts: { autoPlay?: boolean } = {}): string {
-    const playlist: Playlist = { id: libraryId('playlist'), name, items: [], ...(opts.autoPlay !== undefined ? { autoPlay: opts.autoPlay } : {}) }
+  createPlaylist(name: string, groupId: string, opts: { autoPlay?: boolean } = {}): string {
+    const playlist: Playlist = { id: libraryId('playlist'), name, groupId, items: [], ...(opts.autoPlay !== undefined ? { autoPlay: opts.autoPlay } : {}) }
     update((d) => ({ ...d, playlists: [...d.playlists, playlist] }))
     write(() => libraryApi.createPlaylist(playlist))
     return playlist.id

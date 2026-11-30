@@ -74,6 +74,7 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
       output={{ playlist, tab }}
       client={client}
       programUrl={status.programUrl}
+      previewUrl={status.previewUrl}
       quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
       side={{ groupId, card, tagStore, hooks, playlist, onTab: setTab, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
       angle={programLabel(status, mixer)}

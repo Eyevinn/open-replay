@@ -32,6 +32,10 @@ body.rp-lock{overflow:hidden}
 .rp .rp-head .rp-hbtn{height:32px;padding:0 12px;font-size:13px;font-weight:600;border:1px solid var(--line2);border-radius:7px;background:transparent;color:var(--dim);cursor:pointer}
 .rp .rp-head .rp-hbtn:hover:not(:disabled){color:var(--text);border-color:#666}
 .rp .rp-head .rp-hbtn:disabled{opacity:.5;cursor:default}
+.rp .rp-vseg{display:inline-flex;border:1px solid var(--line2);border-radius:7px;overflow:hidden;background:#202020}
+.rp .rp-vseg button{background:none;border:none;border-radius:0;color:var(--dim);font-size:13px;font-weight:600;padding:5px 11px}
+.rp .rp-vseg button+button{border-left:1px solid var(--line2)}
+.rp .rp-vseg button.on{background:var(--teal);color:var(--tealText)}
 .rp .rp-head .gear:hover{color:var(--text);border-color:#666}
 
 .rp .rp-pill{display:inline-flex;align-items:center;gap:9px;border:1px solid var(--line2);border-radius:9px;padding:7px 16px;font-size:16px;font-weight:600;background:#202020;color:var(--text)}
@@ -51,7 +55,7 @@ body.rp-lock{overflow:hidden}
 .rp .phead{display:flex;align-items:center;gap:10px;margin-bottom:12px}
 .rp .phead .sp{flex:1}
 /* the program picture: 16:9; until the fit (layout.ts) sets an inline width, and on a phone, it is the viewer minus the meter box; the rest of its style is in viewer.css */
-.rp #vid{aspect-ratio:16/9;width:calc(100% - 96px);background:#000}
+.rp #vid,.rp #vid2{aspect-ratio:16/9;width:calc(100% - 96px);background:#000}
 
 /* phone width: one column, the page scrolls */
 @media (max-width:700px){

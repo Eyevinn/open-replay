@@ -12,7 +12,8 @@ import { Transport } from './Transport'
 import type { MarksCtl } from './useMarks'
 import type { ClippingCtl } from './useClipping'
 import { angleText, clipTagText, liveTagText, type ClipInfo, type PlaylistInfo } from './viewerText'
-import { dbToVolume, loadSoundPrefs, MAX_VOLUME_DB, MIN_VOLUME_DB, saveSound, saveVolumeDb } from './viewerPrefs'
+import { dbToVolume, type ViewMode, loadSoundPrefs, MAX_VOLUME_DB, MIN_VOLUME_DB, saveSound, saveVolumeDb } from './viewerPrefs'
+import { activeIn, type ScreenId } from './viewScreens'
 import './viewer.css'
 
 /** The speed Play resumes at before the fader is touched. */
@@ -25,6 +26,13 @@ export interface ViewerProps {
   view: ReplayView
   /** WHEP address of the program video; null shows a black picture. */
   programUrl: string | null
+  /** WHEP address of the preview video (PRV); null shows a black picture. */
+  previewUrl?: string | null
+  /** Which screens show, and which is active (the page holds both). Alone, the viewer shows the program only. */
+  mode?: ViewMode
+  active?: ScreenId
+  /** A pointer down on a screen (not on a button in it). */
+  onActivate?: (screen: ScreenId) => void
   /** The name of the camera on air. */
   angle: string | null
   /** The clip on the picture (#7, #8) and the playlist entry it is (#10): none until those exist. */
@@ -45,8 +53,9 @@ export interface ViewerProps {
 }
 
 /** The "Live / program" panel body: sound controls and meters, the program picture with its tags, and full screen. */
-export function Viewer({ client, view, programUrl, angle, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping }: ViewerProps) {
+export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping }: ViewerProps) {
   const vid = useRef<HTMLDivElement>(null)
+  const active = activeIn(mode, activeProp)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
   const { live, speed, cursor } = view.motion
   const behindMs = view.onAir.behindLiveEstimateMs ?? view.onAir.behindLiveMs
@@ -97,11 +106,53 @@ export function Viewer({ client, view, programUrl, angle, clip: clipProp = null,
     }
   }
 
+  // One screen: the same picture and tags on both (what each plays is #41). Only the active one is heard.
+  const screen = (id: ScreenId) => {
+    const pgm = id === 'pgm'
+    return (
+      <div
+        className={`rp-vid${onAir ? ' air' : ''}${active === id ? ' act' : ''}`}
+        id={pgm ? 'vid' : 'vid2'}
+        ref={pgm ? vid : undefined}
+        onPointerDown={(e) => {
+          if (!(e.target as Element).closest('button')) onActivate(id)
+        }}
+      >
+        <WhepVideo url={pgm ? programUrl : previewUrl} label={pgm ? 'Program' : 'Preview'} muted={!prefs.on || active !== id} volume={dbToVolume(prefs.volumeDb)} />
+        <span className="rp-mon">{pgm ? 'PGM' : 'PRV'}</span>
+        {tag !== null && (
+          <span className={`rp-live${live === true ? '' : ' behind'}`} title={live === true ? '' : 'How far behind live'}>
+            {tag}
+          </span>
+        )}
+        {clipText && (
+          <span className="rp-ctx">
+            <span>{clipText}</span>
+            {!playlist && (
+              <button type="button" title="Close the clip and stay on this frame (Esc)" aria-label="Close the clip" onClick={() => (open && clipping ? clipping.closeClip('x') : pause())}>
+                ×
+              </button>
+            )}
+          </span>
+        )}
+        <span className="rp-tc" title="Timecode">
+          {cursor ? timecodeOf(cursor.frame, cursor.at) : '--:--:--:--'}
+        </span>
+        <span className="rp-angtxt">{angleText(angle, shownSpeed)}</span>
+        {pgm && (
+          <button type="button" className="rp-fs" title="Full screen" aria-label="Full screen" onClick={fullscreen}>
+            <RpIcon name="full" size={20} />
+          </button>
+        )}
+      </div>
+    )
+  }
+
   return (
     <>
-      <div className="rp-viewer" id="viewer">
+      <div className={`rp-viewer${mode === 'both' ? ' both' : ''}`} id="viewer" data-view={mode}>
         <div className="rp-vleft">
-          <div className="rp-mtr">
+          <div className="rp-mtr" data-source={active}>
             <div className="bars">
               <div>
                 <span>L</span>
@@ -140,31 +191,8 @@ export function Viewer({ client, view, programUrl, angle, clip: clipProp = null,
             />
           </div>
         </div>
-        <div className={`rp-vid${onAir ? ' air' : ''}`} id="vid" ref={vid}>
-          <WhepVideo url={programUrl} label="Program" muted={!prefs.on} volume={dbToVolume(prefs.volumeDb)} />
-          {tag !== null && (
-            <span className={`rp-live${live === true ? '' : ' behind'}`} title={live === true ? '' : 'How far behind live'}>
-              {tag}
-            </span>
-          )}
-          {clipText && (
-            <span className="rp-ctx">
-              <span>{clipText}</span>
-              {!playlist && (
-                <button type="button" title="Close the clip and stay on this frame (Esc)" aria-label="Close the clip" onClick={() => (open && clipping ? clipping.closeClip('x') : pause())}>
-                  ×
-                </button>
-              )}
-            </span>
-          )}
-          <span className="rp-tc" title="Timecode">
-            {cursor ? timecodeOf(cursor.frame, cursor.at) : '--:--:--:--'}
-          </span>
-          <span className="rp-angtxt">{angleText(angle, shownSpeed)}</span>
-          <button type="button" className="rp-fs" title="Full screen" aria-label="Full screen" onClick={fullscreen}>
-            <RpIcon name="full" size={20} />
-          </button>
-        </div>
+        {mode !== 'pgm' && screen('prv')}
+        {mode !== 'prv' && screen('pgm')}
       </div>
       <Timeline client={client} view={view} clip={clipWindow} marks={marks} clipping={clipping} />
       <Transport client={client} view={view} resumeSpeed={resumeSpeed} setResumeSpeed={setResumeSpeed} marks={marks} clipping={clipping} />

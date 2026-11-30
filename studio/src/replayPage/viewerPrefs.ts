@@ -2,6 +2,7 @@
 
 const SOUND_KEY = 'open-replay.replay.sound'
 const VOLUME_KEY = 'open-replay.replay.volumeDb'
+const VIEW_KEY = 'open-replay.replay.view'
 
 export const DEFAULT_VOLUME_DB = -6
 export const MIN_VOLUME_DB = -40
@@ -41,3 +42,14 @@ export const saveVolumeDb = (db: number) => write(VOLUME_KEY, String(db))
 
 /** dB to the linear 0 to 1 the video element wants; the bottom of the slider is silence. */
 export const dbToVolume = (db: number): number => (db <= MIN_VOLUME_DB ? 0 : Math.min(1, 10 ** (db / 20)))
+
+/** Which screens the viewer shows: both, the preview only or the program only. */
+export type ViewMode = 'both' | 'prv' | 'pgm'
+export const VIEW_MODES: readonly ViewMode[] = ['both', 'prv', 'pgm']
+
+/** The saved choice; Both when nothing valid is saved. */
+export function loadViewMode(): ViewMode {
+  const v = read(VIEW_KEY)
+  return VIEW_MODES.find((m) => m === v) ?? 'both'
+}
+export const saveViewMode = (m: ViewMode) => write(VIEW_KEY, m)

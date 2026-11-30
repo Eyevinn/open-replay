@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { dbToVolume, loadSoundPrefs, saveSound, saveVolumeDb } from './viewerPrefs'
+import { dbToVolume, loadSoundPrefs, loadViewMode, saveSound, saveViewMode, saveVolumeDb } from './viewerPrefs'
 
 beforeEach(() => localStorage.clear())
 
@@ -27,5 +27,18 @@ describe('dbToVolume', () => {
     expect(dbToVolume(0)).toBe(1)
     expect(dbToVolume(-6)).toBeCloseTo(0.501, 3)
     expect(dbToVolume(-40)).toBe(0)
+  })
+})
+
+describe('the remembered view', () => {
+  it('is Both by default', () => expect(loadViewMode()).toBe('both'))
+  it('keeps the choice under an open-replay.replay key', () => {
+    saveViewMode('prv')
+    expect(loadViewMode()).toBe('prv')
+    expect(localStorage.getItem('open-replay.replay.view')).toBe('prv')
+  })
+  it('falls back to Both on a value it does not know', () => {
+    localStorage.setItem('open-replay.replay.view', 'quad')
+    expect(loadViewMode()).toBe('both')
   })
 })

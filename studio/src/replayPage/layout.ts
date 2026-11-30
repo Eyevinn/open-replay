@@ -16,6 +16,18 @@ export const appHeightFor = (windowHeight: number, zoom: number): number => wind
 /** How far the meter box sits from the viewer's left edge so that the pair (meters, then picture) is centred in it. */
 export const meterOffset = (viewerWidth: number, pictureWidth: number, meterWidth: number): number => Math.max(0, (viewerWidth - pictureWidth - meterWidth) / 2)
 
+/** Both screens: the meter box (96) and the 6 px between the screens are counted so that 16 px stay free at the sides. */
+export const BOTH_MARGIN = 118
+/** The space between the two screens: room for the active screen's 3 px frame, 3 px outside the picture. */
+export const SCREEN_GAP = 6
+
+/**
+ * The width of each screen in Both: half of what is left of the viewer. The height is 16:9 of it.
+ * OPEN QUESTION (issue #40): the issue also says "never under 300 px", but at the design size (viewer 705.6 px) the
+ * rule gives 293.8 and the criteria ask for about 294. The floor is left out until the issue says which one wins.
+ */
+export const bothScreenWidth = (viewerWidth: number): number => Math.max(0, (viewerWidth - BOTH_MARGIN) / 2)
+
 interface Box {
   bottom: number
   width: number
@@ -41,33 +53,55 @@ export function startFit(app: HTMLElement): () => void {
 
   const fitPlayer = (tries = 0) => {
     if (!tries) scaleApp()
-    const v = app.querySelector<HTMLElement>('#vid')
+    const pgm = app.querySelector<HTMLElement>('#vid')
+    const prv = app.querySelector<HTMLElement>('#vid2')
     const viewer = app.querySelector<HTMLElement>('#viewer')
     const main = app.querySelector<HTMLElement>('main')
     const ang = app.querySelector<HTMLElement>('.a-ang')
     const angles = app.querySelector<HTMLElement>('#angles')
+    const v = pgm ?? prv // the screen that sets the size when one shows alone
     if (!v || !viewer || !main || !ang || !angles) return
+    const both = pgm !== null && prv !== null
     const meters = viewer.querySelector<HTMLElement>('.rp-vleft')
-    // meters and picture are joined, and the pair is centred in the panel (mockup: centerVid)
+    // meters and picture(s) are joined, and the group is centred in the panel (mockup: centerVid)
     const centre = () => {
-      if (meters) meters.style.marginLeft = `${meterOffset(viewer.clientWidth, v.offsetWidth, meters.offsetWidth)}px`
+      const pictures = both ? v.offsetWidth * 2 + SCREEN_GAP : v.offsetWidth
+      if (meters) meters.style.marginLeft = `${meterOffset(viewer.clientWidth, pictures, meters.offsetWidth)}px`
     }
     if (window.innerWidth <= PHONE_WIDTH) {
-      v.style.width = ''
+      if (pgm) pgm.style.width = ''
+      if (prv) prv.style.width = ''
+      viewer.style.minHeight = ''
       if (meters) meters.style.marginLeft = ''
       return
     }
     const maxW = viewer.clientWidth - 96 // room for the meter box (#3) and space either side of the picture
     const padB = parseFloat(getComputedStyle(main).paddingBottom) || 0
+    // In Both the viewer is as tall as one big screen would make it, so the page does not jump on a switch; the
+    // two smaller screens sit in the middle of it. Alone, the picture sets the height itself.
+    const sized = both ? viewer : v
+    const bothW = bothScreenWidth(viewer.clientWidth)
+    if (both) {
+      pgm.style.width = `${bothW}px`
+      prv.style.width = `${bothW}px`
+    } else {
+      viewer.style.minHeight = ''
+    }
     for (let i = 0; i < 4; i++) {
       const ut = app.querySelector('.a-ut')
       const utEnd = ut && ut.lastElementChild ? R(ut.lastElementChild).bottom : 0
       const end = Math.min(R(main).bottom - padB, R(ang).bottom) - 16
       const slack = Math.min(end - R(angles).bottom, end - utEnd) // the bottom row must fit the Angles tiles and the Output panel
-      const h = R(v).height
+      const h = R(sized).height
       const w = Math.max(Math.min(460, maxW), Math.min(maxW, ((h + slack) * 16) / 9)) // never narrower than 460: shrink the page instead
-      if (Math.abs(w - R(v).width) < 1) break
-      v.style.width = `${w}px`
+      if (both) {
+        const target = Math.max((w * 9) / 16, (bothW * 9) / 16)
+        if (Math.abs(target - h) < 1) break
+        viewer.style.minHeight = `${target}px`
+      } else {
+        if (Math.abs(w - R(v).width) < 1) break
+        v.style.width = `${w}px`
+      }
     }
     centre()
     // Still taller than the window at the smallest picture: scale the page down a little more and fit again.
@@ -83,6 +117,9 @@ export function startFit(app: HTMLElement): () => void {
   const observer = new ResizeObserver(refit)
   const viewerEl = app.querySelector('#viewer')
   if (viewerEl) observer.observe(viewerEl)
+  // A switch between Both, PRV and PGM changes the screens, not the viewer's own size: fit again.
+  const switches = new MutationObserver(refit)
+  if (viewerEl) switches.observe(viewerEl, { attributes: true, attributeFilter: ['data-view'] })
   if (main) observer.observe(main)
   const card = app.querySelector('#lastC')
   if (card) observer.observe(card) // the Last clip card (#8) grows and shrinks with its rows
@@ -92,6 +129,7 @@ export function startFit(app: HTMLElement): () => void {
   const t2 = setTimeout(() => fitPlayer(), 1000)
   return () => {
     observer.disconnect()
+    switches.disconnect()
     window.removeEventListener('resize', refit)
     clearTimeout(t1)
     clearTimeout(t2)

@@ -9,6 +9,8 @@ import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
 import { useSetSpeed } from './speedState'
 import { Angles, type AnglesProps } from './Angles'
+import { useViewScreens } from './viewScreens'
+import { ViewSwitch } from './ViewSwitch'
 import { Viewer, type ViewerProps } from './Viewer'
 import { QuickPanel, type QuickProps } from './QuickPanel'
 import { SidePanel, type ClipsTabProps } from './ClipsTab'
@@ -41,6 +43,7 @@ export function ReplayPage({
   title,
   client,
   programUrl = null,
+  previewUrl = null,
   angle = null,
   angles,
   quick,
@@ -53,6 +56,8 @@ export function ReplayPage({
   client: ReplayV3Client
   /** WHEP address of the program video (`programUrl` of the replay status), and the name of the camera on air. */
   programUrl?: string | null
+  /** WHEP address of the preview video (`previewUrl` of the replay status). */
+  previewUrl?: string | null
   angle?: string | null
   /** The Angles row's cameras and the camera on program; without it the panel stays empty. */
   angles?: AnglesProps
@@ -70,6 +75,8 @@ export function ReplayPage({
   const { connected } = view
   const { speed, setSpeed } = useSetSpeed(view.motion.live)
   const app = useRef<HTMLDivElement>(null)
+  // Which screens show and which is active live here, so that the controls can follow the active screen (#41).
+  const screens = useViewScreens()
   const [call, setCall] = useState<'stopping' | 'restarting' | null>(null)
   useFullWindow()
   useEffect(() => {
@@ -110,6 +117,7 @@ export function ReplayPage({
           <h1>{title}</h1>
           <span className="ch" />
           <span className="sp" />
+          <ViewSwitch mode={screens.mode} onChange={screens.setMode} />
           {connected ? (
             <span className="rp-pill ok">
               <i />
@@ -145,7 +153,7 @@ export function ReplayPage({
         <main>
           <div className="a-top">
             <section className="rp-panel" id="prog">
-              <Viewer client={client} view={view} programUrl={programUrl} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} />
+              <Viewer client={client} view={view} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} />
             </section>
             <section className="rp-panel a-speed speed">
               <span className="lbl">Speed</span>

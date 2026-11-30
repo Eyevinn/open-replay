@@ -57,6 +57,8 @@ without `STROM_URL` the playback routes do.
 
 Going live: a new replay group starts paused at the first recorded segment (Strom 0.8.4 and later), so after starting a replay the backend waits for the group's live edge and sends Strom's `live` command itself, `REPLAY_LIVE_MARGIN_MS` behind the edge (default 1500). A group that is already playing is left alone. No browser has to be attached. The playback status reports the margin (`liveMarginMs`), and the studio uses that value for its own `live` commands, so it is set in one place.
 
+Keeping a development store small: set `TAMS_RETENTION_MINUTES` (5 or more) and the backend asks the gateway, at start and then every minute, to delete the segments of every flow that end before that many minutes ago. It is off when unset. It removes footage that marks, clips and playlists point at, so use it only on a store you can lose. The gateway deletes in the background and frees the objects.
+
 Encoders: replay flows ask Strom for `auto` (hardware first, then software). Set `ENCODER_PREFERENCE` to `hardware` or `software` to force one.
 
 ## Test

@@ -15,6 +15,13 @@ function encoderPreference(v: string | undefined): 'auto' | 'hardware' | 'softwa
   throw new Error(`ENCODER_PREFERENCE must be auto, hardware or software, got "${v}"`);
 }
 
+function retention(v: string | undefined): number | undefined {
+  if (v === undefined || v === '' || v === '0') return undefined;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 5) throw new Error(`TAMS_RETENTION_MINUTES must be a whole number of minutes, 5 or more, got "${v}"`);
+  return n;
+}
+
 function liveMargin(v: string | undefined): number {
   if (v === undefined) return 1500;
   const n = Number(v);
@@ -43,6 +50,8 @@ export interface Config {
   openLiveUrl: string | undefined;
   /** Open Live's API key, sent as a Bearer token. Stays on this service. */
   openLiveApiKey: string | undefined;
+  /** Delete every segment in the TAMS store older than this many minutes. Off when unset. For a development store: it removes footage that clips and marks point at. */
+  tamsRetentionMinutes: number | undefined;
   /** Which encoders replay flows ask Strom for: `auto` (hardware first, then software), `hardware` or `software`. */
   encoderPreference: 'auto' | 'hardware' | 'software';
   /** How far behind the live edge a replay starts playing, in ms (Strom's `live` command). */
@@ -75,6 +84,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       stromAuthToken: optional('STROM_AUTH_TOKEN'),
       openLiveUrl: optional('OPEN_LIVE_URL')?.replace(/\/+$/, ''),
       openLiveApiKey: optional('OPEN_LIVE_API_KEY'),
+      tamsRetentionMinutes: retention(optional('TAMS_RETENTION_MINUTES')),
       encoderPreference: encoderPreference(optional('ENCODER_PREFERENCE')),
       liveMarginMs: liveMargin(optional('REPLAY_LIVE_MARGIN_MS')),
     };

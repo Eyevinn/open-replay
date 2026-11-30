@@ -58,7 +58,7 @@ describe('the panels of the replay page', () => {
     expect(speed.classList.contains('a-spd')).toBe(true)
     expect(speed.parentElement!.tagName).toBe('MAIN')
     const main = container.querySelector('main')!
-    expect(main.style.getPropertyValue('--rp-cols')).toBe('98px minmax(0,1.58fr) minmax(0,1fr)')
+    expect(main.style.getPropertyValue('--rp-cols')).toBe('60px minmax(0,1.58fr) minmax(0,1fr)')
     expect(main.style.getPropertyValue('--rp-areas')).toBe('"spd top pl" "spd snab pl" "spd ang ut"')
   })
 

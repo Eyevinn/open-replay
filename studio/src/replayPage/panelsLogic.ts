@@ -37,7 +37,7 @@ export interface PageGrid {
 /**
  * The grid of `main` (rules 1 to 9 of #46). The left column is top (the timeline and transport, with the screens
  * and Speed beside them), Clip and Cameras, minus what is hidden; the right column is Library and Output.
- * `speedColumn`: Speed is its own 98 px column (`spd`) on the far left instead of sitting in `top`.
+ * `speedColumn`: Speed is its own 60 px column (`spd`) on the far left instead of sitting in `top`.
  */
 export function gridFor(shown: Pick<Shown, 'clip' | 'cameras' | 'library' | 'output'>, speedColumn: boolean): PageGrid {
   const left = ['top', ...(shown.clip ? ['snab'] : []), ...(shown.cameras ? ['ang'] : [])]
@@ -49,7 +49,7 @@ export function gridFor(shown: Pick<Shown, 'clip' | 'cameras' | 'library' | 'out
   const at = (col: string[], i: number) => (col.length === 2 && col.length < n ? col[i === n - 1 ? 1 : 0] : col[Math.min(i, col.length - 1)])
   const areas = Array.from({ length: n }, (_, i) => [...(speedColumn ? ['spd'] : []), at(left, i), ...(right.length ? [at(right, i)] : [])].join(' '))
   const rows = lopsided ? '1fr auto' : [...Array(n - 1).fill('auto'), '1fr'].join(' ')
-  const columns = [...(speedColumn ? ['98px'] : []), ...(right.length ? ['1.58fr', '1fr'] : ['1fr'])].join(' ')
+  const columns = [...(speedColumn ? ['60px'] : []), ...(right.length ? ['1.58fr', '1fr'] : ['1fr'])].join(' ')
   return { columns, rows, areas }
 }
 

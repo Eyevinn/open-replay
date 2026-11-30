@@ -152,7 +152,7 @@ export function SpeedFader({ client, view, speed, setSpeed }: SpeedFaderProps) {
         <div id="ticks">
           <div className="fast" title="Faster than real time" style={{ top: INSET, height: fastTravel } as CSSProperties} />
           {DETENTS.filter((d) => d > 0).map((d) => (
-            <div key={d} className={`tk${capValue === d ? ' on' : ''}`} data-d={d} style={{ top: top(s2p(d)) }}>
+            <div key={d} className={`tk${capValue === d ? ' on' : ''}`} data-d={d} title={`${d} %`} style={{ top: top(s2p(d)) }}>
               <span>{d}</span>
             </div>
           ))}

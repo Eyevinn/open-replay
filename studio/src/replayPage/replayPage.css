@@ -51,7 +51,7 @@ body.rp-lock{overflow:hidden}
 
 .rp main{display:grid;grid-template-columns:var(--rp-cols,minmax(0,1.58fr) minmax(0,1fr));grid-template-rows:var(--rp-rows,auto auto 1fr);
   grid-template-areas:var(--rp-areas,"top pl" "snab pl" "ang ut");gap:12px;padding:0 22px 16px;min-height:0}
-.rp .a-top{grid-area:top;display:grid;grid-template-columns:minmax(0,1fr) 98px;gap:10px;min-width:0}
+.rp .a-top{grid-area:top;display:grid;grid-template-columns:minmax(0,1fr) 60px;gap:10px;min-width:0}
 .rp .a-top.no-speed{grid-template-columns:minmax(0,1fr)}
 .rp .a-spd{grid-area:spd}
 .rp .a-snab{grid-area:snab}

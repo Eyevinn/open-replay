@@ -10,7 +10,7 @@ const grid = (...hidden: PanelId[]) => {
 describe('gridFor: every case of the table in #46', () => {
   const cases: [string, PanelId[], string[], string, string][] = [
     ['nothing', [], ['top pl', 'snab pl', 'ang ut'], '1.58fr 1fr', 'auto auto 1fr'],
-    ['Screens', ['screens'], ['spd top pl', 'spd snab pl', 'spd ang ut'], '98px 1.58fr 1fr', 'auto auto 1fr'],
+    ['Screens', ['screens'], ['spd top pl', 'spd snab pl', 'spd ang ut'], '60px 1.58fr 1fr', 'auto auto 1fr'],
     ['Speed', ['speed'], ['top pl', 'snab pl', 'ang ut'], '1.58fr 1fr', 'auto auto 1fr'],
     ['Clip', ['clip'], ['top pl', 'ang ut'], '1.58fr 1fr', 'auto 1fr'],
     ['Cameras', ['cameras'], ['top pl', 'snab ut'], '1.58fr 1fr', 'auto 1fr'],
@@ -18,7 +18,7 @@ describe('gridFor: every case of the table in #46', () => {
     ['Output', ['output'], ['top pl', 'snab pl', 'ang pl'], '1.58fr 1fr', 'auto auto 1fr'],
     ['Library and Output', ['library', 'output'], ['top', 'snab', 'ang'], '1fr', 'auto auto 1fr'],
     ['Clip and Cameras', ['clip', 'cameras'], ['top pl', 'top ut'], '1.58fr 1fr', '1fr auto'],
-    ['Screens, Clip, Cameras', ['screens', 'clip', 'cameras'], ['spd top pl', 'spd top ut'], '98px 1.58fr 1fr', '1fr auto'],
+    ['Screens, Clip, Cameras', ['screens', 'clip', 'cameras'], ['spd top pl', 'spd top ut'], '60px 1.58fr 1fr', '1fr auto'],
   ]
   it.each(cases)('%s', (_n, hidden, areas, columns, rows) => {
     expect(grid(...hidden)).toEqual({ areas, columns, rows })
@@ -46,9 +46,9 @@ describe('gridFor: every case of the table in #46', () => {
   it('the default page keeps minmax(0, fr) tracks', () => {
     expect(gridVars(gridFor(allShown(), speedColumnFor(allShown())))['--rp-cols']).toBe('minmax(0,1.58fr) minmax(0,1fr)')
   })
-  it('wraps only fr tracks, not 98px', () => {
-    const g = { areas: ['a b'], columns: '98px 1fr', rows: '1fr' }
-    expect(gridVars(g)['--rp-cols']).toBe('98px minmax(0,1fr)')
+  it('wraps only fr tracks, not 60px', () => {
+    const g = { areas: ['a b'], columns: '60px 1fr', rows: '1fr' }
+    expect(gridVars(g)['--rp-cols']).toBe('60px minmax(0,1fr)')
   })
 })
 

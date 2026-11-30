@@ -33,6 +33,18 @@ describe('the side menu', () => {
   })
 })
 
+describe('the replay page', () => {
+  it('keeps the side menu, so the other screens stay one click away', async () => {
+    window.location.hash = '#/replay/g1'
+    render(<Shell />)
+    expect(await screen.findByText('replay page of g1')).toBeTruthy()
+    const links = within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link')
+    expect(links.slice(1).map((a) => a.getAttribute('aria-label'))).toEqual(['Replays', 'Streams', 'Outputs', 'Settings'])
+    // The replay belongs to Replays, so that entry is the current one.
+    expect(screen.getByRole('link', { name: 'Replays' }).getAttribute('aria-current')).toBe('page')
+  })
+})
+
 describe('new replay', () => {
   it('#/groups/new opens the New replay screen, not a replay called new', async () => {
     window.location.hash = '#/groups/new'

@@ -41,8 +41,10 @@ interface Box {
  */
 export function startFit(app: HTMLElement): () => void {
   let zoom = 1
+  // The page sits beside the side menu, so it fits the room it has, not the window's width.
+  const roomWidth = () => app.parentElement?.clientWidth || window.innerWidth
   const scaleApp = (z?: number) => {
-    zoom = z ?? zoomFor(window.innerWidth, window.innerHeight)
+    zoom = z ?? zoomFor(roomWidth(), window.innerHeight)
     app.style.zoom = String(zoom)
     app.style.height = `${appHeightFor(window.innerHeight, zoom)}px`
   }

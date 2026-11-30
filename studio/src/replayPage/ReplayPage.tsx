@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '../app/icons'
-import { useFullWindow } from '../app/fullWindow'
 import { href } from '../app/router'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { clippingFor, marksFor, useScreenPlayers } from './screens'
@@ -126,7 +125,6 @@ export function ReplayPage({
   const prvMarks = useMarks(prv?.groupId ?? '', players.prv.client, players.prv.view)
   const onPrv = drive.screen === 'prv'
   const [call, setCall] = useState<'stopping' | 'restarting' | null>(null)
-  useFullWindow()
   useEffect(() => {
     document.body.classList.add('rp-lock')
     return () => document.body.classList.remove('rp-lock')

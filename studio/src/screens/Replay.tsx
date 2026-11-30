@@ -136,7 +136,7 @@ export function Replay({ groupId }: { groupId?: string }) {
     </Page>
   )
 
-  // The replay page needs Strom's replay API v3; with the first API `setup` says so. Stop replay is on the group's screen.
-  if (running && !running.outdated) return <RunningReplay key={running.flowId} groupId={id} title={title} status={running} fallback={setup} />
+  // The replay page needs Strom's replay API v3; with the first API `setup` says so. Stop and Restart replay are in the page's header.
+  if (running && !running.outdated) return <RunningReplay key={running.flowId} groupId={id} title={title} status={running} fallback={setup} onStatus={setStatus} />
   return setup
 }

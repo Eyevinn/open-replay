@@ -29,6 +29,9 @@ body.rp-lock{overflow:hidden}
 .rp .rp-head .rp-pill{font-size:13px;padding:4px 11px;gap:7px;border-radius:7px}
 .rp .rp-head .rp-pill i{width:7px;height:7px}
 .rp .rp-head .gear{width:32px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line2);border-radius:7px;background:#202020;color:var(--dim);text-decoration:none}
+.rp .rp-head .rp-hbtn{height:32px;padding:0 12px;font-size:13px;font-weight:600;border:1px solid var(--line2);border-radius:7px;background:transparent;color:var(--dim);cursor:pointer}
+.rp .rp-head .rp-hbtn:hover:not(:disabled){color:var(--text);border-color:#666}
+.rp .rp-head .rp-hbtn:disabled{opacity:.5;cursor:default}
 .rp .rp-head .gear:hover{color:var(--text);border-color:#666}
 
 .rp .rp-pill{display:inline-flex;align-items:center;gap:9px;border:1px solid var(--line2);border-radius:9px;padding:7px 16px;font-size:16px;font-weight:600;background:#202020;color:var(--text)}

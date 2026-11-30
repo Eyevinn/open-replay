@@ -15,16 +15,25 @@ export function GroupDetail({ id }: { id: string }) {
   const group = groups.find((g) => g.id === id)
   const [adding, setAdding] = useState('')
   const [restarted, setRestarted] = useState(false)
-  // Stopping a replay ends the program feed to its output: a setup action, kept off the replay page.
+  // Stopping a replay ends the program feed to its output. The replay page has its own Stop replay (#38).
   const [srtUri, setSrtUri] = useState<string | null | undefined>(undefined) // undefined: not running
+  const [unknown, setUnknown] = useState(false) // the status call failed: a broken replay is when Stop is needed
   const [confirming, setConfirming] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState('')
   useEffect(() => {
     let cancelled = false
     replayStatus(id)
-      .then((st) => !cancelled && setSrtUri(st.running ? (st.srtUri ?? null) : undefined))
-      .catch(() => !cancelled && setSrtUri(undefined)) // no backend, or none running: nothing to stop
+      .then((st) => {
+        if (cancelled) return
+        setUnknown(false)
+        setSrtUri(st.running ? (st.srtUri ?? null) : undefined)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setUnknown(true)
+        setSrtUri(undefined)
+      })
     return () => {
       cancelled = true
     }
@@ -54,6 +63,7 @@ export function GroupDetail({ id }: { id: string }) {
     try {
       await stopReplay(id)
       setSrtUri(undefined)
+      setUnknown(false)
       setConfirming(false)
     } catch (e) {
       setStopError(e instanceof Error ? e.message : String(e))
@@ -195,11 +205,12 @@ export function GroupDetail({ id }: { id: string }) {
         <p className="muted">Changing the streams restarts this group's replay session (about 10 seconds), so do it off air.</p>
         <div className="btn-row">
           <button onClick={() => setRestarted(true)}>Restart replay session</button>
-          {srtUri !== undefined && (
+          {(srtUri !== undefined || unknown) && (
             <button className="danger" onClick={() => setConfirming(true)}>
               Stop replay
             </button>
           )}
+          {unknown && <span className="muted" role="status">The state of the replay is unknown: its status could not be read.</span>}
           {restarted && <span className="muted" role="status">Restart requested. This is a prototype: nothing runs yet.</span>}
         </div>
         {stopError && (

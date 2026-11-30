@@ -1,10 +1,15 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { ReplayView } from '../lib/replayV3/types'
 import { ReplayPage } from './ReplayPage'
 import { actions } from '../state/store'
 import { makeView } from './testView'
+import { cancelLayer } from './overlays/overlayStore'
+import type { Member } from '../model'
+
+const { startReplay, stopReplay } = vi.hoisted(() => ({ startReplay: vi.fn(), stopReplay: vi.fn() }))
+vi.mock('../lib/replayApi', async (orig) => ({ ...(await orig<typeof import('../lib/replayApi')>()), startReplay, stopReplay }))
 
 class FakeResizeObserver {
   observe() {}
@@ -77,5 +82,100 @@ describe('the replay page header', () => {
     const { container } = render(<ReplayPage title="G" client={fakeClient(true)} />)
     expect(container.querySelector('#viewer #vid')).toBeTruthy()
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Output')
+  })
+})
+
+describe('Stop replay and Restart replay in the header (#38)', () => {
+  const members = [{ streamId: 's1', key: 1, label: 'Cam 1', offsetMs: 0 }] as Member[]
+  const srt = 'srt://127.0.0.1:5031?mode=caller'
+  const setup = (connected: boolean, over: { srtUri?: string | null } = {}) => {
+    const onStatus = vi.fn()
+    render(<ReplayPage title="Semi-final" client={fakeClient(connected)} session={{ groupId: 'g1', srtUri: srt, outputName: 'Slot 1', members, onStatus, ...over }} />)
+    return onStatus
+  }
+  const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
+  const dialog = () => screen.getByRole('dialog')
+  beforeEach(() => {
+    startReplay.mockReset()
+    stopReplay.mockReset()
+  })
+  afterEach(() => {
+    act(() => cancelLayer())
+  })
+
+  it('shows both buttons, connected or offline', () => {
+    for (const connected of [true, false]) {
+      setup(connected)
+      expect(button('Restart replay')).toBeTruthy()
+      expect(button('Stop replay')).toBeTruthy()
+      cleanup()
+    }
+  })
+
+  it('has neither button without a session', () => {
+    render(<ReplayPage title="G" client={fakeClient(true)} />)
+    expect(screen.queryByRole('button', { name: 'Stop replay' })).toBeNull()
+  })
+
+  it('Stop names the output, and Cancel makes no call', () => {
+    setup(true)
+    fireEvent.click(button('Stop replay'))
+    expect(dialog().textContent).toContain('Stop the replay?')
+    expect(dialog().textContent).toContain('The program output to Slot 1 stops.')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(stopReplay).not.toHaveBeenCalled()
+  })
+
+  it('Stop confirms with stopReplay once and hands the stopped status on', async () => {
+    stopReplay.mockResolvedValue({ running: false })
+    const onStatus = setup(false)
+    fireEvent.click(button('Stop replay'))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Stop replay' }))
+    await waitFor(() => expect(onStatus).toHaveBeenCalledWith({ running: false }))
+    expect(stopReplay).toHaveBeenCalledTimes(1)
+    expect(stopReplay).toHaveBeenCalledWith('g1')
+  })
+
+  it('Restart warns of about 10 seconds and calls startReplay once with the srtUri, title and members', async () => {
+    const next = { running: true, flowId: 'f2' }
+    startReplay.mockResolvedValue(next)
+    const onStatus = setup(true)
+    fireEvent.click(button('Restart replay'))
+    expect(dialog().textContent).toContain('The program output stops for about 10 seconds.')
+    expect(startReplay).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Restart replay' }))
+    await waitFor(() => expect(onStatus).toHaveBeenCalledWith(next))
+    expect(startReplay).toHaveBeenCalledTimes(1)
+    expect(startReplay).toHaveBeenCalledWith('g1', 'Semi-final', srt, members)
+  })
+
+  it('Restart is disabled with a reason when there is no srtUri', () => {
+    setup(true, { srtUri: null })
+    expect(button('Restart replay').disabled).toBe(true)
+    expect(button('Restart replay').title).not.toBe('')
+    expect(button('Stop replay').disabled).toBe(false)
+  })
+
+  it('disables and relabels both buttons while a call runs, then shows the error in a toast and re-enables them', async () => {
+    let fail!: (e: Error) => void
+    stopReplay.mockReturnValue(new Promise((_, rej) => (fail = rej)))
+    setup(true)
+    fireEvent.click(button('Stop replay'))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Stop replay' }))
+    await waitFor(() => expect(button('Stopping…').disabled).toBe(true))
+    expect(button('Restart replay').disabled).toBe(true)
+    await act(async () => fail(new Error('Strom said no')))
+    expect(await screen.findByText('Strom said no')).toBeTruthy()
+    expect(button('Stop replay').disabled).toBe(false)
+    expect(button('Restart replay').disabled).toBe(false)
+  })
+
+  it('shows Restarting… while a restart runs', async () => {
+    startReplay.mockReturnValue(new Promise(() => {}))
+    setup(true)
+    fireEvent.click(button('Restart replay'))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Restart replay' }))
+    await waitFor(() => expect(button('Restarting…').disabled).toBe(true))
+    expect(button('Stop replay').disabled).toBe(true)
   })
 })

@@ -17,18 +17,18 @@ import { loadTab, type SideTab } from '../replayPage/clipsTabLogic'
 type Running = Extract<ReplayStatus, { running: true }>
 
 /** A running replay: the page when Strom serves replay API v3, otherwise `fallback` (it says what is wrong). */
-export function RunningReplay({ groupId, title, status, fallback }: { groupId: string; title: string; status: Running; fallback: ReactNode }) {
+export function RunningReplay({ groupId, title, status, fallback, onStatus }: { groupId: string; title: string; status: Running; fallback: ReactNode; onStatus: (status: ReplayStatus) => void }) {
   const api = useReplayApi(status.stromUrl)
   if (!api) return <p className="muted">Connecting to the replay…</p>
-  return api.version >= 2 ? <V3Page groupId={groupId} title={title} status={status} /> : <>{fallback}</>
+  return api.version >= 2 ? <V3Page groupId={groupId} title={title} status={status} onStatus={onStatus} /> : <>{fallback}</>
 }
 
-function V3Page({ groupId, title, status }: { groupId: string; title: string; status: Running }) {
+function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: string; status: Running; onStatus: (status: ReplayStatus) => void }) {
   const [mixer, setMixer] = useMixerPoll(groupId, status)
   const client = useReplayClient({ baseUrl: status.stromUrl, flowId: status.flowId, group: status.group })
   const view = useReplayView(client)
   // The camera selected now is the one on program; the sources run in the order of the group's members.
-  const { groups } = useData()
+  const { groups, outputs } = useData()
   const program = mixer.program
   const members = groups.find((g) => g.id === groupId)?.members ?? []
   const { clips: all } = useData()
@@ -68,6 +68,7 @@ function V3Page({ groupId, title, status }: { groupId: string; title: string; st
   return (
     <ReplayPage
       title={title}
+      session={{ groupId, srtUri: status.srtUri ?? null, outputName: outputs.find((o) => o.uri.trim() === status.srtUri)?.name ?? 'its output', members, onStatus }}
       marks={marks}
       clipping={clipping}
       output={{ playlist, tab }}

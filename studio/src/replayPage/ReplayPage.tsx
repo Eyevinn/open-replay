@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '../app/icons'
 import { useFullWindow } from '../app/fullWindow'
 import { href } from '../app/router'
@@ -17,7 +17,21 @@ import { OutputPanel } from './OutputPanel'
 import type { SideTab } from './clipsTabLogic'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { useData } from '../state/store'
+import type { Member } from '../model'
+import { startReplay, stopReplay, type ReplayStatus } from '../lib/replayApi'
+import { ask, toast } from './overlays/overlayStore'
 import './replayPage.css'
+
+/** What the header's Stop replay and Restart replay need (#38). `onStatus` hands the new status to the route. */
+export interface ReplaySession {
+  groupId: string
+  /** The running replay's SRT address; null when the status has none (Restart is then disabled). */
+  srtUri: string | null
+  /** The name of the output the program goes to, for the Stop dialog. */
+  outputName: string
+  members: Member[]
+  onStatus: (status: ReplayStatus) => void
+}
 
 /**
  * The replay page of a running group: the header and five empty panels, filling the window (#1).
@@ -32,6 +46,7 @@ export function ReplayPage({
   quick,
   side,
   output,
+  session,
   ...viewer
 }: {
   title: string
@@ -47,18 +62,46 @@ export function ReplayPage({
   side?: ClipsTabProps
   /** The Output panel's playlist (the open one and its run) and the right-hand tab showing (#11). */
   output?: { playlist: PlaylistCtl | null; tab: SideTab }
+  /** The running replay, for the header's Stop replay and Restart replay (#38); without it the header has neither. */
+  session?: ReplaySession
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
   const view = useReplayView(client)
   const { tally } = useData()
   const { connected } = view
   const { speed, setSpeed } = useSetSpeed(view.motion.live)
   const app = useRef<HTMLDivElement>(null)
+  const [call, setCall] = useState<'stopping' | 'restarting' | null>(null)
   useFullWindow()
   useEffect(() => {
     document.body.classList.add('rp-lock')
     return () => document.body.classList.remove('rp-lock')
   }, [])
   useLayoutEffect(() => startFit(app.current!), [])
+
+  // Both calls go to the Open Replay API, not to Strom, so they work while the page says Offline.
+  const run = async (kind: 'stopping' | 'restarting', job: () => Promise<ReplayStatus>) => {
+    if (!session) return
+    setCall(kind)
+    try {
+      session.onStatus(await job())
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e))
+    } finally {
+      setCall(null)
+    }
+  }
+  const stop = () =>
+    session &&
+    ask(
+      { title: 'Stop the replay?', text: `The program output to ${session.outputName} stops.`, ok: 'Stop replay', danger: true },
+      () => void run('stopping', () => stopReplay(session.groupId)),
+    )
+  const restart = () =>
+    session &&
+    ask(
+      { title: 'Restart the replay?', text: 'The program output stops for about 10 seconds.', ok: 'Restart replay' },
+      () => void run('restarting', () => startReplay(session.groupId, title, session.srtUri ?? '', session.members)),
+    )
 
   return (
     <>
@@ -79,6 +122,22 @@ export function ReplayPage({
             </span>
           )}
           <OnAirPill on={tally} id="tally" />
+          {session && (
+            <>
+              <button
+                type="button"
+                className="rp-hbtn"
+                disabled={call !== null || !session.srtUri}
+                title={session.srtUri ? undefined : 'This replay has no output address, so it cannot be restarted from here.'}
+                onClick={restart}
+              >
+                {call === 'restarting' ? 'Restarting…' : 'Restart replay'}
+              </button>
+              <button type="button" className="rp-hbtn" disabled={call !== null} onClick={stop}>
+                {call === 'stopping' ? 'Stopping…' : 'Stop replay'}
+              </button>
+            </>
+          )}
           <a className="gear" href={href('settings')} title="Settings" aria-label="Settings">
             <Icon name="gear" size={17} />
           </a>

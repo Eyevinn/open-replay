@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { running, apiVersion } = vi.hoisted(() => {
@@ -37,6 +37,7 @@ vi.mock('../state/store', () => ({
 }))
 
 import { Replay } from './Replay'
+import { replayStatus, startReplay, stopReplay } from '../lib/replayApi'
 
 class FakeResizeObserver {
   observe() {}
@@ -58,7 +59,8 @@ describe('the replay route while a replay runs', () => {
     expect(await screen.findByText('Connected')).toBeTruthy()
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Semi-final')
     expect(screen.queryByText('earlier operator screen')).toBeNull()
-    expect(screen.queryByText('Stop replay')).toBeNull() // Stop is on the group's detail screen
+    expect(screen.getByRole('button', { name: 'Stop replay' })).toBeTruthy() // #38
+    expect(screen.getByRole('button', { name: 'Restart replay' })).toBeTruthy()
   })
 
   it('says so, and points to the group screen, when Strom has only the first replay API', async () => {
@@ -67,5 +69,27 @@ describe('the replay route while a replay runs', () => {
     await waitFor(() => expect(screen.getByText(/only the first replay API/)).toBeTruthy())
     expect(screen.getByRole('link', { name: "the group's screen" }).getAttribute('href')).toBe('#/groups/g1')
     expect(screen.queryByText('Stop replay')).toBeNull()
+  })
+
+  it('Stop replay in the header ends the replay and shows the start screen (#38)', async () => {
+    vi.mocked(stopReplay).mockResolvedValue({ running: false })
+    render(<Replay groupId="g1" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop replay' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Stop replay' }))
+    expect(await screen.findByRole('button', { name: 'Start replay' })).toBeTruthy()
+    expect(stopReplay).toHaveBeenCalledWith('g1')
+    expect(screen.queryByText('Connected')).toBeNull()
+  })
+
+  it('Restart replay in the header starts again and remounts the page on the new flow (#38)', async () => {
+    vi.mocked(replayStatus).mockResolvedValue({ ...running, srtUri: 'srt://127.0.0.1:5031' })
+    vi.mocked(startReplay).mockResolvedValue({ ...running, flowId: 'f2', srtUri: 'srt://127.0.0.1:5031' })
+    render(<Replay groupId="g1" />)
+    const before = await screen.findByRole('heading', { level: 1 })
+    fireEvent.click(await screen.findByRole('button', { name: 'Restart replay' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restart replay' }))
+    await waitFor(() => expect(startReplay).toHaveBeenCalledWith('g1', 'Semi-final', 'srt://127.0.0.1:5031', []))
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).not.toBe(before))
+    expect(screen.getByText('Connected')).toBeTruthy()
   })
 })

@@ -33,6 +33,13 @@ describe('Stop replay on the group detail screen', () => {
     expect(screen.queryByRole('button', { name: 'Stop replay' })).toBeNull()
   })
 
+  it('still offers Stop replay, with a note that the state is unknown, when the status call fails', async () => {
+    replayStatus.mockRejectedValue(new Error('502'))
+    render(<GroupDetail id="g1" />)
+    expect(await screen.findByRole('button', { name: 'Stop replay' })).toBeTruthy()
+    expect(screen.getByText(/state of the replay is unknown/)).toBeTruthy()
+  })
+
   it('asks first, naming the group and the output, and stops only when confirmed', async () => {
     replayStatus.mockResolvedValue(running)
     stopReplay.mockResolvedValue({ running: false })

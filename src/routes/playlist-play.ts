@@ -5,10 +5,11 @@ import { z } from 'zod';
 import { isNotFound, type Db } from '../db/index.js';
 import { isActive, PlaylistRunner, RunnerStateError, type EndAction, type Playhead, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
 import { readQueueFeatures, StromReplayLink } from '../lib/replay-link.js';
-import { clipGroupOf, replayGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
+import { cueCameraOnB, PrvCameraError } from '../lib/prv-camera.js';
+import { clipGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
 import type { StromClient } from '../lib/strom.js';
 import type { Services } from '../services.js';
-import { clipInputIn, flowOf, listFlows, PRV_CAMERA_REF, showInPreview, type StromFlow } from './playback.js';
+import { clipInputIn, flowOf, listFlows, showInPreview, type StromFlow } from './playback.js';
 
 type Doc = Record<string, unknown> & { _id: string; type?: string };
 
@@ -215,9 +216,6 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
 
   // ---- PRV on a camera, at a time of its own (ADR-0007, option A) ----
 
-  /** How far past the live edge the cue's Out is put: a cue's Out may lie ahead of a growing recording, and play then follows the edge. */
-  const OUT_AHEAD_NS = 3_600_000_000_000n;
-
   /**
    * Show a camera in PRV at its own time: clip player B plays that camera from `at` (the cameras' replay cursor by default),
    * and is put in preview. PRV's transport then drives clip player B's group. The cameras' own timeline, which PGM shows,
@@ -250,29 +248,11 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     if (!camera) return reply.code(409).send({ error: `There is no camera ${req.body.source + 1}.` });
 
     try {
-      // Where the cameras are, and how far the recording reaches now.
-      const pgm = await strom.request(`/api/replay/${found.flowId}/${encodeURIComponent(replayGroupOf(groupId))}/state`);
-      const motion = pgm.body['motion'] as { live?: unknown; cursor?: { at?: { t?: unknown } } } | null | undefined;
-      const cursor = typeof motion?.cursor?.at?.t === 'string' ? motion.cursor.at.t : null;
-      const link = new StromReplayLink(strom, found.flowId, found.group);
-      const bState = await strom.request(`/api/replay/${found.flowId}/${encodeURIComponent(found.group)}/state`);
-      const range = bState.body['range'] as { start?: { t?: unknown }; live_edge?: { t?: unknown } } | null | undefined;
-      const edge = range?.live_edge?.t;
-      const start = typeof range?.start?.t === 'string' ? range.start.t : null;
-      if (typeof edge !== 'string') return reply.code(409).send({ error: 'Clip player B is not ready yet: it has no live edge. Try again in a moment.' });
-      const at = req.body.at ?? cursor;
-      if (!at) return reply.code(409).send({ error: "The cameras' replay is not ready yet: it has no position. Try again in a moment." });
-      // Never start past what is recorded.
-      const inT = BigInt(at) > BigInt(edge) ? edge : at;
-      const play = req.body.play ?? motion?.live === true;
-      // The cue spans the whole recording, so that stepping and scrubbing back on PRV stays inside it: a seek out of the cue
-      // drops it, and with it the ref that says PRV is on a camera. The cue parks on its start; a seek puts it where it should be.
-      await link.cue({ source: camera, in: start && BigInt(start) < BigInt(inT) ? start : inT, out: (BigInt(edge) + OUT_AHEAD_NS).toString(), speed: 1, end_action: 'freeze', client_ref: `${PRV_CAMERA_REF}${req.body.source}` });
-      await link.seek(inT);
-      if (play) await link.play(1);
+      const { at, playing } = await cueCameraOnB(strom, { flowId: found.flowId, groupId, bGroup: found.group, camera, index: req.body.source, at: req.body.at, play: req.body.play });
       await showInPreview(strom, found.flow, found.input);
-      return { player: 'b' as const, source: req.body.source, at: inT, playing: play };
+      return { player: 'b' as const, source: req.body.source, at, playing };
     } catch (err) {
+      if (err instanceof PrvCameraError) return reply.code(409).send({ error: err.message });
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
   });

@@ -4,8 +4,9 @@ import type { DocumentScope } from 'nano';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import type { ReplaySetDoc } from '../db/replay-set-types.js';
-import { buildReplayFlow, CLIP_PLAYERS, clipBlockOf, clipGroupOf, clipInputOf, endpointOf, isCameraBlock, MAX_CAMERAS, MIXER_BLOCK, PREVIEW_BLOCK, replayGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
+import { buildReplayFlow, CLIP_PLAYERS, clipBlockOf, clipGroupOf, PRV_CAMERA_REF, clipInputOf, endpointOf, isCameraBlock, MAX_CAMERAS, MIXER_BLOCK, PREVIEW_BLOCK, replayGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
+import { cueCameraOnB, PrvCameraError } from '../lib/prv-camera.js';
 import type { StromClient } from '../lib/strom.js';
 import type { Services } from '../services.js';
 
@@ -109,9 +110,6 @@ async function mixerState(strom: StromClient, flow: StromFlow): Promise<z.infer<
   const pvw = await strom.request(`${previewMixerPath(flow)}/state`);
   return { program, preview: num(pvw.body['program_input']) };
 }
-
-/** The `client_ref` of the cue that puts a camera on clip player B for PRV: `prv-camera-<index>`. It tells a camera at its own time from a clip. */
-export const PRV_CAMERA_REF = 'prv-camera-';
 
 /** Which camera clip player B shows in PRV, from the ref of its cue; null when PRV is not on B, or B holds a clip. */
 async function previewCameraOf(strom: StromClient, flow: StromFlow, groupId: string, mixer: z.infer<typeof mixerSchema>): Promise<number | null> {
@@ -288,7 +286,35 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
   const started = await strom.request(`/api/flows/${id}/start`, { method: 'POST' });
   if (!started.ok) throw new Error(`Strom would not start the replay (${started.status}).`);
   // A new group starts paused at the first recorded segment. Put it on the live edge without waiting for a browser.
-  void goLiveWhenReady(strom, id, replayGroupOf(req.groupId), { marginMs: liveMarginMs, log });
+  void goLiveWhenReady(strom, id, replayGroupOf(req.groupId), { marginMs: liveMarginMs, log }).then((r) => (r === 'timeout' ? undefined : startPrv(strom, req.groupId, log, services.prvRetryMs ?? 2000)));
   const flowNow = flowOf(await listFlows(strom), req.groupId);
   return { flowId: id, status: await describe(strom, flowNow, req.groupId, liveMarginMs, new Map(req.members.flatMap((m) => (m.key ? [[m.streamId, m.key] as const] : [])))) };
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.());
+
+/**
+ * Put a camera in PRV as soon as the replay can play: the next camera after the first (or the only one), on clip player B, at the
+ * cameras' position. From then on PRV always has a time of its own, so its controls and timeline never mirror PGM's (ADR-0007).
+ * Waits for clip player B to have a live edge; gives up quietly after a while, which leaves PRV as it was.
+ */
+async function startPrv(strom: StromClient, groupId: string, log: (m: string) => void, retryMs: number): Promise<void> {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      const flow = flowOf(await listFlows(strom), groupId);
+      const input = flow ? clipInputIn(flow, 'b') : null;
+      if (!flow || input === null) return;
+      const cameras = (flow.blocks ?? []).filter((b) => isCameraBlock(b.id));
+      const index = cameras.length > 1 ? 1 : 0;
+      const camera = cameras[index]?.properties?.['source'];
+      if (typeof camera !== 'string') return;
+      await cueCameraOnB(strom, { flowId: flow.id, groupId, bGroup: clipGroupOf(groupId, 'b'), camera, index });
+      await showInPreview(strom, flow, input);
+      log(`replay ${flow.id}: PRV shows camera ${index + 1} on clip player B`);
+      return;
+    } catch (err) {
+      if (!(err instanceof PrvCameraError)) return void log(`replay ${groupId}: PRV was not put on a camera: ${err instanceof Error ? err.message : String(err)}`);
+      await sleep(retryMs);
+    }
+  }
 }

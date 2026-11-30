@@ -28,6 +28,9 @@ export const clipInputOf = (cameras: number, p: ClipPlayer) => cameras + CLIP_PL
 /** The most cameras a replay can have: the vision mixer has 16 inputs and the two clip players take two. */
 export const MAX_CAMERAS = 14;
 
+/** The `client_ref` of the cue that puts a camera on clip player B for PRV: `prv-camera-<index>`. It tells a camera at its own time from a clip. */
+export const PRV_CAMERA_REF = 'prv-camera-';
+
 /** The id of the mixer block, which the preview and take calls address. */
 export const MIXER_BLOCK = 'vm';
 

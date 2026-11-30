@@ -141,7 +141,9 @@ export function ReplayPage({
   // Cue goes where the operator is working: with PRV selected the clip is loaded in PRV (clip player B), held on its first
   // frame, and PGM, the cameras' tiles and any playlist on air are left alone; with PGM selected it is cued on the cameras.
   const cueHere = async (clip: Clip) => {
-    if (screens.active === 'prv' && prv && clientB && prvCanLoad) {
+    if (screens.active === 'prv' && prv && clientB) {
+      // B is what is on program (after a Take): PRV has no player to cue on, and cueing on the cameras would cut the program away from B.
+      if (!prvCanLoad) return void toast('Clip player B is on air, so PRV has nothing to cue on. Take it back first (Take), then cue.')
       await loadInPrv(clip)
       return void toast(`Cued ${clip.name} in PRV. Space rolls it.`)
     }

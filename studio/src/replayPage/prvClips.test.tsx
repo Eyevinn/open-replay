@@ -79,7 +79,7 @@ afterEach(() => {
 })
 
 /** PGM at 100 % on camera 1, clip player B paused with a cue. `mode` is the view; the Clips tab shows. */
-function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' = 'clips') {
+function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' = 'clips', prvCanLoad?: boolean) {
   localStorage.setItem('open-replay.replay.view', mode)
   localStorage.setItem('open-replay.replay.sideTab', tab)
   const pgm = fakeReplayClient(viewOf(1, 1800))
@@ -97,6 +97,7 @@ function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' 
         quick={{ groupId: 'g1', streamId: () => 'cam-1', cameraName: (id) => id, card, clipping }}
         side={{ groupId: 'g1', card, cameraName: (id) => id }}
         prv={{ groupId: 'g1', streamId: () => 'cam-3', angle: 'Camera 3' }}
+        prvCanLoad={prvCanLoad}
       />
     )
   }
@@ -307,6 +308,18 @@ describe('Cue on the Playlist tab goes where the operator is working', () => {
     expect(stopPlaylist).not.toHaveBeenCalled()
     expect(replayApi.take).not.toHaveBeenCalled()
     expect(m.active()).toBe('prv')
+  })
+
+  it('with PRV selected while clip player B is on program, says so and changes nothing: it does not cue on PGM', async () => {
+    withList()
+    const m = setup('both', 'playlist', false)
+    fireEvent.pointerDown(m.vid('vid2')!)
+    fireEvent.click(cueButton())
+    await settle()
+    expect(toastText()).toMatch(/B is on air/)
+    expect(cue).not.toHaveBeenCalled()
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(playPlaylist).not.toHaveBeenCalled()
   })
 
   it('with PGM selected cues the first entry on the cameras, as before', async () => {

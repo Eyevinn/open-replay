@@ -64,6 +64,8 @@ export class MockStrom {
   /** The mixer calls it saw, as `<mixer> preview <input>` and `<mixer> cut <input>`, and what each mixer shows. */
   readonly mixerCalls: string[] = [];
   private readonly program = new Map<string, number>();
+  /** The main mixer's preview bus: set by a preview call, and handed the old program by a transition (a take swaps). */
+  private mainPreview: number | undefined;
   dropEvents: boolean;
   private readonly timeScale: number;
   private readonly features: string[];
@@ -163,12 +165,16 @@ export class MockStrom {
         for await (const chunk of req) text += chunk;
         body = text ? (JSON.parse(text) as Record<string, any>) : {};
       }
-      if (what === 'preview') this.mixerCalls.push(`${name} preview ${body['source']?.input}`);
+      if (what === 'preview') {
+        this.mixerCalls.push(`${name} preview ${body['source']?.input}`);
+        if (name === 'vm') this.mainPreview = body['source']?.input;
+      }
       if (what === 'transition') {
         this.mixerCalls.push(`${name} cut ${body['to_input']}`);
+        if (name === 'vm' && typeof body['from_input'] === 'number') this.mainPreview = body['from_input'];
         this.program.set(name, body['to_input']);
       }
-      return send(200, { program_input: this.program.get(name) ?? 0, preview_input: 1 });
+      return send(200, { program_input: this.program.get(name) ?? 0, preview_input: name === 'vm' ? (this.mainPreview ?? 1) : 1 });
     }
     const g = this.find(path);
     if (!g) return send(404, { error: 'no such group' });

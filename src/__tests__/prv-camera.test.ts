@@ -161,3 +161,33 @@ describe('a source cut straight to program', () => {
   });
 });
 
+
+describe('a take hands PRV a clip player, not a raw camera', () => {
+  const take = () => app.inject({ method: 'POST', url: '/api/v1/groups/g1/playback/take' }) as unknown as Promise<{ statusCode: number; json: () => Record<string, any> }>;
+  const status = async () => (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json() as Record<string, any>;
+
+  it('puts the old program, a camera, on the clip player that is off air, at the cameras\' position', async () => {
+    await setup();
+    // One camera (input 0), clip player A input 1, clip player B input 2. A source is on air, the camera is in preview.
+    await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 1 } });
+    await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/preview', payload: { source: 0 } });
+    mock.commands.length = 0;
+    const res = await take();
+    expect(res.statusCode).toBe(200);
+    // The take sent the camera to program and handed input 1 back; PRV then shows that source, a clip player here, so nothing is cued.
+    expect(mock.commands.some((c) => c['cmd'] === 'cue')).toBe(false);
+  });
+
+  it('cues the camera on clip player B when a camera goes to preview and A is on program', async () => {
+    await setup();
+    // A (input 1) is on program; the camera (input 0) is in preview, as after taking a playlist.
+    await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 0 } });
+    await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/preview', payload: { source: 1 } });
+    mock.commands.length = 0;
+    expect((await take()).statusCode).toBe(200); // program is now input 1 (A); the old program, camera 0, is in preview
+    const cue = mock.commands.find((c) => c['cmd'] === 'cue');
+    expect(cue).toMatchObject({ source: 'tams+https://gw.test/flows/cam-flow-1', client_ref: 'prv-camera-0' });
+    expect((await status()).previewCamera).toBe(0);
+    expect(mock.mixerCalls.at(-1)).toBe('pvw cut 2'); // clip player B is input 2
+  });
+});

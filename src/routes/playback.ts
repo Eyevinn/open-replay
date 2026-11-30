@@ -117,6 +117,27 @@ export async function programInput(strom: StromClient, flow: StromFlow): Promise
   return num(main.body['program_input']);
 }
 
+/**
+ * After a take the old program is in preview. When that is a camera it is one of the cameras' own players, which share a replay group
+ * with every other camera input: a cue on the cameras (PGM's Cue) would show in PRV too. So PRV is put on the clip player that is not
+ * on program, showing that camera at the cameras' position, as PRV always has its own player (ADR-0007). A clip player in preview is
+ * already independent. A failure leaves the camera in preview, as before.
+ */
+async function keepPrvIndependent(strom: StromClient, flow: StromFlow, groupId: string, preview: number | null, program: number | null): Promise<void> {
+  const cameras = (flow.blocks ?? []).filter((b) => b.block_definition_id === 'builtin.media_player' && isCameraBlock(b.id));
+  const camera = preview !== null ? cameras[preview]?.properties?.['source'] : undefined;
+  if (preview === null || typeof camera !== 'string') return;
+  const player = (['b', 'a'] as const).find((p) => clipInputIn(flow, p) !== null && clipInputIn(flow, p) !== program);
+  const input = player ? clipInputIn(flow, player) : null;
+  if (!player || input === null) return;
+  try {
+    await cueCameraOnB(strom, { flowId: flow.id, groupId, bGroup: clipGroupOf(groupId, player), camera, index: preview });
+    await showInPreview(strom, flow, input);
+  } catch {
+    // The camera stays in preview.
+  }
+}
+
 const flowIdOf = (b: StromBlock) => /\/flows\/([^/?#]+)/.exec(String(b.properties?.['source'] ?? ''))?.[1] ?? null;
 
 /**
@@ -294,7 +315,9 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
       if (!took.ok) return reply.code(502).send({ error: `Strom would not take: ${JSON.stringify(took.body).slice(0, 160)}` });
       // The take hands the old program back to the main mixer's preview: the preview shows it, as a mixer would.
       const main = await strom.request(`${mixerPath(flow)}/state`);
-      await showInPreview(strom, flow, num(main.body['preview_input']));
+      const back = num(main.body['preview_input']);
+      await showInPreview(strom, flow, back);
+      await keepPrvIndependent(strom, flow, req.params.groupId, back, now.preview);
       return await mixerState(strom, flow);
     } catch (err) {
       return reply.code(502).send({ error: failed(err) });

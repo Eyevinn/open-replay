@@ -35,6 +35,11 @@ export class StromReplayLink implements ReplayLink {
     return this.command({ cmd: 'cue', source: item.source, in: { t: item.in }, out: { t: item.out }, end_action: item.end_action, client_ref: item.client_ref });
   }
 
+  /** Move the cursor to an instant of the group's axis. The cue is kept when it holds that instant (Strom's REPLAY_API.md at 4a6690f1). */
+  seek(t: string): Promise<void> {
+    return this.command({ cmd: 'seek', to: { t } });
+  }
+
   play(speed: number): Promise<void> {
     return this.command({ cmd: 'play', speed });
   }

@@ -134,12 +134,12 @@ describe('playing a playlist', () => {
     await app.inject({ method: 'DELETE', url: url('') });
   });
 
-  it('refuses a second playlist on a player that is busy, then allows it after a stop', async () => {
+  it('replaces a playlist that is running on the player: the old run stops and the new one starts from its first clip', async () => {
     const { playlist } = await library();
     await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } });
     const again = await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } });
-    expect(again.statusCode).toBe(409);
-    expect(again.json().error).toMatch(/already playing/);
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ running: true, state: 'running', index: 0, round: 0 });
     expect((await app.inject({ method: 'DELETE', url: url('') })).json()).toMatchObject({ running: false, state: 'stopped' });
     expect((await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } })).statusCode).toBe(200);
     await app.inject({ method: 'DELETE', url: url('') });
@@ -262,11 +262,11 @@ describe('auto-play off over HTTP', () => {
     expect(mock.commands.slice(-3).map((c) => c['cmd'])).toEqual(['clear_queue', 'uncue', 'pause']);
   });
 
-  it('keeps the player busy while held', async () => {
+  it('lets a new Play replace a run that is held', async () => {
     const pl = await three({ autoPlay: false });
     await put({ playlistId: pl });
     await heldAt(0);
-    expect((await put({ playlistId: pl })).statusCode).toBe(409);
+    expect((await put({ playlistId: pl })).statusCode).toBe(200); // a new Play replaces the held run
     await app.inject({ method: 'DELETE', url: url('') });
   });
 });
@@ -283,7 +283,6 @@ describe('pause and resume over HTTP', () => {
     expect(mock.commands.at(-1)).toEqual({ cmd: 'pause' });
     expect(mock.waiting('studio-g1-a')).toBe(1);
     expect((await act('pause')).statusCode).toBe(409);
-    expect((await put({ playlistId: playlist })).statusCode).toBe(409); // still busy
     await new Promise((r) => setTimeout(r, 150));
     expect(await state()).toBe('paused');
 
@@ -386,15 +385,19 @@ describe('cueing one clip', () => {
     expect(mock.commands[0]).toMatchObject({ source: 'tams+https://gw.test/flows/cam-3', in: { t: sec(T0) }, out: { t: sec(T0 + 4) } });
   });
 
-  it('clears the player, and refuses to touch one that is running a playlist', async () => {
+  it('clears the player; a clip replaces a playlist run, but clearing one that runs is refused', async () => {
     const { a, playlist } = await library();
     await app.inject({ method: 'PUT', url: clipUrl(), payload: { clipId: a } });
     expect((await app.inject({ method: 'DELETE', url: clipUrl() })).json()).toEqual({ cleared: true });
     expect(mock.commands.slice(-3).map((c) => c['cmd'])).toEqual(['clear_queue', 'uncue', 'pause']);
     await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } });
-    const busy = await app.inject({ method: 'PUT', url: clipUrl('?player=a'), payload: { clipId: a } });
+    // Clearing a player that runs a playlist is refused: stop the run first.
+    const busy = await app.inject({ method: 'DELETE', url: clipUrl('?player=a') });
     expect(busy.statusCode).toBe(409);
     expect(busy.json().error).toMatch(/playing a playlist/);
+    // A new clip replaces the run instead: it stops, and the clip goes in.
+    expect((await app.inject({ method: 'PUT', url: clipUrl('?player=a'), payload: { clipId: a } })).statusCode).toBe(200);
+    expect((await app.inject(url(''))).json()).toMatchObject({ running: false, state: 'stopped' });
     await app.inject({ method: 'DELETE', url: url('') });
   });
 
@@ -451,6 +454,108 @@ describe('a group with no running replay', () => {
     const res = await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } });
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toMatch(/no running replay/);
+  });
+});
+
+describe('play with preview while the player is on air', () => {
+  beforeEach(() => setup(true));
+  it('puts clip player A in preview when it is not on air, and leaves PRV alone when it already is', async () => {
+    const { playlist } = await library();
+    const status = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
+    const a = status.clipPlayers.find((p: { player: string }) => p.player === 'a').index as number;
+    mock.mixerCalls.length = 0;
+    expect((await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, preview: true } })).statusCode).toBe(200);
+    expect(mock.mixerCalls).toContain(`pvw cut ${a}`);
+    await app.inject({ method: 'DELETE', url: url('') });
+    // A goes on air, then the playlist is played again: there is nothing to take, so A stays out of PRV.
+    await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/preview', payload: { source: 0 } });
+    await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: a } });
+    mock.mixerCalls.length = 0;
+    expect((await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, preview: true } })).statusCode).toBe(200);
+    expect(mock.mixerCalls.some((c) => c.startsWith('pvw'))).toBe(false);
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+});
+
+describe('play with program: the player goes on air by a cut, and PRV is left alone', () => {
+  beforeEach(() => setup(true));
+
+  it('cuts clip player A to program without touching the preview mixer', async () => {
+    const { playlist } = await library();
+    const status = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
+    const a = status.clipPlayers.find((p: { player: string }) => p.player === 'a').index as number;
+    mock.mixerCalls.length = 0;
+    const res = await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, preview: true, program: true } });
+    expect(res.statusCode).toBe(200);
+    expect(mock.mixerCalls).toContain(`vm cut ${a}`);
+    expect(mock.mixerCalls.some((c) => c.startsWith('pvw'))).toBe(false);
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+});
+
+describe('cue a clip with program: the player goes on air held on the first frame, and PRV is left alone', () => {
+  beforeEach(() => setup(true));
+
+  it('cuts clip player A to program without touching the preview mixer', async () => {
+    const { a: clipId } = await library();
+    const status = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
+    const a = status.clipPlayers.find((p: { player: string }) => p.player === 'a').index as number;
+    mock.mixerCalls.length = 0;
+    const res = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId, preview: false, program: true } });
+    expect(res.statusCode).toBe(200);
+    expect(mock.mixerCalls).toContain(`vm cut ${a}`);
+    expect(mock.mixerCalls.some((c) => c.startsWith('pvw'))).toBe(false);
+    expect(mock.commands.some((c) => c['cmd'] === 'play')).toBe(false);
+  });
+});
+
+describe('a camera in PRV while clip player B has run a playlist', () => {
+  beforeEach(() => setup(true));
+  const preview = () => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/preview/camera', payload: { source: 0 } });
+  const runOnB = (playlist: string) => app.inject({ method: 'PUT', url: url('?player=b'), payload: { playlistId: playlist } });
+
+  it('takes B over from a playlist that runs there, and says so', async () => {
+    mock.setRest('studio-g1', sec(T0 + 5), true);
+    const { playlist } = await library();
+    expect((await runOnB(playlist)).statusCode).toBe(200);
+    const taken = await preview();
+    expect(taken.statusCode).toBe(200);
+    expect(taken.json().stoppedPlaylist).toBe(true);
+    expect((await app.inject(url('?player=b'))).json().state).toBe('stopped');
+  });
+
+  it('uses clip player A for PRV while B is on program, and leaves the playlist on air alone', async () => {
+    mock.setRest('studio-g1', sec(T0 + 5), true);
+    const { playlist } = await library();
+    expect((await runOnB(playlist)).statusCode).toBe(200);
+    const status = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
+    const b = status.clipPlayers.find((p: { player: string }) => p.player === 'b').index as number;
+    const a = status.clipPlayers.find((p: { player: string }) => p.player === 'a').index as number;
+    expect((await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: b } })).statusCode).toBe(200);
+    const shown = await preview();
+    expect(shown.statusCode).toBe(200);
+    expect(shown.json().player).toBe('a');
+    expect(shown.json().stoppedPlaylist).toBeUndefined();
+    // The playlist on B, which is on air, keeps running, and PRV now shows clip player A.
+    expect((await app.inject(url('?player=b'))).json().running).toBe(true);
+    const after = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
+    expect(after.mixer).toMatchObject({ program: b, preview: a });
+    expect(after.previewCamera).toBe(0);
+    await app.inject({ method: 'DELETE', url: url('?player=b') });
+  });
+
+  it('uses clip player B for PRV while A or a camera is on program', async () => {
+    mock.setRest('studio-g1', sec(T0 + 5), true);
+    expect((await preview()).json().player).toBe('b');
+  });
+
+  it('does not say a playlist was stopped when none ran, or one only ran to its end', async () => {
+    mock.setRest('studio-g1', sec(T0 + 5), true);
+    const { playlist } = await library();
+    expect((await preview()).json().stoppedPlaylist).toBeUndefined();
+    expect((await runOnB(playlist)).statusCode).toBe(200);
+    await until(async () => (await app.inject(url('?player=b'))).json().state === 'finished');
+    expect((await preview()).json().stoppedPlaylist).toBeUndefined();
   });
 });
 

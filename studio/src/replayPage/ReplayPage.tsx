@@ -222,7 +222,7 @@ export function ReplayPage({
           )}
           {shown.cameras && (
             <section className="rp-panel a-ang">
-              {angles && <Angles {...angles} screen={drive.screen} />}
+              {angles && <Angles {...angles} screen={drive.screen} fill={screens.mode === 'both'} />}
             </section>
           )}
           {shown.library && (

@@ -1,5 +1,7 @@
 /* angles (#6) */
 .rp #angles{display:flex;gap:10px}
+.rp #angles.fill{flex-wrap:wrap;align-content:flex-start}
+.rp .a-ang:has(#angles.fill){min-height:0;overflow:hidden}
 .rp .ang{position:relative;flex:0 0 184px;aspect-ratio:16/10;border-radius:9px;overflow:hidden;border:3px solid transparent;cursor:pointer;background:#000;box-sizing:border-box}
 .rp .ang.on{border-color:var(--teal);box-shadow:0 0 0 1px var(--teal)}
 .rp .ang .mv-frame{position:absolute;inset:0;border:0;border-radius:0;aspect-ratio:auto}

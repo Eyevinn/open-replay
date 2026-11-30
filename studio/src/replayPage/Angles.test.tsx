@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Angles } from './Angles'
-import { tileWidth } from './anglesLogic'
+import { tileFill, tileWidth } from './anglesLogic'
 import { ask } from './overlays'
 import { resetOverlays } from './overlays/overlayStore'
 import * as replayApi from '../lib/replayApi'
@@ -126,5 +126,51 @@ describe('the mixer poll', () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(3000)))
     expect(result.current[0].program).toBe(2)
     vi.useRealTimers()
+  })
+})
+
+describe('tile fill', () => {
+  const ratio = 1.6
+  it('keeps one row when more rows give no bigger tile', () => {
+    // 3 tiles, 500 wide, 200 high: one row gives 160; two rows only 152
+    const w = tileFill(500, 200, 3)
+    expect(w).toBeCloseTo(160, 5)
+    expect(w / ratio).toBeLessThanOrEqual(200)
+  })
+  it('uses more rows when that gives bigger tiles: 8 tiles in a wide, tall panel give 2 rows', () => {
+    const w = tileFill(900, 280, 8)
+    expect(w).toBeGreaterThan(tileWidth(900, 8))
+    expect(w).toBeCloseTo(Math.min((900 - 30) / 4, ((280 - 10) / 2) * ratio), 5) // 4 per row, 2 rows
+    expect(2 * (w / ratio) + 10).toBeLessThanOrEqual(280)
+    expect(4 * w + 30).toBeLessThanOrEqual(900)
+  })
+  it('is never under tileWidth, even when the panel has no height', () => {
+    expect(tileFill(813.6, 0, 8)).toBeCloseTo(tileWidth(813.6, 8), 5)
+    expect(tileFill(813.6, 10, 8)).toBeCloseTo(tileWidth(813.6, 8), 5)
+    expect(tileFill(813.6, 10, 4)).toBe(184)
+  })
+  it('is never over 360', () => {
+    expect(tileFill(3000, 2000, 2)).toBe(360)
+    expect(tileFill(3000, 2000, 1)).toBe(360)
+  })
+  it('makes 16:10 tiles that fit both the row width and the height', () => {
+    for (const [rw, h, n] of [[700, 300, 8], [1200, 400, 5], [500, 500, 7], [900, 150, 6]] as const) {
+      const w = tileFill(rw, h, n)
+      const rows = Math.ceil(n / Math.max(1, Math.floor((rw + 10) / (w + 10))))
+      if (w > tileWidth(rw, n)) {
+        expect(Math.ceil(n / rows) * w + 10 * (Math.ceil(n / rows) - 1)).toBeLessThanOrEqual(rw + 0.001)
+        expect(rows * (w / ratio) + 10 * (rows - 1)).toBeLessThanOrEqual(h + 0.001)
+      }
+    }
+  })
+})
+
+describe('fill prop', () => {
+  it('gives #angles the class fill; without it the class is absent', () => {
+    const a = render(<Angles groupId="g" sources={sources} program={0} fill />)
+    expect(a.container.querySelector('#angles')!.classList.contains('fill')).toBe(true)
+    a.unmount()
+    const b = render(<Angles groupId="g" sources={sources} program={0} />)
+    expect(b.container.querySelector('#angles')!.classList.contains('fill')).toBe(false)
   })
 })

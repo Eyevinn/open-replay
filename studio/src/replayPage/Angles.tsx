@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { WhepVideo } from '../components/WhepVideo'
 import { setPreview, take, type ReplaySource } from '../lib/replayApi'
 import { RpIcon, toast } from './overlays'
-import { previewCamera, switchCamera, tileWidth, type Sticky } from './anglesLogic'
+import { previewCamera, switchCamera, tileFill, tileWidth, type Sticky } from './anglesLogic'
 import type { ScreenId } from './viewScreens'
 import { usePageKeys, type KeyMap } from './pageKeys'
 import './angles.css'
@@ -21,31 +21,43 @@ export interface AnglesProps {
   onPreview?: (index: number) => void
   /** The active screen (#41). PRV: a click sets the preview only and the highlight is PRV's camera. Default PGM. */
   screen?: ScreenId
+  /** Both screens show: size the tiles to the panel's room (`tileFill`) and let them wrap. */
+  fill?: boolean
 }
 
 const NO_STICKY: Sticky = { clip: null, entry: null }
 
 /** The Angles row (#6): one tile per camera, the one on program outlined in teal. */
-export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICKY, preview = null, onPreview, screen = 'pgm' }: AnglesProps) {
+export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICKY, preview = null, onPreview, screen = 'pgm', fill = false }: AnglesProps) {
   const row = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
+  const [height, setHeight] = useState(0)
   const [optimistic, setOptimistic] = useState<number | null>(null)
   const [heard, setHeard] = useState<number | null>(null)
 
   useEffect(() => {
     const el = row.current
     if (!el || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth))
+    const panel = fill ? el.parentElement : null
+    const measure = () => {
+      setWidth(el.clientWidth)
+      if (panel) {
+        const cs = getComputedStyle(panel)
+        setHeight(panel.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0))
+      }
+    }
+    const ro = new ResizeObserver(measure)
     ro.observe(el)
-    setWidth(el.clientWidth)
+    if (panel) ro.observe(panel)
+    measure()
     return () => ro.disconnect()
-  }, [])
+  }, [fill])
   // A poll result is the truth again.
   useEffect(() => setOptimistic(null), [program, preview, screen])
 
   const shown = screen === 'prv' ? preview : program
   const on = optimistic ?? shown
-  const w = width > 0 ? tileWidth(width, sources.length) : 184
+  const w = width <= 0 ? 184 : fill ? tileFill(width, height, sources.length) : tileWidth(width, sources.length)
 
   const pick = (s: ReplaySource) => {
     if (s.index === on) return
@@ -84,7 +96,7 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
 
   const hearing = heard ?? on
   return (
-    <div id="angles" ref={row}>
+    <div id="angles" ref={row} className={fill ? 'fill' : undefined}>
       {sources.map((s) => (
         <div
           key={s.index}

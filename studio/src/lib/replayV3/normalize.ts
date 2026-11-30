@@ -64,6 +64,7 @@ function angle(v: unknown): AngleView | null {
     block,
     name: str(o['name']) ?? block,
     sourceId: str(o['source_id']),
+    source: str(o['source']),
     ready: readiness(o['ready']),
     offsetMs: num(o['offset_ms']),
     frameRateMissing: o['frame_rate_missing'] === true,

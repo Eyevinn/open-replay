@@ -45,6 +45,8 @@ export interface AngleView {
   name: string
   /** The source's own id, for a TAMS source its flow id. */
   sourceId: string | null
+  /** What the player plays, for a TAMS source `tams+https://<gateway>/flows/<flow id>`. */
+  source: string | null
   ready: Readiness | null
   /** Trim on the group's axis, ms, positive is later. */
   offsetMs: number | null

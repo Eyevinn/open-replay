@@ -52,3 +52,6 @@ export function runPlayerFor(screen: 'pgm' | 'prv', feeders: Pick<ScreenFeeders,
   if (screen === 'pgm' || !clipPlayers.some((c) => c.player === 'b')) return 'a'
   return prvPlayerFor(feeders, clipPlayers)
 }
+
+/** The TAMS flow id in a player's source (`tams+https://<gateway>/flows/<flow id>`), or null. */
+export const flowIdOfSource = (source: string | null | undefined): string | null => (source ? (/\/flows\/([^/?#]+)/.exec(source)?.[1] ?? null) : null)

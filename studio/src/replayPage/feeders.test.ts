@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { feederOf, prvPlayerFor, runPlayerFor, screenFeeders } from './feeders'
+import { feederOf, flowIdOfSource, prvPlayerFor, runPlayerFor, screenFeeders } from './feeders'
 
 // Three cameras, so clip player A is mixer input 3 and clip player B is input 4.
 const clipPlayers = [{ player: 'a' as const, index: 3 }, { player: 'b' as const, index: 4 }]
@@ -70,5 +70,17 @@ describe('runPlayerFor', () => {
 
   it('uses A whatever is selected on a replay without clip player B', () => {
     expect(runPlayerFor('prv', { pgm: 'cameras' }, onlyA)).toBe('a')
+  })
+})
+
+describe('flowIdOfSource', () => {
+  it('reads the TAMS flow id out of a player\'s source', () => {
+    expect(flowIdOfSource('tams+https://gw.example/flows/60015b09-04df-5b29-aa24-7db19d542037')).toBe('60015b09-04df-5b29-aa24-7db19d542037')
+    expect(flowIdOfSource('tams+https://gw.example/flows/f1?x=1')).toBe('f1')
+  })
+  it('is null without a source or without a flow in it', () => {
+    expect(flowIdOfSource(null)).toBeNull()
+    expect(flowIdOfSource('')).toBeNull()
+    expect(flowIdOfSource('srt://host:1')).toBeNull()
   })
 })

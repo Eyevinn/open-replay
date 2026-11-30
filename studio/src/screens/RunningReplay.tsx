@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createTagStore } from '../replayPage/chipMenus'
 import type { CardRowHooks } from '../replayPage/CardRows'
 import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
-import { prvPlayerFor, runPlayerFor, screenFeeders } from '../replayPage/feeders'
+import { flowIdOfSource, prvPlayerFor, runPlayerFor, screenFeeders } from '../replayPage/feeders'
 import { useViewScreens } from '../replayPage/viewScreens'
 import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
@@ -46,7 +46,10 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
   const { clips: all } = useData()
   const groupClips = useMemo(() => all.filter((c) => c.groupId === groupId), [all, groupId])
   const cardRef = useRef<CardCtl | null>(null)
-  const streamId = () => (program === null ? null : (cameras[program]?.flowId ?? null))
+  // The camera a clip or mark is cut on: the one on program, or, while a clip player is on program (a Take of a clip or a playlist), the
+  // camera that clip is playing. A clip player's input is not a camera, so it cannot be looked up by the program's number.
+  const programView = useReplayView(programClient)
+  const streamId = () => (feeders.pgm === 'a' || feeders.pgm === 'b' ? flowIdOfSource(programView.angles[0]?.source) : program === null ? null : (cameras[program]?.flowId ?? null))
   // PRV's camera: the one on clip player B at a time of its own (ADR-0007), else the mixer's preview source.
   const previewCamera = mixer.previewCamera ?? null
   // PRV's clip player: B, or A while B is what is on program after a Take, so that PRV always has a player of its own (ADR-0007).

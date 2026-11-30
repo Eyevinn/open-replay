@@ -115,9 +115,9 @@ export class MockStrom {
     await new Promise<void>((resolve) => this.server?.close(() => resolve()) ?? resolve());
   }
 
-  /** Put a group (the cameras') at a position, live at 1x or paused on it, with no cue. */
-  setRest(group: string, cursor: string, live: boolean): void {
-    for (const g of this.groups.values()) if (g.name === group) Object.assign(g, { cursor: BigInt(cursor), live, parked: !live });
+  /** Put a group (the cameras') at a position, live at 1x or paused on it, with no cue. `playing`: not live but playing at 1x behind the edge. */
+  setRest(group: string, cursor: string, live: boolean, playing = false): void {
+    for (const g of this.groups.values()) if (g.name === group) Object.assign(g, { cursor: BigInt(cursor), live, parked: !live && !playing, behind: !live && playing });
   }
 
   /** What the group is doing now. */
@@ -211,7 +211,8 @@ export class MockStrom {
       motion: g.current
         ? { speed: g.playing ? g.current.speed : 0, live: false, cursor: { at: t(this.cursorOf(g)) }, cue: { in: t(g.current.in), out: t(g.current.out), end_action: g.current.end_action }, ramp: null }
         : g.live ? { speed: 1, live: true, cursor: { at: t(g.cursor) }, cue: null, ramp: null }
-          : g.parked ? { speed: 0, live: false, cursor: { at: t(g.cursor) }, cue: null, ramp: null } : null,
+          : (g as { behind?: boolean }).behind ? { speed: 1, live: false, cursor: { at: t(g.cursor) }, cue: null, ramp: null }
+            : g.parked ? { speed: 0, live: false, cursor: { at: t(g.cursor) }, cue: null, ramp: null } : null,
       queue: { clip_ref: g.current?.client_ref ?? null, waiting: g.queue.length },
     };
   }

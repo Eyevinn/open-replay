@@ -52,6 +52,17 @@ describe('a camera in PRV at a time of its own (ADR-0007, option A)', () => {
     expect(mock.mixerCalls).toContain('pvw cut 2');
   });
 
+  it('plays when the cameras are playing a few seconds behind the edge (not flagged live), and stays paused when they are paused', async () => {
+    await setup({ cursor: null });
+    mock.setRest('studio-g1', AT, false, true);
+    expect((await put({ source: 0 })).json().playing).toBe(true);
+    expect(mock.commands.find((c) => c['cmd'] === 'play')).toMatchObject({ speed: 1 });
+    await mock.close();
+    await setup({ cursor: { t: AT, live: false } });
+    expect((await put({ source: 0 })).json().playing).toBe(false);
+    expect(mock.commands.some((c) => c['cmd'] === 'play')).toBe(false);
+  });
+
   it('plays from there at 1x when the cameras are live, so PRV looks live', async () => {
     await setup({ cursor: { t: AT, live: true } });
     expect((await put({ source: 0 })).json().playing).toBe(true);

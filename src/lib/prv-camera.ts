@@ -19,7 +19,7 @@ export interface PrvCamera {
   index: number;
   /** Where to start (nanoseconds on the group's axis). The cameras' replay cursor when left out. */
   at?: string;
-  /** Play at 1x from there. Left out: play when the cameras' replay is live. */
+  /** Play at 1x from there. Left out: play when the cameras' replay is live or playing. */
   play?: boolean;
 }
 
@@ -30,7 +30,7 @@ export interface PrvCamera {
  */
 export async function cueCameraOnB(strom: StromClient, p: PrvCamera): Promise<{ at: string; playing: boolean }> {
   const pgm = await strom.request(`/api/replay/${p.flowId}/${encodeURIComponent(replayGroupOf(p.groupId))}/state`);
-  const motion = pgm.body['motion'] as { live?: unknown; cursor?: { at?: { t?: unknown } } } | null | undefined;
+  const motion = pgm.body['motion'] as { live?: unknown; speed?: unknown; cursor?: { at?: { t?: unknown } } } | null | undefined;
   const cursor = typeof motion?.cursor?.at?.t === 'string' ? motion.cursor.at.t : null;
   const link = new StromReplayLink(strom, p.flowId, p.bGroup);
   const bState = await strom.request(`/api/replay/${p.flowId}/${encodeURIComponent(p.bGroup)}/state`);
@@ -42,7 +42,8 @@ export async function cueCameraOnB(strom: StromClient, p: PrvCamera): Promise<{ 
   if (!at) throw new PrvCameraError("The cameras' replay is not ready yet: it has no position. Try again in a moment.");
   // Never start past what is recorded.
   const inT = BigInt(at) > BigInt(edge) ? edge : at;
-  const play = p.play ?? motion?.live === true;
+  // PRV moves when the cameras' replay does: live, or playing a few seconds behind the edge (which Strom no longer calls live).
+  const play = p.play ?? (motion?.live === true || (typeof motion?.speed === 'number' && motion.speed > 0));
   await link.cue({ source: p.camera, in: start && BigInt(start) < BigInt(inT) ? start : inT, out: (BigInt(edge) + OUT_AHEAD_NS).toString(), speed: 1, end_action: 'freeze', client_ref: `${PRV_CAMERA_REF}${p.index}` });
   await link.seek(inT);
   if (play) await link.play(1);

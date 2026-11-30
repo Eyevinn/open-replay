@@ -104,6 +104,11 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   const sourceOf = (streamId: string) => `tams+https://${tams!.host}/flows/${streamId}`;
   const busy = (groupId: string, player: string) => runners.get(keyOf(groupId, player))?.runner.status().state as RunnerStatus['state'] | undefined;
   const isBusy = (groupId: string, player: string) => { const st = busy(groupId, player); return st !== undefined && isActive(st); };
+  /** A new clip or playlist replaces what the player is playing: a playlist run on it is stopped first, then the new one goes in. */
+  const release = async (groupId: string, player: string) => {
+    const entry = runners.get(keyOf(groupId, player));
+    if (entry && isBusy(groupId, player)) await entry.runner.stop();
+  };
 
   // ---- a playlist ----
 
@@ -134,8 +139,6 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
     const { player } = req.query;
-    if (isBusy(groupId, player)) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is already playing a playlist. Stop it first.` });
-
     const playlist = await getDoc(req.body.playlistId, 'playlist');
     if (!playlist) return reply.code(404).send({ error: 'No such playlist.' });
     // The start index is checked against the stored entries before anything else is asked of Strom or the library.
@@ -165,6 +168,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     const last = items[items.length - 1]!;
     last.outT = later(last.outT, req.body.secondsAfter);
 
+    await release(groupId, player);
     const runner = new PlaylistRunner(new StromReplayLink(strom, found.flowId, found.group), items, {
       endAction: (playlist['endAction'] as EndAction | undefined) ?? 'freeze',
       autoPlay: playlist['autoPlay'] === true,
@@ -249,9 +253,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     if (found.input === onAir) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is on program, and there is no other clip player for PRV.` });
 
     // PRV is one screen: picking a camera for it takes its player over, so a playlist running there is stopped rather than refusing the pick.
-    const running = runners.get(keyOf(groupId, player));
-    const stoppedPlaylist = running !== undefined && isBusy(groupId, player);
-    if (stoppedPlaylist) await running.runner.stop();
+    const stoppedPlaylist = isBusy(groupId, player);
+    await release(groupId, player);
 
     const block = (found.flow.blocks ?? []).find((b) => b.id === `cam${req.body.source + 1}`);
     const camera = typeof block?.properties?.['source'] === 'string' ? block.properties['source'] : null;
@@ -294,7 +297,6 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
     const { player } = req.query;
-    if (isBusy(groupId, player)) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is playing a playlist. Stop it or use the other player.` });
     const clip = await getDoc(req.body.clipId, 'clip');
     if (!clip) return reply.code(404).send({ error: 'No such clip.' });
     const found = await clipPlayerOf(strom, groupId, player, false);
@@ -302,6 +304,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
 
     const streamId = req.body.streamId ?? String(clip['streamId']);
     const { speed } = req.body;
+    await release(groupId, player);
     const link = new StromReplayLink(strom, found.flowId, found.group);
     try {
       await link.cue({ source: sourceOf(streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: 'freeze', client_ref: `clip-${req.body.clipId}` });

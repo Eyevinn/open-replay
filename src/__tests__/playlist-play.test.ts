@@ -134,12 +134,12 @@ describe('playing a playlist', () => {
     await app.inject({ method: 'DELETE', url: url('') });
   });
 
-  it('refuses a second playlist on a player that is busy, then allows it after a stop', async () => {
+  it('replaces a playlist that is running on the player: the old run stops and the new one starts from its first clip', async () => {
     const { playlist } = await library();
     await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } });
     const again = await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } });
-    expect(again.statusCode).toBe(409);
-    expect(again.json().error).toMatch(/already playing/);
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ running: true, state: 'running', index: 0, round: 0 });
     expect((await app.inject({ method: 'DELETE', url: url('') })).json()).toMatchObject({ running: false, state: 'stopped' });
     expect((await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } })).statusCode).toBe(200);
     await app.inject({ method: 'DELETE', url: url('') });
@@ -262,11 +262,11 @@ describe('auto-play off over HTTP', () => {
     expect(mock.commands.slice(-3).map((c) => c['cmd'])).toEqual(['clear_queue', 'uncue', 'pause']);
   });
 
-  it('keeps the player busy while held', async () => {
+  it('lets a new Play replace a run that is held', async () => {
     const pl = await three({ autoPlay: false });
     await put({ playlistId: pl });
     await heldAt(0);
-    expect((await put({ playlistId: pl })).statusCode).toBe(409);
+    expect((await put({ playlistId: pl })).statusCode).toBe(200); // a new Play replaces the held run
     await app.inject({ method: 'DELETE', url: url('') });
   });
 });
@@ -283,7 +283,6 @@ describe('pause and resume over HTTP', () => {
     expect(mock.commands.at(-1)).toEqual({ cmd: 'pause' });
     expect(mock.waiting('studio-g1-a')).toBe(1);
     expect((await act('pause')).statusCode).toBe(409);
-    expect((await put({ playlistId: playlist })).statusCode).toBe(409); // still busy
     await new Promise((r) => setTimeout(r, 150));
     expect(await state()).toBe('paused');
 
@@ -386,15 +385,19 @@ describe('cueing one clip', () => {
     expect(mock.commands[0]).toMatchObject({ source: 'tams+https://gw.test/flows/cam-3', in: { t: sec(T0) }, out: { t: sec(T0 + 4) } });
   });
 
-  it('clears the player, and refuses to touch one that is running a playlist', async () => {
+  it('clears the player; a clip replaces a playlist run, but clearing one that runs is refused', async () => {
     const { a, playlist } = await library();
     await app.inject({ method: 'PUT', url: clipUrl(), payload: { clipId: a } });
     expect((await app.inject({ method: 'DELETE', url: clipUrl() })).json()).toEqual({ cleared: true });
     expect(mock.commands.slice(-3).map((c) => c['cmd'])).toEqual(['clear_queue', 'uncue', 'pause']);
     await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } });
-    const busy = await app.inject({ method: 'PUT', url: clipUrl('?player=a'), payload: { clipId: a } });
+    // Clearing a player that runs a playlist is refused: stop the run first.
+    const busy = await app.inject({ method: 'DELETE', url: clipUrl('?player=a') });
     expect(busy.statusCode).toBe(409);
     expect(busy.json().error).toMatch(/playing a playlist/);
+    // A new clip replaces the run instead: it stops, and the clip goes in.
+    expect((await app.inject({ method: 'PUT', url: clipUrl('?player=a'), payload: { clipId: a } })).statusCode).toBe(200);
+    expect((await app.inject(url(''))).json()).toMatchObject({ running: false, state: 'stopped' });
     await app.inject({ method: 'DELETE', url: url('') });
   });
 

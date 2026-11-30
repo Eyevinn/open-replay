@@ -43,6 +43,15 @@ export class StromReplayLink implements ReplayLink {
     return this.command({ cmd: 'cue_next', source: item.source, in: { t: item.in }, out: { t: item.out }, speed: item.speed, end_action: item.end_action, client_ref: item.client_ref });
   }
 
+  pause(): Promise<void> {
+    return this.command({ cmd: 'pause' });
+  }
+
+  /** Strom's `live` without `margin_ms` keeps the group's margin; it drops the cue and empties the queue. */
+  live(): Promise<void> {
+    return this.command({ cmd: 'live' });
+  }
+
   /**
    * Stop where it is. `uncue` drops the cue but keeps the queue, and keeps the cursor and the speed too (Strom's
    * REPLAY_API.md at 15390f51), so the queue goes first and the player is paused last: otherwise it plays on past the clip.
@@ -93,13 +102,18 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? 
 const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
 const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === 'object' ? (v as Record<string, unknown>) : undefined);
 
-/** `queue.clip_ref` is the clip the group holds as its cue (else null), `queue.waiting` how many are queued behind it. `motion` is null until there is media. */
+/** `motion.cursor.at.t` and `motion.cue.in.t` / `out.t` are instants on the group's axis. `queue.clip_ref` is the clip the group holds as its cue (else null), `queue.waiting` how many are queued behind it. `motion` is null until there is media. */
 export function readClipState(body: Record<string, unknown>): ClipPlayerState {
   const q = obj(body['queue']);
+  const motion = obj(body['motion']);
+  const cue = obj(motion?.['cue']);
   return {
     currentRef: str(q?.['clip_ref']),
     queued: num(q?.['waiting']),
-    speed: num(obj(body['motion'])?.['speed']),
+    speed: num(motion?.['speed']),
+    cursor: str(obj(obj(motion?.['cursor'])?.['at'])?.['t']),
+    cueIn: str(obj(cue?.['in'])?.['t']),
+    cueOut: str(obj(cue?.['out'])?.['t']),
   };
 }
 

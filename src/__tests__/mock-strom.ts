@@ -27,6 +27,11 @@ interface Group {
   name: string;
   current: Item | null;
   playing: boolean;
+  /** The cursor, in ns on the group's axis, as of `since` when playing, else where it stands. */
+  cursor: bigint;
+  /** Real time (ms) the cursor was last set while playing. */
+  since: number;
+  live: boolean;
   queue: Item[];
   timer?: ReturnType<typeof setTimeout>;
   seq: number;
@@ -73,7 +78,7 @@ export class MockStrom {
   }
 
   addGroup(flowId: string, name: string): void {
-    this.groups.set(`${flowId}/${name}`, { flowId, name, current: null, playing: false, queue: [], seq: 0, sockets: new Set() });
+    this.groups.set(`${flowId}/${name}`, { flowId, name, current: null, playing: false, cursor: 0n, since: 0, live: false, queue: [], seq: 0, sockets: new Set() });
   }
 
   async listen(port = 0): Promise<string> {
@@ -168,12 +173,24 @@ export class MockStrom {
     return send(200, { group: g.name, flow_id: g.flowId });
   }
 
+  /** Where the cursor is now: it moves at the item's speed while playing (clip time runs at 1/timeScale), and stops at the out. */
+  private cursorOf(g: Group): bigint {
+    if (!g.current || !g.playing) return g.cursor;
+    const moved = BigInt(Math.round(((Date.now() - g.since) / this.timeScale) * g.current.speed * 1e6));
+    const at = g.cursor + moved;
+    const out = BigInt(g.current.out);
+    return at > out ? out : at;
+  }
+
   private state(g: Group) {
+    const t = (ns: bigint | string) => ({ t: String(ns) });
     return {
       ready: 'ready',
       time_domain: 'tai',
-      // `motion` is null until there is media; the cue is {in, out, end_action}.
-      motion: g.current ? { speed: g.playing ? g.current.speed : 0, live: false, cue: { in: g.current.in, out: g.current.out, end_action: g.current.end_action }, ramp: null } : null,
+      // `motion` is null until there is media. The cue is {in, out, end_action} with `in` and `out` as instants {t}, as Strom gives them.
+      motion: g.current
+        ? { speed: g.playing ? g.current.speed : 0, live: false, cursor: { at: t(this.cursorOf(g)) }, cue: { in: t(g.current.in), out: t(g.current.out), end_action: g.current.end_action }, ramp: null }
+        : g.live ? { speed: 1, live: true, cursor: { at: t(g.cursor) }, cue: null, ramp: null } : null,
       queue: { clip_ref: g.current?.client_ref ?? null, waiting: g.queue.length },
     };
   }
@@ -196,6 +213,8 @@ export class MockStrom {
         if ('status' in it) return it;
         this.halt(g);
         g.current = it;
+        g.cursor = BigInt(it.in); // parked paused on `in`
+        g.live = false;
         g.queue = []; // a new cue replaces the old and the queue behind it (a choice of this mock)
         return null;
       }
@@ -215,8 +234,14 @@ export class MockStrom {
       case 'clear_queue':
         g.queue = [];
         return null;
-      case 'pause':
+      case 'pause': // speed 0 where the cursor is: the cue, the position and the queue stay
         this.halt(g);
+        return null;
+      case 'live': // goes live and drops the cue and the queue
+        this.halt(g);
+        g.current = null;
+        g.queue = [];
+        g.live = true;
         return null;
       case 'uncue': // drops the cue and keeps the queue, as Strom does today
         this.halt(g);
@@ -228,6 +253,7 @@ export class MockStrom {
   }
 
   private halt(g: Group): void {
+    g.cursor = this.cursorOf(g);
     if (g.timer) clearTimeout(g.timer);
     g.timer = undefined;
     g.playing = false;
@@ -241,16 +267,21 @@ export class MockStrom {
       this.emit(g, 'source_failed', it.client_ref);
       return;
     }
+    // From the cursor; a player parked at its out starts the item again from `in`.
+    if (g.cursor >= BigInt(it.out) || g.cursor < BigInt(it.in)) g.cursor = BigInt(it.in);
     g.playing = true;
+    g.since = Date.now();
     this.emit(g, 'item_started', it.client_ref);
-    const clipMs = Number((BigInt(it.out) - BigInt(it.in)) / MS);
+    const clipMs = Number((BigInt(it.out) - g.cursor) / MS);
     g.timer = setTimeout(() => {
       this.emit(g, 'ended', it.client_ref);
       const next = g.queue.shift();
       if (next) {
         g.current = next;
+        g.cursor = BigInt(next.in);
         this.start(g);
       } else {
+        g.cursor = BigInt(it.out);
         g.playing = false; // freeze on the last frame: nothing plays, nothing is queued
         if (!this.holdAtEnd) g.current = null;
       }

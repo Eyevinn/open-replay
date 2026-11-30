@@ -64,12 +64,12 @@ async function setup(withClipPlayer: boolean, features?: string[]) {
   app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, tams: { host: 'gw.test' } as TamsClient });
 }
 
-async function library() {
+async function library(autoPlay = true) {
   const clip = async (name: string, streamId: string, from: number, len: number) =>
     (await post('/clips', { groupId: 'g1', name, streamId, inT: sec(T0 + from), outT: sec(T0 + from + len) })).json().id as string;
   const a = await clip('A', 'cam-1', 0, 4);
   const b = await clip('B', 'cam-2', 10, 6);
-  const pl = (await post('/playlists', { groupId: 'g1', name: 'Highlights', items: [{ clipId: a }, { clipId: b, speed: 0.5 }] })).json();
+  const pl = (await post('/playlists', { groupId: 'g1', name: 'Highlights', autoPlay, items: [{ clipId: a }, { clipId: b, speed: 0.5 }] })).json();
   return { a, b, playlist: pl.id as string };
 }
 
@@ -95,7 +95,7 @@ describe('playing a playlist', () => {
 
   it('plays an entry from its own camera, and from the clip\'s camera when it names none; speed is the entry\'s, 1 by default', async () => {
     const { a, b } = await library();
-    const pl = (await post('/playlists', { groupId: 'g1', name: 'Angles', items: [{ clipId: a, streamId: 'cam-2' }, { clipId: b, streamId: 'cam-1', speed: 0.25 }, { clipId: a }] })).json().id;
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'Angles', autoPlay: true, items: [{ clipId: a, streamId: 'cam-2' }, { clipId: b, streamId: 'cam-1', speed: 0.25 }, { clipId: a }] })).json().id;
     await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: pl } });
     await until(async () => (await app.inject(url(''))).json().state === 'finished');
     const cues = mock.commands.filter((c) => c['cmd'] === 'cue' || c['cmd'] === 'cue_next');
@@ -153,6 +153,193 @@ describe('playing a playlist', () => {
 
   it('reports nothing running for a player that was never started', async () => {
     expect((await app.inject(url('?player=b'))).json()).toEqual({ running: false });
+  });
+});
+
+const get = async (path = '') => (await app.inject(url(path))).json();
+const state = async () => (await get()).state as string;
+const heldAt = (index: number) => until(async () => { const g = await get(); return g.state === 'held' && g.index === index; });
+const cuedSources = () => mock.commands.filter((c) => c['cmd'] === 'cue' || c['cmd'] === 'cue_next').map((c) => String(c['source']).split('/').pop());
+
+/** A playlist of three clips (4 s, 6 s, 2 s), from cam-1, cam-2 and cam-3. */
+async function three(opts: { autoPlay: boolean; endAction?: string }) {
+  const clip = async (name: string, streamId: string, from: number, len: number) =>
+    (await post('/clips', { groupId: 'g1', name, streamId, inT: sec(T0 + from), outT: sec(T0 + from + len) })).json().id as string;
+  const ids = [await clip('A', 'cam-1', 0, 4), await clip('B', 'cam-2', 10, 6), await clip('C', 'cam-3', 20, 2)];
+  const res = await post('/playlists', { groupId: 'g1', name: 'Three', autoPlay: opts.autoPlay, endAction: opts.endAction ?? 'freeze', items: ids.map((clipId) => ({ clipId })) });
+  return res.json().id as string;
+}
+const put = (payload: object, q = '') => app.inject({ method: 'PUT', url: url(q), payload });
+const act = (what: 'next' | 'pause' | 'resume') => app.inject({ method: 'POST', url: url(`/${what}`) });
+
+describe('start index', () => {
+  beforeEach(() => setup(true));
+
+  it('starts at 0 by default and from a middle entry when given, cueing nothing before it', async () => {
+    const pl = await three({ autoPlay: true });
+    await put({ playlistId: pl });
+    expect(cuedSources()[0]).toBe('cam-1');
+    await app.inject({ method: 'DELETE', url: url('') });
+    mock.commands.length = 0;
+    const res = await put({ playlistId: pl, startIndex: 1 });
+    expect(res.json()).toMatchObject({ running: true, state: 'running', index: 1, total: 3 });
+    await until(async () => (await state()) === 'finished');
+    expect(cuedSources()).toEqual(['cam-2', 'cam-3']);
+  });
+
+  it('answers 400 and sends nothing to Strom for a negative, non-integer or too large index', async () => {
+    const pl = await three({ autoPlay: true });
+    for (const startIndex of [-1, 1.5, 3, 99, '1']) {
+      expect((await put({ playlistId: pl, startIndex })).statusCode).toBe(400);
+    }
+    expect(mock.commands).toEqual([]);
+    expect((await get()).running).toBe(false);
+    expect((await put({ playlistId: pl, startIndex: 2 })).statusCode).toBe(200); // the last entry is in range
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+
+  it('indexes the stored entries: a gone clip is skipped and the next playable entry starts', async () => {
+    const { a, b } = await library();
+    const now = new Date().toISOString();
+    const insert = (d: object) => (db.docs as unknown as { insert: (d: object) => Promise<unknown> }).insert(d);
+    await insert({ _id: 'playlist:g', type: 'playlist', groupId: 'g1', autoPlay: true, name: 'G', endAction: 'freeze', createdAt: now, updatedAt: now, items: [{ clipId: a, speed: 1 }, { clipId: 'clip:gone', speed: 1 }, { clipId: b, speed: 1 }] });
+    const res = await put({ playlistId: 'playlist:g', startIndex: 1 });
+    expect(res.json()).toMatchObject({ total: 2, index: 1, skipped: ['clip:gone'] });
+    expect(cuedSources()).toEqual(['cam-2']);
+    await app.inject({ method: 'DELETE', url: url('') });
+    // Entry 3 of 3 is range-checked against the stored count (3), not the playable one (2).
+    expect((await put({ playlistId: 'playlist:g', startIndex: 3 })).statusCode).toBe(400);
+  });
+});
+
+describe('auto-play off over HTTP', () => {
+  beforeEach(() => setup(true));
+
+  it('reports autoPlay, holds at each Out with running true, and steps with next', async () => {
+    const pl = await three({ autoPlay: false });
+    const started = await put({ playlistId: pl });
+    expect(started.json()).toMatchObject({ running: true, state: 'running', autoPlay: false });
+    await heldAt(0);
+    expect(await get()).toMatchObject({ running: true, state: 'held', autoPlay: false, index: 0, queued: 0 });
+    expect(mock.commands.map((c) => c['cmd'])).toEqual(['cue', 'play']);
+
+    const next = await act('next');
+    expect(next.statusCode).toBe(200);
+    expect(next.json()).toMatchObject({ running: true, state: 'running', index: 1 });
+    expect(mock.commands.slice(-2)).toMatchObject([{ cmd: 'cue', end_action: 'freeze' }, { cmd: 'play', speed: 1 }]);
+    expect((await act('next')).statusCode).toBe(409); // not held now
+    await heldAt(1);
+    await act('next');
+    await heldAt(2);
+    expect(mock.commands.some((c) => c['cmd'] === 'cue_next')).toBe(false);
+    const last = await act('next'); // freeze: finished
+    expect(last.json()).toMatchObject({ running: false, state: 'finished' });
+    expect((await act('next')).statusCode).toBe(409);
+  });
+
+  it('loops to entry 0 on the last entry, and goes live and finishes for live', async () => {
+    const loop = await three({ autoPlay: false, endAction: 'loop' });
+    await put({ playlistId: loop, startIndex: 2 });
+    await heldAt(2);
+    expect((await act('next')).json()).toMatchObject({ state: 'running', index: 0, round: 1 });
+    expect(cuedSources().at(-1)).toBe('cam-1');
+    await app.inject({ method: 'DELETE', url: url('') });
+
+    const live = await three({ autoPlay: false, endAction: 'live' });
+    await put({ playlistId: live, startIndex: 2 });
+    await heldAt(2);
+    expect((await act('next')).json()).toMatchObject({ running: false, state: 'finished' });
+    expect(mock.commands.at(-1)).toMatchObject({ cmd: 'live' });
+  });
+
+  it('answers 409 for next, pause and resume when nothing runs, and stops from held', async () => {
+    for (const what of ['next', 'pause', 'resume'] as const) expect((await act(what)).statusCode).toBe(409);
+    const pl = await three({ autoPlay: false });
+    await put({ playlistId: pl });
+    await heldAt(0);
+    expect((await act('resume')).statusCode).toBe(409);
+    expect((await app.inject({ method: 'DELETE', url: url('') })).json()).toMatchObject({ running: false, state: 'stopped' });
+    expect(mock.commands.slice(-3).map((c) => c['cmd'])).toEqual(['clear_queue', 'uncue', 'pause']);
+  });
+
+  it('keeps the player busy while held', async () => {
+    const pl = await three({ autoPlay: false });
+    await put({ playlistId: pl });
+    await heldAt(0);
+    expect((await put({ playlistId: pl })).statusCode).toBe(409);
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+});
+
+describe('pause and resume over HTTP', () => {
+  beforeEach(() => setup(true));
+
+  it('pauses and resumes, keeping the queue, and answers 409 in the wrong state', async () => {
+    const { playlist } = await library(); // A at 1, B at 0.5
+    await put({ playlistId: playlist });
+    expect((await act('resume')).statusCode).toBe(409); // running, not paused
+    const paused = await act('pause');
+    expect(paused.json()).toMatchObject({ running: true, state: 'paused' });
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'pause' });
+    expect(mock.waiting('studio-g1-a')).toBe(1);
+    expect((await act('pause')).statusCode).toBe(409);
+    expect((await put({ playlistId: playlist })).statusCode).toBe(409); // still busy
+    await new Promise((r) => setTimeout(r, 150));
+    expect(await state()).toBe('paused');
+
+    const resumed = await act('resume');
+    expect(resumed.json()).toMatchObject({ running: true, state: 'running' });
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'play', speed: 1 });
+    await until(async () => (await state()) === 'finished');
+    expect((await act('pause')).statusCode).toBe(409);
+  });
+
+  it('stops from paused, and takes ?player', async () => {
+    const { playlist } = await library();
+    await put({ playlistId: playlist }, '?player=b');
+    expect((await app.inject({ method: 'POST', url: url('/pause') })).statusCode).toBe(409); // player A runs nothing
+    expect((await app.inject({ method: 'POST', url: url('/pause?player=b') })).json()).toMatchObject({ state: 'paused' });
+    expect((await app.inject({ method: 'DELETE', url: url('?player=b') })).json()).toMatchObject({ running: false, state: 'stopped' });
+    expect(mock.commands.slice(-3).map((c) => c['cmd'])).toEqual(['clear_queue', 'uncue', 'pause']);
+  });
+});
+
+describe('the playhead in GET', () => {
+  beforeEach(() => setup(true));
+  const whole = (p: Record<string, number>) => Object.values(p).every((v) => Number.isInteger(v) && v >= 0);
+
+  it('is read from Strom: null with nothing running and after a stop, numbers while it plays, paused or held', async () => {
+    expect(await get('?player=b')).toEqual({ running: false });
+    const pl = await three({ autoPlay: false });
+    await put({ playlistId: pl });
+    await new Promise((r) => setTimeout(r, 30));
+    const playing = (await get()).playhead;
+    expect(whole(playing)).toBe(true);
+    expect(playing.entryElapsedMs + playing.entryRemainingMs).toBeGreaterThanOrEqual(3999);
+    expect(playing.entryElapsedMs + playing.entryRemainingMs).toBeLessThanOrEqual(4001);
+    await act('pause');
+    const a = (await get()).playhead;
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await get()).playhead).toEqual(a);
+    await act('resume');
+    await heldAt(0);
+    expect((await get()).playhead).toEqual({ entryElapsedMs: 4000, entryRemainingMs: 0, playlistRemainingMs: 8000 });
+    await app.inject({ method: 'DELETE', url: url('') });
+    expect(await get()).toMatchObject({ state: 'stopped', playhead: null });
+  });
+
+  it('does not count secondsAfter twice when the last entry plays', async () => {
+    const { playlist } = await library(false); // A 4 s, B 6 s at 0.5, secondsAfter 2 on B: 16 s
+    await put({ playlistId: playlist, secondsAfter: 2 });
+    await heldAt(0);
+    expect((await get()).playhead).toEqual({ entryElapsedMs: 4000, entryRemainingMs: 0, playlistRemainingMs: 16000 });
+    await act('next');
+    await act('pause');
+    const p = (await get()).playhead;
+    expect(p.entryElapsedMs + p.entryRemainingMs).toBeGreaterThanOrEqual(15999);
+    expect(p.entryElapsedMs + p.entryRemainingMs).toBeLessThanOrEqual(16001);
+    expect(p.playlistRemainingMs).toBe(p.entryRemainingMs); // the countdown does not jump when the last entry starts
+    await app.inject({ method: 'DELETE', url: url('') });
   });
 });
 

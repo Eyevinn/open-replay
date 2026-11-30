@@ -99,6 +99,7 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
       client={client}
       clientB={prvPlayer ? clientFor[prvPlayer] : null}
       prvPlayerId={prvPlayer ?? 'b'}
+      pgmPlayerId={status.clipPlayers.length > 0 ? runPlayerFor('pgm', feeders, status.clipPlayers) : null}
       screens={screens}
       programClient={programClient}
       prvClient={prvClient}

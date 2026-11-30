@@ -121,9 +121,10 @@ export const playPlaylist = (groupId: string, playlistId: string, p: PlayerId = 
 export const stopPlaylist = (groupId: string, p: PlayerId = 'a') => api<PlaylistRun>(`${path(groupId)}/playlist${player(p)}`, { method: 'DELETE' })
 
 /** Put a clip on a clip player: from its own camera, or another camera at the same range. It waits on its first frame unless `play`. */
-export const cueClip = (groupId: string, clipId: string, o: { streamId?: string; play?: boolean; player?: PlayerId } = {}) =>
+export const cueClip = (groupId: string, clipId: string, o: { streamId?: string; play?: boolean; player?: PlayerId; program?: boolean } = {}) =>
   api<{ player: PlayerId; clipId: string; streamId: string; playing: boolean }>(`${path(groupId)}/clip${player(o.player ?? 'b')}`, {
     method: 'PUT',
-    json: { clipId, ...(o.streamId ? { streamId: o.streamId } : {}), play: o.play ?? false },
+    // `program` cuts the player to program once the clip is cued and leaves the preview as it is, so PRV is not shown it too.
+    json: { clipId, ...(o.streamId ? { streamId: o.streamId } : {}), play: o.play ?? false, ...(o.program ? { program: true, preview: false } : {}) },
   })
 export const clearClip = (groupId: string, p: PlayerId = 'b') => api<{ cleared: boolean }>(`${path(groupId)}/clip${player(p)}`, { method: 'DELETE' })

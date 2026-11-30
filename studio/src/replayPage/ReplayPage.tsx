@@ -115,7 +115,7 @@ export function ReplayPage({
   const { tally } = useData()
   const app = useRef<HTMLDivElement>(null)
   // Which panels show (#46): kept in this browser; the header's strip changes it.
-  const { shown, toggle } = usePanels()
+  const { shown, toggle, marksOn, toggleMarks } = usePanels()
   const shownKey = PANELS.filter((p) => shown[p]).join()
   // Which screens show and which is active live here, so that the controls can follow the active screen (#41).
   const ownScreens = useViewScreens()
@@ -228,6 +228,9 @@ export function ReplayPage({
       () => void run('restarting', () => startReplay(session.groupId, session.srtUri ?? '')),
     )
 
+  // The active screen's marks: what `[` `]` use, and what the Marks tab (#64) lists and goes by.
+  const activeMarks = marksFor(drive, viewer.marks, prv ? prvMarks : undefined)
+
   // Beside the screens, or (screens hidden) a column of its own at the page's full height (#46).
   const speedPanel = (
     <section className={`rp-panel speed ${shown.screens ? 'a-speed' : 'a-spd'}`}>
@@ -242,7 +245,7 @@ export function ReplayPage({
         <header className="rp-head">
           <h1>{title}</h1>
           <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} />
-          <PanelStrip shown={shown} toggle={toggle} />
+          <PanelStrip shown={shown} toggle={toggle} marksOn={marksOn} toggleMarks={toggleMarks} />
           <span className="sp" />
           {take && <TakeButton {...take} />}
           {connected ? (
@@ -280,7 +283,7 @@ export function ReplayPage({
         <main style={{ ...gridVars(gridFor(shown, speedColumnFor(shown))), '--rp-phone-areas': phoneAreas(shown) } as CSSProperties}>
           <div className={`a-top${shown.screens && shown.speed ? '' : ' no-speed'}`}>
             <section className="rp-panel" id="prog">
-              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: marksFor(drive, viewer.marks, prv ? prvMarks : undefined), clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
             </section>
             {shown.screens && shown.speed && speedPanel}
           </div>
@@ -297,7 +300,7 @@ export function ReplayPage({
           )}
           {shown.library && (
             <section className="rp-panel a-pl">
-              {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} {...side} />}
+              {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} marks={activeMarks} marksTab={marksOn} {...side} />}
             </section>
           )}
           {shown.output && (

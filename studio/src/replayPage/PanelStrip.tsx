@@ -13,7 +13,7 @@ export const PANEL_LABEL: Record<PanelId, { label: string; name: string }> = {
 }
 
 /** The header's layout button and the strip that slides out of it: one button per panel. Starts closed, and is not remembered. */
-export function PanelStrip({ shown, toggle }: { shown: Shown; toggle: (id: PanelId) => void }) {
+export function PanelStrip({ shown, toggle, marksOn, toggleMarks }: { shown: Shown; toggle: (id: PanelId) => void; marksOn: boolean; toggleMarks: () => void }) {
   const [open, setOpen] = useState(false)
   return (
     <div className={`rp-layout${open ? ' open' : ''}`} id="layout">
@@ -38,6 +38,9 @@ export function PanelStrip({ shown, toggle }: { shown: Shown; toggle: (id: Panel
               {PANEL_LABEL[id].label}
             </button>
           ))}
+          <button type="button" className={marksOn ? '' : 'off'} aria-pressed={marksOn} tabIndex={open ? 0 : -1} title={`${marksOn ? 'Hide' : 'Show'} the Marks tab on this page`} onClick={toggleMarks}>
+            Marks
+          </button>
         </div>
       </div>
     </div>

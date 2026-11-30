@@ -18,6 +18,8 @@ import type { ViewMode } from './viewerPrefs'
 import type { ReplayView } from '../lib/replayV3/types'
 import type { ClippingCtl } from './useClipping'
 import { cameraText } from './cameraLabelLogic'
+import { MarksTab } from './MarksTab'
+import type { MarksCtl } from './useMarks'
 import './clipsTab.css'
 
 /** What the Clips tab needs of PRV (#42): load a clip there, and which clip is there (a deleted clip leaves it). */
@@ -50,8 +52,14 @@ const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel's tab row and body (#9): Clips and Playlist and the Playlist tab (#10). */
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView }: ClipsTabProps & { client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView }) {
-  const [tab, setTab] = useState<SideTab>(loadTab)
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView }) {
+  const [kept, setTab] = useState<SideTab>(loadTab)
+  // The Marks tab (#64) is there only while its switch is on; off, a kept `marks` shows Clips.
+  const marksOn = marksTab && marks !== undefined
+  const tab: SideTab = kept === 'marks' && !marksOn ? 'clips' : kept
+  useEffect(() => {
+    if (tab !== kept) saveTab(tab)
+  }, [tab, kept])
   useEffect(() => onTab?.(tab), [tab, onTab])
   const open = (t: SideTab) => {
     setTab(t)
@@ -95,9 +103,15 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
         <button type="button" id="tPl" className={`t${tab === 'playlist' ? ' on' : ''}`} onClick={() => open('playlist')}>
           <RpIcon name="grid" /> Playlist
         </button>
+        {marksOn && (
+          <button type="button" id="tMarks" className={`t${tab === 'marks' ? ' on' : ''}`} onClick={() => open('marks')}>
+            <RpIcon name="flag" /> Marks
+          </button>
+        )}
       </div>
       <div id="sideBody" className="sidebody">
         {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} />}
+        {tab === 'marks' && marks && <MarksTab marks={marks} />}
         {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} card={card} ctl={ctl} cue={cue} cuedView={cuedView} />}
       </div>
     </div>

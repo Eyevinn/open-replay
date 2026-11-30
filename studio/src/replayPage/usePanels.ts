@@ -1,9 +1,10 @@
 import { useCallback, useState } from 'react'
-import { loadShown, PANELS, saveShown, type PanelId, type Shown } from './panelsLogic'
+import { loadMarksOn, loadShown, PANELS, saveMarksOn, saveShown, type PanelId, type Shown } from './panelsLogic'
 
-/** Which panels of the replay page show; kept in this browser, and all show without storage. */
-export function usePanels(): { shown: Shown; toggle: (id: PanelId) => void } {
+/** Which panels of the replay page show; kept in this browser, and all show without storage. The Marks tab (#64) is off without storage. */
+export function usePanels(): { shown: Shown; toggle: (id: PanelId) => void; marksOn: boolean; toggleMarks: () => void } {
   const [shown, setShown] = useState<Shown>(loadShown)
+  const [marksOn, setMarksOn] = useState<boolean>(loadMarksOn)
   const toggle = useCallback((id: PanelId) => {
     if (!PANELS.includes(id)) return
     setShown((s) => {
@@ -12,5 +13,11 @@ export function usePanels(): { shown: Shown; toggle: (id: PanelId) => void } {
       return next
     })
   }, [])
-  return { shown, toggle }
+  const toggleMarks = useCallback(() => {
+    setMarksOn((on) => {
+      saveMarksOn(!on)
+      return !on
+    })
+  }, [])
+  return { shown, toggle, marksOn, toggleMarks }
 }

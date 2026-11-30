@@ -22,6 +22,15 @@ export function loadShown(): Shown {
   }
   return shown
 }
+
+/**
+ * The Marks tab switch (#64). Not a grid panel, so not in `PANELS`: it only adds a tab. It has a flag of its own, not an
+ * entry in the hidden list, so a browser that saved its panel choice before this change has it off.
+ */
+const MARKS_KEY = 'open-replay.replay.marksTab'
+export const loadMarksOn = (): boolean => read(MARKS_KEY) === '1'
+export const saveMarksOn = (on: boolean) => write(MARKS_KEY, on ? '1' : '0')
+
 export const saveShown = (shown: Shown) => write(KEY, JSON.stringify(PANELS.filter((p) => !shown[p])))
 
 /** Speed is a column of its own, the full height of the page, when the screens it sits beside are hidden. */

@@ -2,13 +2,14 @@
 import type { TagDoc } from '../lib/libraryApi'
 import type { Clip, Playlist } from '../model'
 
-export type SideTab = 'clips' | 'playlist'
+export type SideTab = 'clips' | 'playlist' | 'marks'
 const TAB_KEY = 'open-replay.replay.sideTab'
 
 /** The open tab; the Playlist tab on a first visit (nothing kept) or when the kept value is not a tab. */
 export function loadTab(): SideTab {
   try {
-    return localStorage.getItem(TAB_KEY) === 'clips' ? 'clips' : 'playlist'
+    const v = localStorage.getItem(TAB_KEY)
+    return v === 'clips' || v === 'marks' ? v : 'playlist'
   } catch {
     return 'playlist'
   }

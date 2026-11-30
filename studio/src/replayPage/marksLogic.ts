@@ -14,13 +14,15 @@ export interface NumberedMark {
   /** 1 is the earliest mark of the group. */
   n: number
   t: Ns
+  /** Wall-clock time in epoch ms, when the mark carries it (the Marks tab shows it). */
+  at?: number
 }
 
 const byT = (a: { t: Ns }, b: { t: Ns }) => (BigInt(a.t) < BigInt(b.t) ? -1 : BigInt(a.t) > BigInt(b.t) ? 1 : 0)
 
 /** The group's marks in time order, numbered from 1. */
-export function numberMarks(marks: { id: string; t: Ns }[]): NumberedMark[] {
-  return [...marks].sort(byT).map((m, i) => ({ id: m.id, n: i + 1, t: m.t }))
+export function numberMarks(marks: { id: string; t: Ns; at?: number }[]): NumberedMark[] {
+  return [...marks].sort(byT).map((m, i) => ({ id: m.id, n: i + 1, t: m.t, at: m.at }))
 }
 
 /** True when a mark lies within `SAME_MARK_MS` of `t`. */

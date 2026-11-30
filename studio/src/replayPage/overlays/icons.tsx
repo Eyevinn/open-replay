@@ -5,6 +5,7 @@ import type { CSSProperties } from 'react'
  * and are static strings from this file, never user input. Studio's older `Icon` (src/app/icons.tsx) stays for the setup screens.
  */
 export const ICON_PATHS = {
+  flag: '<path d="M5 21V4"/><path d="M5 4h11l-2.5 4L16 12H5"/>',
   film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   plist: '<path d="M3 6h12M3 12h12M3 18h7"/><path d="M15 15v6l5-3z" fill="currentColor"/>',
   cue: '<path d="M6 5v14"/><path d="M19 5 9 12l10 7z" fill="currentColor" stroke="none"/>',

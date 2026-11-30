@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { ICON_PATHS, type IconName, RpIcon } from './icons'
 
 describe('RpIcon', () => {
-  it('has the 21 map icons plus markPrev, markNext, save, chevUp and chevDown', () => {
-    expect(Object.keys(ICON_PATHS)).toHaveLength(26)
+  it('has the 21 map icons plus markPrev, markNext, save, chevUp, chevDown and flag', () => {
+    expect(Object.keys(ICON_PATHS)).toHaveLength(27)
   })
   it('draws every icon from its path with stroke width 2', () => {
     for (const name of Object.keys(ICON_PATHS) as IconName[]) {

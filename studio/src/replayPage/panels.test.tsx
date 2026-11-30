@@ -81,10 +81,23 @@ describe('the panels of the replay page', () => {
 })
 
 describe('the panel strip', () => {
+  it('has Marks off by default, also with an older saved choice, and keeps it after a remount', () => {
+    localStorage.setItem(KEY, JSON.stringify(['clip']))
+    const first = page()
+    expect(label('Marks').getAttribute('aria-pressed')).toBe('false')
+    expect(label('Marks').getAttribute('title')).toBe('Show the Marks tab on this page')
+    fireEvent.click(label('Marks'))
+    expect(label('Marks').getAttribute('aria-pressed')).toBe('true')
+    expect(label('Marks').getAttribute('title')).toBe('Hide the Marks tab on this page')
+    first.unmount()
+    page()
+    expect(label('Marks').getAttribute('aria-pressed')).toBe('true')
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(['clip'])
+  })
   const label = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('.rp-strip button')].find((b) => b.textContent === name)!
-  it('has the six labels in order, none with a badge on the layout button', () => {
+  it('has the seven labels in order, Marks last, none with a badge on the layout button', () => {
     const { container } = page()
-    expect([...container.querySelectorAll('.rp-strip button')].map((b) => b.textContent)).toEqual(['Screens', 'Speed', 'Clip', 'Cameras', 'Library', 'Output'])
+    expect([...container.querySelectorAll('.rp-strip button')].map((b) => b.textContent)).toEqual(['Screens', 'Speed', 'Clip', 'Cameras', 'Library', 'Output', 'Marks'])
     expect(container.querySelector('.rp-layout-btn')!.textContent).toBe('')
   })
   it('keeps the strip buttons out of the tab order while closed', () => {

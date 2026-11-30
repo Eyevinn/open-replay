@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createTagStore } from '../replayPage/chipMenus'
 import type { CardRowHooks } from '../replayPage/CardRows'
 import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
-import { runPlayerFor, screenFeeders } from '../replayPage/feeders'
+import { prvUsesB, runPlayerFor, screenFeeders } from '../replayPage/feeders'
 import { useViewScreens } from '../replayPage/viewScreens'
 import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
@@ -50,6 +50,8 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
   // PRV's camera: the one on clip player B at a time of its own (ADR-0007), else the mixer's preview source.
   const previewCamera = mixer.previewCamera ?? null
   const bInput = status.clipPlayers.find((p) => p.player === 'b')?.index ?? null
+  // PRV shows a camera on clip player B, unless B is what is on program (after a Take): cueing B then would change the program, so PRV goes by the mixer's preview.
+  const prvOnB = prvUsesB(feeders, bInput !== null)
   const prvStreamId = () => (previewCamera !== null ? (cameras[previewCamera]?.flowId ?? null) : mixer.preview === null ? null : (cameras[mixer.preview]?.flowId ?? null))
   const stopRun = useRef<() => void>(() => undefined)
   const clipping = useClipping(groupId, client, streamId, {
@@ -110,7 +112,7 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
         onSaved: (c) => cardRef.current?.saved(c),
       }}
       take={{ groupId, program: mixer.program, preview: mixer.preview, onMixer: (m) => setMixer({ ...m, previewCamera: null }) }}
-      angles={{ groupId, sources: status.sources, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }), preview: previewCamera ?? mixer.preview, prvOnClipPlayer: bInput !== null, onPreview: (index) => (bInput !== null ? setMixer({ ...mixer, preview: bInput, previewCamera: index }) : setMixer({ ...mixer, preview: index })) }}
+      angles={{ groupId, sources: status.sources, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }), preview: previewCamera ?? mixer.preview, prvOnClipPlayer: prvOnB, onPreview: (index) => (prvOnB ? setMixer({ ...mixer, preview: bInput, previewCamera: index }) : setMixer({ ...mixer, preview: index })) }}
     />
   )
 }

@@ -38,3 +38,9 @@ export function runPlayerFor(screen: 'pgm' | 'prv', feeders: Pick<ScreenFeeders,
   if (!hasPlayerB || screen === 'pgm') return 'a'
   return feeders.pgm === 'b' ? null : 'b'
 }
+
+/**
+ * Whether a camera picked for PRV goes onto clip player B (a time of its own, ADR-0007). Not when B is what is on program, after a
+ * Take: cueing B would change the program, so PRV then goes by the mixer's preview. Not on a replay without clip player B either.
+ */
+export const prvUsesB = (feeders: Pick<ScreenFeeders, 'pgm'>, hasPlayerB: boolean): boolean => hasPlayerB && feeders.pgm !== 'b'

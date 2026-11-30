@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { feederOf, runPlayerFor, screenFeeders } from './feeders'
+import { feederOf, prvUsesB, runPlayerFor, screenFeeders } from './feeders'
 
 // Three cameras, so clip player A is mixer input 3 and clip player B is input 4.
 const clipPlayers = [{ player: 'a' as const, index: 3 }, { player: 'b' as const, index: 4 }]
@@ -53,5 +53,18 @@ describe('runPlayerFor', () => {
 
   it('uses A whatever is selected on a replay without clip player B', () => {
     expect(runPlayerFor('prv', { pgm: 'cameras' }, false)).toBe('a')
+  })
+})
+
+describe('prvUsesB', () => {
+  it('puts a PRV camera on clip player B while B is not on program', () => {
+    expect(prvUsesB({ pgm: 'cameras' }, true)).toBe(true)
+    expect(prvUsesB({ pgm: 'a' }, true)).toBe(true)
+  })
+  it('does not once B is on program (after a Take): cueing it would change the program', () => {
+    expect(prvUsesB({ pgm: 'b' }, true)).toBe(false)
+  })
+  it('does not on a replay without clip player B', () => {
+    expect(prvUsesB({ pgm: 'cameras' }, false)).toBe(false)
   })
 })

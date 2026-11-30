@@ -457,6 +457,26 @@ describe('a group with no running replay', () => {
   });
 });
 
+describe('play with preview while the player is on air', () => {
+  beforeEach(() => setup(true));
+  it('puts clip player A in preview when it is not on air, and leaves PRV alone when it already is', async () => {
+    const { playlist } = await library();
+    const status = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
+    const a = status.clipPlayers.find((p: { player: string }) => p.player === 'a').index as number;
+    mock.mixerCalls.length = 0;
+    expect((await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, preview: true } })).statusCode).toBe(200);
+    expect(mock.mixerCalls).toContain(`pvw cut ${a}`);
+    await app.inject({ method: 'DELETE', url: url('') });
+    // A goes on air, then the playlist is played again: there is nothing to take, so A stays out of PRV.
+    await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/preview', payload: { source: 0 } });
+    await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: a } });
+    mock.mixerCalls.length = 0;
+    expect((await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, preview: true } })).statusCode).toBe(200);
+    expect(mock.mixerCalls.some((c) => c.startsWith('pvw'))).toBe(false);
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+});
+
 describe('a camera in PRV while clip player B has run a playlist', () => {
   beforeEach(() => setup(true));
   const preview = () => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/preview/camera', payload: { source: 0 } });

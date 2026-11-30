@@ -179,7 +179,9 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
-    if (req.body.preview) await showInPreview(strom, found.flow, found.input).catch(() => undefined);
+    // The player goes in preview so that a Take can put it on air. When it is on air already there is nothing to take, and showing it in
+    // preview too would put the playlist's first frame in PRV as well.
+    if (req.body.preview && (await programInput(strom, found.flow).catch(() => null)) !== found.input) await showInPreview(strom, found.flow, found.input).catch(() => undefined);
     const entry = { runner, playlistId: req.body.playlistId, skipped };
     runners.set(keyOf(groupId, player), entry);
     return statusOf(entry);

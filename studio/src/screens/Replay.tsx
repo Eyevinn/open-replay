@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Page } from '../app/Page'
 import { href } from '../app/router'
 import { Pill } from '../components/Bits'
@@ -8,6 +8,8 @@ import { replayStatus, type ReplayStatus } from '../lib/replayApi'
 import { StartRefused, startReplay, type SetReport } from '../lib/replaySetsApi'
 import { useData } from '../state/store'
 import { selectorSummary } from './Groups'
+import { toast } from '../replayPage/overlays'
+import { change, WATCH_MS } from './replayWatch'
 
 /** Where a replay runs: choose the output and start it while it is stopped, then the replay page. */
 export function Replay({ groupId }: { groupId?: string }) {
@@ -22,6 +24,8 @@ export function Replay({ groupId }: { groupId?: string }) {
   const [error, setError] = useState('')
   // A start the backend refused: which cameras failed the check, and why.
   const [refused, setRefused] = useState<SetReport | null>(null)
+  // Why the replay on screen is gone, when something other than this page ended it (as Open Live Studio says when its production is deactivated).
+  const [lost, setLost] = useState<'stopped' | 'restarted' | null>(null)
 
   const running = status?.running === true ? status : null
   // A running replay shows the output it really sends to; otherwise the one chosen here.
@@ -40,10 +44,37 @@ export function Replay({ groupId }: { groupId?: string }) {
     void refresh()
   }, [refresh])
 
+  // Ask again now and then: a replay stopped or restarted elsewhere changes under this page. A failed ask says nothing about the replay.
+  const shown = useRef<ReplayStatus | null>(null)
+  shown.current = status
+  useEffect(() => {
+    if (!id) return
+    let live = true
+    const t = setInterval(() => {
+      replayStatus(id).then(
+        (next) => {
+          if (!live) return
+          const what = change(shown.current, next)
+          if (what === null) return
+          shown.current = next
+          setStatus(next)
+          setLost(what === 'stopped' ? 'stopped' : null)
+          if (what === 'restarted') toast('The replay was restarted. The page is now on the new one.')
+        },
+        () => {},
+      )
+    }, WATCH_MS)
+    return () => {
+      live = false
+      clearInterval(t)
+    }
+  }, [id])
+
   const run = async (job: () => Promise<ReplayStatus>) => {
     setBusy(true)
     setError('')
     setRefused(null)
+    setLost(null)
     try {
       setStatus(await job())
     } catch (e) {
@@ -74,6 +105,11 @@ export function Replay({ groupId }: { groupId?: string }) {
       {running && error && (
         <p className="error" role="alert">
           {error}
+        </p>
+      )}
+      {!running && lost === 'stopped' && (
+        <p className="notice" role="status">
+          This replay was stopped: by someone else, or because it was restarted. Start it again below, or <a href={href('groups')}>go back to the replays</a>.
         </p>
       )}
       {/* Choosing an output and starting is only needed while the replay is stopped. */}
@@ -133,6 +169,6 @@ export function Replay({ groupId }: { groupId?: string }) {
   )
 
   // The replay page needs Strom's replay API v3; with the first API `setup` says so. Stop and Restart replay are in the page's header.
-  if (running && !running.outdated) return <RunningReplay key={running.flowId} groupId={id} title={title} status={running} fallback={setup} onStatus={setStatus} />
+  if (running && !running.outdated) return <RunningReplay key={running.flowId} groupId={id} title={title} status={running} fallback={setup} onStatus={(st) => { setLost(null); setStatus(st) }} />
   return setup
 }

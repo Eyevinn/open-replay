@@ -57,6 +57,46 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('a replay changed from elsewhere while the page is open', () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
+  afterEach(() => vi.useRealTimers())
+
+  it('says the replay was stopped and offers to start it again', async () => {
+    vi.mocked(replayStatus).mockResolvedValue(running)
+    render(<Replay groupId="g1" />)
+    expect(await screen.findByText('Connected')).toBeTruthy()
+    vi.mocked(replayStatus).mockResolvedValue({ running: false })
+    vi.advanceTimersByTime(3100)
+    expect(await screen.findByText(/This replay was stopped/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Start replay' })).toBeTruthy()
+    vi.mocked(replayStatus).mockResolvedValue(running)
+  })
+
+  it('moves to the new flow when the replay was restarted, without a notice of being stopped', async () => {
+    vi.mocked(replayStatus).mockResolvedValue(running)
+    render(<Replay groupId="g1" />)
+    expect(await screen.findByText('Connected')).toBeTruthy()
+    vi.mocked(replayStatus).mockResolvedValue({ ...running, flowId: 'f2' })
+    vi.advanceTimersByTime(3100)
+    await waitFor(() => expect(vi.mocked(replayStatus).mock.calls.length).toBeGreaterThan(1))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.queryByText(/This replay was stopped/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Stop replay' })).toBeTruthy()
+    vi.mocked(replayStatus).mockResolvedValue(running)
+  })
+
+  it('does not call a failed status read a stop', async () => {
+    vi.mocked(replayStatus).mockResolvedValue(running)
+    render(<Replay groupId="g1" />)
+    expect(await screen.findByText('Connected')).toBeTruthy()
+    vi.mocked(replayStatus).mockRejectedValue(new Error('backend down'))
+    vi.advanceTimersByTime(3100)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.queryByText(/This replay was stopped/)).toBeNull()
+    vi.mocked(replayStatus).mockResolvedValue(running)
+  })
+})
+
 describe('the replay route while a replay runs', () => {
   it('shows the new page instead of the earlier operator screen', async () => {
     render(<Replay groupId="g1" />)

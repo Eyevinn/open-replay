@@ -320,3 +320,21 @@ describe('Cue on the Playlist tab goes where the operator is working', () => {
   })
 })
 
+
+describe('Play playlist follows the selected screen', () => {
+  const T = [true, true, false, false]
+  const withList = () => {
+    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audioTracks: T }, { clipId: 'clip:2', speed: 1, audioTracks: T }] }]
+  }
+  const playButton = () => screen.getByRole('button', { name: /Play playl/ })
+
+  it('with PGM selected runs on clip player A and takes it', async () => {
+    withList()
+    const m = setup('both', 'playlist')
+    fireEvent.pointerDown(m.vid('vid')!)
+    fireEvent.click(playButton())
+    await settle()
+    expect(playPlaylist).toHaveBeenCalledWith('g1', 'p1', 'a', expect.anything())
+    expect(replayApi.take).toHaveBeenCalledTimes(1)
+  })
+})

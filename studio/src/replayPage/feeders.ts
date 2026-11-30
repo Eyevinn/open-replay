@@ -28,3 +28,13 @@ export function screenFeeders(mixer: Pick<Mixer, 'program' | 'preview'>, clipPla
   const prv = feederOf(mixer.preview, clipPlayers)
   return { pgm, prv, prvOwn: prv !== null && prv !== pgm }
 }
+
+/**
+ * The clip player a playlist runs on for the selected screen: PGM's is A (it is taken, so it goes on air), PRV's is B (it plays in
+ * preview and Take puts it on air). `null` when PRV is selected but B is what is on program (after a Take): PRV has no player to run
+ * it on. Without a clip player B (an older replay) it is A whatever is selected.
+ */
+export function runPlayerFor(screen: 'pgm' | 'prv', feeders: Pick<ScreenFeeders, 'pgm'>, hasPlayerB: boolean): 'a' | 'b' | null {
+  if (!hasPlayerB || screen === 'pgm') return 'a'
+  return feeders.pgm === 'b' ? null : 'b'
+}

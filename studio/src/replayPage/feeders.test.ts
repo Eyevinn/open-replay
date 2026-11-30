@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { feederOf, screenFeeders } from './feeders'
+import { feederOf, runPlayerFor, screenFeeders } from './feeders'
 
 // Three cameras, so clip player A is mixer input 3 and clip player B is input 4.
 const clipPlayers = [{ player: 'a' as const, index: 3 }, { player: 'b' as const, index: 4 }]
@@ -36,5 +36,22 @@ describe('screenFeeders', () => {
 
   it('has none while the mixer is not known', () => {
     expect(screenFeeders({ program: null, preview: null }, clipPlayers)).toEqual({ pgm: null, prv: null, prvOwn: false })
+  })
+})
+
+describe('runPlayerFor', () => {
+  it('runs a playlist on clip player A for PGM, and on clip player B for PRV', () => {
+    expect(runPlayerFor('pgm', { pgm: 'cameras' }, true)).toBe('a')
+    expect(runPlayerFor('prv', { pgm: 'cameras' }, true)).toBe('b')
+    expect(runPlayerFor('prv', { pgm: 'a' }, true)).toBe('b')
+  })
+
+  it('has no player for PRV while clip player B is on program', () => {
+    expect(runPlayerFor('prv', { pgm: 'b' }, true)).toBeNull()
+    expect(runPlayerFor('pgm', { pgm: 'b' }, true)).toBe('a')
+  })
+
+  it('uses A whatever is selected on a replay without clip player B', () => {
+    expect(runPlayerFor('prv', { pgm: 'cameras' }, false)).toBe('a')
   })
 })

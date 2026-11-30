@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { playlistRun, playPlaylist, stopPlaylist, take, type PlaylistRun } from '../lib/replayApi'
+import { playlistRun, playPlaylist, stopPlaylist, take, type PlayerId, type PlaylistRun } from '../lib/replayApi'
 import { ApiError } from '../lib/api'
 import { toast } from './overlays'
 import { RUN_POLL_MS } from './playlistTabLogic'
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-/** The backend's run of a playlist on a group's clip player A (#10 part B). The Studio does not chain entries: it starts, stops and reads the runner. */
+/**
+ * The backend's run of a playlist on one of a group's clip players (#10 part B): A, which is PGM's, or B, which is PRV's (the
+ * selected screen's, ADR-0007). The Studio does not chain entries: it starts, stops and reads the runner.
+ */
 export interface RunCtl {
   /** The last status the backend gave, or null before the first answer. */
   run: PlaylistRun | null
   /** A run is going (the runner's state is `running`). */
   active: boolean
   /**
-   * PUT: from the first entry (or `startIndex`), then `take` so it plays on PGM (#42). Refused (409, ...) with the backend's message as a
-   * toast; answers whether it started.
+   * PUT: from the first entry (or `startIndex`). On clip player A it is then taken, so it plays on PGM (#42); on clip player B it
+   * stays in preview, and Take puts it on air. Refused (409, ...) with the backend's message as a toast; answers whether it started.
    */
   play: (playlistId: string, secondsAfter: number, startIndex?: number) => Promise<boolean>
   /** DELETE: ends the run. */
@@ -40,8 +43,10 @@ async function toProgram(groupId: string) {
  * Reads the run once on mount (a run started earlier carries on) and again every `RUN_POLL_MS` while one is going; the
  * timer is cleared when the run ends and on unmount. `enabled: false` asks nothing.
  */
-export function usePlaylistRun(groupId: string, enabled = true): RunCtl {
-  const [run, setRun] = useState<PlaylistRun | null>(null)
+export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId = 'a'): RunCtl {
+  // One status per player, so that a run on A keeps its state while the operator works on PRV (B), and the other way round.
+  const [runs, setRuns] = useState<Record<PlayerId, PlaylistRun | null>>({ a: null, b: null })
+  const run = runs[player]
   // A poll that started before a Play or Stop must not overwrite its answer.
   const epoch = useRef(0)
   const live = useRef(true)
@@ -54,14 +59,15 @@ export function usePlaylistRun(groupId: string, enabled = true): RunCtl {
 
   const read = useCallback(() => {
     const at = epoch.current
-    playlistRun(groupId).then(
+    playlistRun(groupId, player).then(
       (r) => {
-        if (live.current && at === epoch.current && r) setRun(r)
+        if (live.current && at === epoch.current && r) setRuns((m) => ({ ...m, [player]: r }))
       },
       () => undefined, // not answering is not a run
     )
-  }, [groupId])
+  }, [groupId, player])
 
+  // Read again when the player changes: the run on the other player may have moved on meanwhile.
   useEffect(() => {
     if (enabled) read()
   }, [enabled, read])
@@ -77,27 +83,27 @@ export function usePlaylistRun(groupId: string, enabled = true): RunCtl {
     async (playlistId: string, secondsAfter: number, startIndex?: number) => {
       epoch.current++
       try {
-        const r = await playPlaylist(groupId, playlistId, 'a', { preview: true, secondsAfter, startIndex })
-        if (live.current) setRun(r)
-        await toProgram(groupId)
+        const r = await playPlaylist(groupId, playlistId, player, { preview: true, secondsAfter, startIndex })
+        if (live.current) setRuns((m) => ({ ...m, [player]: r }))
+        if (player === 'a') await toProgram(groupId)
         return true
       } catch (e) {
         toast(why(e)) // a 409 carries the backend's own words, e.g. that Strom's clip queue is not there yet
         return false
       }
     },
-    [groupId],
+    [groupId, player],
   )
 
   const stop = useCallback(async () => {
     epoch.current++
     try {
-      const r = await stopPlaylist(groupId)
-      if (live.current) setRun(r)
+      const r = await stopPlaylist(groupId, player)
+      if (live.current) setRuns((m) => ({ ...m, [player]: r }))
     } catch (e) {
       toast(`Could not stop the playlist: ${why(e)}`)
     }
-  }, [groupId])
+  }, [groupId, player])
 
   return { run, active, play, stop }
 }

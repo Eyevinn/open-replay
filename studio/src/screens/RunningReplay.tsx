@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createTagStore } from '../replayPage/chipMenus'
 import type { CardRowHooks } from '../replayPage/CardRows'
 import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
-import { screenFeeders } from '../replayPage/feeders'
+import { runPlayerFor, screenFeeders } from '../replayPage/feeders'
+import { useViewScreens } from '../replayPage/viewScreens'
 import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
@@ -73,7 +74,10 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
   const tagStore = useMemo(() => createTagStore(groupId), [groupId])
   // Seconds after (#11): a playlist run is started with it, counted in frames at the group's frame rate.
   const after = useOutputSettings(view.grid.outputFrameNs)
-  const playlist = usePlaylistCtl(groupId, { secondsAfter: after.seconds })
+  // The selected screen is held here so that the playlist's run can follow it: PGM runs a playlist on clip player A and puts it on
+  // air, PRV runs it on clip player B in preview. While B is what is on program (after a Take) PRV has no player to run it on.
+  const screens = useViewScreens()
+  const playlist = usePlaylistCtl(groupId, { secondsAfter: after.seconds, player: runPlayerFor(screens.active, feeders, bInput !== null) })
   const [tab, setTab] = useState<SideTab>(loadTab)
   const hooks: CardRowHooks = playlist.hooks
   stopRun.current = () => {
@@ -89,6 +93,7 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
       output={{ playlist, tab }}
       client={client}
       clientB={clientB}
+      screens={screens}
       programClient={programClient}
       prvClient={prvClient}
       prvCamera={previewCamera !== null}

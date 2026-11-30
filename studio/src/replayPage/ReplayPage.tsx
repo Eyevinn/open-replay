@@ -12,7 +12,7 @@ import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
 import { Angles, type AnglesProps } from './Angles'
 import { TakeButton, type TakeProps } from './TakeButton'
-import { useViewScreens } from './viewScreens'
+import { useViewScreens, type ViewScreens } from './viewScreens'
 import { ViewSwitch } from './ViewSwitch'
 import { Viewer, type ViewerProps } from './Viewer'
 import { QuickPanel, type QuickProps } from './QuickPanel'
@@ -59,6 +59,7 @@ export function ReplayPage({
   prvClip = false,
   prvCamera = false,
   prvCanLoad = true,
+  screens: screensProp,
   prv,
   ...viewer
 }: {
@@ -93,6 +94,8 @@ export function ReplayPage({
   prvCamera?: boolean
   /** PRV can be given a clip: false while clip player B is what is on program (after a Take), because loading it would cue the program. */
   prvCanLoad?: boolean
+  /** The view mode and the selected screen, when the parent needs them too (the playlist's run follows the selected screen). Left out: the page holds them. */
+  screens?: ViewScreens
   /**
    * PRV's own part of the page (#41): the group, the camera in preview (its stream id and its name for the picture),
    * and what happens when PRV saves a clip. Without it PRV has no Mark In / Out, no M and no camera name of its own.
@@ -102,7 +105,8 @@ export function ReplayPage({
   const { tally } = useData()
   const app = useRef<HTMLDivElement>(null)
   // Which screens show and which is active live here, so that the controls can follow the active screen (#41).
-  const screens = useViewScreens()
+  const ownScreens = useViewScreens()
+  const screens = screensProp ?? ownScreens
   // Each screen has its own player; the transport, timeline, fader and keys follow the active one.
   // The clip on PRV (#42): put on clip player B by a double-click in the Clips tab. Clip player A and PGM are not touched.
   const [prvClipId, setPrvClipId] = useState<string | null>(null)

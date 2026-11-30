@@ -5,6 +5,7 @@ import type { CardRowHooks } from './CardRows'
 import type { PlaylistActions } from './chipMenus'
 import { toast } from './overlays'
 import { NEW_PLAYLIST, nextAfterMove, nextAfterRemove, nowIndex, reconcileNext, stepNext } from './playlistTabLogic'
+import type { PlayerId } from '../lib/replayApi'
 import { usePlaylistRun } from './usePlaylistRun'
 
 /** The open playlist of a group and its Next pointer (#10 part A). */
@@ -52,7 +53,7 @@ const ids = (p: Playlist | null) => (p ? p.items.map((i) => i.clipId) : [])
  * "New playlist" once the library has loaded. Only one hook of a page should ask for it. `run: false` leaves the backend's run alone (a second
  * controller that only wants the Next rules). `isPlaying` replaces the run's answer, for tests. `secondsAfter` (#11, seconds, one by default) goes to the backend with Play: it is held after the last entry's Out.
  */
-export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = true, isPlaying: playing, secondsAfter = 1 }: { ensureOne?: boolean; run?: boolean; isPlaying?: (p: Playlist) => boolean; secondsAfter?: number } = {}): PlaylistCtl {
+export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = true, isPlaying: playing, secondsAfter = 1, player = 'a' }: { ensureOne?: boolean; run?: boolean; isPlaying?: (p: Playlist) => boolean; secondsAfter?: number; player?: PlayerId | null } = {}): PlaylistCtl {
   const { playlists: all, openPlaylists, library } = useData()
   const playlists = useMemo(() => all.filter((p) => p.groupId === groupId), [all, groupId])
   const open = openOf(playlists, openPlaylists, groupId)
@@ -93,7 +94,10 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     if (o) setNexts((m) => ({ ...m, [o.id]: n }))
   }, [])
 
-  const runCtl = usePlaylistRun(groupId, runs)
+  // The run follows the selected screen: PGM's is clip player A, PRV's is clip player B. `null`: the selected screen's player is on air.
+  const runCtl = usePlaylistRun(groupId, runs, player ?? 'a')
+  const playerRef = useRef(player)
+  playerRef.current = player
   // The clips of the open playlist as they were when Play was pressed: the runner's `index` is a position in that snapshot.
   const snapshot = useRef<{ playlistId: string; ids: string[] } | null>(null)
   const runRef = useRef(runCtl)
@@ -113,6 +117,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     const o = live.current.open
     if (!o) return
     if (!o.items.length) return void toast('The playlist is empty')
+    if (playerRef.current === null) return void toast('Clip player B is on air, so a playlist cannot play in PRV. Take the preview first.')
     const ids0 = ids(o)
     // Earlier edits go to the server first: the runner reads the playlist from there.
     void actions

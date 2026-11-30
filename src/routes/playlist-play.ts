@@ -294,6 +294,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         play: z.boolean().default(false),
         /** Show the clip player in preview, so Take sends it to air. */
         preview: z.boolean().default(true),
+        /** Put the clip player on program with a cut once the clip is cued. The preview is left as it is (a Take would swap it). */
+        program: z.boolean().default(false),
         /** Seconds added after the clip's out point. */
         secondsAfter,
       }),
@@ -315,7 +317,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     try {
       await link.cue({ source: sourceOf(streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: 'freeze', client_ref: `clip-${req.body.clipId}` });
       if (req.body.play) await link.play(speed);
-      if (req.body.preview) await showInPreview(strom, found.flow, found.input);
+      if (req.body.program) await cutToInput(strom, found.flow, found.input);
+      else if (req.body.preview) await showInPreview(strom, found.flow, found.input);
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }

@@ -100,15 +100,10 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
       <PlaylistChips ctl={ctl} clips={clips} groupId={groupId} />
       <div className="thead">
         <span />
-        <span />
         <span className="num">#</span>
-        <span style={{ gridColumn: '4/6' }}>Clip</span>
-        <span>Length</span>
-        {[1, 2, 3, 4].map((n) => (
-          <span key={n} className="trk">
-            Track {n}
-          </span>
-        ))}
+        <span style={{ gridColumn: '3/5' }}>Clip</span>
+        <span className="len">Length</span>
+        <span className="trk">Audio</span>
         <span />
       </div>
       <div className="list">
@@ -142,19 +137,27 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
             <span className="grip" aria-hidden="true">
               <RpIcon name="grip" />
             </span>
-            <span style={{ color: 'var(--teal)' }}>{r.index === now && <RpIcon name="play" />}</span>
-            <span className="num">{r.index + 1}</span>
+            <span className={`num${r.index === now ? ' playing' : ''}`}>{r.index === now ? <RpIcon name="play" /> : r.index + 1}</span>
             <div className="thumb" />
             <div className="mid">
               <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />
-              <div className="c">{cameraName(r.item.streamId ?? r.clip.streamId)}</div>
+              {(() => {
+                const cam = cameraName(r.item.streamId ?? r.clip.streamId)
+                return (
+                  <span className="c" title={cam}>
+                    {cam}
+                  </span>
+                )
+              })()}
             </div>
             <span className="mono">{mmss(diffMs(r.clip.outT, r.clip.inT))}</span>
-            {r.item.audioTracks.map((on, t) => (
-              <button key={t} type="button" className={`ck${on ? ' on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Track ${t + 1}`} onClick={() => open && actions.setItemTrack(open.id, r.index, t, !on)}>
-                {on && <RpIcon name="check" />}
-              </button>
-            ))}
+            <div className="trks">
+              {r.item.audioTracks.map((on, t) => (
+                <button key={t} type="button" className={`ck${on ? ' on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Track ${t + 1}`} title={`Audio track ${t + 1}`} onClick={() => open && actions.setItemTrack(open.id, r.index, t, !on)}>
+                  {t + 1}
+                </button>
+              ))}
+            </div>
             <button type="button" className="more" title="Take out of the playlist" aria-label="Take out of the playlist" onClick={() => takeOut(r)}>
               <RpIcon name="more" />
             </button>

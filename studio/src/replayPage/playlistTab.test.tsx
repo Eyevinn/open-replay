@@ -255,8 +255,12 @@ describe('playing a playlist (part B)', () => {
     await setup()
     await vi.waitFor(() => expect(nowRows()).toEqual([1]))
     expect(rows()[1]!.querySelector('svg')).not.toBeNull()
-    expect(rows()[0]!.children[1]!.querySelector('svg')).toBeNull()
-    expect(rows()[1]!.children[1]!.querySelector('svg')).not.toBeNull()
+    expect(rows()[0]!.querySelector('.num')!.querySelector('svg')).toBeNull()
+    expect(rows()[0]!.querySelector('.num')!.textContent).toBe('1')
+    expect(rows()[1]!.querySelector('.num')!.classList.contains('playing')).toBe(true)
+    expect(rows()[1]!.querySelector('.num')!.querySelector('svg')).not.toBeNull()
+    expect(rows()[1]!.querySelector('.num')!.textContent).toBe('')
+    expect(rows()[1]!.children).toHaveLength(7)
     expect(chip('Highlights').querySelector('svg')).not.toBeNull()
     expect(chip('Replays').querySelector('svg')).toBeNull()
     expect(nextText()).toBe('Next: Clip 3 (00:10)')
@@ -760,8 +764,8 @@ describe('rows', () => {
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    expect([...document.querySelectorAll('.thead > span')].map((s) => s.textContent)).toEqual(['', '', '#', 'Clip', 'Length', 'Track 1', 'Track 2', 'Track 3', 'Track 4', ''])
-    expect(rows().map((r) => [r.children[2]!.textContent, r.querySelector('.n')!.textContent, r.querySelector('.c')!.textContent, r.querySelector('.mono')!.textContent])).toEqual([
+    expect([...document.querySelectorAll('.thead > span')].map((s) => s.textContent)).toEqual(['', '#', 'Clip', 'Length', 'Audio', ''])
+    expect(rows().map((r) => [r.querySelector('.num')!.textContent, r.querySelector('.n')!.textContent, r.querySelector('.c')!.textContent, r.querySelector('.mono')!.textContent])).toEqual([
       ['1', 'Clip 1', 'Camera 1', '00:05'],
       ['2', 'Clip 3', 'Camera 1', '00:10'], // the entry's own camera wins over the clip's (cam-2)
       ['3', 'Clip 2', 'Camera 1', '01:05'],
@@ -769,7 +773,14 @@ describe('rows', () => {
     expect(rows()[0]!.querySelector('.n')!.getAttribute('title')).toBe('Double-click to rename')
     expect(rows()[0]!.querySelector('.more')!.getAttribute('title')).toBe('Take out of the playlist')
     expect(rows()[0]!.querySelector('[data-icon="grip"]')).toBeTruthy()
-    expect(rows()[0]!.querySelectorAll('.ck')).toHaveLength(4)
+    expect(rows()[0]!.querySelectorAll('.trks > .ck')).toHaveLength(4)
+    expect([...rows()[0]!.querySelectorAll('.ck')].map((b) => [b.textContent, b.getAttribute('aria-label'), b.getAttribute('title'), b.querySelector('svg')])).toEqual([
+      ['1', 'Track 1', 'Audio track 1', null],
+      ['2', 'Track 2', 'Audio track 2', null],
+      ['3', 'Track 3', 'Audio track 3', null],
+      ['4', 'Track 4', 'Audio track 4', null],
+    ])
+    expect(rows()[0]!.querySelector('span.c')!.getAttribute('title')).toBe('Camera 1')
     expect(times()).toEqual(['01:20', '00:00', '01:20']) // Total, Played (no run), Left
   })
   it('a clip without an entry camera shows its own camera', async () => {

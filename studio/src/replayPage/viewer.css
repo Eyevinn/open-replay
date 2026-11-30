@@ -1,14 +1,14 @@
 /* The Live / program viewer (#3), from docs/design/openreplaymock.html. Class names that Studio also uses globally
    (.live, .tc, .vol, .pill ...) carry an rp- prefix; everything sits under .rp. */
 .rp .rp-viewer{display:flex;position:relative}
-.rp .rp-vleft{width:96px;flex:0 0 auto;padding:10px;background:#0c0c0c;border-radius:8px 0 0 8px;display:flex;flex-direction:column;gap:8px}
-.rp .rp-mtr{display:flex;gap:14px;flex:1;min-height:70px;justify-content:flex-start}
-.rp .rp-mtr .bars{display:flex;gap:5px}
+.rp .rp-vleft{width:64px;flex:0 0 auto;padding:8px 6px;background:#0c0c0c;border-radius:8px 0 0 8px;display:flex;flex-direction:column;gap:8px}
+.rp .rp-mtr{display:flex;gap:6px;flex:1;min-height:70px;justify-content:flex-start}
+.rp .rp-mtr .bars{display:flex;gap:4px}
 .rp .rp-mtr .bars div{display:flex;flex-direction:column;align-items:center;gap:4px}
-.rp .rp-mtr .bars span{font-size:15px;font-weight:600}
-.rp .rp-mtr .bars i{flex:1;width:13px;background:#ffffff18;position:relative;overflow:hidden;border-radius:1px}
+.rp .rp-mtr .bars span{font-size:13px;font-weight:600}
+.rp .rp-mtr .bars i{flex:1;width:12px;background:#ffffff18;position:relative;overflow:hidden;border-radius:1px}
 .rp .rp-mtr .bars i b{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(to top,#22c55e 0%,#4ade80 45%,#facc15 80%,#ef4444 100%)}
-.rp .rp-mtr .scale{display:flex;flex-direction:column;justify-content:space-between;font-size:14px;color:#eee;padding:22px 0 2px;text-align:right;min-width:24px}
+.rp .rp-mtr .scale{display:flex;flex-direction:column;justify-content:space-between;font-size:12px;color:#eee;padding:20px 0 2px;text-align:right;min-width:18px}
 .rp .rp-ljud{display:flex;align-items:center;gap:10px;font-size:15px}
 .rp .rp-vol{display:flex;align-items:center;gap:6px;font-size:12px;color:#ddd;white-space:nowrap}
 .rp .rp-ljud .ic,.rp .rp-vol .ic{width:20px;height:20px;flex:0 0 auto}
@@ -48,6 +48,6 @@
 /* phone width: the screens stack at full width under the meter box */
 @media (max-width:700px){
   .rp .rp-viewer.both{flex-wrap:wrap}
-  .rp .rp-viewer.both #vid2,.rp .rp-viewer.both #vid{width:calc(100% - 96px);margin:6px 0 0 96px}
+  .rp .rp-viewer.both #vid2,.rp .rp-viewer.both #vid{width:calc(100% - 64px);margin:6px 0 0 64px}
   .rp .rp-viewer.both #vid2{margin-top:0}
 }

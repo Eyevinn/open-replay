@@ -34,7 +34,7 @@ import { loadTab, playSpeed, playlistNamesOf, sortClips, subLine } from './clips
 import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
-import { panelClippingFor, type Driven } from './screens'
+import type { ViewMode } from './viewerPrefs'
 
 const T0 = 1_000_000_000_000_000_000n // too long for a double: sorting must use BigInt
 const ns = (s: number) => (T0 + BigInt(s) * 1_000_000_000n + 1n).toString()
@@ -44,21 +44,22 @@ const setStored = (c: Clip[]) => {
   listeners.forEach((l) => l())
 }
 
-function setup(speed = 1, d?: Pick<Driven, 'screen' | 'inert'>) {
+function setup(speed = 1, mode: ViewMode = 'both', onPrv: Clip | null = null) {
   const { client, send } = fakeReplayClient()
   const setSpeed = vi.fn()
+  const prv = { load: vi.fn(async () => {}), open: onPrv, leave: vi.fn() }
   const Host = () => {
     const clipping = useClipping('g1', client, () => 'cam-1')
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
-        <SidePanel client={client} clipping={d ? panelClippingFor(d as Driven, clipping) : clipping} speed={speed} setSpeed={setSpeed} groupId="g1" cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id)} card={card} />
+        <SidePanel client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId="g1" cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id)} card={card} prv={prv} mode={mode} />
         <OverlayHost />
       </>
     )
   }
   render(<Host />)
-  return { send, setSpeed }
+  return { send, setSpeed, prv }
 }
 const openClips = () => fireEvent.click(screen.getByText('Clips'))
 const names = () => [...document.querySelectorAll('.crow .n')].map((n) => n.textContent)
@@ -141,16 +142,57 @@ describe('clip rows', () => {
     expect(row('Clip 1').className).toContain('sel')
     expect(row('Clip 2').className).not.toContain('sel')
   })
-  it('click cues the clip and does not play or toast', async () => {
+  it('one click only selects: nothing is sent, nothing loads, no toast', async () => {
     stored = [mk(1, 0, 5)]
-    const { send } = setup()
+    const { send, prv } = setup()
     openClips()
     await act(async () => void fireEvent.click(row('Clip 1')))
-    expect(send.mock.calls.map((c) => c[0])).toEqual([
-      { cmd: 'cue', in: { t: stored[0]!.inT }, out: { t: (BigInt(stored[0]!.outT) + 1_000_000_000n).toString() }, end_action: 'freeze' },
-      { cmd: 'seek', to: { t: stored[0]!.inT }, speed: 0 },
-    ])
+    expect(send).not.toHaveBeenCalled()
+    expect(prv.load).not.toHaveBeenCalled()
+    expect(row('Clip 1').className).toContain('sel')
     expect(getOverlayState().toast.text).toBe('')
+  })
+  it('a double-click on the row loads the clip in PRV and sends nothing to the PGM client', async () => {
+    stored = [mk(1, 0, 5), mk(2, 10, 15)]
+    const { send, prv } = setup()
+    openClips()
+    fireEvent.doubleClick(row('Clip 2'))
+    expect(prv.load).toHaveBeenCalledTimes(1)
+    expect(prv.load).toHaveBeenCalledWith(stored[1])
+    expect(send).not.toHaveBeenCalled()
+  })
+  it('a double-click on the name renames and does not load; one on a button does nothing extra', () => {
+    stored = [mk(1, 0, 5)]
+    const { prv } = setup()
+    openClips()
+    fireEvent.doubleClick(screen.getByText('Clip 1'))
+    expect(screen.getByLabelText('Clip name')).toBeTruthy()
+    fireEvent.keyDown(screen.getByLabelText('Clip name'), { key: 'Escape' })
+    fireEvent.doubleClick(row('Clip 1').querySelector('[data-a="add"]')!)
+    fireEvent.doubleClick(row('Clip 1').querySelector('[data-a="play"]')!)
+    expect(prv.load).not.toHaveBeenCalled()
+  })
+  it('Play with the view on PRV only says it plays on PGM', async () => {
+    stored = [mk(1, 0, 5)]
+    setup(1, 'prv')
+    openClips()
+    await act(async () => void fireEvent.click(row('Clip 1').querySelector('[data-a="play"]')!))
+    expect(getOverlayState().toast.text).toBe('Playing Clip 1 on PGM')
+  })
+  it('Play in the other views shows no toast', async () => {
+    stored = [mk(1, 0, 5)]
+    setup(1, 'both')
+    openClips()
+    await act(async () => void fireEvent.click(row('Clip 1').querySelector('[data-a="play"]')!))
+    expect(getOverlayState().toast.text).toBe('')
+  })
+  it('deleting the clip that is on PRV ends it there', () => {
+    stored = [mk(1, 0, 5)]
+    const { prv } = setup(1, 'both', stored[0])
+    openClips()
+    fireEvent.click(row('Clip 1').querySelector('[data-a="del"]')!)
+    fireEvent.click(document.querySelector('.ok.danger')!)
+    expect(prv.leave).toHaveBeenCalled()
   })
   it('Play cues, then plays at the fader speed', async () => {
     stored = [mk(1, 0, 5)]
@@ -259,23 +301,13 @@ describe('rename', () => {
   })
 })
 
-describe('PRV active (#41 part B): the Clips tab never reaches PGM', () => {
-  it('a row click and Play open nothing and send nothing to the PGM client; the clips stay listed', () => {
+describe('Play always goes to PGM (#42)', () => {
+  it('Play cues and plays on the PGM client, whichever screen is active, and loads nothing in PRV', async () => {
     stored = [mk(1, 0, 5)]
-    const { send, setSpeed } = setup(0, { screen: 'prv', inert: false })
-    openClips()
-    expect(names()).toEqual(['Clip 1'])
-    fireEvent.click(row('Clip 1'))
-    fireEvent.click(row('Clip 1').querySelector('button[title="Play"]')!)
-    expect(send).not.toHaveBeenCalled()
-    expect(setSpeed).not.toHaveBeenCalled()
-    expect(getOverlayState().toast.text).toBe('A clip cannot be loaded into PRV yet. Select PGM.')
-  })
-  it('control: with PGM active Play cues and plays on the client', async () => {
-    stored = [mk(1, 0, 5)]
-    const { send } = setup(1, { screen: 'pgm', inert: false })
+    const { send, prv } = setup(1, 'both')
     openClips()
     await act(async () => void fireEvent.click(row('Clip 1').querySelector('button[title="Play"]')!))
     expect(send.mock.calls.map((c) => (c[0] as { cmd: string }).cmd)).toEqual(['cue', 'seek', 'play'])
+    expect(prv.load).not.toHaveBeenCalled()
   })
 })

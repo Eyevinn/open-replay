@@ -31,7 +31,6 @@ import { loadLength, replaySpeed } from './quickLogic'
 import { fakeReplayClient, makeView } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
-import { panelClippingFor, type Driven } from './screens'
 
 const T0 = 1_000_000_000_000n
 const ns = (s: number) => (T0 + BigInt(Math.round(s * 1000)) * 1_000_000n).toString()
@@ -48,7 +47,7 @@ function viewWith(motion: Partial<ReplayView['motion']> = {}): ReplayView {
   return { ...v, range: { start: inst(0), liveEdge: inst(3600), liveEdgeEstimate: null, end: null } }
 }
 
-function setup(v: ReplayView = viewWith(), speed = 1, d?: Pick<Driven, 'screen' | 'inert'>) {
+function setup(v: ReplayView = viewWith(), speed = 1, d?: { screen: 'prv' | 'pgm'; inert: boolean }) {
   const { client, send } = fakeReplayClient(v)
   const setSpeed = vi.fn()
   let ctl: ReturnType<typeof useClipping>
@@ -57,7 +56,7 @@ function setup(v: ReplayView = viewWith(), speed = 1, d?: Pick<Driven, 'screen' 
     ctl = clipping
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     cardRef.current = card
-    return <QuickPanel client={client} view={v} speed={speed} setSpeed={setSpeed} groupId="g1" streamId={() => 'cam-1'} cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id)} card={card} clipping={d ? panelClippingFor(d as Driven, clipping) : clipping} drive={d} />
+    return <QuickPanel client={client} view={v} speed={speed} setSpeed={setSpeed} groupId="g1" streamId={() => 'cam-1'} cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id)} card={card} clipping={clipping} drive={d} />
   }
   const cardRef: { current: ReturnType<typeof useCardClip> | null } = { current: null }
   const r = render(<Host />)
@@ -267,12 +266,12 @@ describe('PRV active (#41 part B)', () => {
     await act(async () => void fireEvent.click(document.querySelector('#qClip')!))
     expect(saveClipAction).toHaveBeenCalledWith(expect.objectContaining({ streamId: 'cam-1' }))
   })
-  it('Cue on the Last clip card never opens the clip: nothing is sent, it says why', async () => {
+  it('Cue on the Last clip card cues the clip on PGM even with PRV active (#42)', async () => {
     setStored([mk(2, 10, 20)])
     const { send } = setup(viewWith({ live: false, speed: 0 }), 1, { screen: 'prv', inert: false })
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: /Cue/ })))
-    expect(send).not.toHaveBeenCalled()
-    expect(toasts()).toEqual(['A clip cannot be loaded into PRV yet. Select PGM.'])
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'cue' }))
+    expect(toasts()).toEqual(['Cued Clip 2. Space rolls it.'])
   })
   it('control: with PGM active Cue opens the clip on the client', async () => {
     setStored([mk(2, 10, 20)])

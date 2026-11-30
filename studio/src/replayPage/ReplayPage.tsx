@@ -3,10 +3,11 @@ import { Icon } from '../app/icons'
 import { useFullWindow } from '../app/fullWindow'
 import { href } from '../app/router'
 import type { ReplayV3Client } from '../lib/replayV3/client'
-import { clippingFor, marksFor, panelClippingFor, useScreenPlayers } from './screens'
+import { clippingFor, marksFor, useScreenPlayers } from './screens'
 import { useClipping } from './useClipping'
 import { useMarks } from './useMarks'
 import type { Clip } from '../model'
+import { diffMs } from '../lib/replayV3/ns'
 import { startFit } from './layout'
 import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
@@ -15,14 +16,14 @@ import { useViewScreens } from './viewScreens'
 import { ViewSwitch } from './ViewSwitch'
 import { Viewer, type ViewerProps } from './Viewer'
 import { QuickPanel, type QuickProps } from './QuickPanel'
-import { SidePanel, type ClipsTabProps } from './ClipsTab'
+import { SidePanel, type ClipsTabProps, type PrvLoad } from './ClipsTab'
 import { OnAirPill } from './OnAirPill'
 import { OutputPanel } from './OutputPanel'
 import type { SideTab } from './clipsTabLogic'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { useData } from '../state/store'
 import type { Member } from '../model'
-import { startReplay, stopReplay, type ReplayStatus } from '../lib/replayApi'
+import { cueClip, startReplay, stopReplay, type ReplayStatus } from '../lib/replayApi'
 import { ask, toast } from './overlays/overlayStore'
 import './replayPage.css'
 
@@ -76,7 +77,7 @@ export function ReplayPage({
   session?: ReplaySession
   /** Clip player B's replay client, when the replay has it: PRV's player while a clip is on PRV (#41). */
   clientB?: ReplayV3Client | null
-  /** A clip is on PRV (clip player B). Until #42 loads clips there, only a test sets it. */
+  /** A clip is on PRV (clip player B) from the start. A double-click on a clip in the Clips tab puts one there (#42). */
   prvClip?: boolean
   /**
    * PRV's own part of the page (#41): the group, the camera in preview (its stream id and its name for the picture),
@@ -89,13 +90,33 @@ export function ReplayPage({
   // Which screens show and which is active live here, so that the controls can follow the active screen (#41).
   const screens = useViewScreens()
   // Each screen has its own player; the transport, timeline, fader and keys follow the active one.
-  const players = useScreenPlayers({ client, clientB, active: screens.active, prvClip })
+  // The clip on PRV (#42): put on clip player B by a double-click in the Clips tab. Clip player A and PGM are not touched.
+  const [prvClipId, setPrvClipId] = useState<string | null>(null)
+  const players = useScreenPlayers({ client, clientB, active: screens.active, prvClip: prvClip || prvClipId !== null })
   const { view, speed, setSpeed } = players.pgm
   const drive = players.active
   const { connected } = view
   // PRV's own Mark In / Out and marks go through PRV's client: on a camera that sends nothing, so nothing moves PGM.
   const prvStream = prv?.streamId ?? (() => null)
   const prvClipping = useClipping(prv?.groupId ?? '', players.prv.client, prvStream, { view: players.prv.view, onSaved: prv?.onSaved })
+  // The clip is PRV's while PRV's own edit holds it. When it ends (×, Esc, leaving, deleted) PRV is back on its camera.
+  useEffect(() => {
+    if (prvClipId !== null && prvClipping.open === null) setPrvClipId(null)
+  }, [prvClipId, prvClipping.open])
+  const loadInPrv = async (clip: Clip) => {
+    if (!prv) return void toast('PRV is not available here')
+    try {
+      await cueClip(clip.groupId, clip.id, { player: 'b', play: false }) // clip player B, held on its first frame, in preview
+    } catch (e) {
+      return void toast(`Could not load the clip in PRV: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    prvClipping.adopt?.(clip)
+    setPrvClipId(clip.id)
+    // A hidden PRV stays hidden, and the active screen stays; otherwise PRV takes the controls.
+    if (screens.mode === 'pgm') toast('Loaded in PRV (hidden: pick Both or PRV to see it)')
+    else screens.activate('prv')
+  }
+  const prvLoad: PrvLoad = { load: loadInPrv, open: prvClipping.open, leave: prvClipping.leave }
   const prvMarks = useMarks(prv?.groupId ?? '', players.prv.client, players.prv.view)
   const onPrv = drive.screen === 'prv'
   const [call, setCall] = useState<'stopping' | 'restarting' | null>(null)
@@ -174,7 +195,7 @@ export function ReplayPage({
         <main>
           <div className="a-top">
             <section className="rp-panel" id="prog">
-              <Viewer client={client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: marksFor(drive, viewer.marks, prv ? prvMarks : undefined), clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
+              <Viewer client={client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert, clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: marksFor(drive, viewer.marks, prv ? prvMarks : undefined), clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
             </section>
             <section className="rp-panel a-speed speed">
               <span className="lbl">Speed</span>
@@ -182,13 +203,13 @@ export function ReplayPage({
             </section>
           </div>
           <section className="rp-panel a-snab">
-            {quick && <QuickPanel {...quick} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={panelClippingFor(drive, quick.clipping)} />}
+            {quick && <QuickPanel {...quick} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
           </section>
           <section className="rp-panel a-ang">
             {angles && <Angles {...angles} screen={drive.screen} />}
           </section>
           <section className="rp-panel a-pl">
-            {side && viewer.clipping && <SidePanel client={client} clipping={panelClippingFor(drive, viewer.clipping)} speed={speed} setSpeed={setSpeed} {...side} />}
+            {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} {...side} />}
           </section>
           <section className="rp-panel a-ut">
             <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} tally={tally} />

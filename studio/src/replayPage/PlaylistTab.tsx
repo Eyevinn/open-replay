@@ -11,7 +11,6 @@ import { chipTitle, clipOf, clips as clipsText, NEW_PLAYLIST, playedMs, totalMs 
 import { isCued, mmss } from './quickLogic'
 import { RowName } from './RowName'
 import type { CardCtl } from './useCardClip'
-import { canOpen } from './screens'
 import type { ClippingCtl } from './useClipping'
 import { openOf, type PlaylistCtl } from './usePlaylistCtl'
 import './playlistTab.css'
@@ -71,7 +70,6 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
   const cued = cueClip ? isCued(view, cueClip) : false
   const cue = () => {
     if (!cueEntry || !cueClip) return void toast('The playlist is empty')
-    if (!canOpen(clipping)) return
     card.pick(cueClip.id)
     // The entry's own camera when it has one, else the clip's; Next stays where it is.
     const clip = cueEntry.streamId ? { ...cueClip, streamId: cueEntry.streamId } : cueClip
@@ -120,6 +118,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
             key={r.index}
             className={`prow${r.index === now ? ' now' : r.clip.id === selected ? ' sel' : ''}${dragFrom !== null && dropAt === r.index && dragFrom !== r.index ? ' drop' : ''}`}
             data-index={r.index}
+            onDoubleClick={(e) => !(e.target as Element).closest('button, input') && ctl.play(r.index)} // the name's own double-click renames and stops here
             draggable={editing !== r.index}
             onDragStart={(e) => {
               setDragFrom(r.index)
@@ -198,7 +197,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
         <button type="button" id="cuePl" className={cued ? 'on' : ''} title="Park the output on the Next clip's first frame, ready to roll" onClick={cue}>
           <RpIcon name="cue" size={14} /> {cued ? 'Cued' : 'Cue'}
         </button>
-        <button type="button" id="playPl" className="teal" onClick={running ? () => void ctl.stop() : ctl.play}>
+        <button type="button" id="playPl" className="teal" onClick={running ? () => void ctl.stop() : () => ctl.play()}>
           {running ? (
             <>
               <RpIcon name="stop" /> Stop

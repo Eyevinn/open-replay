@@ -90,11 +90,11 @@ export interface PlaylistRun {
 const player = (p: PlayerId) => `?player=${p}`
 
 export const playlistRun = (groupId: string, p: PlayerId = 'a') => api<PlaylistRun>(`${path(groupId)}/playlist${player(p)}`)
-/** Starts the playlist at its first entry. `secondsAfter` is held after the last entry's Out; `preview` (the backend's default is true) shows the player in preview. */
-export const playPlaylist = (groupId: string, playlistId: string, p: PlayerId = 'a', o: { preview?: boolean; secondsAfter?: number } = {}) =>
+/** Starts the playlist at its first entry. `secondsAfter` is held after the last entry's Out; `preview` (the backend's default is true) shows the player in preview. `startIndex` (ADR-0005, from 0) starts at that stored entry; it is left out when 0. */
+export const playPlaylist = (groupId: string, playlistId: string, p: PlayerId = 'a', o: { preview?: boolean; secondsAfter?: number; startIndex?: number } = {}) =>
   api<PlaylistRun>(`${path(groupId)}/playlist${player(p)}`, {
     method: 'PUT',
-    json: { playlistId, ...(o.preview !== undefined ? { preview: o.preview } : {}), ...(o.secondsAfter !== undefined ? { secondsAfter: o.secondsAfter } : {}) },
+    json: { playlistId, ...(o.preview !== undefined ? { preview: o.preview } : {}), ...(o.secondsAfter !== undefined ? { secondsAfter: o.secondsAfter } : {}), ...(o.startIndex ? { startIndex: o.startIndex } : {}) },
   })
 export const stopPlaylist = (groupId: string, p: PlayerId = 'a') => api<PlaylistRun>(`${path(groupId)}/playlist${player(p)}`, { method: 'DELETE' })
 

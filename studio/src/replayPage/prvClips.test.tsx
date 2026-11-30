@@ -1,0 +1,278 @@
+// #42: where a clip goes. A double-click loads it in PRV (clip player B), the Play button plays it on PGM, and a clip on
+// PRV never touches clip player A (the playlists). A fake client per screen: each test says which client got which command.
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Clip } from '../model'
+
+let stored: Clip[] = []
+let lists: unknown[] = []
+const listeners = new Set<() => void>()
+vi.mock('../state/store', async () => {
+  const { useSyncExternalStore } = await import('react')
+  return {
+    actions: { renameClip: vi.fn(), deleteClip: vi.fn(), updateClip: vi.fn(), saveClip: vi.fn(), settled: vi.fn(async () => {}), openPlaylist: vi.fn(), createPlaylist: vi.fn() },
+    loadLibrary: vi.fn(),
+    useData: () => ({
+      clips: useSyncExternalStore(
+        (l) => (listeners.add(l), () => void listeners.delete(l)),
+        () => stored,
+      ),
+      marks: [],
+      playlists: lists,
+      tally: false,
+      library: { status: 'loading' },
+      settings: { markTags: [] },
+    }),
+  }
+})
+vi.mock('../lib/libraryApi', () => ({ libraryApi: { listTags: vi.fn(async () => []) } }))
+vi.mock('../components/WhepVideo', () => ({ WhepVideo: () => <div /> }))
+
+import * as replayApi from '../lib/replayApi'
+import { ReplayPage } from './ReplayPage'
+import { getOverlayState, resetOverlays } from './overlays/overlayStore'
+import { fakeReplayClient, makeView } from './testView'
+import { useCardClip } from './useCardClip'
+import { useClipping } from './useClipping'
+import type { ReplayView } from '../lib/replayV3/types'
+
+class FakeResizeObserver {
+  observe() {}
+  disconnect() {}
+}
+
+const SEC = 1_000_000_000n
+const T0 = 1_000_000_000_000n
+const ns = (s: number) => (T0 + BigInt(s) * SEC).toString()
+const utc = (s: number) => new Date(Date.parse('2026-01-01T12:00:00.000Z') + s * 1000).toISOString()
+const inst = (s: number) => ({ t: ns(s), utc: utc(s) })
+const mk = (n: number, a: number, b: number): Clip => ({ id: `clip:${n}`, groupId: 'g1', number: n, name: `Clip ${n}`, streamId: 'cam-1', inT: ns(a), outT: ns(b), at: 0, durationMs: (b - a) * 1000, tags: [] })
+
+function viewOf(speed: number, at: number, cue = false): ReplayView {
+  const v = makeView({ motion: { live: false, speed, cursor: { at: inst(at), frame: { utc: utc(at), frameInSecond: 0 } }, ...(cue ? { cue: { in: inst(at), out: inst(at + 5), endAction: 'freeze' } } : {}) } })
+  return { ...v, range: { start: inst(0), liveEdge: inst(3601), liveEdgeEstimate: null, end: null }, liveMargin: { ms: 1500, source: 'set' } }
+}
+
+let cue: ReturnType<typeof vi.spyOn>
+let playPlaylist: ReturnType<typeof vi.spyOn>
+let stopPlaylist: ReturnType<typeof vi.spyOn>
+let clearClip: ReturnType<typeof vi.spyOn>
+
+beforeEach(() => {
+  localStorage.clear()
+  stored = [mk(1, 100, 105), mk(2, 200, 203)]
+  lists = []
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+  cue = vi.spyOn(replayApi, 'cueClip').mockResolvedValue({ player: 'b', clipId: 'clip:1', streamId: 'cam-1', playing: false })
+  playPlaylist = vi.spyOn(replayApi, 'playPlaylist').mockResolvedValue({ running: true })
+  stopPlaylist = vi.spyOn(replayApi, 'stopPlaylist').mockResolvedValue({ running: false })
+  clearClip = vi.spyOn(replayApi, 'clearClip').mockResolvedValue({ cleared: true })
+  vi.spyOn(replayApi, 'playlistRun').mockResolvedValue({ running: false })
+  vi.spyOn(replayApi, 'setPreview').mockResolvedValue({ program: null, preview: null })
+  vi.spyOn(replayApi, 'take').mockResolvedValue({ program: null, preview: null })
+})
+afterEach(() => {
+  cleanup()
+  act(() => resetOverlays())
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+/** PGM at 100 % on camera 1, clip player B paused with a cue. `mode` is the view; the Clips tab shows. */
+function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' = 'clips') {
+  localStorage.setItem('open-replay.replay.view', mode)
+  localStorage.setItem('open-replay.replay.sideTab', tab)
+  const pgm = fakeReplayClient(viewOf(1, 1800))
+  const b = fakeReplayClient(viewOf(0, 100, true))
+  const Host = () => {
+    const clipping = useClipping('g1', pgm.client, () => 'cam-1')
+    const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
+    return (
+      <ReplayPage
+        title="G"
+        client={pgm.client}
+        clientB={b.client}
+        angle="Camera 1"
+        clipping={clipping}
+        quick={{ groupId: 'g1', streamId: () => 'cam-1', cameraName: (id) => id, card, clipping }}
+        side={{ groupId: 'g1', card, cameraName: (id) => id }}
+        prv={{ groupId: 'g1', streamId: () => 'cam-3', angle: 'Camera 3' }}
+      />
+    )
+  }
+  const out = render(<Host />)
+  const vid = (id: 'vid' | 'vid2') => out.container.querySelector<HTMLElement>(`#${id}`)
+  const row = (name: string) => screen.getByText(name, { selector: '.crow .n' }).closest('.crow') as HTMLElement
+  const active = () => (vid('vid2')?.classList.contains('act') ? 'prv' : vid('vid')?.classList.contains('act') ? 'pgm' : null)
+  const text = (id: 'vid' | 'vid2', sel: string) => vid(id)?.querySelector(sel)?.textContent ?? null
+  return { pgm, b, vid, row, active, text }
+}
+const settle = () => act(async () => {})
+const toastText = () => getOverlayState().toast.text
+const cmds = (c: { send: { mock: { calls: unknown[][] } } }) => c.send.mock.calls.map((x) => (x[0] as { cmd: string }).cmd)
+
+describe('one click and double-click on a clip', () => {
+  it('one click only selects: nothing is sent to either client or to the API, the active screen stays, the card says Selected', async () => {
+    const m = setup()
+    expect(m.active()).toBe('pgm')
+    fireEvent.click(m.row('Clip 1'))
+    await settle()
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(m.b.send).not.toHaveBeenCalled()
+    expect(cue).not.toHaveBeenCalled()
+    expect(m.active()).toBe('pgm')
+    expect(document.querySelector('.lcl')!.textContent).toBe('Selected')
+    expect(document.querySelector('.lcn b')!.textContent).toBe('Clip 1')
+    expect(m.row('Clip 1').className).toContain('sel')
+  })
+
+  it('a double-click sends the clip to player B with play false, makes PRV active and shows Editing on PRV; PGM gets nothing', async () => {
+    const m = setup()
+    fireEvent.doubleClick(m.row('Clip 1'))
+    await settle()
+    expect(cue).toHaveBeenCalledTimes(1)
+    expect(cue).toHaveBeenCalledWith('g1', 'clip:1', { player: 'b', play: false })
+    expect(m.active()).toBe('prv')
+    expect(m.text('vid2', '.rp-ctx span')).toBe('Editing · Clip 1 · 5.0 s')
+    expect(m.text('vid', '.rp-ctx')).toBeNull() // PGM's picture has no clip tag
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(toastText()).toBe('')
+  })
+
+  it('in PGM-only mode a double-click loads it in PRV, leaves the active screen alone and shows the toast', async () => {
+    const m = setup('pgm')
+    fireEvent.doubleClick(m.row('Clip 1'))
+    await settle()
+    expect(cue).toHaveBeenCalledWith('g1', 'clip:1', { player: 'b', play: false })
+    expect(toastText()).toBe('Loaded in PRV (hidden: pick Both or PRV to see it)')
+    expect(m.active()).toBe('pgm')
+    expect(m.vid('vid2')).toBeNull()
+    expect(m.pgm.send).not.toHaveBeenCalled()
+  })
+
+  it('a refused load says so and changes nothing', async () => {
+    cue.mockRejectedValueOnce(new Error('Clip player B is not there'))
+    const m = setup()
+    fireEvent.doubleClick(m.row('Clip 1'))
+    await settle()
+    expect(toastText()).toBe('Could not load the clip in PRV: Clip player B is not there')
+    expect(m.active()).toBe('pgm')
+    expect(m.text('vid2', '.rp-ctx')).toBeNull()
+  })
+
+  it('× on PRV\'s clip tag closes it on player B only and PRV is on its camera again', async () => {
+    const m = setup()
+    fireEvent.doubleClick(m.row('Clip 1'))
+    await settle()
+    fireEvent.click(m.vid('vid2')!.querySelector('.rp-ctx button')!)
+    await settle()
+    expect(cmds(m.b)).toEqual(['pause', 'uncue'])
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(m.text('vid2', '.rp-ctx')).toBeNull()
+  })
+
+  it('Esc with PRV active closes PRV\'s clip on player B only', async () => {
+    const m = setup()
+    fireEvent.doubleClick(m.row('Clip 1'))
+    await settle()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await settle()
+    expect(cmds(m.b)).toEqual(['pause', 'uncue'])
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(toastText()).toBe('Left the clip')
+    expect(m.text('vid2', '.rp-ctx')).toBeNull()
+  })
+
+  it('a second double-click replaces the clip on PRV', async () => {
+    const m = setup()
+    fireEvent.doubleClick(m.row('Clip 1'))
+    await settle()
+    fireEvent.doubleClick(m.row('Clip 2'))
+    await settle()
+    expect(cue).toHaveBeenLastCalledWith('g1', 'clip:2', { player: 'b', play: false })
+    expect(m.text('vid2', '.rp-ctx span')).toBe('Editing · Clip 2 · 3.0 s')
+  })
+})
+
+describe('Play on a clip row and Cue on the card go to PGM', () => {
+  const play = (m: ReturnType<typeof setup>, name: string) => fireEvent.click(m.row(name).querySelector('[data-a="play"]')!)
+
+  it('with PRV active, Play cues and plays on the PGM client, sends nothing to player B and keeps PRV active', async () => {
+    const m = setup()
+    fireEvent.pointerDown(m.vid('vid2')!)
+    expect(m.active()).toBe('prv')
+    play(m, 'Clip 1')
+    await settle()
+    expect(cmds(m.pgm)).toEqual(['cue', 'seek', 'play'])
+    expect(m.b.send).not.toHaveBeenCalled()
+    expect(cue).not.toHaveBeenCalled()
+    expect(m.active()).toBe('prv')
+    expect(toastText()).toBe('')
+  })
+
+  it('with the view on PRV only, Play says it plays on PGM', async () => {
+    const m = setup('prv')
+    play(m, 'Clip 1')
+    await settle()
+    expect(toastText()).toBe('Playing Clip 1 on PGM')
+    expect(cmds(m.pgm)).toEqual(['cue', 'seek', 'play'])
+    expect(m.b.send).not.toHaveBeenCalled()
+    expect(m.active()).toBe('prv')
+  })
+
+  it('with PGM active, Play changes nothing about the active screen', async () => {
+    const m = setup()
+    play(m, 'Clip 1')
+    await settle()
+    expect(m.active()).toBe('pgm')
+    expect(cmds(m.pgm)).toEqual(['cue', 'seek', 'play'])
+  })
+
+  it('Cue on the Last clip card cues on PGM with PRV active, and does not change the active screen', async () => {
+    const m = setup()
+    fireEvent.pointerDown(m.vid('vid2')!)
+    fireEvent.click(screen.getByRole('button', { name: /Cue/ }))
+    await settle()
+    expect(cmds(m.pgm)).toEqual(['cue', 'seek'])
+    expect(m.b.send).not.toHaveBeenCalled()
+    expect(m.active()).toBe('prv')
+  })
+})
+
+describe('a clip on PRV never touches clip player A', () => {
+  it('loading, closing and playing around it send nothing to A: no playlist call, and every clip command names player B', async () => {
+    const m = setup()
+    fireEvent.doubleClick(m.row('Clip 1'))
+    await settle()
+    fireEvent.click(m.vid('vid2')!.querySelector('.rp-ctx button')!)
+    await settle()
+    fireEvent.doubleClick(m.row('Clip 2'))
+    await settle()
+    expect((cue.mock.calls as unknown[][]).map((c) => (c[2] as { player: string }).player)).toEqual(['b', 'b'])
+    expect(playPlaylist).not.toHaveBeenCalled()
+    expect(stopPlaylist).not.toHaveBeenCalled()
+    expect(clearClip).not.toHaveBeenCalled()
+    expect(m.pgm.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('double-click on a playlist row plays from there, on PGM', () => {
+  const T = [true, true, false, false]
+  const withList = () => {
+    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audioTracks: T }, { clipId: 'clip:2', speed: 1, audioTracks: T }] }]
+  }
+  it.each(['prv', 'pgm'] as const)('with %s active: PUT to player A with startIndex 1, then take, nothing to either replay client', async (screenId) => {
+    withList()
+    const m = setup('both', 'playlist')
+    fireEvent.pointerDown(m.vid(screenId === 'prv' ? 'vid2' : 'vid')!)
+    expect(m.active()).toBe(screenId)
+    fireEvent.doubleClick(document.querySelector('.prow[data-index="1"] .thumb')!)
+    await settle()
+    expect(playPlaylist).toHaveBeenCalledWith('g1', 'p1', 'a', expect.objectContaining({ startIndex: 1 }))
+    expect(replayApi.take).toHaveBeenCalledTimes(1)
+    expect(m.active()).toBe(screenId)
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(m.b.send).not.toHaveBeenCalled()
+    expect(cue).not.toHaveBeenCalled()
+  })
+})

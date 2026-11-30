@@ -21,10 +21,10 @@ export interface ClippingCtl {
   markOut: () => void
   /** The clip open in edit mode (#7 part C), or null. Kept current as it is trimmed. */
   open: Clip | null
-  /** False when this screen cannot load a clip (PRV, until #42): a control then says so instead of cueing. */
-  canOpen?: boolean
   /** Opens a clip in edit mode, cued on In. Shared: the clip bar, #8's Cue and #9's Clips call it. */
   openClip: (clip: Clip) => Promise<void>
+  /** Takes a clip as open without sending anything: it was put on the player by the API (a clip on PRV, #42). */
+  adopt?: (clip: Clip) => void
   /** × and Esc: pause on the current frame, `uncue`, and close. Esc also toasts `Left the clip`. */
   closeClip: (how: 'x' | 'esc') => void
   /** Any other way out (Back to live, a mark far from the clip, ...): close and `uncue`, no `pause`. */
@@ -150,6 +150,11 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
     [cue, groupId],
   )
 
+  const adopt = useCallback((clip: Clip) => {
+    openRef.current = clip
+    setOpenId(clip.id)
+  }, [])
+
   const leave = useCallback(() => {
     if (!openRef.current) return
     openRef.current = null
@@ -257,5 +262,5 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
     })()
   }, [groupId, point, set, trimTo])
 
-  return { inT: marking.inT, outT: shownOut(marking), clips, markIn, markOut, open, openClip, closeClip, leave, gotoMark, trim, preparePlay }
+  return { inT: marking.inT, outT: shownOut(marking), clips, markIn, markOut, open, openClip, adopt, closeClip, leave, gotoMark, trim, preparePlay }
 }

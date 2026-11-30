@@ -29,6 +29,9 @@ export interface PrvShow {
   resumeSpeed: number
   /** A clip is on PRV (clip player B), so its cue and play are a clip's. */
   onClip: boolean
+  /** The clip on PRV (#42), for its `Editing · …` tag; × closes it. */
+  clip?: ClipInfo | null
+  onClose?: () => void
 }
 
 export interface ViewerProps {
@@ -91,6 +94,11 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
     escape: () => {
       if (active === 'prv') {
         // PRV's clip is on clip player B (the driven client): leave it as PGM's is left, pause and uncue. Never PGM.
+        if (prv?.onClip && prv.clip && prv.onClose) {
+          prv.onClose()
+          toast('Left the clip')
+          return undefined
+        }
         if (!prv?.onClip || prv.view.motion.cue === null) return false
         const send = (cmd: Command) => Promise.resolve(ctl.client.send(cmd)).catch((e: unknown) => toast(`Could not send: ${e instanceof Error ? e.message : String(e)}`))
         void send({ cmd: 'pause' }).then(() => send({ cmd: 'uncue' }))
@@ -111,7 +119,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
   const shows: Record<ScreenId, { view: ReplayView; angle: string | null; resumeSpeed: number; clip: ClipInfo | null; playlist: PlaylistInfo | null; cued: boolean }> = {
     pgm: { view, angle, resumeSpeed, clip, playlist, cued: cuedNow },
     prv: prv
-      ? { view: prv.view, angle: prv.angle, resumeSpeed: prv.resumeSpeed, clip: null, playlist: null, cued: prv.onClip && prv.view.motion.cue !== null }
+      ? { view: prv.view, angle: prv.angle, resumeSpeed: prv.resumeSpeed, clip: prv.clip ?? null, playlist: null, cued: prv.onClip && prv.view.motion.cue !== null }
       : { view, angle, resumeSpeed, clip, playlist, cued: cuedNow },
   }
 
@@ -162,7 +170,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
           <span className="rp-ctx">
             <span>{clipText}</span>
             {!sh.playlist && (
-              <button type="button" title="Close the clip and stay on this frame (Esc)" aria-label="Close the clip" onClick={() => !pgm || (open && clipping ? clipping.closeClip('x') : pause())}>
+              <button type="button" title="Close the clip and stay on this frame (Esc)" aria-label="Close the clip" onClick={() => (pgm ? (open && clipping ? clipping.closeClip('x') : pause()) : prv?.onClose?.())}>
                 ×
               </button>
             )}

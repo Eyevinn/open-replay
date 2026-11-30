@@ -92,35 +92,21 @@ export function marksFor(d: Driven, marks: MarksCtl | undefined, own?: MarksCtl)
 }
 
 const PRV_INERT = "PRV has no time of its own on a camera yet, so it cannot mark"
-const PRV_CLIP = 'A clip cannot be loaded into PRV yet. Select PGM.'
 
 /**
- * The clip edit the transport and timeline get while `d` is active. An open clip is PGM's, so for PRV none is open,
- * no clip bars are drawn (loading a clip into PRV is #42) and opening, leaving, trimming and re-cueing do nothing here.
- * Mark In and Mark Out are PRV's own (`own`, a second `useClipping` on PRV's client): its pending In and Out are shown,
- * and on a camera, where PRV has no time, they do nothing.
+ * The clip edit the transport and timeline get while `d` is active. PGM's are the page's. For PRV they are PRV's own
+ * (`own`, a second `useClipping` on PRV's client, clip player B): Mark In and Mark Out, and, while a clip is on PRV (#42),
+ * the clip itself (its IN and OUT range, the handles, closing, re-cueing). On a camera PRV has no time and no clip, so
+ * opening, leaving and trimming do nothing here and Mark In / Out say why.
  */
 export function clippingFor(d: Driven, clipping: ClippingCtl | undefined, own?: ClippingCtl): ClippingCtl | undefined {
   if (!clipping || d.screen === 'pgm') return clipping
   const mark = (f: (() => void) | undefined) => () => (d.inert || !f ? void toast(PRV_INERT) : f())
-  return { ...clipping, ...noOpen(), inT: own?.inT ?? null, outT: own?.outT ?? null, clips: [], markIn: mark(own?.markIn), markOut: mark(own?.markOut) }
+  const base = { ...clipping, ...noOpen(), adopt: undefined, inT: own?.inT ?? null, outT: own?.outT ?? null, clips: [], markIn: mark(own?.markIn), markOut: mark(own?.markOut) }
+  if (!own?.open || d.inert) return base
+  return { ...base, open: own.open, closeClip: own.closeClip, leave: own.leave, gotoMark: own.gotoMark, trim: own.trim, preparePlay: own.preparePlay }
 }
 
-/**
- * The clip controls the Quick panel and the Clips and Playlist tabs get: PGM's as they are. For PRV, nothing opens,
- * leaves or closes a clip, so none of them can cue or affect PGM. The clips stay listed. #42 loads clips into PRV.
- */
-export function panelClippingFor(d: Driven, clipping: ClippingCtl): ClippingCtl {
-  return d.screen === 'pgm' ? clipping : { ...clipping, ...noOpen() }
-}
-
-/** True when a control may load a clip here; otherwise it has said why. */
-export function canOpen(clipping: ClippingCtl): boolean {
-  if (clipping.canOpen !== false) return true
-  toast(PRV_CLIP)
-  return false
-}
-
-function noOpen(): Pick<ClippingCtl, 'open' | 'canOpen' | 'openClip' | 'closeClip' | 'leave' | 'gotoMark' | 'trim' | 'preparePlay'> {
-  return { open: null, canOpen: false, openClip: () => Promise.resolve(), closeClip: () => {}, leave: () => {}, gotoMark: () => {}, trim: () => {}, preparePlay: () => Promise.resolve() }
+function noOpen(): Pick<ClippingCtl, 'open' | 'openClip' | 'closeClip' | 'leave' | 'gotoMark' | 'trim' | 'preparePlay'> {
+  return { open: null, openClip: () => Promise.resolve(), closeClip: () => {}, leave: () => {}, gotoMark: () => {}, trim: () => {}, preparePlay: () => Promise.resolve() }
 }

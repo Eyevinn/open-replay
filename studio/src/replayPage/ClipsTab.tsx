@@ -14,9 +14,19 @@ import { usePlaylistCtl } from './usePlaylistCtl'
 import { mmss } from './quickLogic'
 import { filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, subLine, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
-import { canOpen } from './screens'
+import type { ViewMode } from './viewerPrefs'
 import type { ClippingCtl } from './useClipping'
 import './clipsTab.css'
+
+/** What the Clips tab needs of PRV (#42): load a clip there, and which clip is there (a deleted clip leaves it). */
+export interface PrvLoad {
+  /** Double-click: puts the clip on clip player B, cued and paused, and makes PRV active (or tells it is hidden). */
+  load: (clip: Clip) => Promise<void>
+  /** The clip on PRV, or null. */
+  open: Clip | null
+  /** Ends the clip on PRV without a pause. */
+  leave: () => void
+}
 
 export interface ClipsTabProps {
   groupId: string
@@ -38,7 +48,7 @@ const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel's tab row and body (#9): Clips and Playlist and the Playlist tab (#10). */
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS, playlist, onTab }: ClipsTabProps & { client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void }) {
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both' }: ClipsTabProps & { client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode }) {
   const [tab, setTab] = useState<SideTab>(loadTab)
   useEffect(() => onTab?.(tab), [tab, onTab])
   const open = (t: SideTab) => {
@@ -85,14 +95,14 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
         </button>
       </div>
       <div id="sideBody" className="sidebody">
-        {tab === 'clips' && <ClipList client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} />}
+        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} />}
         {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} card={card} ctl={ctl} />}
       </div>
     </div>
   )
 }
 
-function ClipList({ client, clipping, speed, setSpeed, groupId, cameraName, card, tags, hooks, filter, setFilter, playlists }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
+function ClipList({ client, clipping, prv, mode, speed, setSpeed, groupId, cameraName, card, tags, hooks, filter, setFilter, playlists }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
   const tagDocs = useSyncExternalStore(tags.subscribe, tags.tags)
   const ordered = useMemo(() => orderTags(tagDocs), [tagDocs])
   const [loaded, setLoaded] = useState(false)
@@ -119,14 +129,13 @@ function ClipList({ client, clipping, speed, setSpeed, groupId, cameraName, card
   const rows = frozen.current ?? live
   const selected = card.clip?.id ?? null
 
-  const load = (c: Clip) => {
-    if (!canOpen(clipping)) return Promise.resolve()
-    card.pick(c.id)
-    return clipping.openClip(c)
-  }
+  // One click only selects. A double-click loads the clip in PRV (clip player B). Play always plays on PGM: the cameras'
+  // timeline, which is what PGM shows. Neither changes the other screen, and a PRV clip never touches clip player A.
+  const select = (c: Clip) => card.pick(c.id)
   const play = async (c: Clip) => {
-    if (!canOpen(clipping)) return // PRV cannot load a clip yet: never play on PGM from here
-    await load(c)
+    select(c)
+    if (mode === 'prv') toast(`Playing ${c.name} on PGM`)
+    await clipping.openClip(c)
     if (!speed) setSpeed(1)
     try {
       await client.send({ cmd: 'play', speed: playSpeed(speed) })
@@ -137,6 +146,7 @@ function ClipList({ client, clipping, speed, setSpeed, groupId, cameraName, card
   const del = (c: Clip) =>
     ask({ title: `Delete "${c.name}"?`, text: 'It also leaves every playlist.', ok: 'Delete', danger: true }, () => {
       if (clipping.open?.id === c.id) clipping.leave()
+      if (prv?.open?.id === c.id) prv.leave()
       actions.deleteClip(c.id)
       void tags.refresh().catch(() => {}) // the counts change
     })
@@ -152,7 +162,7 @@ function ClipList({ client, clipping, speed, setSpeed, groupId, cameraName, card
       {rows.map((c) => {
         const inPl = playlistNamesOf(c.id, playlists).join(', ')
         return (
-          <div key={c.id} className={`crow${c.id === selected ? ' sel' : ''}`} data-clip={c.id} onClick={() => void load(c)}>
+          <div key={c.id} className={`crow${c.id === selected ? ' sel' : ''}`} data-clip={c.id} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
             <div className="thumb" />
             <div className="mid">
               <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
@@ -166,7 +176,7 @@ function ClipList({ client, clipping, speed, setSpeed, groupId, cameraName, card
               </div>
             </div>
             <span className="mono">{mmss(diffMs(c.outT, c.inT))}</span>
-            <span className="btns">
+            <span className="btns" onDoubleClick={(e) => e.stopPropagation()}>
               <button type="button" className="more" data-a="play" title="Play" aria-label="Play" onClick={(e) => (e.stopPropagation(), void play(c))}>
                 <RpIcon name="play" />
               </button>

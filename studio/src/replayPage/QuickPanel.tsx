@@ -8,7 +8,6 @@ import { createTagStore, type TagStore } from './chipMenus'
 import { CardRows, useChipOrder, type CardRowHooks } from './CardRows'
 import { RpIcon, toast } from './overlays'
 import { isCued, LENGTHS, loadLength, mmss, rangeFromLive, replaySpeed, saveLength } from './quickLogic'
-import { canOpen } from './screens'
 import { saveClip, type ClippingCtl } from './useClipping'
 import type { CardCtl } from './useCardClip'
 import './quick.css'
@@ -27,7 +26,7 @@ export interface QuickProps {
   tagStore?: TagStore
   /** No-op hooks for #9's and #10's menus and for stopping #10's run. */
   hooks?: CardRowHooks
-  /** The screen the panel drives (#41): on PRV with no time of its own (`inert`), Replay does nothing. Default: PGM. */
+  /** The screen Replay and Clip drive (#41): on PRV with no time of its own (`inert`), Replay does nothing. Cue is always PGM's (#42). Default: PGM. */
   drive?: { screen: 'prv' | 'pgm'; inert: boolean }
 }
 
@@ -55,7 +54,7 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
 
   const replay = () => {
     if (drive?.inert) return // PRV on a camera has no time to go back in
-    clipping.leave() // closes an open clip (and its cue); a playlist run has no owner yet (#10)
+    if (drive?.screen !== 'prv') clipping.leave() // closes PGM's open clip (and its cue); PRV's clip is not this panel's
     const to = replaySpeed(speed)
     if (to !== speed) setSpeed(to)
     void send({ cmd: 'seek', to: { from_live_ms: length * 1000 }, speed: to })
@@ -122,7 +121,6 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
         {c ? (
           <>
             <CardHeader key={c.id} clip={c} isLast={card.isLast} cameraName={cameraName} cued={isCued(view, c)} saved={showSaved} onSaved={flashSaved} onCue={() => {
-              if (!canOpen(clipping)) return
               card.pick(c.id)
               void clipping.openClip(c).then(() => toast(`Cued ${c.name}. Space rolls it.`))
             }} />

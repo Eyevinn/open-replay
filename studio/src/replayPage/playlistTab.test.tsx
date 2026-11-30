@@ -83,6 +83,7 @@ vi.mock('../lib/api', () => {
 vi.mock('../lib/replayApi', async (orig) => ({ ...(await orig<typeof import('../lib/replayApi')>()), setPreview: vi.fn(), take: vi.fn() }))
 
 import { setPreview, take } from '../lib/replayApi'
+import { ApiError } from '../lib/api'
 import { actions, loadLibrary, useData } from '../state/store'
 import { OverlayHost } from './overlays'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
@@ -91,7 +92,6 @@ import { chipTitle, totalMs, stepNext, nextAfterMove, nextAfterRemove, nowIndex,
 import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
-import { panelClippingFor, type Driven } from './screens'
 import type { CardRowHooks } from './CardRows'
 
 const T0 = 1_000_000_000_000_000_000n
@@ -104,7 +104,7 @@ const plDoc = (id: string, name: string, items: Item[] = [], groupId = 'g1', aut
 
 const cameras: Record<string, string> = { 'cam-1': 'Camera 1', 'cam-2': 'Camera 2' }
 let program = 0
-async function setup(hooks?: CardRowHooks, keep = false, d?: Pick<Driven, 'screen' | 'inert'>) {
+async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | 'pgm'; inert: boolean }) {
   if (!keep) await prepare()
   const { client, send } = fakeReplayClient()
   const Host = () => {
@@ -112,7 +112,7 @@ async function setup(hooks?: CardRowHooks, keep = false, d?: Pick<Driven, 'scree
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
-        <SidePanel client={client} clipping={d ? panelClippingFor(d as Driven, clipping) : clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id] ?? id} card={card} hooks={hooks} />
+        <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id] ?? id} card={card} hooks={hooks} />
         <OverlayHost />
       </>
     )
@@ -150,6 +150,72 @@ describe('playing a playlist (part B)', () => {
     expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toEqual([
       { method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', preview: true, secondsAfter: 1 } },
     ])
+  })
+  it('a double-click on row N starts from entry N (startIndex), then take; Play playlist sends none', async () => {
+    vi.mocked(take).mockReset()
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    fireEvent.doubleClick(rows()[2]!.querySelector('.thumb')!)
+    await vi.waitFor(() => expect(take).toHaveBeenCalledTimes(1))
+    const puts = calls('PUT').filter((c) => c.path.includes('/playback/'))
+    expect(puts).toEqual([{ method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', preview: true, secondsAfter: 1, startIndex: 2 } }])
+  })
+  it('a double-click on row 0 leaves startIndex out', async () => {
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    fireEvent.doubleClick(rows()[0]!.querySelector('.thumb')!)
+    await vi.waitFor(() => expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toHaveLength(1))
+    expect(calls('PUT').find((c) => c.path.includes('/playback/'))!.json).toEqual({ playlistId: 'p1', preview: true, secondsAfter: 1 })
+  })
+  it('a double-click on the name renames and does not play; on a button it does not play either', async () => {
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    fireEvent.doubleClick(rows()[1]!.querySelector('.n')!)
+    expect(screen.getByLabelText('Clip name')).toBeTruthy()
+    fireEvent.doubleClick(screen.getByLabelText('Clip name'))
+    fireEvent.doubleClick(rows()[1]!.querySelector('button[title="Take out of the playlist"]')!)
+    await act(async () => {})
+    expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toEqual([])
+  })
+  it('a playlist start is followed by take, so it plays on PGM (#42)', async () => {
+    vi.mocked(take).mockReset()
+    await setup()
+    await loaded()
+    fireEvent.click(playBtn())
+    await vi.waitFor(() => expect(take).toHaveBeenCalledTimes(1))
+    expect(take).toHaveBeenCalledWith('g1')
+    expect(setPreview).not.toHaveBeenCalled() // the playlist is already in preview: only take
+    expect(toastText()).toBe('')
+  })
+  it('take answering 409 (the source in preview is already on air) is no error: the run goes on, no toast', async () => {
+    vi.mocked(take).mockReset().mockRejectedValueOnce(new ApiError('The source in preview is already on air', 409))
+    await setup()
+    await loaded()
+    fireEvent.click(playBtn())
+    await vi.waitFor(() => expect(playBtn().textContent).toContain('Stop'))
+    await vi.waitFor(() => expect(take).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    expect(toastText()).toBe('')
+  })
+  it('take failing for another reason says so, and the run still shows', async () => {
+    vi.mocked(take).mockReset().mockRejectedValueOnce(new ApiError('Strom is not answering', 502))
+    await setup()
+    await loaded()
+    fireEvent.click(playBtn())
+    await vi.waitFor(() => expect(toastText()).toBe('The playlist started but could not go to program: Strom is not answering'))
+    expect(playBtn().textContent).toContain('Stop')
+  })
+  it('a refused start (409) does not take', async () => {
+    vi.mocked(take).mockReset()
+    srv.refuse = 'Not now.'
+    await setup()
+    await loaded()
+    fireEvent.click(playBtn())
+    await vi.waitFor(() => expect(toastText()).toBe('Not now.'))
+    expect(take).not.toHaveBeenCalled()
   })
   it('Stop sends DELETE and the button reads Play playlist again', async () => {
     run({ index: 0 })
@@ -1022,18 +1088,14 @@ describe('footer', () => {
     expect(cmds.some((c) => c.cmd === 'play')).toBe(false)
     expect(nextText()).toBe('Next: Clip 2 (01:05)')
   })
-  it('Cue with PRV active opens nothing: no camera change, nothing sent to the PGM client', async () => {
-    srv.playlists[0]!.items = [item(1), item(2, { streamId: 'cam-2' })]
-    vi.mocked(setPreview).mockClear()
-    vi.mocked(take).mockClear()
+  it('Cue cues on PGM whichever screen is active: the Cue button is always PGM\'s (#42)', async () => {
+    srv.playlists[0]!.items = [item(1)]
     const { send } = await setup(undefined, false, { screen: 'prv', inert: false })
     await loaded()
-    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    await vi.waitFor(() => expect(rows()).toHaveLength(1))
     fireEvent.click(document.querySelector('#cuePl')!)
-    expect(toastText()).toBe('A clip cannot be loaded into PRV yet. Select PGM.')
-    expect(send).not.toHaveBeenCalled()
-    expect(setPreview).not.toHaveBeenCalled()
-    expect(take).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(toastText()).toBe('Cued Clip 1. Space rolls it.'))
+    expect(send.mock.calls.map((c) => (c[0] as { cmd: string }).cmd)).toEqual(['cue', 'seek'])
   })
   it('Cue with no Next uses the first entry; with the clip\'s own camera it does not switch', async () => {
     const { send } = await setup()

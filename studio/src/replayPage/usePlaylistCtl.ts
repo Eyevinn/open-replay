@@ -21,8 +21,8 @@ export interface PlaylistCtl {
   now: number | null
   /** The run of the open playlist has ended by itself and holds the last frame. */
   finished: boolean
-  /** Play playlist: from the first entry. Toasts "The playlist is empty", or the backend's refusal. */
-  play: () => void
+  /** Play playlist: from the first entry, or from `startIndex` (a double-click on a row); the playlist goes to PGM. Toasts "The playlist is empty", or the backend's refusal. */
+  play: (startIndex?: number) => void
   /** Stop: DELETE the run. */
   stop: () => Promise<void>
   /** Opens a playlist; refused with a toast while the open one is playing out. Answers whether it opened. */
@@ -109,7 +109,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   const nowRef = useRef(now)
   nowRef.current = now
 
-  const play = useCallback(() => {
+  const play = useCallback((startIndex?: number) => {
     const o = live.current.open
     if (!o) return
     if (!o.items.length) return void toast('The playlist is empty')
@@ -117,7 +117,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     // Earlier edits go to the server first: the runner reads the playlist from there.
     void actions
       .settled()
-      .then(() => runRef.current.play(o.id, afterRef.current))
+      .then(() => runRef.current.play(o.id, afterRef.current, startIndex))
       .then((started) => {
         if (started) snapshot.current = { playlistId: o.id, ids: ids0 }
       })

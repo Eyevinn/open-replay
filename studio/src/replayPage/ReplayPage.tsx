@@ -58,6 +58,7 @@ export function ReplayPage({
   prvClient,
   prvClip = false,
   prvCamera = false,
+  prvCanLoad = true,
   prv,
   ...viewer
 }: {
@@ -90,6 +91,8 @@ export function ReplayPage({
   prvClip?: boolean
   /** PRV shows a camera at a time of its own on clip player B (ADR-0007): its controls drive B, but the whole-recording cue it holds is not a clip. */
   prvCamera?: boolean
+  /** PRV can be given a clip: false while clip player B is what is on program (after a Take), because loading it would cue the program. */
+  prvCanLoad?: boolean
   /**
    * PRV's own part of the page (#41): the group, the camera in preview (its stream id and its name for the picture),
    * and what happens when PRV saves a clip. Without it PRV has no Mark In / Out, no M and no camera name of its own.
@@ -118,6 +121,7 @@ export function ReplayPage({
   }, [prvClipId, prvClipping.open])
   const loadInPrv = async (clip: Clip) => {
     if (!prv) return void toast('PRV is not available here')
+    if (!prvCanLoad) return void toast('Clip player B is on air, so PRV cannot load a clip. Take the preview first.')
     try {
       await cueClip(clip.groupId, clip.id, { player: 'b', play: false }) // clip player B, held on its first frame, in preview
     } catch (e) {
@@ -130,6 +134,16 @@ export function ReplayPage({
     else screens.activate('prv')
   }
   const prvLoad: PrvLoad = { load: loadInPrv, open: prvClipping.open, leave: prvClipping.leave }
+  // Cue goes where the operator is working: with PRV selected the clip is loaded in PRV (clip player B), held on its first
+  // frame, and PGM, the cameras' tiles and any playlist on air are left alone; with PGM selected it is cued on the cameras.
+  const cueHere = async (clip: Clip) => {
+    if (screens.active === 'prv' && prv && clientB && prvCanLoad) {
+      await loadInPrv(clip)
+      return void toast(`Cued ${clip.name} in PRV. Space rolls it.`)
+    }
+    await viewer.clipping?.openClip(clip)
+    toast(`Cued ${clip.name}. Space rolls it.`)
+  }
   const prvMarks = useMarks(prv?.groupId ?? '', players.prv.client, players.prv.view)
   const onPrv = drive.screen === 'prv'
   const [call, setCall] = useState<'stopping' | 'restarting' | null>(null)
@@ -217,13 +231,13 @@ export function ReplayPage({
             </section>
           </div>
           <section className="rp-panel a-snab">
-            {quick && <QuickPanel {...quick} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
+            {quick && <QuickPanel {...quick} cue={cueHere} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
           </section>
           <section className="rp-panel a-ang">
             {angles && <Angles {...angles} screen={drive.screen} />}
           </section>
           <section className="rp-panel a-pl">
-            {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} {...side} />}
+            {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} cuedView={drive.view} {...side} />}
           </section>
           <section className="rp-panel a-ut">
             <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} tally={tally} />

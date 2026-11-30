@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { diffMs } from '../lib/replayV3/ns'
 import type { ReplayV3Client } from '../lib/replayV3/client'
+import type { ReplayView } from '../lib/replayV3/types'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import type { Clip, Playlist, PlaylistItem } from '../model'
 import { actions, useData } from '../state/store'
@@ -28,9 +29,11 @@ interface Row {
  * the Next line, and Clear, Save as and Cue; part B adds Play playlist and Stop (the backend's runner, from entry 1), the
  * playing row and marker, and Played / Left from the run's `index`.
  */
-export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string; card: CardCtl; ctl: PlaylistCtl }) {
+export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl, cue: cueOn, cuedView }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip) => Promise<void> | void; cuedView?: ReplayView }) {
   const clips = clipping.clips
-  const view = useReplayView(client)
+  const clientView = useReplayView(client)
+  // Whether the first entry is cued is read from the screen the clip was cued on, when the page says which.
+  const view = cuedView ?? clientView
   const { open, next } = ctl
   const items = open?.items ?? []
 
@@ -73,7 +76,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
     card.pick(cueClip.id)
     // The entry's own camera when it has one, else the clip's; Next stays where it is.
     const clip = cueEntry.streamId ? { ...cueClip, streamId: cueEntry.streamId } : cueClip
-    void clipping.openClip(clip).then(() => toast(`Cued ${cueClip.name}. Space rolls it.`))
+    void (cueOn ? Promise.resolve(cueOn(clip)) : clipping.openClip(clip).then(() => toast(`Cued ${cueClip.name}. Space rolls it.`)))
   }
 
   const clear = () => {

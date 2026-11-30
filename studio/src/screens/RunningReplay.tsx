@@ -92,6 +92,7 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
       programClient={programClient}
       prvClient={prvClient}
       prvCamera={previewCamera !== null}
+      prvCanLoad={feeders.pgm !== 'b'}
       programUrl={status.programUrl}
       previewUrl={status.previewUrl}
       quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || id }}

@@ -228,14 +228,24 @@ describe('Play on a clip row and Cue on the card go to PGM', () => {
     expect(cmds(m.pgm)).toEqual(['cue', 'seek', 'play'])
   })
 
-  it('Cue on the Last clip card cues on PGM with PRV active, and does not change the active screen', async () => {
+  it('Cue on the Last clip card loads the clip in PRV when PRV is selected, and leaves PGM and the cameras alone', async () => {
     const m = setup()
     fireEvent.pointerDown(m.vid('vid2')!)
     fireEvent.click(screen.getByRole('button', { name: /Cue/ }))
     await settle()
-    expect(cmds(m.pgm)).toEqual(['cue', 'seek'])
-    expect(m.b.send).not.toHaveBeenCalled()
+    expect((cue.mock.calls as unknown[][]).map((c) => (c[2] as { player: string; play: boolean }))).toEqual([{ player: 'b', play: false }])
+    expect(m.pgm.send).not.toHaveBeenCalled()
     expect(m.active()).toBe('prv')
+  })
+
+  it('Cue on the Last clip card cues on the cameras when PGM is selected, and does not touch clip player B', async () => {
+    const m = setup()
+    fireEvent.pointerDown(m.vid('vid')!)
+    fireEvent.click(screen.getByRole('button', { name: /Cue/ }))
+    await settle()
+    expect(cmds(m.pgm)).toEqual(['cue', 'seek'])
+    expect(cue).not.toHaveBeenCalled()
+    expect(m.active()).toBe('pgm')
   })
 })
 
@@ -276,3 +286,37 @@ describe('double-click on a playlist row plays from there, on PGM', () => {
     expect(cue).not.toHaveBeenCalled()
   })
 })
+
+describe('Cue on the Playlist tab goes where the operator is working', () => {
+  const T = [true, true, false, false]
+  const withList = () => {
+    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audioTracks: T }, { clipId: 'clip:2', speed: 1, audioTracks: T }] }]
+  }
+  const cueButton = () => screen.getAllByRole('button', { name: /^Cue/ }).find((b) => b.closest('.plbtns, .pl-actions, #sideBody, .sidebody'))!
+
+  it('with PRV selected loads the first entry in PRV, and does not touch PGM, the cameras or a playlist run', async () => {
+    withList()
+    const m = setup('both', 'playlist')
+    fireEvent.pointerDown(m.vid('vid2')!)
+    fireEvent.click(cueButton())
+    await settle()
+    expect((cue.mock.calls as unknown[][]).map((c) => c[1])).toEqual(['clip:1'])
+    expect((cue.mock.calls as unknown[][])[0]![2]).toMatchObject({ player: 'b', play: false })
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(playPlaylist).not.toHaveBeenCalled()
+    expect(stopPlaylist).not.toHaveBeenCalled()
+    expect(replayApi.take).not.toHaveBeenCalled()
+    expect(m.active()).toBe('prv')
+  })
+
+  it('with PGM selected cues the first entry on the cameras, as before', async () => {
+    withList()
+    const m = setup('both', 'playlist')
+    fireEvent.pointerDown(m.vid('vid')!)
+    fireEvent.click(cueButton())
+    await settle()
+    expect(cmds(m.pgm)).toContain('cue')
+    expect(cue).not.toHaveBeenCalled()
+  })
+})
+

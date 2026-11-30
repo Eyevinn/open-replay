@@ -15,6 +15,7 @@ import { mmss } from './quickLogic'
 import { filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, subLine, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
 import type { ViewMode } from './viewerPrefs'
+import type { ReplayView } from '../lib/replayV3/types'
 import type { ClippingCtl } from './useClipping'
 import './clipsTab.css'
 
@@ -48,7 +49,7 @@ const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel's tab row and body (#9): Clips and Playlist and the Playlist tab (#10). */
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both' }: ClipsTabProps & { client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode }) {
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, cuedView }: ClipsTabProps & { client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip) => Promise<void> | void; cuedView?: ReplayView }) {
   const [tab, setTab] = useState<SideTab>(loadTab)
   useEffect(() => onTab?.(tab), [tab, onTab])
   const open = (t: SideTab) => {
@@ -96,7 +97,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
       </div>
       <div id="sideBody" className="sidebody">
         {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} />}
-        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} card={card} ctl={ctl} />}
+        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} card={card} ctl={ctl} cue={cue} cuedView={cuedView} />}
       </div>
     </div>
   )

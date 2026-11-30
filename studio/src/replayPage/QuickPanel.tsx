@@ -28,13 +28,15 @@ export interface QuickProps {
   hooks?: CardRowHooks
   /** The screen Replay and Clip drive (#41): on PRV with no time of its own (`inert`), Replay does nothing. Cue is always PGM's (#42). Default: PGM. */
   drive?: { screen: 'prv' | 'pgm'; inert: boolean }
+  /** Cue a clip where the operator is working: PRV's clip player when PRV is selected, else PGM (the page decides). Default: PGM's cameras. */
+  cue?: (clip: Clip) => Promise<void> | void
 }
 
 const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel under the program viewer (#8): Replay, Clip and the length menu, then the Last clip card. */
-export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, cameraName, card, clipping, tagStore, hooks = NO_HOOKS, drive }: QuickProps & { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; speed: number; setSpeed: (f: number) => void }) {
+export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, cameraName, card, clipping, tagStore, hooks = NO_HOOKS, drive, cue }: QuickProps & { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; speed: number; setSpeed: (f: number) => void }) {
   const tags = useMemo(() => tagStore ?? createTagStore(groupId), [tagStore, groupId])
   const { settings } = useData()
   const fixedTags = useChipOrder(tags, settings?.markTags ?? [])
@@ -122,7 +124,7 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
           <>
             <CardHeader key={c.id} clip={c} isLast={card.isLast} cameraName={cameraName} cued={isCued(view, c)} saved={showSaved} onSaved={flashSaved} onCue={() => {
               card.pick(c.id)
-              void clipping.openClip(c).then(() => toast(`Cued ${c.name}. Space rolls it.`))
+              void (cue ? Promise.resolve(cue(c)) : clipping.openClip(c).then(() => toast(`Cued ${c.name}. Space rolls it.`)))
             }} />
             <CardRows clip={c} groupId={groupId} tagStore={tags} fixed={fixedTags} onSaved={flashSaved} hooks={hooks} />
           </>

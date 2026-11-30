@@ -7,6 +7,14 @@ export interface TamsOptions {
   accessToken: string;
 }
 
+/** The store answered, but not with success. `status` is the HTTP status, so a caller can tell a 404 from a 5xx. */
+export class TamsHttpError extends Error {
+  constructor(readonly status: number, path: string) {
+    super(`the store answered ${status} for ${path}`);
+    this.name = 'TamsHttpError';
+  }
+}
+
 /** Reads a TAMS gateway. The token exchange is cached and retried: the token service answers badly now and then. */
 export class TamsClient {
   private cached: { token: string; until: number } | null = null;
@@ -39,7 +47,7 @@ export class TamsClient {
 
   async get<T>(path: string): Promise<T> {
     const res = await fetch(`${this.opts.url}${path}`, { headers: { 'x-jwt': `Bearer ${await this.token()}` } });
-    if (!res.ok) throw new Error(`the store answered ${res.status} for ${path}`);
+    if (!res.ok) throw new TamsHttpError(res.status, path);
     return (await res.json()) as T;
   }
 }

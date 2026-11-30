@@ -6,6 +6,7 @@ import { isNotFound, type Db } from '../db/index.js';
 import { isActive, PlaylistRunner, RunnerStateError, type EndAction, type Playhead, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
 import { readQueueFeatures, StromReplayLink } from '../lib/replay-link.js';
 import { clipGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
+import { streamExtentNs, streamLabel } from '../lib/streams.js';
 import type { StromClient } from '../lib/strom.js';
 import type { Services } from '../services.js';
 import { clipInputIn, flowOf, listFlows, showInPreview, type StromFlow } from './playback.js';
@@ -100,6 +101,30 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     }
   };
 
+  /**
+   * Before anything is cued: every playable item's stream must exist and hold the clip's own range (`outT` without
+   * `secondsAfter`). Returns the reason to refuse, or `null`. A stream that cannot be read (token, network, 5xx)
+   * skips the check for its items: the route goes on as it did before the check.
+   */
+  const refusalFor = async (playable: { name: string; streamId: string; inT: string; outT: string }[]): Promise<string | null> => {
+    const client = tams!;
+    const ids = [...new Set(playable.map((p) => p.streamId))];
+    const extents = new Map<string, { start: bigint; end: bigint } | null | 'unknown'>(
+      await Promise.all(ids.map(async (id) => [id, await streamExtentNs(client, id).catch(() => 'unknown' as const)] as const)),
+    );
+    for (const p of playable) {
+      const ext = extents.get(p.streamId);
+      if (ext === 'unknown' || ext === undefined) continue;
+      const label = async () => { const l = await streamLabel(client, p.streamId); return l ? `"${l}" (${p.streamId})` : p.streamId; };
+      if (ext === null) return `Clip "${p.name}" cannot play: its stream ${await label()} no longer exists or has no footage.`;
+      if (BigInt(p.inT) < ext.start || BigInt(p.outT) > ext.end) {
+        const iso = (ns: bigint) => new Date(Number(ns / 1_000_000n)).toISOString();
+        return `Clip "${p.name}" cannot play: its range is outside what stream ${await label()} holds (${iso(ext.start)} to ${iso(ext.end)}).`;
+      }
+    }
+    return null;
+  };
+
   const sourceOf = (streamId: string) => `tams+https://${tams!.host}/flows/${streamId}`;
   const busy = (groupId: string, player: string) => runners.get(keyOf(groupId, player))?.runner.status().state as RunnerStatus['state'] | undefined;
   const isBusy = (groupId: string, player: string) => { const st = busy(groupId, player); return st !== undefined && isActive(st); };
@@ -148,6 +173,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     // `first` is where the run starts among the playable ones: the first at or after `startIndex`.
     const skipped: string[] = [];
     const items: RunnerItem[] = [];
+    const playable: { name: string; streamId: string; inT: string; outT: string }[] = [];
     let first = 0;
     for (const [at, it] of stored.entries()) {
       if (at === startIndex) first = items.length;
@@ -156,10 +182,14 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         skipped.push(it.clipId);
         continue;
       }
-      items.push({ clipId: it.clipId, name: String(clip['name']), source: sourceOf(it.streamId ?? String(clip['streamId'])), inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? 1 });
+      const streamId = it.streamId ?? String(clip['streamId']);
+      playable.push({ name: String(clip['name']), streamId, inT: String(clip['inT']), outT: String(clip['outT']) });
+      items.push({ clipId: it.clipId, name: String(clip['name']), source: sourceOf(streamId), inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? 1 });
     }
     if (items.length === 0) return reply.code(409).send({ error: 'The playlist has no clips to play.' });
     if (first >= items.length) return reply.code(409).send({ error: `No clip to play from entry ${startIndex} on: they are all gone.` });
+    const refusal = await refusalFor(playable);
+    if (refusal) return reply.code(409).send({ error: refusal });
     // Seconds after: the last entry's out is later, so the player holds on the clip's Out and goes on.
     const last = items[items.length - 1]!;
     last.outT = later(last.outT, req.body.secondsAfter);
@@ -246,6 +276,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     if ('error' in found) return reply.code(found.status).send({ error: found.error });
 
     const streamId = req.body.streamId ?? String(clip['streamId']);
+    const refusal = await refusalFor([{ name: String(clip['name']), streamId, inT: String(clip['inT']), outT: String(clip['outT']) }]);
+    if (refusal) return reply.code(409).send({ error: refusal });
     const { speed } = req.body;
     const link = new StromReplayLink(strom, found.flowId, found.group);
     try {

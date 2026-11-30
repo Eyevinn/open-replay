@@ -23,6 +23,7 @@ const calls: string[] = []
 beforeEach(() => {
   calls.length = 0
   vi.spyOn(replayApi, 'setPreview').mockImplementation(async (_g, i) => (calls.push(`preview ${i}`), { program: null, preview: i }))
+  vi.spyOn(replayApi, 'previewCameraAt').mockImplementation(async (_g, i) => (calls.push(`prv camera ${i}`), { player: 'b' as const, source: i, at: '1', playing: true }))
   vi.spyOn(replayApi, 'take').mockImplementation(async () => (calls.push('take'), { program: null, preview: null }))
   vi.mocked(toast).mockClear()
 })
@@ -128,3 +129,59 @@ describe('the mixer poll', () => {
     vi.useRealTimers()
   })
 })
+
+describe('a camera click with PRV selected, on a replay with clip player B (ADR-0007)', () => {
+  const prv = (over: Partial<Parameters<typeof Angles>[0]> = {}) =>
+    render(<Angles groupId="g" sources={sources} program={0} screen="prv" preview={1} prvOnClipPlayer {...over} />)
+  const tile = (i: number) => screen.getByTestId(`angle-${i}`)
+
+  it('shows the camera at a time of its own on clip player B, and never takes', async () => {
+    const onPreview = vi.fn()
+    prv({ onPreview })
+    fireEvent.click(tile(2))
+    await waitFor(() => expect(onPreview).toHaveBeenCalledWith(2))
+    expect(calls).toEqual(['prv camera 2'])
+  })
+
+  it('does nothing for the camera PRV shows already', () => {
+    prv()
+    fireEvent.click(tile(1))
+    expect(calls).toEqual([])
+  })
+
+  it('outlines the camera PRV shows, not the one on program', () => {
+    prv()
+    expect(tile(1).className).toContain('on')
+    expect(tile(0).className).not.toContain('on')
+  })
+
+  it('says so, and goes back to the outline it had, when clip player B refuses', async () => {
+    vi.spyOn(replayApi, 'previewCameraAt').mockRejectedValue(new Error('Clip player B is not ready yet'))
+    prv()
+    fireEvent.click(tile(2))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Could not preview Camera 3: Clip player B is not ready yet'))
+    expect(tile(1).className).toContain('on')
+  })
+
+  it('keeps setting the mixer preview on a replay without clip player B', async () => {
+    prv({ prvOnClipPlayer: false })
+    fireEvent.click(tile(2))
+    await waitFor(() => expect(calls).toEqual(['preview 2']))
+  })
+})
+
+describe('the mixer poll and PRV\'s camera', () => {
+  it('carries the camera PRV shows from the status, at first and on every poll', async () => {
+    vi.useFakeTimers()
+    const status = { running: true, mixer: { program: 0, preview: 3 }, previewCamera: 1 } as never
+    vi.spyOn(replayApi, 'replayStatus').mockResolvedValue({ running: true, mixer: { program: 0, preview: 3 }, previewCamera: 2 } as never)
+    const { result } = renderHook(() => useMixerPoll('g', status))
+    expect(result.current[0]).toEqual({ program: 0, preview: 3, previewCamera: 1 })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3100)
+    })
+    expect(result.current[0]).toEqual({ program: 0, preview: 3, previewCamera: 2 })
+    vi.useRealTimers()
+  })
+})
+

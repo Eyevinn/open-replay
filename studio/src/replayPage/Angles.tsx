@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { WhepVideo } from '../components/WhepVideo'
-import { setPreview, take, type ReplaySource } from '../lib/replayApi'
+import { previewCameraAt, setPreview, take, type ReplaySource } from '../lib/replayApi'
 import { RpIcon, toast } from './overlays'
 import { previewCamera, switchCamera, tileWidth, type Sticky } from './anglesLogic'
 import type { ScreenId } from './viewScreens'
@@ -19,6 +19,8 @@ export interface AnglesProps {
   preview?: number | null
   /** The camera now in preview, after a click of ours with PRV active. */
   onPreview?: (index: number) => void
+  /** The replay has clip player B, so PRV can show a camera at a time of its own (ADR-0007). Without it a click only sets the mixer's preview. */
+  prvOnClipPlayer?: boolean
   /** The active screen (#41). PRV: a click sets the preview only and the highlight is PRV's camera. Default PGM. */
   screen?: ScreenId
 }
@@ -26,7 +28,7 @@ export interface AnglesProps {
 const NO_STICKY: Sticky = { clip: null, entry: null }
 
 /** The Angles row (#6): one tile per camera, the one on program outlined in teal. */
-export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICKY, preview = null, onPreview, screen = 'pgm' }: AnglesProps) {
+export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICKY, preview = null, onPreview, screen = 'pgm', prvOnClipPlayer = false }: AnglesProps) {
   const row = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [optimistic, setOptimistic] = useState<number | null>(null)
@@ -51,7 +53,7 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
     if (s.index === on) return
     setOptimistic(s.index)
     if (screen === 'prv') {
-      previewCamera(groupId, s, shown, { setPreview }).then(
+      previewCamera(groupId, s, shown, { show: prvOnClipPlayer ? previewCameraAt : setPreview }).then(
         () => onPreview?.(s.index),
         (e: unknown) => {
           setOptimistic(null)

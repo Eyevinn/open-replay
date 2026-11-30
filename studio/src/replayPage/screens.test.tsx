@@ -160,6 +160,26 @@ describe('switching the active screen', () => {
   })
 })
 
+describe('PRV on a camera at a time of its own, on clip player B (ADR-0007)', () => {
+  /** PGM plays at 100 %; clip player B holds the whole-recording cue the backend gives a camera, paused at 900 s. */
+  const setupCamera = () => {
+    localStorage.setItem('rp.viewMode', 'both')
+    const pgm = fakeReplayClient(viewOf(1))
+    const bView = viewOf(0, 900)
+    const b = fakeReplayClient({ ...bView, motion: { ...bView.motion, cue: { in: inst(0), out: inst(7200), endAction: 'freeze' } } })
+    const out = render(<ReplayPage title="G" client={pgm.client} clientB={b.client} prvCamera programUrl="p" previewUrl="v" />)
+    return { pgm, b, ...out, prv: () => fireEvent.pointerDown(out.container.querySelector('#vid2')!) }
+  }
+
+  it('sends PRV\'s transport to clip player B and nothing to PGM', () => {
+    const m = setupCamera()
+    m.prv()
+    key('ArrowLeft', { shiftKey: true })
+    expect(m.b.send).toHaveBeenCalled()
+    expect(m.pgm.send).not.toHaveBeenCalled()
+  })
+})
+
 describe('PRV active on a camera (no clip on PRV)', () => {
   it('the keys, buttons, timeline and fader send nothing to either client', () => {
     const m = setup({ prvClip: false })

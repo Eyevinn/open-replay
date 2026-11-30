@@ -35,7 +35,10 @@ export async function switchCamera(
   return { toast: null }
 }
 
-/** A camera click with PRV active: only the preview is set. It is never taken, so the program is not touched. */
-export async function previewCamera(groupId: string, source: ReplaySource, preview: number | null, api: { setPreview: (g: string, i: number) => Promise<unknown> }): Promise<void> {
-  if (source.index !== preview) await api.setPreview(groupId, source.index)
+/**
+ * A camera click with PRV active: PRV shows that camera (at a time of its own, on clip player B when the replay has one).
+ * It is never taken, so the program is not touched.
+ */
+export async function previewCamera(groupId: string, source: ReplaySource, shown: number | null, api: { show: (g: string, i: number) => Promise<unknown> }): Promise<void> {
+  if (source.index !== shown) await api.show(groupId, source.index)
 }

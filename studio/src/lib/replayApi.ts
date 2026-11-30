@@ -13,6 +13,8 @@ export interface Mixer {
   program: number | null
   /** Index of the source in preview. */
   preview: number | null
+  /** The camera PRV shows at a time of its own on clip player B (ADR-0007), by index in the sources; null when PRV shows anything else. */
+  previewCamera?: number | null
 }
 
 /** A camera of the running replay: the TAMS flow it plays and its key in the replay set (null when the replay did not start from a set). */
@@ -32,11 +34,11 @@ export interface ClipPlayerInput {
 
 export type ReplayStatus =
   | { running: false }
-  | { running: true; stromUrl: string; flowId: string; state: string; group: string; previewUrl: string; programUrl: string | null; sources: ReplaySource[]; cameras: RunningCamera[]; clipPlayers: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
+  | { running: true; stromUrl: string; flowId: string; state: string; group: string; previewUrl: string; programUrl: string | null; sources: ReplaySource[]; cameras: RunningCamera[]; previewCamera: number | null; clipPlayers: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
 
 type Playback =
   | { running: false }
-  | { running: true; flowId: string; state: string; group: string; stromPath: string; previewPath: string; programPath?: string; sources: { index: number; label: string; path: string }[]; cameras?: RunningCamera[]; clipPlayers?: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
+  | { running: true; flowId: string; state: string; group: string; stromPath: string; previewPath: string; programPath?: string; sources: { index: number; label: string; path: string }[]; cameras?: RunningCamera[]; previewCamera?: number | null; clipPlayers?: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
 
 /** The API hands out paths on itself (under its Strom proxy prefix); the controller and the video players want full addresses. */
 const resolve = (p: Playback): ReplayStatus =>
@@ -51,6 +53,7 @@ const resolve = (p: Playback): ReplayStatus =>
         programUrl: p.programPath ? `${API_URL}${p.programPath}` : null, // absent on a backend from before the program video
         sources: p.sources.map((s) => ({ index: s.index, label: s.label, url: `${API_URL}${s.path}` })),
         cameras: p.cameras ?? [],
+        previewCamera: p.previewCamera ?? null,
         mixer: p.mixer,
         clipPlayers: p.clipPlayers ?? [],
         liveMarginMs: p.liveMarginMs,
@@ -69,6 +72,13 @@ export const stopReplay = async (groupId: string) => resolve(await api<Playback>
 
 /** Put a source in preview. It stays off air until it is taken. */
 export const setPreview = (groupId: string, source: number) => api<Mixer>(`${path(groupId)}/preview`, { method: 'PUT', json: { source } })
+
+/**
+ * Show a camera in PRV at a time of its own: clip player B plays it from where the cameras' replay is (ADR-0007). PRV's
+ * transport then drives clip player B. The cameras' replay, which PGM shows, is not touched.
+ */
+export const previewCameraAt = (groupId: string, source: number) =>
+  api<{ player: 'b'; source: number; at: string; playing: boolean }>(`${path(groupId)}/preview/camera`, { method: 'PUT', json: { source } })
 
 /** Send the source in preview out as the program. */
 export const take = (groupId: string) => api<Mixer>(`${path(groupId)}/take`, { method: 'POST' })

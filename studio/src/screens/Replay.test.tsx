@@ -12,6 +12,7 @@ const { running, apiVersion } = vi.hoisted(() => {
     programUrl: null,
     sources: [],
     cameras: [],
+    previewCamera: null,
     clipPlayers: [],
     mixer: { program: 0, preview: 1 },
     liveMarginMs: 1000,

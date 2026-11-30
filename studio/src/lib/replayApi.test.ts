@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { API_URL } from './api'
-import { replayStatus } from './replayApi'
+import { previewCameraAt, replayStatus } from './replayApi'
 import { programLabel } from './useProgramAngle'
 
 const playback = {
@@ -53,3 +53,22 @@ describe('programLabel', () => {
     expect(programLabel(s, { program: 9, preview: 0 })).toBeNull()
   })
 })
+
+describe('PRV on a camera', () => {
+  it('reads the camera PRV shows from the status, null when the backend says nothing', async () => {
+    reply({ ...playback, previewCamera: 1 })
+    expect(await replayStatus('g1')).toMatchObject({ previewCamera: 1 })
+    reply(playback)
+    expect(await replayStatus('g1')).toMatchObject({ previewCamera: null })
+  })
+
+  it('asks the backend to show a camera in PRV', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ player: 'b', source: 1, at: '5', playing: true }) })
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await previewCameraAt('g1', 1)).toEqual({ player: 'b', source: 1, at: '5', playing: true })
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(String(url)).toBe(`${API_URL}/api/v1/groups/g1/playback/preview/camera`)
+    expect(init).toMatchObject({ method: 'PUT', body: JSON.stringify({ source: 1 }) })
+  })
+})
+

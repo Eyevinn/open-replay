@@ -9,7 +9,7 @@ import { cueCameraOnB, PrvCameraError } from '../lib/prv-camera.js';
 import { clipGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
 import type { StromClient } from '../lib/strom.js';
 import type { Services } from '../services.js';
-import { clipInputIn, flowOf, listFlows, showInPreview, type StromFlow } from './playback.js';
+import { clipInputIn, flowOf, listFlows, programInput, showInPreview, type StromFlow } from './playback.js';
 
 type Doc = Record<string, unknown> & { _id: string; type?: string };
 
@@ -239,12 +239,15 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   }, async (req, reply) => {
     if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
+    const found = await clipPlayerOf(strom, groupId, 'b', false);
+    if ('error' in found) return reply.code(found.status).send({ error: found.error });
+    // B is on air (after a Take): cueing a camera on it would change the program, not PRV. PRV is then fed by the mixer's own preview.
+    if (await programInput(strom, found.flow) === found.input) return reply.code(409).send({ error: 'Clip player B is on program. Put the camera in preview with the mixer, or take B back first.' });
+
     // PRV is one screen: picking a camera for it takes B over, so a playlist running there is stopped rather than refusing the pick.
     const running = runners.get(keyOf(groupId, 'b'));
     const stoppedPlaylist = running !== undefined && isBusy(groupId, 'b');
     if (stoppedPlaylist) await running.runner.stop();
-    const found = await clipPlayerOf(strom, groupId, 'b', false);
-    if ('error' in found) return reply.code(found.status).send({ error: found.error });
 
     const block = (found.flow.blocks ?? []).find((b) => b.id === `cam${req.body.source + 1}`);
     const camera = typeof block?.properties?.['source'] === 'string' ? block.properties['source'] : null;

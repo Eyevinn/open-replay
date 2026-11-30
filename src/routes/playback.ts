@@ -111,6 +111,12 @@ async function mixerState(strom: StromClient, flow: StromFlow): Promise<z.infer<
   return { program, preview: num(pvw.body['program_input']) };
 }
 
+/** The input the program mixer has on air now, or null when it is not known. */
+export async function programInput(strom: StromClient, flow: StromFlow): Promise<number | null> {
+  const main = await strom.request(`${mixerPath(flow)}/state`);
+  return num(main.body['program_input']);
+}
+
 const flowIdOf = (b: StromBlock) => /\/flows\/([^/?#]+)/.exec(String(b.properties?.['source'] ?? ''))?.[1] ?? null;
 
 /**

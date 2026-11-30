@@ -469,6 +469,20 @@ describe('a camera in PRV while clip player B has run a playlist', () => {
     expect((await app.inject(url('?player=b'))).json().state).toBe('stopped');
   });
 
+  it('refuses while B is on program, and leaves the playlist on air alone', async () => {
+    mock.setRest('studio-g1', sec(T0 + 5), true);
+    const { playlist } = await library();
+    expect((await runOnB(playlist)).statusCode).toBe(200);
+    const status = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
+    const b = status.clipPlayers.find((p: { player: string }) => p.player === 'b').index as number;
+    expect((await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: b } })).statusCode).toBe(200);
+    const refused = await preview();
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toMatch(/on program/);
+    expect((await app.inject(url('?player=b'))).json().running).toBe(true);
+    await app.inject({ method: 'DELETE', url: url('?player=b') });
+  });
+
   it('does not say a playlist was stopped when none ran, or one only ran to its end', async () => {
     mock.setRest('studio-g1', sec(T0 + 5), true);
     const { playlist } = await library();

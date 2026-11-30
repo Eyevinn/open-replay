@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { allShown, gridFor, gridVars, loadShown, PANELS, saveShown, speedColumnFor, type PanelId } from './panelsLogic'
+
+const without = (...hidden: PanelId[]) => ({ ...allShown(), ...Object.fromEntries(hidden.map((h) => [h, false])) })
+const grid = (...hidden: PanelId[]) => {
+  const s = without(...hidden)
+  return gridFor(s, speedColumnFor(s))
+}
+
+describe('gridFor: every case of the table in #46', () => {
+  const cases: [string, PanelId[], string[], string, string][] = [
+    ['nothing', [], ['top pl', 'snab pl', 'ang ut'], '1.58fr 1fr', 'auto auto 1fr'],
+    ['Screens', ['screens'], ['spd top pl', 'spd snab pl', 'spd ang ut'], '98px 1.58fr 1fr', 'auto auto 1fr'],
+    ['Speed', ['speed'], ['top pl', 'snab pl', 'ang ut'], '1.58fr 1fr', 'auto auto 1fr'],
+    ['Clip', ['clip'], ['top pl', 'ang ut'], '1.58fr 1fr', 'auto 1fr'],
+    ['Cameras', ['cameras'], ['top pl', 'snab ut'], '1.58fr 1fr', 'auto 1fr'],
+    ['Library', ['library'], ['top ut', 'snab ut', 'ang ut'], '1.58fr 1fr', 'auto auto 1fr'],
+    ['Output', ['output'], ['top pl', 'snab pl', 'ang pl'], '1.58fr 1fr', 'auto auto 1fr'],
+    ['Library and Output', ['library', 'output'], ['top', 'snab', 'ang'], '1fr', 'auto auto 1fr'],
+    ['Clip and Cameras', ['clip', 'cameras'], ['top pl', 'top ut'], '1.58fr 1fr', '1fr auto'],
+    ['Screens, Clip, Cameras', ['screens', 'clip', 'cameras'], ['spd top pl', 'spd top ut'], '98px 1.58fr 1fr', '1fr auto'],
+  ]
+  it.each(cases)('%s', (_n, hidden, areas, columns, rows) => {
+    expect(grid(...hidden)).toEqual({ areas, columns, rows })
+  })
+
+  it('everything hidden: the transport fills the page', () => {
+    expect(grid(...PANELS)).toEqual({ areas: ['top'], columns: '1fr', rows: '1fr' })
+  })
+  it('Screens and Speed hidden: no Speed column', () => {
+    expect(grid('screens', 'speed').columns).toBe('1.58fr 1fr')
+    expect(grid('screens', 'speed').areas[0]).toBe('top pl')
+  })
+  it('one panel left on the left (Clip): Library full height, Output under it', () => {
+    expect(grid('screens', 'speed', 'cameras', 'library', 'output')).toEqual({ areas: ['top', 'snab'], columns: '1fr', rows: 'auto 1fr' })
+    expect(grid('cameras', 'clip')).toEqual(grid('clip', 'cameras'))
+  })
+  it('one panel left on the right', () => {
+    expect(grid('library')).toMatchObject({ areas: ['top ut', 'snab ut', 'ang ut'] })
+    expect(grid('output', 'clip', 'cameras')).toEqual({ areas: ['top pl'], columns: '1.58fr 1fr', rows: '1fr' })
+    expect(grid('library', 'clip', 'cameras')).toEqual({ areas: ['top ut'], columns: '1.58fr 1fr', rows: '1fr' })
+  })
+  it('as custom properties for main', () => {
+    expect(gridVars(grid('clip'))).toEqual({ '--rp-cols': 'minmax(0,1.58fr) minmax(0,1fr)', '--rp-rows': 'auto 1fr', '--rp-areas': '"top pl" "ang ut"' })
+  })
+  it('the default page keeps minmax(0, fr) tracks', () => {
+    expect(gridVars(gridFor(allShown(), speedColumnFor(allShown())))['--rp-cols']).toBe('minmax(0,1.58fr) minmax(0,1fr)')
+  })
+  it('wraps only fr tracks, not 98px', () => {
+    const g = { areas: ['a b'], columns: '98px 1fr', rows: '1fr' }
+    expect(gridVars(g)['--rp-cols']).toBe('98px minmax(0,1fr)')
+  })
+})
+
+describe('the saved panel set', () => {
+  afterEach(() => {
+    localStorage.clear()
+    vi.restoreAllMocks()
+  })
+  it('shows all by default and after garbage', () => {
+    expect(loadShown()).toEqual(allShown())
+    localStorage.setItem('open-replay.replay.hiddenPanels', 'not json')
+    expect(loadShown()).toEqual(allShown())
+    localStorage.setItem('open-replay.replay.hiddenPanels', '["nope",3,"clip"]')
+    expect(loadShown()).toEqual(without('clip'))
+  })
+  it('round-trips', () => {
+    saveShown(without('screens', 'output'))
+    expect(loadShown()).toEqual(without('screens', 'output'))
+  })
+  it('works without storage', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('denied')
+    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('denied')
+    })
+    expect(loadShown()).toEqual(allShown())
+    expect(() => saveShown(without('clip'))).not.toThrow()
+  })
+})

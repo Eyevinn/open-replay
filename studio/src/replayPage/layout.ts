@@ -35,6 +35,20 @@ interface Box {
 }
 
 /**
+ * The lowest panel of the left column that shows (Cameras, else Clip, else the top row), and the element whose bottom
+ * is where its content ends (#46): the Angles tiles, the Clip panel's last child or the transport.
+ */
+export function lowestLeft(app: ParentNode): { panel: HTMLElement; content: Element } {
+  const cameras = app.querySelector<HTMLElement>('.a-ang')
+  if (cameras) return { panel: cameras, content: app.querySelector('#angles') ?? cameras }
+  const clip = app.querySelector<HTMLElement>('.a-snab')
+  if (clip) return { panel: clip, content: clip.lastElementChild ?? clip }
+  const top = app.querySelector<HTMLElement>('.a-top')!
+  const prog = top.querySelector('#prog')
+  return { panel: top, content: prog?.lastElementChild ?? top }
+}
+
+/**
  * Keeps the page exactly as tall as the window: zooms it down on a small window, then sizes the program picture
  * (`#vid`, 16:9) so the bottom row ends 16 px above the bottom. Returns a function that stops it.
  * `getBoundingClientRect` reports zoomed pixels, so every measure divides by the zoom.
@@ -57,10 +71,8 @@ export function startFit(app: HTMLElement): () => void {
     const prv = app.querySelector<HTMLElement>('#vid2')
     const viewer = app.querySelector<HTMLElement>('#viewer')
     const main = app.querySelector<HTMLElement>('main')
-    const ang = app.querySelector<HTMLElement>('.a-ang')
-    const angles = app.querySelector<HTMLElement>('#angles')
     const v = pgm ?? prv // the screen that sets the size when one shows alone
-    if (!v || !viewer || !main || !ang || !angles) return
+    if (!v || !viewer || !main) return
     const both = pgm !== null && prv !== null
     const meters = viewer.querySelector<HTMLElement>('.rp-vleft')
     // meters and picture(s) are joined, and the group is centred in the panel (mockup: centerVid)
@@ -90,8 +102,9 @@ export function startFit(app: HTMLElement): () => void {
     for (let i = 0; i < 4; i++) {
       const ut = app.querySelector('.a-ut')
       const utEnd = ut && ut.lastElementChild ? R(ut.lastElementChild).bottom : 0
-      const end = Math.min(R(main).bottom - padB, R(ang).bottom) - 16
-      const slack = Math.min(end - R(angles).bottom, end - utEnd) // the bottom row must fit the Angles tiles and the Output panel
+      const low = lowestLeft(app)
+      const end = Math.min(R(main).bottom - padB, R(low.panel).bottom) - 16
+      const slack = Math.min(end - R(low.content).bottom, end - utEnd) // the left column's last panel must fit its content, and the Output panel
       const h = R(sized).height
       const w = Math.max(Math.min(460, maxW), Math.min(maxW, ((h + slack) * 16) / 9)) // never narrower than 460: shrink the page instead
       if (both) {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { PlaylistRunner, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
+import { PlaylistRunner, RunnerStateError, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
 import { readClipState, readEvent, StromReplayLink } from '../lib/replay-link.js';
 import { StromClient } from '../lib/strom.js';
 import { MockStrom } from './mock-strom.js';
@@ -139,10 +139,16 @@ describe('playlist runner against other behaviour of Strom', () => {
 
 describe('what the link reads from Strom', () => {
   it('reads the held clip, the number waiting and the speed from the state', () => {
-    expect(readClipState({ queue: { clip_ref: 'r-1', waiting: 2 }, motion: { speed: 0.5 } })).toEqual({ currentRef: 'r-1', queued: 2, speed: 0.5 });
-    expect(readClipState({ queue: { clip_ref: null, waiting: 0 }, motion: null })).toEqual({ currentRef: null, queued: 0, speed: null });
+    expect(readClipState({ queue: { clip_ref: 'r-1', waiting: 2 }, motion: { speed: 0.5 } })).toMatchObject({ currentRef: 'r-1', queued: 2, speed: 0.5, cursor: null, cueIn: null, cueOut: null });
+    expect(readClipState({ queue: { clip_ref: null, waiting: 0 }, motion: null })).toMatchObject({ currentRef: null, queued: 0, speed: null });
     // The names it used to guess are gone: they do not exist.
-    expect(readClipState({ queue: { current_ref: 'r-2', length: 3 }, current_ref: 'r-2' })).toEqual({ currentRef: null, queued: null, speed: null });
+    expect(readClipState({ queue: { current_ref: 'r-2', length: 3 }, current_ref: 'r-2' })).toMatchObject({ currentRef: null, queued: null, speed: null });
+  });
+
+  it('reads the cursor and the cue\'s in and out as the instants Strom gives them', () => {
+    const body = { queue: { clip_ref: 'r-1', waiting: 0 }, motion: { speed: 0, cursor: { at: { t: '150', utc: 'x' } }, cue: { in: { t: '100', utc: 'x' }, out: { t: '200', utc: 'x' }, end_action: 'freeze' } } };
+    expect(readClipState(body)).toEqual({ currentRef: 'r-1', queued: 0, speed: 0, cursor: '150', cueIn: '100', cueOut: '200' });
+    expect(readClipState({ motion: { speed: 1, cue: { in: '100', out: '200' } } })).toMatchObject({ cursor: null, cueIn: null, cueOut: null }); // plain strings are not Strom's shape
   });
 
   it('reads events by their name, and a lagged message', () => {
@@ -163,3 +169,228 @@ function runnerRef(m: MockStrom, n: string): string {
   const cmd = m.commands.filter((c) => c['cmd'] === 'cue' || c['cmd'] === 'cue_next')[Number(n)];
   return String(cmd?.['client_ref']);
 }
+
+const cmds = () => mock.commands.map((c) => c['cmd']);
+const heldAt = (runner: PlaylistRunner, index: number) => until(() => runner.status().state === 'held' && runner.status().index === index);
+
+describe('start index', () => {
+  beforeEach(() => setup());
+
+  it('plays from a middle entry and cues nothing before it', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0, startIndex: 1 });
+    await runner.start();
+    expect(runner.status()).toMatchObject({ index: 1, state: 'running' });
+    await until(() => runner.status().state === 'finished');
+    const cued = mock.commands.filter((c) => c['cmd'] === 'cue' || c['cmd'] === 'cue_next');
+    expect(cued.map((c) => c['source'])).toEqual([items[1]!.source, items[2]!.source]);
+    expect(mock.commands.some((c) => (c['in'] as { t: string } | undefined)?.t === items[0]!.inT)).toBe(false);
+  });
+
+  it('refuses an index outside the playlist before sending anything', async () => {
+    for (const startIndex of [-1, 1.5, 3]) {
+      await expect(new PlaylistRunner(link(), items, { pollMs: 0, startIndex }).start()).rejects.toThrow(/start index/);
+    }
+    expect(mock.commands).toEqual([]);
+  });
+});
+
+describe('auto-play off: hold at each Out', () => {
+  beforeEach(() => setup());
+
+  it('cues one entry at a time with freeze, queues nothing, holds at the Out and steps with next at the entry\'s speed', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0, autoPlay: false });
+    await runner.start();
+    expect(cmds()).toEqual(['cue', 'play']);
+    expect(mock.commands[0]).toMatchObject({ end_action: 'freeze', source: items[0]!.source });
+    await heldAt(runner, 0);
+    expect(runner.status()).toMatchObject({ state: 'held', autoPlay: false, queued: 0 });
+    expect(cmds()).toEqual(['cue', 'play']); // nothing started the second entry
+
+    await runner.next();
+    expect(mock.commands.slice(-2)).toMatchObject([{ cmd: 'cue', source: items[1]!.source, end_action: 'freeze' }, { cmd: 'play', speed: 0.5 }]);
+    expect(runner.status()).toMatchObject({ state: 'running', index: 1 });
+    await heldAt(runner, 1);
+    await runner.next();
+    await heldAt(runner, 2);
+    expect(cmds().filter((c) => c === 'cue_next')).toHaveLength(0);
+    expect(mock.commands.filter((c) => c['cmd'] === 'cue').map((c) => c['end_action'])).toEqual(['freeze', 'freeze', 'freeze']);
+  });
+
+  it('on the last entry, next freezes and finishes', async () => {
+    const runner = new PlaylistRunner(link(), [items[2]!], { pollMs: 0, autoPlay: false, endAction: 'freeze' });
+    await runner.start();
+    await heldAt(runner, 0);
+    const before = mock.commands.length;
+    await runner.next();
+    expect(runner.status()).toMatchObject({ state: 'finished' });
+    expect(mock.commands).toHaveLength(before); // it stays on the last frame
+  });
+
+  it('on the last entry, next goes live and finishes when the end action is live', async () => {
+    const runner = new PlaylistRunner(link(), [items[2]!], { pollMs: 0, autoPlay: false, endAction: 'live' });
+    await runner.start();
+    await heldAt(runner, 0);
+    await runner.next();
+    expect(mock.commands.at(-1)).toMatchObject({ cmd: 'live' });
+    expect(runner.status()).toMatchObject({ state: 'finished' });
+  });
+
+  it('on the last entry, next goes back to entry 0 when the end action is loop, even before the start index', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0, autoPlay: false, endAction: 'loop', startIndex: 2 });
+    await runner.start();
+    await heldAt(runner, 2);
+    await runner.next();
+    expect(mock.commands.slice(-2)).toMatchObject([{ cmd: 'cue', source: items[0]!.source }, { cmd: 'play', speed: 1 }]);
+    expect(runner.status()).toMatchObject({ state: 'running', index: 0, round: 1 });
+    await runner.stop();
+  });
+
+  it('refuses next when the run is not held', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0, autoPlay: false });
+    await runner.start();
+    await expect(runner.next()).rejects.toBeInstanceOf(RunnerStateError);
+    await runner.stop();
+    await expect(runner.next()).rejects.toBeInstanceOf(RunnerStateError);
+  });
+
+  it('holds from the state when the ended event is lost', async () => {
+    await mock.close();
+    await setup({ dropEvents: true });
+    const runner = new PlaylistRunner(link(), items, { pollMs: 10, autoPlay: false });
+    await runner.start();
+    await heldAt(runner, 0);
+    expect(runner.status().state).toBe('held');
+  });
+
+  it('holds from the state when the player released its cue at the end and the event is lost', async () => {
+    await mock.close();
+    await setup({ dropEvents: true, holdAtEnd: false });
+    const runner = new PlaylistRunner(link(), items, { pollMs: 10, autoPlay: false });
+    await runner.start();
+    await heldAt(runner, 0);
+  });
+
+  it('does not hold a run that is paused halfway, however long the poll sees it still', async () => {
+    await mock.close();
+    await setup({ dropEvents: true });
+    const runner = new PlaylistRunner(link(), items, { pollMs: 10, autoPlay: false });
+    await runner.start();
+    await runner.pause();
+    await new Promise((r) => setTimeout(r, 120));
+    expect(runner.status().state).toBe('paused');
+    await runner.stop();
+  });
+});
+
+describe('pause and resume', () => {
+  beforeEach(() => setup());
+
+  it('pauses with Strom pause, keeps the queue and the position, and resumes with play at the entry\'s speed', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 10, startIndex: 1 });
+    await runner.start();
+    expect(mock.waiting(GROUP)).toBe(1);
+    await runner.pause();
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'pause' });
+    expect(runner.status().state).toBe('paused');
+    const at = (await link().state()).cursor;
+    await new Promise((r) => setTimeout(r, 150)); // longer than the entry takes to play
+    expect((await link().state()).cursor).toBe(at);
+    expect(runner.status()).toMatchObject({ state: 'paused', index: 1 }); // the poll did not finish it
+    expect(mock.waiting(GROUP)).toBe(1);
+
+    await runner.resume();
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'play', speed: 0.5 });
+    expect(runner.status().state).toBe('running');
+    await until(() => runner.status().state === 'finished');
+    expect(runner.status().index).toBe(2); // the queued entry played after the resumed one
+  });
+
+  it('answers a call in the wrong state with an error and sends nothing', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0 });
+    await runner.start();
+    const sent = mock.commands.length;
+    await expect(runner.resume()).rejects.toBeInstanceOf(RunnerStateError);
+    await runner.pause();
+    await expect(runner.pause()).rejects.toBeInstanceOf(RunnerStateError);
+    expect(mock.commands).toHaveLength(sent + 1);
+    await runner.stop();
+    await expect(runner.pause()).rejects.toBeInstanceOf(RunnerStateError);
+  });
+});
+
+describe('stop', () => {
+  beforeEach(() => setup());
+  const sequence = [{ cmd: 'clear_queue' }, { cmd: 'uncue' }, { cmd: 'pause' }];
+
+  it('works from paused', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0 });
+    await runner.start();
+    await runner.pause();
+    await runner.stop();
+    expect(mock.commands.slice(-3)).toMatchObject(sequence);
+    expect(runner.status().state).toBe('stopped');
+  });
+
+  it('works from held', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0, autoPlay: false });
+    await runner.start();
+    await heldAt(runner, 0);
+    await runner.stop();
+    expect(mock.commands.slice(-3)).toMatchObject(sequence);
+    expect(runner.status().state).toBe('stopped');
+  });
+});
+
+describe('playhead, read from Strom\'s state', () => {
+  beforeEach(() => setup());
+
+  it('is null before there is a cursor, and after a stop', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0 });
+    expect(await runner.playhead()).toBeNull(); // nothing cued: no motion
+    await runner.start();
+    await runner.stop();
+    expect(await runner.playhead()).toBeNull();
+  });
+
+  it('gives whole, non-negative milliseconds that add up to the entry, and the rest of the playlist', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0 });
+    await runner.start();
+    await new Promise((r) => setTimeout(r, 30));
+    await runner.pause(); // a still cursor to read
+    const p = (await runner.playhead())!;
+    for (const v of Object.values(p)) expect(Number.isInteger(v) && v >= 0).toBe(true);
+    expect(p.entryElapsedMs).toBeGreaterThan(0);
+    expect(p.entryElapsedMs + p.entryRemainingMs).toBeGreaterThanOrEqual(3999);
+    expect(p.entryElapsedMs + p.entryRemainingMs).toBeLessThanOrEqual(4001);
+    // B is 6 s at 0.5 = 12 s and C is 2 s: 14 s behind this entry.
+    expect(p.playlistRemainingMs - p.entryRemainingMs).toBe(14000);
+    expect(await runner.playhead()).toEqual(p); // paused: it does not move
+    await runner.stop();
+  });
+
+  it('uses the entry\'s own speed, also while paused (when the state\'s speed is 0)', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0, autoPlay: false, startIndex: 1 });
+    await runner.start();
+    await new Promise((r) => setTimeout(r, 30));
+    await runner.pause();
+    expect((await link().state()).speed).toBe(0);
+    const p = (await runner.playhead())!;
+    expect(p.entryElapsedMs + p.entryRemainingMs).toBeGreaterThanOrEqual(11999); // 6 s at half speed
+    expect(p.entryElapsedMs + p.entryRemainingMs).toBeLessThanOrEqual(12001);
+    expect(p.playlistRemainingMs - p.entryRemainingMs).toBe(2000);
+    await runner.stop();
+  });
+
+  it('is nothing left of the entry while held, with the later entries still to play', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0, autoPlay: false });
+    await runner.start();
+    await heldAt(runner, 0);
+    expect(await runner.playhead()).toEqual({ entryElapsedMs: 4000, entryRemainingMs: 0, playlistRemainingMs: 14000 });
+    await runner.next();
+    await heldAt(runner, 1);
+    expect(await runner.playhead()).toEqual({ entryElapsedMs: 12000, entryRemainingMs: 0, playlistRemainingMs: 2000 });
+    await runner.next();
+    await heldAt(runner, 2);
+    expect(await runner.playhead()).toEqual({ entryElapsedMs: 2000, entryRemainingMs: 0, playlistRemainingMs: 0 });
+  });
+});

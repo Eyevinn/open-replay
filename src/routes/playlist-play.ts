@@ -3,7 +3,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { DocumentScope } from 'nano';
 import { z } from 'zod';
 import { isNotFound, type Db } from '../db/index.js';
-import { PlaylistRunner, type EndAction, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
+import { isActive, PlaylistRunner, RunnerStateError, type EndAction, type Playhead, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
 import { readQueueFeatures, StromReplayLink } from '../lib/replay-link.js';
 import { clipGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
 import type { StromClient } from '../lib/strom.js';
@@ -14,8 +14,15 @@ type Doc = Record<string, unknown> & { _id: string; type?: string };
 
 const statusSchema = z.object({
   running: z.boolean(),
-  /** `running`, `finished`, `stopped` or `failed`. Absent when nothing was started. */
-  state: z.enum(['running', 'finished', 'stopped', 'failed']).optional(),
+  /**
+   * `running`, `paused` (by the operator), `held` (at an entry's Out, auto-play off), `finished`, `stopped` or `failed`.
+   * `running` above is true in the first three. Absent when nothing was started.
+   */
+  state: z.enum(['running', 'paused', 'held', 'finished', 'stopped', 'failed']).optional(),
+  /** The playlist's auto-play: on queues the next entry, off holds at each Out until `next`. */
+  autoPlay: z.boolean().optional(),
+  /** Where the player is, read from Strom's state when asked, in whole ms at the entry's speed. `null` when Strom has no cursor yet. Only on GET. */
+  playhead: z.object({ entryElapsedMs: z.number().int().min(0), entryRemainingMs: z.number().int().min(0), playlistRemainingMs: z.number().int().min(0) }).nullable().optional(),
   playlistId: z.string().optional(),
   /** The item playing, from 0. */
   index: z.number().int().nullable().optional(),
@@ -62,7 +69,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   const statusOf = (e: Entry | undefined): Status => {
     if (!e) return { running: false };
     const s: RunnerStatus = e.runner.status();
-    return { running: s.state === 'running', state: s.state, playlistId: e.playlistId, index: s.index, total: s.total, queued: s.queued, round: s.round, skipped: e.skipped, ...(s.error ? { error: s.error } : {}) };
+    return { running: isActive(s.state), state: s.state, autoPlay: s.autoPlay, playlistId: e.playlistId, index: s.index, total: s.total, queued: s.queued, round: s.round, skipped: e.skipped, ...(s.error ? { error: s.error } : {}) };
   };
 
   /** The flow of the group's replay and the name of its clip player's group, or why there is none. */
@@ -94,13 +101,19 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   };
 
   const sourceOf = (streamId: string) => `tams+https://${tams!.host}/flows/${streamId}`;
-  const busy = (groupId: string, player: string) => runners.get(keyOf(groupId, player))?.runner.status().state === 'running';
+  const busy = (groupId: string, player: string) => runners.get(keyOf(groupId, player))?.runner.status().state as RunnerStatus['state'] | undefined;
+  const isBusy = (groupId: string, player: string) => { const st = busy(groupId, player); return st !== undefined && isActive(st); };
 
   // ---- a playlist ----
 
   r.get('/groups/:groupId/playback/playlist', {
     schema: { tags: ['playback'], params, querystring: playerQuery, response: { 200: statusSchema } },
-  }, async (req) => statusOf(runners.get(keyOf(req.params.groupId, req.query.player))));
+  }, async (req) => {
+    const entry = runners.get(keyOf(req.params.groupId, req.query.player));
+    if (!entry) return statusOf(entry);
+    const playhead: Playhead | null = await entry.runner.playhead();
+    return { ...statusOf(entry), playhead };
+  });
 
   r.put('/groups/:groupId/playback/playlist', {
     schema: {
@@ -111,24 +124,33 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         preview: z.boolean().default(true),
         /** Seconds added after the last entry's out point, so the player holds on its last frame a while longer. */
         secondsAfter,
+        /** The entry to start with, from 0, in the playlist's stored entries. */
+        startIndex: z.number().int().min(0).default(0),
       }),
-      response: { 200: statusSchema, 404: error, 409: error, 502: error, 503: error },
+      response: { 200: statusSchema, 400: error, 404: error, 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
     if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
     const { player } = req.query;
-    if (busy(groupId, player)) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is already playing a playlist. Stop it first.` });
+    if (isBusy(groupId, player)) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is already playing a playlist. Stop it first.` });
 
     const playlist = await getDoc(req.body.playlistId, 'playlist');
     if (!playlist) return reply.code(404).send({ error: 'No such playlist.' });
+    // The start index is checked against the stored entries before anything else is asked of Strom or the library.
+    const stored = (playlist['items'] as { clipId: string; streamId?: string; speed?: number }[] | undefined) ?? [];
+    const { startIndex } = req.body;
+    if (stored.length > 0 && startIndex >= stored.length) return reply.code(400).send({ error: `startIndex ${startIndex} is outside the playlist, which has ${stored.length} ${stored.length === 1 ? 'entry' : 'entries'} (0 to ${stored.length - 1}).` });
     const found = await clipPlayerOf(strom, groupId, player, true);
     if ('error' in found) return reply.code(found.status).send({ error: found.error });
 
     // The clips in order. One that was deleted since is left out, and the answer says so.
+    // `first` is where the run starts among the playable ones: the first at or after `startIndex`.
     const skipped: string[] = [];
     const items: RunnerItem[] = [];
-    for (const it of (playlist['items'] as { clipId: string; streamId?: string; speed?: number }[]) ?? []) {
+    let first = 0;
+    for (const [at, it] of stored.entries()) {
+      if (at === startIndex) first = items.length;
       const clip = await getDoc(it.clipId, 'clip');
       if (!clip) {
         skipped.push(it.clipId);
@@ -137,11 +159,16 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       items.push({ clipId: it.clipId, name: String(clip['name']), source: sourceOf(it.streamId ?? String(clip['streamId'])), inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? 1 });
     }
     if (items.length === 0) return reply.code(409).send({ error: 'The playlist has no clips to play.' });
+    if (first >= items.length) return reply.code(409).send({ error: `No clip to play from entry ${startIndex} on: they are all gone.` });
     // Seconds after: the last entry's out is later, so the player holds on the clip's Out and goes on.
     const last = items[items.length - 1]!;
     last.outT = later(last.outT, req.body.secondsAfter);
 
-    const runner = new PlaylistRunner(new StromReplayLink(strom, found.flowId, found.group), items, { endAction: (playlist['endAction'] as EndAction | undefined) ?? 'freeze' });
+    const runner = new PlaylistRunner(new StromReplayLink(strom, found.flowId, found.group), items, {
+      endAction: (playlist['endAction'] as EndAction | undefined) ?? 'freeze',
+      autoPlay: playlist['autoPlay'] === true,
+      startIndex: first,
+    });
     try {
       await runner.start();
     } catch (err) {
@@ -160,6 +187,30 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     await entry?.runner.stop();
     return statusOf(entry);
   });
+
+  // ---- next, pause, resume ----
+
+  const transport = (path: 'next' | 'pause' | 'resume', act: (runner: PlaylistRunner) => Promise<void>) => {
+    r.post(`/groups/:groupId/playback/playlist/${path}`, {
+      schema: { tags: ['playback'], params, querystring: playerQuery, response: { 200: statusSchema, 409: error, 502: error } },
+    }, async (req, reply) => {
+      const entry = runners.get(keyOf(req.params.groupId, req.query.player));
+      if (!entry || !isActive(entry.runner.status().state)) return reply.code(409).send({ error: `Clip player ${req.query.player.toUpperCase()} is not running a playlist.` });
+      try {
+        await act(entry.runner);
+      } catch (err) {
+        if (err instanceof RunnerStateError) return reply.code(409).send({ error: err.message });
+        return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+      return statusOf(entry);
+    });
+  };
+  /** Play the entry after the one held at its Out (auto-play off), or apply the playlist's end action after the last. */
+  transport('next', (runner) => runner.next());
+  /** Hold the playing entry where it is. The queue stays. */
+  transport('pause', (runner) => runner.pause());
+  /** Play on from where it was held, at the entry's speed. */
+  transport('resume', (runner) => runner.resume());
 
   // ---- one clip ----
 
@@ -188,7 +239,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
     const { player } = req.query;
-    if (busy(groupId, player)) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is playing a playlist. Stop it or use the other player.` });
+    if (isBusy(groupId, player)) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is playing a playlist. Stop it or use the other player.` });
     const clip = await getDoc(req.body.clipId, 'clip');
     if (!clip) return reply.code(404).send({ error: 'No such clip.' });
     const found = await clipPlayerOf(strom, groupId, player, false);
@@ -216,7 +267,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
     const { player } = req.query;
-    if (busy(groupId, player)) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is playing a playlist. Stop that instead.` });
+    if (isBusy(groupId, player)) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is playing a playlist. Stop that instead.` });
     const found = await clipPlayerOf(strom, groupId, player, false);
     if ('error' in found) return reply.code(found.status).send({ error: found.error });
     try {

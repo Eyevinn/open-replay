@@ -11,6 +11,7 @@ const sec = (s: number) => (BigInt(s) * 1_000_000_000n).toString();
 const AT = sec(1_800_000_040);
 
 let mock: MockStrom;
+let mockBase = '';
 let app: Awaited<ReturnType<typeof buildServer>>;
 const put = (payload: object) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/preview/camera', payload }) as unknown as Promise<{ statusCode: number; json: () => Record<string, any> }>;
 
@@ -23,7 +24,8 @@ async function setup(opts: { clipPlayers?: boolean; features?: string[]; cursor?
   }
   const cursor = opts.cursor === undefined ? { t: AT, live: false } : opts.cursor;
   if (cursor) mock.setRest('studio-g1', cursor.t, cursor.live);
-  const strom = new StromClient({ url: await mock.listen(), key: undefined });
+  mockBase = await mock.listen();
+  const strom = new StromClient({ url: mockBase, key: undefined });
   app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, tams: { host: 'gw.test' } as TamsClient });
 }
 
@@ -100,14 +102,26 @@ describe('a camera in PRV at a time of its own (ADR-0007, option A)', () => {
 
 describe('the status says which camera PRV shows', () => {
   const status = async () => (await app.inject('/api/v1/groups/g1/playback')).json();
+  const command = (cmd: object) => fetch(`${mockBase}/api/replay/f1/studio-g1-b/command`, { method: 'POST', body: JSON.stringify(cmd) });
 
-  it('names the camera while clip player B holds that camera cue and is in preview, and not once B is cleared', async () => {
+  it('names the camera clip player B plays while it is in preview', async () => {
     await setup();
-    expect((await status()).previewCamera).toBeNull();
+    expect((await status()).previewCamera).toBeNull(); // PRV is not on B yet
     await put({ source: 0 });
     expect((await status()).previewCamera).toBe(0);
-    const cleared = await app.inject({ method: 'DELETE', url: '/api/v1/groups/g1/playback/clip?player=b' });
-    expect(cleared.statusCode).toBe(200);
+  });
+
+  it('still names the camera after the cue is dropped (a live or a seek out of it), because B still shows it', async () => {
+    await setup();
+    await put({ source: 0 });
+    await command({ cmd: 'uncue' });
+    expect((await status()).previewCamera).toBe(0);
+  });
+
+  it('does not call a clip on B a camera, even when the clip is from a camera', async () => {
+    await setup();
+    await put({ source: 0 });
+    await command({ cmd: 'cue', source: 'tams+https://gw.test/flows/cam-flow-1', in: { t: '1' }, out: { t: '9' }, end_action: 'freeze', client_ref: 'clip-abc' });
     expect((await status()).previewCamera).toBeNull();
   });
 });

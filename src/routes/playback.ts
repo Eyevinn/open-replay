@@ -111,21 +111,30 @@ async function mixerState(strom: StromClient, flow: StromFlow): Promise<z.infer<
   return { program, preview: num(pvw.body['program_input']) };
 }
 
-/** Which camera clip player B shows in PRV, from the ref of its cue; null when PRV is not on B, or B holds a clip. */
+const flowIdOf = (b: StromBlock) => /\/flows\/([^/?#]+)/.exec(String(b.properties?.['source'] ?? ''))?.[1] ?? null;
+
+/**
+ * Which camera clip player B shows in PRV (ADR-0007), as its index among the cameras; null when PRV is not on B, or B holds a clip.
+ * It is read from the source B plays, not from the ref of its cue: a `live` or a seek out of the cue drops the cue and its ref,
+ * and B still shows the camera. A clip put on B by the clip route has a `clip-` ref and is not a camera.
+ */
 async function previewCameraOf(strom: StromClient, flow: StromFlow, groupId: string, mixer: z.infer<typeof mixerSchema>): Promise<number | null> {
   const input = clipInputIn(flow, 'b');
   if (input === null || mixer.preview !== input) return null;
   try {
     const st = await strom.request(`/api/replay/${flow.id}/${encodeURIComponent(clipGroupOf(groupId, 'b'))}/state`);
     const ref = (st.body['queue'] as { clip_ref?: unknown } | undefined)?.clip_ref;
-    const m = typeof ref === 'string' && ref.startsWith(PRV_CAMERA_REF) ? /^(\d+)$/.exec(ref.slice(PRV_CAMERA_REF.length)) : null;
-    return m ? Number(m[1]) : null;
+    if (typeof ref === 'string' && !ref.startsWith(PRV_CAMERA_REF)) return null;
+    const angles = st.body['angles'] as { source?: unknown }[] | undefined;
+    const id = /\/flows\/([^/?#]+)/.exec(String(angles?.[0]?.source ?? ''))?.[1];
+    if (!id) return null;
+    const cameras = (flow.blocks ?? []).filter((b) => b.block_definition_id === 'builtin.media_player' && isCameraBlock(b.id));
+    const index = cameras.findIndex((b) => flowIdOf(b) === id);
+    return index < 0 ? null : index;
   } catch {
     return null; // a status never fails because PRV's camera could not be read
   }
 }
-
-const flowIdOf = (b: StromBlock) => /\/flows\/([^/?#]+)/.exec(String(b.properties?.['source'] ?? ''))?.[1] ?? null;
 
 /** The camera key of each running flow id, from what the set's last start stored; empty when the replay did not start from a set or has been replaced. */
 async function runningKeys(db: Db | undefined, groupId: string, flow: StromFlow | undefined): Promise<Map<string, string>> {

@@ -38,6 +38,8 @@ interface Group {
   sockets: Set<WebSocket>;
   /** Paused with no cue, at `cursor`: the state of the cameras' group after a seek. */
   parked?: boolean;
+  /** The source of the last cue, which stays when the cue is dropped. */
+  lastSource?: string;
 }
 
 export interface MockOptions {
@@ -197,6 +199,8 @@ export class MockStrom {
       ready: 'ready',
       time_domain: 'tai',
       range: { start: t('1'), live_edge: t(this.liveEdge) },
+      // The angle shows the source of the last cue, else its placeholder: the first camera.
+      angles: [{ block: /-([ab])$/.test(g.name) ? `clip${/-([ab])$/.exec(g.name)![1]!.toUpperCase()}` : 'cam1', source: g.current?.source ?? g.lastSource ?? 'tams+https://gw.test/flows/cam-flow-1' }],
       // `motion` is null until there is media. The cue is {in, out, end_action} with `in` and `out` as instants {t}, as Strom gives them.
       motion: g.current
         ? { speed: g.playing ? g.current.speed : 0, live: false, cursor: { at: t(this.cursorOf(g)) }, cue: { in: t(g.current.in), out: t(g.current.out), end_action: g.current.end_action }, ramp: null }
@@ -224,6 +228,7 @@ export class MockStrom {
         if ('status' in it) return it;
         this.halt(g);
         g.current = it;
+        g.lastSource = it.source;
         g.cursor = BigInt(it.in); // parked paused on `in`
         g.live = false;
         g.queue = []; // a new cue replaces the old and the queue behind it (a choice of this mock)

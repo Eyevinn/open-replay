@@ -42,7 +42,7 @@ const twoCameras = () => store({
   '/flows/f-a/segments?limit=1&reverse_order=true': seg(2000), '/flows/f-b/segments?limit=1&reverse_order=true': seg(2000),
 });
 
-const productionSet = { selector: { kind: 'production' as const, productionId: PRODUCTION }, cameras: {} };
+const productionSet = { selector: { kind: 'tag' as const, tag: `production=${PRODUCTION}` }, cameras: {} };
 
 describe('resolveCameras', () => {
   it('finds a production by its tag, in pad order, named by the source, and leaves the members out', async () => {
@@ -82,7 +82,7 @@ describe('resolveCameras', () => {
   });
 
   it('reports a set that finds nothing, and one with too many cameras', async () => {
-    expect((await resolveCameras(store({ [`/flows?tag.production=${PRODUCTION}`]: [] }), productionSet)).problems).toEqual(['No recording of this production was found in the store.']);
+    expect((await resolveCameras(store({ [`/flows?tag.production=${PRODUCTION}`]: [] }), productionSet)).problems).toEqual(['No stream in the store carries this tag.']);
     const flows = Array.from({ length: 15 }, (_, i) => multi(`f${i}`, i, `Cam ${i}`));
     const { problems } = await resolveCameras(store({ [`/flows?tag.production=${PRODUCTION}`]: flows }), productionSet);
     expect(problems[0]).toMatch(/at most 14 cameras; this set has 15/);
@@ -141,7 +141,7 @@ describe('checkCameras', () => {
   });
 
   it('is not ok when the set found no camera', async () => {
-    const report = await checkCameras(store({}), { cameras: [], problems: ['No recording of this production was found in the store.'] }, NOW);
+    const report = await checkCameras(store({}), { cameras: [], problems: ['No stream in the store carries this tag.'] }, NOW);
     expect(report).toMatchObject({ ok: false, cameras: [] });
   });
 });
@@ -205,7 +205,7 @@ function fakeStrom() {
 }
 
 const services = (tams: StoreReader & { host: string }, extra: object = {}) => ({ tams: tams as unknown as TamsClient, ...extra });
-const create = (app: Awaited<ReturnType<typeof buildServer>>, selector: object = { kind: 'production', productionId: PRODUCTION }) =>
+const create = (app: Awaited<ReturnType<typeof buildServer>>, selector: object = { kind: 'tag', tag: `production=${PRODUCTION}` }) =>
   app.inject({ method: 'POST', url: '/api/v1/replay-sets', payload: { name: 'Cup final', selector } });
 
 describe('replay set routes', () => {
@@ -220,10 +220,10 @@ describe('replay set routes', () => {
     const res = await create(app);
     expect(res.statusCode).toBe(201);
     const set = res.json();
-    expect(set).toMatchObject({ name: 'Cup final', gateway: 'tams.test', selector: { kind: 'production', productionId: PRODUCTION }, cameras: {} });
+    expect(set).toMatchObject({ name: 'Cup final', gateway: 'tams.test', selector: { kind: 'tag', tag: `production=${PRODUCTION}` }, cameras: {} });
     expect(set.id).toMatch(/^rs-[0-9a-f]{8}$/);
     const patched = await app.inject({ method: 'PATCH', url: `/api/v1/replay-sets/${set.id}`, payload: { name: 'Final', cameras: { video_in_0: { label: 'Wide', offsetMs: 120 } }, selector: { kind: 'tag', tag: 'x=y' } } });
-    expect(patched.json()).toMatchObject({ name: 'Final', selector: { kind: 'production' }, cameras: { video_in_0: { label: 'Wide', offsetMs: 120 } } });
+    expect(patched.json()).toMatchObject({ name: 'Final', selector: { kind: 'tag', tag: `production=${PRODUCTION}` }, cameras: { video_in_0: { label: 'Wide', offsetMs: 120 } } });
     expect((await app.inject('/api/v1/replay-sets')).json()).toHaveLength(1);
     expect((await app.inject({ method: 'PATCH', url: `/api/v1/replay-sets/${set.id}`, payload: { name: 'x', rev: 'stale' } })).statusCode).toBe(409);
     expect((await app.inject({ method: 'DELETE', url: `/api/v1/replay-sets/${set.id}` })).statusCode).toBe(204);
@@ -239,7 +239,7 @@ describe('replay set routes', () => {
 
   it('resolves a selector or a stored set without starting anything', async () => {
     const app = await buildServer(base, fakeDb(), services(twoCameras()));
-    const tried = await app.inject({ method: 'POST', url: '/api/v1/replay-sets/resolve', payload: { selector: { kind: 'production', productionId: PRODUCTION } } });
+    const tried = await app.inject({ method: 'POST', url: '/api/v1/replay-sets/resolve', payload: { selector: { kind: 'tag', tag: `production=${PRODUCTION}` } } });
     expect(tried.json()).toMatchObject({ ok: true, cameras: [{ key: 'video_in_0' }, { key: 'video_in_1' }] });
     const set = (await create(app)).json();
     const checked = await app.inject({ method: 'POST', url: `/api/v1/replay-sets/${set.id}/resolve` });
@@ -249,16 +249,21 @@ describe('replay set routes', () => {
 
   it('answers 502 when the store cannot list the flows', async () => {
     const app = await buildServer(base, fakeDb(), services(store({ [`/flows?tag.production=${PRODUCTION}`]: new Error('the store answered 500 for x') })));
-    const res = await app.inject({ method: 'POST', url: '/api/v1/replay-sets/resolve', payload: { selector: { kind: 'production', productionId: PRODUCTION } } });
+    const res = await app.inject({ method: 'POST', url: '/api/v1/replay-sets/resolve', payload: { selector: { kind: 'tag', tag: `production=${PRODUCTION}` } } });
     expect(res.statusCode).toBe(502);
     expect(res.json().error).toMatch(/store could not be read/);
   });
 
-  it('lists productions from Open Live, or says it is not set', async () => {
-    const without = await buildServer(base, fakeDb(), {});
-    expect((await without.inject('/api/v1/productions')).statusCode).toBe(503);
-    const app = await buildServer(base, fakeDb(), { openLive: { productions: async () => [{ id: 'prod-1', name: 'Cup final', status: 'active' }] } as never });
-    expect((await app.inject('/api/v1/productions')).json()).toEqual([{ id: 'prod-1', name: 'Cup final', status: 'active' }]);
+  it('reads a set saved with an Open Live production as the tag selector it always was, and no longer takes one', async () => {
+    const db = fakeDb();
+    await (db.docs as unknown as { insert: (d: object) => Promise<unknown> }).insert({ _id: 'rs-old', type: 'replay-set', name: 'Old', gateway: 'tams.test', selector: { kind: 'production', productionId: PRODUCTION }, cameras: {}, createdAt: 'x', updatedAt: 'x' });
+    const app = await buildServer(base, db, services(twoCameras()));
+    expect((await app.inject('/api/v1/replay-sets/rs-old')).json().selector).toEqual({ kind: 'tag', tag: `production=${PRODUCTION}` });
+    expect((await app.inject('/api/v1/replay-sets')).json()[0].selector).toEqual({ kind: 'tag', tag: `production=${PRODUCTION}` });
+    // It resolves the same cameras the production selector did.
+    expect((await app.inject({ method: 'POST', url: '/api/v1/replay-sets/rs-old/resolve' })).json()).toMatchObject({ ok: true, cameras: [{ key: 'video_in_0' }, { key: 'video_in_1' }] });
+    expect((await create(app, { kind: 'production', productionId: PRODUCTION })).statusCode).toBe(400);
+    expect((await app.inject('/api/v1/productions')).statusCode).toBe(404);
   });
 });
 

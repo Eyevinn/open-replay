@@ -59,7 +59,7 @@ async function newestEnd(store: StoreReader, flowId: string): Promise<number | n
 }
 
 /**
- * Finds the cameras of a set in the store: the flows tagged `production=<id>` or with the set's tag, or the flows
+ * Finds the cameras of a set in the store: the flows with the set's tag, or the flows
  * it names. Only a camera counts: a multi-flow, or a single video flow; audio and the members of a multi-flow do not.
  * Cameras are in pad order when they all have a pad, else by label. Throws when the store cannot be listed.
  */
@@ -77,7 +77,7 @@ export async function resolveCameras(store: StoreReader, set: { selector: Select
       }
     }));
   } else {
-    const query = selector.kind === 'production' ? `tag.production=${enc(selector.productionId)}` : `tag.${enc(selector.tag.slice(0, selector.tag.indexOf('=')))}=${enc(selector.tag.slice(selector.tag.indexOf('=') + 1))}`;
+    const query = `tag.${enc(selector.tag.slice(0, selector.tag.indexOf('=')))}=${enc(selector.tag.slice(selector.tag.indexOf('=') + 1))}`;
     const flows = await store.get<TamsFlow[]>(`/flows?${query}`);
     const memberIds = new Set(flows.flatMap((f) => (f.flow_collection ?? []).map((m) => m.id)));
     const cameraFlows = flows.filter((f) => (isMulti(f) || isVideo(f)) && !memberIds.has(f.id));
@@ -96,7 +96,7 @@ export async function resolveCameras(store: StoreReader, set: { selector: Select
 
   const allPads = found.length > 0 && found.every((c) => c.pad !== null);
   found.sort((a, b) => (allPads ? (a.pad ?? 0) - (b.pad ?? 0) : 0) || a.label.localeCompare(b.label) || a.flowId.localeCompare(b.flowId));
-  if (found.length === 0) problems.push(selector.kind === 'production' ? 'No recording of this production was found in the store.' : selector.kind === 'tag' ? 'No stream in the store carries this tag.' : 'No stream was named.');
+  if (found.length === 0) problems.push(selector.kind === 'tag' ? 'No stream in the store carries this tag.' : 'No stream was named.');
   if (found.length > MAX_CAMERAS) problems.push(`A replay has at most ${MAX_CAMERAS} cameras; this set has ${found.length}.`);
   return { cameras: found, problems };
 }

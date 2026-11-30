@@ -14,14 +14,22 @@ const name = z.string().min(1).max(200);
 const tagPair = z.string().regex(/^[^=\s,]+=[^,\n]+$/, 'key=value, without commas');
 
 export const selectorSchema = z.discriminatedUnion('kind', [
-  /** The cameras Open Live recorded for a production: the flows tagged `production=<id>`. */
-  z.object({ kind: z.literal('production'), productionId: z.string().min(1).max(200) }),
-  /** Every flow carrying one tag, for example `replay_group=Final`. */
+  /** Every flow carrying one tag, for example `replay_group=Final`, or `production=<id>` for what a production recorded. */
   z.object({ kind: z.literal('tag'), tag: tagPair }),
   /** TAMS flows named one by one. */
   z.object({ kind: z.literal('endpoints'), flowIds: z.array(z.string().min(1).max(100)).min(1).max(14) }),
 ]);
 export type Selector = z.infer<typeof selectorSchema>;
+
+/**
+ * A set saved before ADR-0006 was amended named an Open Live production. That selected the flows tagged `production=<id>`, which is
+ * exactly a tag selector, so it is read as one. Anything else is returned as it is.
+ */
+export function readSelector(raw: unknown): Selector {
+  const s = raw as { kind?: string; productionId?: string } & Record<string, unknown>;
+  if (s?.kind === 'production' && typeof s.productionId === 'string') return { kind: 'tag', tag: `production=${s.productionId}` };
+  return raw as Selector;
+}
 
 export const cameraEdit = z.object({
   label: z.string().min(1).max(100).optional(),
@@ -33,7 +41,7 @@ export type CameraEdit = z.infer<typeof cameraEdit>;
 export const replaySetInput = z.object({
   name,
   selector: selectorSchema,
-  /** Edits by camera key (the pad name `video_in_N` for a production, else the flow id). */
+  /** Edits by camera key (the `angle` tag, `video_in_N` for what Open Live recorded, else the flow id). */
   cameras: z.record(z.string().min(1).max(100), cameraEdit).default({}),
 });
 export const replaySetPatch = z.object({

@@ -4,7 +4,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { DocumentScope } from 'nano';
 import { z } from 'zod';
 import { isConflict, isNotFound, type Db } from '../db/index.js';
-import { replaySetInput, replaySetPatch, replaySetSchema, selectorSchema, setReport, type ReplaySetDoc } from '../db/replay-set-types.js';
+import { readSelector, replaySetInput, replaySetPatch, replaySetSchema, selectorSchema, setReport, type ReplaySetDoc } from '../db/replay-set-types.js';
 import { checkSet } from '../lib/replay-set.js';
 import type { Services } from '../services.js';
 import { startReplayFlow } from './playback.js';
@@ -15,44 +15,28 @@ const notReady = 'Set TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to read a TAMS store
 
 function toApi(doc: ReplaySetDoc) {
   const { _id, _rev, type: _type, ...rest } = doc;
-  return { ...rest, id: _id, rev: _rev ?? '' };
+  return { ...rest, selector: readSelector(rest.selector), id: _id, rev: _rev ?? '' };
 }
 
 /**
- * Replay sets (ADR-0006): how a replay finds its cameras. A set stores a selector (an Open Live production, a tag, or named
- * TAMS flows); its cameras are found in the store each time and checked before a replay starts. The set's id is the
+ * Replay sets (ADR-0006): how a replay finds its cameras. A set stores a selector (a tag, or named TAMS flows); its cameras are found in the store each time and checked before a replay starts. The set's id is the
  * replay's group id, so marks, clips and playlists keep using `groupId`.
  */
 export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; services: Services }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<ReplaySetDoc>;
-  const { tams, strom, oscAccessToken, openLive } = opts.services;
+  const { tams, strom, oscAccessToken } = opts.services;
   const storeFailed = (err: unknown) => `The store could not be read: ${err instanceof Error ? err.message : String(err)}`;
 
   const load = async (id: string): Promise<ReplaySetDoc | null> => {
     try {
       const doc = await docs.get(id);
-      return doc.type === 'replay-set' ? doc : null;
+      return doc.type === 'replay-set' ? { ...doc, selector: readSelector(doc.selector) } : null;
     } catch (err) {
       if (isNotFound(err)) return null;
       throw err;
     }
   };
-
-  r.get('/productions', {
-    schema: {
-      tags: ['replay-sets'],
-      description: "Open Live's productions, for making a replay set from one. Open Live's key stays on this service.",
-      response: { 200: z.array(z.object({ id: z.string(), name: z.string(), status: z.string() })), 502: error, 503: error },
-    },
-  }, async (_req, reply) => {
-    if (!openLive) return reply.code(503).send({ error: 'Set OPEN_LIVE_URL (and OPEN_LIVE_API_KEY) to list productions.' });
-    try {
-      return await openLive.productions();
-    } catch (err) {
-      return reply.code(502).send({ error: `Open Live could not be read: ${err instanceof Error ? err.message : String(err)}` });
-    }
-  });
 
   r.get('/replay-sets', {
     schema: { tags: ['replay-sets'], response: { 200: z.array(replaySetSchema) } },

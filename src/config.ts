@@ -46,10 +46,6 @@ export interface Config {
   stromUrl: string | undefined;
   /** Key for a Strom that needs one, sent as a Bearer token. Empty for a local Strom without authentication. */
   stromAuthToken: string | undefined;
-  /** The Open Live whose productions can make a replay set. Optional: without it the production list answers 503. */
-  openLiveUrl: string | undefined;
-  /** Open Live's API key, sent as a Bearer token. Stays on this service. */
-  openLiveApiKey: string | undefined;
   /** Delete every segment in the TAMS store older than this many minutes. Off when unset. For a development store: it removes footage that clips and marks point at. */
   tamsRetentionMinutes: number | undefined;
   /** Which encoders replay flows ask Strom for: `auto` (hardware first, then software), `hardware` or `software`. */
@@ -82,8 +78,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       oscAccessToken: optional('OSC_ACCESS_TOKEN'),
       stromUrl: optional('STROM_URL')?.replace(/\/+$/, ''),
       stromAuthToken: optional('STROM_AUTH_TOKEN'),
-      openLiveUrl: optional('OPEN_LIVE_URL')?.replace(/\/+$/, ''),
-      openLiveApiKey: optional('OPEN_LIVE_API_KEY'),
       tamsRetentionMinutes: retention(optional('TAMS_RETENTION_MINUTES')),
       encoderPreference: encoderPreference(optional('ENCODER_PREFERENCE')),
       liveMarginMs: liveMargin(optional('REPLAY_LIVE_MARGIN_MS')),

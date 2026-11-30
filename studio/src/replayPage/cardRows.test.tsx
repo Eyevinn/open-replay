@@ -58,7 +58,7 @@ const playlists = () => h.playlists as Playlist[]
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { useData } from '../state/store'
 import { CardRows, BLUR_CLOSE_MS, useChipOrder } from './CardRows'
-import { topTags } from './cardRows'
+import { topTags } from './cardRowsModel'
 import type { TagStore } from './chipMenus'
 
 const mk = (tags: string[] = []): Clip => ({ id: 'c1', groupId: 'g', number: 1, name: 'Clip 1', streamId: 's', inT: '0', outT: '1', at: 0, durationMs: 1, tags })

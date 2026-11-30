@@ -44,5 +44,6 @@ pnpm typecheck && pnpm build && pnpm test
 - This repo is public: no secrets, tokens, internal hostnames, SRT URIs with passphrases or customer names in
   code, commits, issues or pull requests. Keys live in the backend's `.env`, never in the Studio.
 - Minimise dependencies. Add a library only when it does real work, and say why in the pull request.
+- No two module files in a folder may have names that differ only in case or only in the extension (`CardRows.tsx` and `cardRows.ts` was one). On macOS and Windows an import then resolves to the wrong file, while Linux CI passes. A component keeps its PascalCase name and its logic gets a distinct name (`cardRowsModel.ts`). `src/fileNames.test.ts` checks it.
 - Times from Strom are nanosecond strings on the group axis: read them with `BigInt`, never as a JSON number.
 - Never push to `main` without a pull request when working as the dev team; the owner may push directly.

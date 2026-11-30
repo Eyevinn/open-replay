@@ -3,7 +3,7 @@ import type { Clip, Playlist } from '../model'
 import { actions, useData } from '../state/store'
 import { openPlaylistMenu, openTagMenu, type PlaylistActions, type TagStore } from './chipMenus'
 import { toast } from './overlays'
-import { findNamed, topTags } from './cardRows'
+import { findNamed, topTags } from './cardRowsModel'
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 

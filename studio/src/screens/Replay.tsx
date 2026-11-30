@@ -19,7 +19,13 @@ export function Replay({ groupId }: { groupId?: string }) {
   const id = set?.id ?? groupId ?? ''
 
   const [outputId, setOutputId] = useState('')
-  const [status, setStatus] = useState<ReplayStatus | null>(null)
+  const [status, setStatusRaw] = useState<ReplayStatus | null>(null)
+  // Counts the changes this page made itself (a start, a stop, a restart): a poll that began before one is stale and is ignored.
+  const own = useRef(0)
+  const setStatus = (st: ReplayStatus | null) => {
+    own.current++
+    setStatusRaw(st)
+  }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // A start the backend refused: which cameras failed the check, and why.
@@ -51,13 +57,14 @@ export function Replay({ groupId }: { groupId?: string }) {
     if (!id) return
     let live = true
     const t = setInterval(() => {
+      const began = own.current
       replayStatus(id).then(
         (next) => {
-          if (!live) return
+          if (!live || began !== own.current) return
           const what = change(shown.current, next)
           if (what === null) return
           shown.current = next
-          setStatus(next)
+          setStatusRaw(next)
           setLost(what === 'stopped' ? 'stopped' : null)
           if (what === 'restarted') toast('The replay was restarted. The page is now on the new one.')
         },

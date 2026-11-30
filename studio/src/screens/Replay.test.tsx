@@ -72,6 +72,27 @@ describe('a replay changed from elsewhere while the page is open', () => {
     vi.mocked(replayStatus).mockResolvedValue(running)
   })
 
+  it('ignores a poll that began before Stop: its stale "running" does not bring the replay page back', async () => {
+    vi.mocked(replayStatus).mockResolvedValue(running)
+    vi.mocked(stopReplay).mockResolvedValue({ running: false })
+    render(<Replay groupId="g1" />)
+    expect(await screen.findByText('Connected')).toBeTruthy()
+    // A poll goes out and has not answered yet.
+    let answer: (v: typeof running) => void = () => {}
+    vi.mocked(replayStatus).mockReturnValueOnce(new Promise((r) => (answer = r)) as never)
+    vi.advanceTimersByTime(3100)
+    await waitFor(() => expect(vi.mocked(replayStatus).mock.calls.length).toBeGreaterThan(1))
+    // Stop is pressed meanwhile and goes through.
+    fireEvent.click(screen.getByRole('button', { name: 'Stop replay' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop replay', hidden: true }).catch(() => screen.getAllByRole('button', { name: 'Stop replay' }).at(-1)!))
+    expect(await screen.findByRole('button', { name: 'Start replay' })).toBeTruthy()
+    // The old answer arrives: still running as far as it knew.
+    answer(running)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByRole('button', { name: 'Start replay' })).toBeTruthy()
+    expect(screen.queryByText('Connected')).toBeNull()
+  })
+
   it('moves to the new flow when the replay was restarted, without a notice of being stopped', async () => {
     vi.mocked(replayStatus).mockResolvedValue(running)
     render(<Replay groupId="g1" />)

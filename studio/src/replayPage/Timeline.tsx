@@ -8,7 +8,7 @@ import type { ClippingCtl } from './useClipping'
 import { dragHandle, frameClock, spanWidth } from './clipsLogic'
 import { useOutputSettings } from './useOutputSettings'
 import { lenOf } from './viewerText'
-import { barWin, clockAt, percentOf, timeAt, WINDOW_CHOICES, type ClipWindow } from './timelineMath'
+import { barWin, clockAt, flagSides, percentOf, timeAt, WINDOW_CHOICES, type ClipWindow } from './timelineMath'
 import { DEFAULT_LIVE_MARGIN_MS, positionOf, setScrubbing } from './position'
 import { loadWindow, saveWindow } from './timelinePrefs'
 import './timeline.css'
@@ -203,12 +203,13 @@ export function Timeline({ client, view, clip: clipProp = null, entry = null, ma
               const frameMs = view.grid.outputFrameNs ? view.grid.outputFrameNs / 1e6 : 40
               const a = percentOf(clip.inMs, w)
               const e = percentOf(clip.outMs, w)
+              const side = flagSides(a, e)
               return [
                 <div key="rng" className="rng" style={{ left: `${a.toFixed(3)}%`, width: spanWidth(a, e) }} />,
-                <div key="in" className="io in drag" data-h="in" style={{ left: `${a.toFixed(3)}%` }} title={`In ${frameClock(start.utc, clip.inMs, frameMs)} · drag to trim`} onPointerDown={(ev) => downHandle(ev, 'in')}>
+                <div key="in" className={`io in drag${side.in === 'left' ? ' left' : ''}`} data-h="in" style={{ left: `${a.toFixed(3)}%` }} title={`In ${frameClock(start.utc, clip.inMs, frameMs)} · drag to trim`} onPointerDown={(ev) => downHandle(ev, 'in')}>
                   IN
                 </div>,
-                <div key="out" className="io out drag" data-h="out" style={{ left: `${e.toFixed(3)}%` }} title={`Out ${frameClock(start.utc, clip.outMs, frameMs)} · drag to trim`} onPointerDown={(ev) => downHandle(ev, 'out')}>
+                <div key="out" className={`io out drag${side.out === 'right' ? ' right' : ''}`} data-h="out" style={{ left: `${e.toFixed(3)}%` }} title={`Out ${frameClock(start.utc, clip.outMs, frameMs)} · drag to trim`} onPointerDown={(ev) => downHandle(ev, 'out')}>
                   OUT
                 </div>,
               ]
@@ -221,14 +222,15 @@ export function Timeline({ client, view, clip: clipProp = null, entry = null, ma
               const frameMs = view.grid.outputFrameNs ? view.grid.outputFrameNs / 1e6 : 40
               const a = percentOf(inMs, w)
               const e = outMs !== null ? percentOf(outMs, w) : percentOf(tMs, w)
+              const side = flagSides(a, e)
               return [
                 <div key="rng" className="rng" style={{ left: `${Math.min(a, e).toFixed(3)}%`, width: spanWidth(Math.min(a, e), Math.max(a, e)) }} />,
-                <div key="in" className="io in" data-h="in" style={{ left: `${a.toFixed(3)}%` }} title={`In ${frameClock(start.utc, inMs, frameMs)}`}>
+                <div key="in" className={`io in${side.in === 'left' ? ' left' : ''}`} data-h="in" style={{ left: `${a.toFixed(3)}%` }} title={`In ${frameClock(start.utc, inMs, frameMs)}`}>
                   IN
                 </div>,
                 ...(outMs !== null
                   ? [
-                      <div key="out" className="io out" data-h="out" style={{ left: `${e.toFixed(3)}%` }} title={`Out ${frameClock(start.utc, outMs, frameMs)}`}>
+                      <div key="out" className={`io out${side.out === 'right' ? ' right' : ''}`} data-h="out" style={{ left: `${e.toFixed(3)}%` }} title={`Out ${frameClock(start.utc, outMs, frameMs)}`}>
                         OUT
                       </div>,
                     ]

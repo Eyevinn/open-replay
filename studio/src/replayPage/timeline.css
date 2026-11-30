@@ -22,3 +22,8 @@
 .rp .rp-bar .io.out{background:var(--teal);color:var(--tealText)}
 .rp .rp-bar .rng{position:absolute;top:4px;height:11px;background:#1ec8c833;border:1px solid #1ec8c899;border-radius:3px}
 .rp .rp-bar .io.drag{pointer-events:auto;cursor:ew-resize;top:18px;font-size:10px;line-height:15px;padding:0 6px}
+/* In and Out close together (#65): IN left of its line, OUT right of its line, the stems stay on the lines. */
+.rp .rp-bar .io.in.left{transform:translateX(-100%)}
+.rp .rp-bar .io.out.right{transform:none}
+.rp .rp-bar .io.in.left::before{left:100%;margin-left:-2px}
+.rp .rp-bar .io.out.right::before{left:0;margin-left:0}

@@ -151,7 +151,7 @@ export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks, playl
 export const BLUR_CLOSE_MS = 150
 
 /** A dashed "+ …" chip that turns into a field: Enter with text adds, Enter on nothing and Esc close, clicking away closes after 150 ms. */
-function AddChip({ label, placeholder, list, options, onAdd }: { label: string; placeholder: string; list?: string; options?: string[]; onAdd: (text: string) => void }) {
+export function AddChip({ label, placeholder, list, options, onAdd }: { label: string; placeholder: string; list?: string; options?: string[]; onAdd: (text: string) => void }) {
   const [open, setOpen] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])

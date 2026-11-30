@@ -61,3 +61,11 @@ export function clockAt(startUtc: string | null | undefined, ms: number): string
   const p = (n: number) => String(n).padStart(2, '0')
   return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`
 }
+
+/** In and Out flags closer than this (percent of the timeline) would cover each other. */
+export const CLOSE_FLAGS_PCT = 6
+
+/** Where the flags sit against their lines: centred, or (close together) IN left of its line and OUT right of its line. */
+export function flagSides(inPct: number, outPct: number): { in: 'centre' | 'left'; out: 'centre' | 'right' } {
+  return Math.abs(outPct - inPct) < CLOSE_FLAGS_PCT ? { in: 'left', out: 'right' } : { in: 'centre', out: 'centre' }
+}

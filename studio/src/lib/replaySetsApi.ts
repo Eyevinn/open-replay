@@ -26,12 +26,6 @@ export interface SetReport {
   problems: string[]
 }
 
-export interface Production {
-  id: string
-  name: string
-  status: string
-}
-
 /** A start the backend refused because a camera failed the check. `report` says which, and why. */
 export class StartRefused extends Error {
   constructor(message: string, readonly report: SetReport) {
@@ -58,7 +52,6 @@ export const replaySetsApi = {
   tryOut: (selector: Selector) => api<SetReport>('/replay-sets/resolve', { method: 'POST', json: { selector } }),
   /** Find and check the cameras of a saved set, without starting anything. */
   check: (id: string) => api<SetReport>(`/replay-sets/${encodeURIComponent(id)}/resolve`, { method: 'POST' }),
-  productions: () => api<Production[]>('/productions'),
 }
 
 /**

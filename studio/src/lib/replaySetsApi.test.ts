@@ -62,23 +62,21 @@ describe('problemLines', () => {
 })
 
 describe('the replay set calls', () => {
-  it('lists, creates and patches sets, and reads productions', async () => {
-    const doc = { id: 'rs-1', rev: '1-x', name: 'Final', gateway: 'tams.test', selector: { kind: 'production', productionId: 'p1' }, cameras: {}, createdAt: '2026-11-30T00:00:00Z' }
+  it('lists, creates and patches sets', async () => {
+    const doc = { id: 'rs-1', rev: '1-x', name: 'Final', gateway: 'tams.test', selector: { kind: 'tag', tag: 'production=p1' }, cameras: {}, createdAt: '2026-11-30T00:00:00Z' }
     const calls = fakeFetch({
       'GET /replay-sets': { body: [doc] },
       'POST /replay-sets': { body: doc },
       'PATCH /replay-sets/rs-1': { body: { ...doc, name: 'Cup final' } },
       'POST /replay-sets/resolve': { body: failing },
       'POST /replay-sets/rs-1/resolve': { body: failing },
-      'GET /productions': { body: [{ id: 'p1', name: 'Final', status: 'active' }] },
     })
-    expect((await replaySetsApi.list())[0]).toMatchObject({ id: 'rs-1', selector: { kind: 'production' } })
-    await replaySetsApi.create('Final', { kind: 'production', productionId: 'p1' })
+    expect((await replaySetsApi.list())[0]).toMatchObject({ id: 'rs-1', selector: { kind: 'tag' } })
+    await replaySetsApi.create('Final', { kind: 'tag', tag: 'production=p1' })
     expect((await replaySetsApi.patch('rs-1', { name: 'Cup final' })).name).toBe('Cup final')
     expect((await replaySetsApi.tryOut({ kind: 'tag', tag: 'a=b' })).ok).toBe(false)
     expect((await replaySetsApi.check('rs-1')).cameras).toHaveLength(2)
-    expect(await replaySetsApi.productions()).toEqual([{ id: 'p1', name: 'Final', status: 'active' }])
-    expect(calls.find((c) => c.method === 'POST' && c.path === '/replay-sets')!.json).toEqual({ name: 'Final', selector: { kind: 'production', productionId: 'p1' } })
+    expect(calls.find((c) => c.method === 'POST' && c.path === '/replay-sets')!.json).toEqual({ name: 'Final', selector: { kind: 'tag', tag: 'production=p1' } })
     expect(calls.find((c) => c.path === '/replay-sets/resolve')!.json).toEqual({ selector: { kind: 'tag', tag: 'a=b' } })
   })
 })

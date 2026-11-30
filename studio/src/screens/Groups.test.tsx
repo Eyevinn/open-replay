@@ -9,7 +9,7 @@ import { Groups, selectorSummary } from './Groups'
 const set = (id: string, name: string, selector: unknown) => ({ id, name, gateway: 'tams.test', selector, cameras: {}, createdAt: '' })
 
 beforeEach(() => {
-  h.sets = [set('rs-1', 'Cup final', { kind: 'production', productionId: 'prod-1' }), set('rs-2', 'Wides', { kind: 'tag', tag: 'a=b' })]
+  h.sets = [set('rs-1', 'Cup final', { kind: 'endpoints', flowIds: ['f1', 'f2'] }), set('rs-2', 'Wides', { kind: 'tag', tag: 'a=b' })]
   h.status = 'ok'
   h.deleteSet.mockReset().mockResolvedValue(undefined)
   window.location.hash = '#/groups'
@@ -20,7 +20,7 @@ describe('the replays list', () => {
   it('shows each replay with where its cameras come from, and opens it', () => {
     render(<Groups />)
     expect(screen.getByText('Cup final')).toBeTruthy()
-    expect(screen.getByText('Open Live production prod-1')).toBeTruthy()
+    expect(screen.getByText('2 named streams')).toBeTruthy()
     expect(screen.getByText('Streams tagged a=b')).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button', { name: /Open replay/ })[0]!)
     expect(window.location.hash).toBe('#/replay/rs-1')

@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ productions: vi.fn(), tryOut: vi.fn() }))
+const api = vi.hoisted(() => ({ tryOut: vi.fn() }))
 const store = vi.hoisted(() => ({ createSet: vi.fn() }))
-vi.mock('../lib/replaySetsApi', () => ({ replaySetsApi: { productions: api.productions, tryOut: api.tryOut } }))
+vi.mock('../lib/replaySetsApi', () => ({ replaySetsApi: { tryOut: api.tryOut } }))
 vi.mock('../state/store', () => ({ useData: () => ({ store: { streams: [{ id: 's1', label: 'A', tags: { replay_group: 'Final' } }] } }), actions: { createSet: store.createSet } }))
 
 import { NewReplay } from './NewReplay'
@@ -11,7 +11,6 @@ import { NewReplay } from './NewReplay'
 const ok = { ok: true, problems: [], cameras: [{ key: 'video_in_0', label: 'Cam A', flowId: 'f-a', ok: true, width: 1280, height: 720 }] }
 
 beforeEach(() => {
-  api.productions.mockReset().mockResolvedValue([{ id: 'prod-1', name: 'Cup final', status: 'active' }])
   api.tryOut.mockReset().mockResolvedValue(ok)
   store.createSet.mockReset().mockResolvedValue('rs-7')
   window.location.hash = '#/groups/new'
@@ -20,31 +19,27 @@ afterEach(cleanup)
 
 const choose = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
-describe('a replay from an Open Live production', () => {
-  it('lists the productions, finds the cameras of the chosen one, and saves it under the production name', async () => {
+describe('a replay from a tag', () => {
+  it('starts on the tag, finds the cameras, and saves it under the name given', async () => {
     render(<NewReplay />)
-    await screen.findByRole('option', { name: 'Cup final (active)' })
     expect((screen.getByRole('button', { name: 'Find cameras' }) as HTMLButtonElement).disabled).toBe(true)
-    choose(/^Production/, 'prod-1')
+    expect(screen.queryByRole('option', { name: /Open Live/ })).toBeNull()
+    fireEvent.change(screen.getByLabelText('Tag'), { target: { value: 'production=prod-1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Find cameras' }))
     expect(await screen.findByText('Cam A')).toBeTruthy()
-    expect(api.tryOut).toHaveBeenCalledWith({ kind: 'production', productionId: 'prod-1' })
+    expect(api.tryOut).toHaveBeenCalledWith({ kind: 'tag', tag: 'production=prod-1' })
     fireEvent.click(screen.getByRole('button', { name: 'Create replay' }))
-    await waitFor(() => expect(store.createSet).toHaveBeenCalledWith('Cup final', { kind: 'production', productionId: 'prod-1' }))
+    expect(await screen.findByText('Give the replay a name.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Cup final' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create replay' }))
+    await waitFor(() => expect(store.createSet).toHaveBeenCalledWith('Cup final', { kind: 'tag', tag: 'production=prod-1' }))
     await waitFor(() => expect(window.location.hash).toBe('#/groups/rs-7'))
-  })
-
-  it('says so when Open Live cannot be read', async () => {
-    api.productions.mockRejectedValue(new Error('Open Live could not be read: 503'))
-    render(<NewReplay />)
-    expect(await screen.findByText(/Open Live could not be read: Open Live could not be read: 503/)).toBeTruthy()
   })
 })
 
-describe('a replay from a tag or from stream ids', () => {
+describe('a replay from a tag or from stream ids, the tag field and the ids field', () => {
   it('needs a key=value tag before it can look', () => {
     render(<NewReplay />)
-    choose(/^Cameras come from/, 'tag')
     const find = screen.getByRole('button', { name: 'Find cameras' }) as HTMLButtonElement
     fireEvent.change(screen.getByLabelText('Tag'), { target: { value: 'no equals sign' } })
     expect(find.disabled).toBe(true)

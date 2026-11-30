@@ -21,8 +21,6 @@ export interface Stream {
 
 /** How a replay finds its cameras (ADR-0006): the backend resolves it in the TAMS store each time a replay starts. */
 export type Selector =
-  /** The cameras Open Live recorded for a production. */
-  | { kind: 'production'; productionId: string }
   /** Every stream carrying one tag, as `key=value`. */
   | { kind: 'tag'; tag: string }
   /** TAMS flows named one by one. */

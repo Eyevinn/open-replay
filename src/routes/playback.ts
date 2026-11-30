@@ -239,6 +239,31 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
     }
   });
 
+  r.put('/groups/:groupId/playback/program', {
+    schema: {
+      tags: ['playback'],
+      description: "Cut a source straight to program and leave the preview as it is. Unlike Take, which swaps the preview and the program, the picture in PRV stays: clicking a camera on PGM can show it on both.",
+      params, body: z.object({ source: z.number().int().min(0) }),
+      response: { 200: mixerSchema, 404: error, 409: error, 502: error, 503: error },
+    },
+  }, async (req, reply) => {
+    if (!strom) return reply.code(503).send({ error: notReady });
+    try {
+      const flow = flowOf(await listFlows(strom), req.params.groupId);
+      if (!flow) return reply.code(404).send({ error: 'This group has no replay running.' });
+      if (req.body.source >= inputCount(flow)) return reply.code(409).send({ error: `There is no source ${req.body.source + 1}.` });
+      const now = await mixerState(strom, flow);
+      if (now.program === req.body.source) return now;
+      // The main mixer cuts to whatever is on its own preview bus, so put the source there. The PRV picture is the preview mixer's, which is not touched.
+      await strom.request(`${mixerPath(flow)}/preview`, { method: 'PUT', json: { source: { input: req.body.source } } });
+      const cut = await strom.request(`${mixerPath(flow)}/transition`, { method: 'POST', json: { from_input: now.program ?? 0, to_input: req.body.source, transition_type: 'cut' } });
+      if (!cut.ok) return reply.code(502).send({ error: `Strom would not cut: ${JSON.stringify(cut.body).slice(0, 160)}` });
+      return await mixerState(strom, flow);
+    } catch (err) {
+      return reply.code(502).send({ error: failed(err) });
+    }
+  });
+
   r.post('/groups/:groupId/playback/take', {
     schema: {
       tags: ['playback'],

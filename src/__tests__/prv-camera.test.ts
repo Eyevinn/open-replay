@@ -125,3 +125,39 @@ describe('the status says which camera PRV shows', () => {
     expect((await status()).previewCamera).toBeNull();
   });
 });
+
+describe('a source cut straight to program', () => {
+  const program = (source: number) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source } }) as unknown as Promise<{ statusCode: number; json: () => Record<string, any> }>;
+
+  it('puts the source on the main mixer and cuts it, and does not touch the preview mixer', async () => {
+    await setup();
+    const res = await program(2);
+    expect(res.statusCode).toBe(200);
+    expect(mock.mixerCalls).toEqual(['vm preview 2', 'vm cut 2']);
+    expect(res.json().program).toBe(2);
+  });
+
+  it('does nothing for the source that is on program already', async () => {
+    await setup();
+    await program(2);
+    mock.mixerCalls.length = 0;
+    expect((await program(2)).statusCode).toBe(200);
+    expect(mock.mixerCalls).toEqual([]);
+  });
+
+  it('leaves the picture in PRV alone, where a Take would swap it', async () => {
+    await setup();
+    await put({ source: 0 }); // PRV: clip player B on the camera, the preview mixer on B
+    const before = mock.mixerCalls.filter((c) => c.startsWith('pvw')).length;
+    await program(1);
+    expect(mock.mixerCalls.filter((c) => c.startsWith('pvw')).length).toBe(before);
+  });
+
+  it('refuses a source the replay does not have', async () => {
+    await setup();
+    const res = await program(9);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe('There is no source 10.');
+  });
+});
+

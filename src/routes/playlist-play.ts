@@ -239,7 +239,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   }, async (req, reply) => {
     if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
-    if (busy(groupId, 'b')) return reply.code(409).send({ error: 'Clip player B is playing a playlist. Stop it first.' });
+    if (isBusy(groupId, 'b')) return reply.code(409).send({ error: 'Clip player B is playing a playlist. Stop it first.' });
     const found = await clipPlayerOf(strom, groupId, 'b', false);
     if ('error' in found) return reply.code(found.status).send({ error: found.error });
 

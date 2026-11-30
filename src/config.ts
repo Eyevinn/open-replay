@@ -39,6 +39,10 @@ export interface Config {
   stromUrl: string | undefined;
   /** Key for a Strom that needs one, sent as a Bearer token. Empty for a local Strom without authentication. */
   stromAuthToken: string | undefined;
+  /** The Open Live whose productions can make a replay set. Optional: without it the production list answers 503. */
+  openLiveUrl: string | undefined;
+  /** Open Live's API key, sent as a Bearer token. Stays on this service. */
+  openLiveApiKey: string | undefined;
   /** Which encoders replay flows ask Strom for: `auto` (hardware first, then software), `hardware` or `software`. */
   encoderPreference: 'auto' | 'hardware' | 'software';
   /** How far behind the live edge a replay starts playing, in ms (Strom's `live` command). */
@@ -69,6 +73,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       oscAccessToken: optional('OSC_ACCESS_TOKEN'),
       stromUrl: optional('STROM_URL')?.replace(/\/+$/, ''),
       stromAuthToken: optional('STROM_AUTH_TOKEN'),
+      openLiveUrl: optional('OPEN_LIVE_URL')?.replace(/\/+$/, ''),
+      openLiveApiKey: optional('OPEN_LIVE_API_KEY'),
       encoderPreference: encoderPreference(optional('ENCODER_PREFERENCE')),
       liveMarginMs: liveMargin(optional('REPLAY_LIVE_MARGIN_MS')),
     };

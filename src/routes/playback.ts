@@ -1,6 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import type { DocumentScope } from 'nano';
 import { z } from 'zod';
+import type { Db } from '../db/index.js';
+import type { ReplaySetDoc } from '../db/replay-set-types.js';
 import { buildReplayFlow, CLIP_PLAYERS, clipBlockOf, clipInputOf, endpointOf, isCameraBlock, MAX_CAMERAS, MIXER_BLOCK, PREVIEW_BLOCK, replayGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
 import type { StromClient } from '../lib/strom.js';
@@ -44,6 +47,8 @@ const playbackSchema = z.discriminatedUnion('running', [
     programPath: z.string(),
     /** Each source with its own WHEP video, in mixer input order. */
     sources: z.array(z.object({ index: z.number().int(), label: z.string(), path: z.string() })),
+    /** The cameras of the replay in mixer input order: the TAMS flow each plays and its camera key (null when the replay was not started from a set). */
+    cameras: z.array(z.object({ index: z.number().int(), label: z.string(), flowId: z.string().nullable(), key: z.string().nullable() })),
     mixer: mixerSchema,
     /** The clip players this replay has, and the mixer input each is on, so a program or preview index past the cameras can be named. */
     clipPlayers: z.array(z.object({ player: z.enum(['a', 'b']), index: z.number().int(), label: z.string() })),
@@ -56,12 +61,6 @@ const playbackSchema = z.discriminatedUnion('running', [
   }),
 ]);
 type Playback = z.infer<typeof playbackSchema>;
-
-const startBody = z.object({
-  name: z.string().min(1).max(200),
-  srtUri: z.string().regex(/^srt:\/\/\S+$/, 'An SRT address, such as srt://127.0.0.1:5031?mode=caller'),
-  members: z.array(z.object({ streamId: z.string().min(1), label: z.string().min(1) })).min(1).max(MAX_CAMERAS),
-});
 
 export async function listFlows(strom: StromClient): Promise<StromFlow[]> {
   const r = await strom.request('/api/flows');
@@ -109,7 +108,21 @@ async function mixerState(strom: StromClient, flow: StromFlow): Promise<z.infer<
   return { program, preview: num(pvw.body['program_input']) };
 }
 
-async function describe(strom: StromClient, flow: StromFlow | undefined, groupId: string, liveMarginMs: number): Promise<Playback> {
+const flowIdOf = (b: StromBlock) => /\/flows\/([^/?#]+)/.exec(String(b.properties?.['source'] ?? ''))?.[1] ?? null;
+
+/** The camera key of each running flow id, from what the set's last start stored; empty when the replay did not start from a set or has been replaced. */
+async function runningKeys(db: Db | undefined, groupId: string, flow: StromFlow | undefined): Promise<Map<string, string>> {
+  if (!db || !flow) return new Map();
+  try {
+    const doc = (await (db.docs as unknown as DocumentScope<ReplaySetDoc>).get(groupId));
+    return doc.type === 'replay-set' && doc.running?.flowId === flow.id ? new Map(doc.running.cameras.map((c) => [c.flowId, c.key])) : new Map();
+  } catch {
+    // Camera keys are a convenience: a status never fails because they could not be read.
+    return new Map();
+  }
+}
+
+async function describe(strom: StromClient, flow: StromFlow | undefined, groupId: string, liveMarginMs: number, keys: Map<string, string> = new Map()): Promise<Playback> {
   if (!flow) return { running: false };
   const mixer = await mixerState(strom, flow);
   const blocks = flow.blocks ?? [];
@@ -129,6 +142,7 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, groupId
     previewPath: `${STROM_PROXY_PREFIX}/whep/${endpointOf(groupId, 'pvw')}`,
     programPath: `${STROM_PROXY_PREFIX}/whep/${endpointOf(groupId, 'pgm')}`,
     sources,
+    cameras: players.map((b, i) => ({ index: i, label: b.name ?? `Source ${i + 1}`, flowId: flowIdOf(b), key: keys.get(flowIdOf(b) ?? '') ?? null })),
     mixer,
     clipPlayers,
     liveMarginMs,
@@ -137,13 +151,13 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, groupId
   };
 }
 
-async function removeFlow(strom: StromClient, id: string) {
+export async function removeFlow(strom: StromClient, id: string) {
   await strom.request(`/api/flows/${id}/stop`, { method: 'POST' });
   await strom.request(`/api/flows/${id}`, { method: 'DELETE' });
 }
 
 /** Run the replay of a group on Strom: its sources side by side, a preview and a program, the program going out over SRT. */
-export async function playbackRoutes(app: FastifyInstance, opts: { services: Services }) {
+export async function playbackRoutes(app: FastifyInstance, opts: { services: Services; db?: Db }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const params = z.object({ groupId: z.string().min(1) });
   const error = z.object({ error: z.string() });
@@ -156,34 +170,8 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
   }, async (req, reply) => {
     if (!strom) return reply.code(503).send({ error: notReady });
     try {
-      return await describe(strom, flowOf(await listFlows(strom), req.params.groupId), req.params.groupId, liveMarginMs);
-    } catch (err) {
-      return reply.code(502).send({ error: failed(err) });
-    }
-  });
-
-  r.put('/groups/:groupId/playback', {
-    schema: {
-      tags: ['playback'],
-      description: 'Start the replay of a group, replacing one that is already running. Takes about 10 seconds to come up.',
-      params, body: startBody, response: { 200: playbackSchema, 502: error, 503: error },
-    },
-  }, async (req, reply) => {
-    if (!strom || !tams || !oscAccessToken) return reply.code(503).send({ error: notReady });
-    const { groupId } = req.params;
-    try {
-      const old = flowOf(await listFlows(strom), groupId);
-      if (old) await removeFlow(strom, old.id);
-      const flow = buildReplayFlow({ groupId, ...req.body }, tams.host, encoderPreference);
-      const created = await strom.request('/api/flows', { method: 'POST', json: flow });
-      const id = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
-      if (!id) return reply.code(502).send({ error: `Strom would not create the replay: ${JSON.stringify(created.body).slice(0, 200)}` });
-      await strom.request(`/api/osc/pat/${id}`, { method: 'PUT', json: { pat: oscAccessToken } });
-      const started = await strom.request(`/api/flows/${id}/start`, { method: 'POST' });
-      if (!started.ok) return reply.code(502).send({ error: `Strom would not start the replay (${started.status}).` });
-      // A new group starts paused at the first recorded segment. Put it on the live edge without waiting for a browser.
-      void goLiveWhenReady(strom, id, replayGroupOf(groupId), { marginMs: liveMarginMs, log: (m) => req.log.info(m) });
-      return await describe(strom, flowOf(await listFlows(strom), groupId), groupId, liveMarginMs);
+      const flow = flowOf(await listFlows(strom), req.params.groupId);
+      return await describe(strom, flow, req.params.groupId, liveMarginMs, await runningKeys(opts.db, req.params.groupId, flow));
     } catch (err) {
       return reply.code(502).send({ error: failed(err) });
     }
@@ -253,4 +241,34 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
       return reply.code(502).send({ error: failed(err) });
     }
   });
+}
+
+export interface StartRequest {
+  groupId: string;
+  name: string;
+  srtUri: string;
+  /** The cameras in mixer order: the TAMS flow, the name shown, and the camera key a clip keeps. */
+  members: { streamId: string; label: string; key?: string }[];
+}
+
+/**
+ * Builds and starts the replay flow of a group, replacing one that is running, and puts it on the live edge once it is
+ * ready. Throws when Strom cannot be reached or refuses; answers the flow id and the status.
+ */
+export async function startReplayFlow(services: Services, req: StartRequest, log: (msg: string) => void = () => undefined): Promise<{ flowId: string; status: Playback }> {
+  const { strom, tams, oscAccessToken, encoderPreference, liveMarginMs = 1500 } = services;
+  if (!strom || !tams || !oscAccessToken) throw new Error('Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to run replays.');
+  const old = flowOf(await listFlows(strom), req.groupId);
+  if (old) await removeFlow(strom, old.id);
+  const flow = buildReplayFlow(req, tams.host, encoderPreference);
+  const created = await strom.request('/api/flows', { method: 'POST', json: flow });
+  const id = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
+  if (!id) throw new Error(`Strom would not create the replay: ${JSON.stringify(created.body).slice(0, 200)}`);
+  await strom.request(`/api/osc/pat/${id}`, { method: 'PUT', json: { pat: oscAccessToken } });
+  const started = await strom.request(`/api/flows/${id}/start`, { method: 'POST' });
+  if (!started.ok) throw new Error(`Strom would not start the replay (${started.status}).`);
+  // A new group starts paused at the first recorded segment. Put it on the live edge without waiting for a browser.
+  void goLiveWhenReady(strom, id, replayGroupOf(req.groupId), { marginMs: liveMarginMs, log });
+  const flowNow = flowOf(await listFlows(strom), req.groupId);
+  return { flowId: id, status: await describe(strom, flowNow, req.groupId, liveMarginMs, new Map(req.members.flatMap((m) => (m.key ? [[m.streamId, m.key] as const] : [])))) };
 }

@@ -41,6 +41,8 @@ export const clipInput = z.object({
   name,
   /** The default camera: the stream (Open Replay source) the clip plays from. */
   streamId: z.string().min(1).max(100),
+  /** The camera's key in its replay set (ADR-0006), so another angle of the range can be found in the set. Old clips have none. */
+  cameraKey: z.string().min(1).max(100).optional(),
   /** The range on the group's axis, nanoseconds as decimal strings. */
   inT: taiNs,
   outT: taiNs,

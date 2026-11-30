@@ -182,12 +182,6 @@ describe('playback with a Strom', () => {
       globalThis.fetch = real;
     }
   });
-  it('refuses a replay without streams or with a bad address', async () => {
-    const app = await buildServer(base, db, { strom: new StromClient({ url: 'http://strom.test', key: undefined }) });
-    const put = (body: unknown) => app.inject({ method: 'PUT', url: '/api/v1/groups/g-1/playback', payload: body as object });
-    expect((await put({ name: 'x', srtUri: 'srt://h:1', members: [] })).statusCode).toBe(400);
-    expect((await put({ name: 'x', srtUri: 'http://h', members: [{ streamId: 'a', label: 'A' }] })).statusCode).toBe(400);
-  });
 });
 
 describe('goLiveWhenReady', () => {

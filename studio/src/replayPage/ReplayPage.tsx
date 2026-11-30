@@ -172,7 +172,7 @@ export function ReplayPage({
       <div className="rp" ref={app}>
         <header className="rp-head">
           <h1>{title}</h1>
-          <ViewSwitch mode={screens.mode} onChange={screens.setMode} />
+          <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} />
           <PanelStrip shown={shown} toggle={toggle} />
           <span className="sp" />
           {connected ? (

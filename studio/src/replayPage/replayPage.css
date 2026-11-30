@@ -36,6 +36,9 @@ body.rp-lock{overflow:hidden}
 .rp .rp-vseg button{background:none;border:none;border-radius:0;color:var(--dim);font-size:13px;font-weight:600;padding:5px 11px}
 .rp .rp-vseg button+button{border-left:1px solid var(--line2)}
 .rp .rp-vseg button.on{background:var(--teal);color:var(--tealText)}
+@keyframes rp-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+.rp .rp-vseg button.shake{animation:rp-shake .3s ease}
+.rp .rp-vseg button:not(.on){color:var(--faint)}
 .rp .rp-head .gear:hover{color:var(--text);border-color:#666}
 
 .rp .rp-pill{display:inline-flex;align-items:center;gap:9px;border:1px solid var(--line2);border-radius:9px;padding:7px 16px;font-size:16px;font-weight:600;background:#202020;color:var(--text)}

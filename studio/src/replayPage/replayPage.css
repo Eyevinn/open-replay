@@ -63,7 +63,7 @@ body.rp-lock{overflow:hidden}
 .rp .phead{display:flex;align-items:center;gap:10px;margin-bottom:12px}
 .rp .phead .sp{flex:1}
 /* the program picture: 16:9; until the fit (layout.ts) sets an inline width, and on a phone, it is the viewer minus the meter box; the rest of its style is in viewer.css */
-.rp #vid,.rp #vid2{aspect-ratio:16/9;width:calc(100% - 64px);background:#000}
+.rp #vid,.rp #vid2{aspect-ratio:16/9;width:calc(100% - 96px);background:#000}
 
 /* phone width: one column, the page scrolls */
 @media (max-width:700px){

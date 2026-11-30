@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appHeightFor, bothScreenWidth, meterOffset, METER_WIDTH, SCREEN_GAP, zoomFor } from './layout'
+import { appHeightFor, bothScreenWidth, meterOffset, SCREEN_GAP, zoomFor } from './layout'
 
 describe('zoomFor', () => {
   it('is 1 at the design size', () => expect(zoomFor(1440, 880)).toBe(1))
@@ -32,14 +32,14 @@ describe('meterOffset', () => {
 })
 
 describe('bothScreenWidth', () => {
-  it('is (viewer - 86) / 2 at the design size: about 310 in a 705.6 px viewer (the meter box is 64 wide)', () => {
-    expect(bothScreenWidth(705.6)).toBeCloseTo(309.8, 5)
-    expect(Math.round(bothScreenWidth(705.6))).toBe(310)
+  it('is (viewer - 118) / 2 at the design size: about 294 in a 705.6 px viewer', () => {
+    expect(bothScreenWidth(705.6)).toBeCloseTo(293.8, 5)
+    expect(Math.round(bothScreenWidth(705.6))).toBe(294)
   })
   it('leaves 16 px at the sides: meter box, two screens and the gap fill the rest', () => {
     const w = bothScreenWidth(800)
-    expect(METER_WIDTH + 2 * w + SCREEN_GAP).toBe(800 - 16)
+    expect(96 + 2 * w + SCREEN_GAP).toBe(800 - 16)
   })
   it('is never negative on a tiny viewer', () => expect(bothScreenWidth(0)).toBe(0))
-  it('grows with a wider viewer', () => expect(bothScreenWidth(1000)).toBe(457))
+  it('grows with a wider viewer', () => expect(bothScreenWidth(1000)).toBe(441))
 })

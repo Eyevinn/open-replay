@@ -59,8 +59,8 @@ describe('fitPlayer without the Cameras panel', () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 880 })
     const stop = startFit(q('.rp'))
-    // (168.75 + 248) * 16 / 9 = 741 is over the room (700 - 64 = 636): the picture takes all of it.
-    expect(q('#vid').style.width).toBe('636px')
+    // (168.75 + 248) * 16 / 9 = 741 is over the room (700 - 96 = 604): the picture takes all of it.
+    expect(q('#vid').style.width).toBe('604px')
     stop()
   })
 

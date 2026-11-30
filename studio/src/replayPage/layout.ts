@@ -16,12 +16,10 @@ export const appHeightFor = (windowHeight: number, zoom: number): number => wind
 /** How far the meter box sits from the viewer's left edge so that the pair (meters, then picture) is centred in it. */
 export const meterOffset = (viewerWidth: number, pictureWidth: number, meterWidth: number): number => Math.max(0, (viewerWidth - pictureWidth - meterWidth) / 2)
 
-/** The meter box's width: the same number is in viewer.css (`.rp-vleft`) and replayPage.css (`#vid`, `#vid2`). */
-export const METER_WIDTH = 64
+/** Both screens: the meter box (96) and the 6 px between the screens are counted so that 16 px stay free at the sides. */
+export const BOTH_MARGIN = 118
 /** The space between the two screens: room for the active screen's 3 px frame, 3 px outside the picture. */
 export const SCREEN_GAP = 6
-/** Both screens: the meter box and the 6 px between the screens are counted so that 16 px stay free at the sides. */
-export const BOTH_MARGIN = METER_WIDTH + SCREEN_GAP + 16
 
 /**
  * The width of each screen in Both: half of what is left of the viewer. The height is 16:9 of it.
@@ -91,7 +89,7 @@ export function startFit(app: HTMLElement): () => void {
       if (meters) meters.style.marginLeft = ''
       return
     }
-    const maxW = viewer.clientWidth - METER_WIDTH // room for the meter box (#3) and space either side of the picture
+    const maxW = viewer.clientWidth - 96 // room for the meter box (#3) and space either side of the picture
     const padB = parseFloat(getComputedStyle(main).paddingBottom) || 0
     // In Both the viewer is as tall as one big screen would make it, so the page does not jump on a switch; the
     // two smaller screens sit in the middle of it. Alone, the picture sets the height itself.

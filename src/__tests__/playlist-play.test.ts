@@ -469,18 +469,29 @@ describe('a camera in PRV while clip player B has run a playlist', () => {
     expect((await app.inject(url('?player=b'))).json().state).toBe('stopped');
   });
 
-  it('refuses while B is on program, and leaves the playlist on air alone', async () => {
+  it('uses clip player A for PRV while B is on program, and leaves the playlist on air alone', async () => {
     mock.setRest('studio-g1', sec(T0 + 5), true);
     const { playlist } = await library();
     expect((await runOnB(playlist)).statusCode).toBe(200);
     const status = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
     const b = status.clipPlayers.find((p: { player: string }) => p.player === 'b').index as number;
+    const a = status.clipPlayers.find((p: { player: string }) => p.player === 'a').index as number;
     expect((await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: b } })).statusCode).toBe(200);
-    const refused = await preview();
-    expect(refused.statusCode).toBe(409);
-    expect(refused.json().error).toMatch(/on program/);
+    const shown = await preview();
+    expect(shown.statusCode).toBe(200);
+    expect(shown.json().player).toBe('a');
+    expect(shown.json().stoppedPlaylist).toBeUndefined();
+    // The playlist on B, which is on air, keeps running, and PRV now shows clip player A.
     expect((await app.inject(url('?player=b'))).json().running).toBe(true);
+    const after = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
+    expect(after.mixer).toMatchObject({ program: b, preview: a });
+    expect(after.previewCamera).toBe(0);
     await app.inject({ method: 'DELETE', url: url('?player=b') });
+  });
+
+  it('uses clip player B for PRV while A or a camera is on program', async () => {
+    mock.setRest('studio-g1', sec(T0 + 5), true);
+    expect((await preview()).json().player).toBe('b');
   });
 
   it('does not say a playlist was stopped when none ran, or one only ran to its end', async () => {

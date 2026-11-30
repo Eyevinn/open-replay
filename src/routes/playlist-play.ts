@@ -234,19 +234,23 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         /** Play from there at 1x. Left out: play when the cameras' replay is live, else wait on the frame. */
         play: z.boolean().optional(),
       }),
-      response: { 200: z.object({ player: z.literal('b'), source: z.number().int(), at: z.string(), playing: z.boolean(), stoppedPlaylist: z.boolean().optional() }), 404: error, 409: error, 502: error, 503: error },
+      response: { 200: z.object({ player: z.enum(['a', 'b']), source: z.number().int(), at: z.string(), playing: z.boolean(), stoppedPlaylist: z.boolean().optional() }), 404: error, 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
     if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
-    const found = await clipPlayerOf(strom, groupId, 'b', false);
+    // PRV's player is the clip player that is not on program: B, or A once B has been taken (ADR-0007).
+    const flow = flowOf(await listFlows(strom), groupId);
+    if (!flow) return reply.code(409).send({ error: 'This group has no running replay. Start it first.' });
+    const onAir = await programInput(strom, flow);
+    const player: ClipPlayer = onAir !== null && onAir === clipInputIn(flow, 'b') ? 'a' : 'b';
+    const found = await clipPlayerOf(strom, groupId, player, false);
     if ('error' in found) return reply.code(found.status).send({ error: found.error });
-    // B is on air (after a Take): cueing a camera on it would change the program, not PRV. PRV is then fed by the mixer's own preview.
-    if (await programInput(strom, found.flow) === found.input) return reply.code(409).send({ error: 'Clip player B is on program. Put the camera in preview with the mixer, or take B back first.' });
+    if (found.input === onAir) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is on program, and there is no other clip player for PRV.` });
 
-    // PRV is one screen: picking a camera for it takes B over, so a playlist running there is stopped rather than refusing the pick.
-    const running = runners.get(keyOf(groupId, 'b'));
-    const stoppedPlaylist = running !== undefined && isBusy(groupId, 'b');
+    // PRV is one screen: picking a camera for it takes its player over, so a playlist running there is stopped rather than refusing the pick.
+    const running = runners.get(keyOf(groupId, player));
+    const stoppedPlaylist = running !== undefined && isBusy(groupId, player);
     if (stoppedPlaylist) await running.runner.stop();
 
     const block = (found.flow.blocks ?? []).find((b) => b.id === `cam${req.body.source + 1}`);
@@ -256,7 +260,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     try {
       const { at, playing } = await cueCameraOnB(strom, { flowId: found.flowId, groupId, bGroup: found.group, camera, index: req.body.source, at: req.body.at, play: req.body.play });
       await showInPreview(strom, found.flow, found.input);
-      return { player: 'b' as const, source: req.body.source, at, playing, ...(stoppedPlaylist ? { stoppedPlaylist: true } : {}) };
+      return { player, source: req.body.source, at, playing, ...(stoppedPlaylist ? { stoppedPlaylist: true } : {}) };
     } catch (err) {
       if (err instanceof PrvCameraError) return reply.code(409).send({ error: err.message });
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });

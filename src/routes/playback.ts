@@ -120,15 +120,16 @@ export async function programInput(strom: StromClient, flow: StromFlow): Promise
 const flowIdOf = (b: StromBlock) => /\/flows\/([^/?#]+)/.exec(String(b.properties?.['source'] ?? ''))?.[1] ?? null;
 
 /**
- * Which camera clip player B shows in PRV (ADR-0007), as its index among the cameras; null when PRV is not on B, or B holds a clip.
+ * Which camera PRV's clip player shows (ADR-0007), as its index among the cameras; null when PRV is not on a clip player, or it holds a clip.
  * It is read from the source B plays, not from the ref of its cue: a `live` or a seek out of the cue drops the cue and its ref,
  * and B still shows the camera. A clip put on B by the clip route has a `clip-` ref and is not a camera.
  */
 async function previewCameraOf(strom: StromClient, flow: StromFlow, groupId: string, mixer: z.infer<typeof mixerSchema>): Promise<number | null> {
-  const input = clipInputIn(flow, 'b');
-  if (input === null || mixer.preview !== input) return null;
+  // PRV's player is the clip player whose input the preview mixer shows: B normally, A while B is on program.
+  const player = CLIP_PLAYERS.find((p) => clipInputIn(flow, p) === mixer.preview);
+  if (!player) return null;
   try {
-    const st = await strom.request(`/api/replay/${flow.id}/${encodeURIComponent(clipGroupOf(groupId, 'b'))}/state`);
+    const st = await strom.request(`/api/replay/${flow.id}/${encodeURIComponent(clipGroupOf(groupId, player))}/state`);
     const ref = (st.body['queue'] as { clip_ref?: unknown } | undefined)?.clip_ref;
     if (typeof ref === 'string' && !ref.startsWith(PRV_CAMERA_REF)) return null;
     const angles = st.body['angles'] as { source?: unknown }[] | undefined;

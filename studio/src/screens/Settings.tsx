@@ -80,7 +80,7 @@ export function SettingsScreen() {
         <p className="muted">Groups and outputs are kept in this browser. Marks, clips and playlists are kept by the Open Replay API. The recordings are not touched.</p>
         {confirmReset ? (
           <span className="confirm">
-            Forget all groups and outputs?
+            Forget all outputs?
             <button className="danger" onClick={() => { actions.clearStudioData(); setConfirmReset(false) }}>
               Forget them
             </button>

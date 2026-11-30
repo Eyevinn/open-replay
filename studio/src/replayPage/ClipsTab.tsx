@@ -15,6 +15,7 @@ import { mmss } from './quickLogic'
 import { filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
 import type { ViewMode } from './viewerPrefs'
+import type { ReplayView } from '../lib/replayV3/types'
 import type { ClippingCtl } from './useClipping'
 import { cameraText } from './cameraLabelLogic'
 import './clipsTab.css'
@@ -49,7 +50,7 @@ const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel's tab row and body (#9): Clips and Playlist and the Playlist tab (#10). */
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both' }: ClipsTabProps & { client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode }) {
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView }: ClipsTabProps & { client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView }) {
   const [tab, setTab] = useState<SideTab>(loadTab)
   useEffect(() => onTab?.(tab), [tab, onTab])
   const open = (t: SideTab) => {
@@ -96,14 +97,14 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
         </button>
       </div>
       <div id="sideBody" className="sidebody">
-        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} />}
-        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} card={card} ctl={ctl} />}
+        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} />}
+        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} card={card} ctl={ctl} cue={cue} cuedView={cuedView} />}
       </div>
     </div>
   )
 }
 
-function ClipList({ client, clipping, prv, mode, speed, setSpeed, groupId, cameraName, card, tags, hooks, filter, setFilter, playlists }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
+function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupId, cameraName, card, tags, hooks, filter, setFilter, playlists }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; playOn?: (clip: Clip) => Promise<boolean> | boolean; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
   const tagDocs = useSyncExternalStore(tags.subscribe, tags.tags)
   const ordered = useMemo(() => orderTags(tagDocs), [tagDocs])
   const [loaded, setLoaded] = useState(false)
@@ -130,11 +131,13 @@ function ClipList({ client, clipping, prv, mode, speed, setSpeed, groupId, camer
   const rows = frozen.current ?? live
   const selected = card.clip?.id ?? null
 
-  // One click only selects. A double-click loads the clip in PRV (clip player B). Play always plays on PGM: the cameras'
-  // timeline, which is what PGM shows. Neither changes the other screen, and a PRV clip never touches clip player A.
+  // One click only selects. A double-click loads the clip in PRV. Play plays on the selected screen's clip player (PRV's, or PGM's cut to
+  // program); on a replay without clip players it plays through the cameras' timeline. Neither changes the other screen.
   const select = (c: Clip) => card.pick(c.id)
   const play = async (c: Clip) => {
     select(c)
+    // On a clip player, on the screen that is selected (PRV's player, or PGM's, which is cut to program). The cameras' group is left alone.
+    if (playOn && (await playOn(c))) return
     if (mode === 'prv') toast(`Playing ${c.name} on PGM`)
     await clipping.openClip(c)
     if (!speed) setSpeed(1)

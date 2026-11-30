@@ -160,6 +160,72 @@ describe('switching the active screen', () => {
   })
 })
 
+describe('each screen follows the player that feeds it (ADR-0007)', () => {
+  /** Three players: the cameras (live), clip player A (paused on a clip), clip player B (live); `extra` says which feeds which screen. */
+  const feed = (extra: (p: { cams: ReturnType<typeof fakeReplayClient>; a: ReturnType<typeof fakeReplayClient>; b: ReturnType<typeof fakeReplayClient> }) => object) => {
+    localStorage.setItem('rp.viewMode', 'both')
+    const cams = fakeReplayClient(viewOf(1))
+    const a = fakeReplayClient(viewOf(0, 900))
+    const b = fakeReplayClient(viewOf(1))
+    const out = render(<ReplayPage title="G" client={cams.client} {...extra({ cams, a, b })} programUrl="p" previewUrl="v" />)
+    return { cams, a, b, ...out, prv: () => fireEvent.pointerDown(out.container.querySelector('#vid2')!), pgm: () => fireEvent.pointerDown(out.container.querySelector('#vid')!) }
+  }
+  const back = () => key('ArrowLeft', { shiftKey: true })
+
+  it('PGM drives clip player A while a playlist is on program, and leaves the cameras alone', () => {
+    const m = feed(({ a }) => ({ programClient: a.client, prvClient: null }))
+    back()
+    expect(m.a.send).toHaveBeenCalled()
+    expect(m.cams.send).not.toHaveBeenCalled()
+  })
+
+  it('after a Take PGM drives clip player B and PRV drives the cameras', () => {
+    const m = feed(({ b, cams }) => ({ programClient: b.client, prvClient: cams.client }))
+    back() // PGM is active at first
+    expect(m.b.send).toHaveBeenCalledTimes(1)
+    expect(m.cams.send).not.toHaveBeenCalled()
+    m.prv()
+    back()
+    expect(m.cams.send).toHaveBeenCalledTimes(1)
+    expect(m.b.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows each screen\'s own time: PRV on clip player B is not PGM\'s', () => {
+    const m = feed(({ a, b }) => ({ programClient: a.client, prvClient: b.client, prv: { groupId: 'g1', streamId: () => null, angle: null } }))
+    const tc = (id: string) => m.container.querySelector(`#${id} .rp-tc`)!.textContent
+    // A is paused at 900 s, B is live at 1800 s: two different timecodes.
+    expect(tc('vid')).not.toBe(tc('vid2'))
+  })
+
+  it('PRV only mirrors PGM when both show the cameras, and sends nothing', () => {
+    const m = feed(() => ({ prvClient: null }))
+    m.prv()
+    back()
+    expect(m.cams.send).not.toHaveBeenCalled()
+    expect(m.a.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('PRV on a camera at a time of its own, on clip player B (ADR-0007)', () => {
+  /** PGM plays at 100 %; clip player B holds the whole-recording cue the backend gives a camera, paused at 900 s. */
+  const setupCamera = () => {
+    localStorage.setItem('rp.viewMode', 'both')
+    const pgm = fakeReplayClient(viewOf(1))
+    const bView = viewOf(0, 900)
+    const b = fakeReplayClient({ ...bView, motion: { ...bView.motion, cue: { in: inst(0), out: inst(7200), endAction: 'freeze' } } })
+    const out = render(<ReplayPage title="G" client={pgm.client} clientB={b.client} prvCamera programUrl="p" previewUrl="v" />)
+    return { pgm, b, ...out, prv: () => fireEvent.pointerDown(out.container.querySelector('#vid2')!) }
+  }
+
+  it('sends PRV\'s transport to clip player B and nothing to PGM', () => {
+    const m = setupCamera()
+    m.prv()
+    key('ArrowLeft', { shiftKey: true })
+    expect(m.b.send).toHaveBeenCalled()
+    expect(m.pgm.send).not.toHaveBeenCalled()
+  })
+})
+
 describe('PRV active on a camera (no clip on PRV)', () => {
   it('the keys, buttons, timeline and fader send nothing to either client', () => {
     const m = setup({ prvClip: false })

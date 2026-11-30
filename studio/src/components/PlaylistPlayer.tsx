@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { EndAction, Group, Playlist } from '../model'
+import type { EndAction, GroupRef, Playlist } from '../model'
 import { actions } from '../state/store'
 import { playlistRun, playPlaylist, stopPlaylist, type PlaylistRun } from '../lib/replayApi'
 
@@ -18,7 +18,7 @@ const say = (r: PlaylistRun, playlist: Playlist): string => {
 }
 
 /** Play a playlist on clip player A of a group's replay, and follow its progress. */
-export function PlaylistPlayer({ playlist, groups, onRun, compact }: { playlist: Playlist; groups: Group[]; onRun?: (run: PlaylistRun) => void; compact?: boolean }) {
+export function PlaylistPlayer({ playlist, groups, onRun, compact }: { playlist: Playlist; groups: GroupRef[]; onRun?: (run: PlaylistRun) => void; compact?: boolean }) {
   const [groupId, setGroupId] = useState(groups[0]?.id ?? '')
   const [run, setRun] = useState<PlaylistRun>({ running: false })
   const [error, setError] = useState('')

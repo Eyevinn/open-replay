@@ -15,10 +15,10 @@ export function programLabel(status: Running, mixer: Mixer): string | null {
  * or from Strom. The program viewer's camera name and the Angles row both read this one value.
  */
 export function useMixerPoll(groupId: string, status: Running, everyMs = 3000): [Mixer, (m: Mixer) => void] {
-  const [mixer, setMixer] = useState<Mixer>(status.mixer)
+  const [mixer, setMixer] = useState<Mixer>({ ...status.mixer, previewCamera: status.previewCamera })
   useEffect(() => {
     const id = setInterval(() => {
-      replayStatus(groupId).then((s) => s.running && setMixer(s.mixer), () => {})
+      replayStatus(groupId).then((s) => s.running && setMixer({ ...s.mixer, previewCamera: s.previewCamera }), () => {})
     }, everyMs)
     return () => clearInterval(id)
   }, [groupId, everyMs])

@@ -46,6 +46,7 @@ beforeEach(() => {
   api.length = 0
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   vi.spyOn(replayApi, 'setPreview').mockImplementation(async (_g, i) => (api.push(`preview ${i}`), { program: null, preview: i }))
+  vi.spyOn(replayApi, 'cutToProgram').mockImplementation(async (_g, i) => (api.push(`cut ${i}`), { program: i, preview: null }))
   vi.spyOn(replayApi, 'take').mockImplementation(async () => (api.push('take'), { program: null, preview: null }))
   saveClip = vi.spyOn(actions, 'saveClip').mockImplementation(async (c) => ({ id: 'clip:9', number: 9, name: 'Clip 9', tags: [], ...c }) as never)
   addMark = vi.spyOn(actions, 'addMark').mockReturnValue('mark:9')
@@ -116,15 +117,17 @@ const cmds = (s: { send: { mock: { calls: unknown[][] } } }) => s.send.mock.call
 const flag = (name: 'in' | 'out') => document.querySelector(`.io.${name}`)
 const settle = () => act(async () => {})
 
-describe('camera tiles fill (#56)', () => {
-  it('fill follows the mode: on with both screens, off with one', () => {
+describe('camera tiles keep their own size', () => {
+  // #56 made the tiles grow to fill the room with both screens showing. In this build they keep the small single row: the filled strip
+  // grew to two rows of large tiles and overflowed its panel in a small window, and its size changed between loads.
+  it('the tiles do not fill the panel, whichever screens show', () => {
     const m = setup()
     const angles = () => m.container.querySelector('#angles')!
-    expect(angles().classList.contains('fill')).toBe(true)
+    expect(angles().classList.contains('fill')).toBe(false)
     fireEvent.click(screen.getByTitle('Hide PRV'))
     expect(angles().classList.contains('fill')).toBe(false)
     fireEvent.click(screen.getByTitle('Show PRV'))
-    expect(angles().classList.contains('fill')).toBe(true)
+    expect(angles().classList.contains('fill')).toBe(false)
   })
 })
 
@@ -153,18 +156,18 @@ describe('camera tiles and keys 1 to 9', () => {
     await settle()
     expect(api).toEqual([])
   })
-  it('with PGM active a click is set preview, then take, as today', async () => {
+  it('with PGM active a click cuts the camera straight to program, and leaves the preview alone', async () => {
     const m = setup()
     fireEvent.click(m.tile(1))
     await settle()
-    expect(api).toEqual(['preview 1', 'take'])
+    expect(api).toEqual(['cut 1'])
     none(m.pgm, m.b)
   })
-  it('with PGM active a key is set preview, then take', async () => {
+  it('with PGM active a key cuts the camera straight to program', async () => {
     const m = setup()
     key('2')
     await settle()
-    expect(api).toEqual(['preview 1', 'take'])
+    expect(api).toEqual(['cut 1'])
   })
   it('the highlighted tile is the active screen\'s camera, and follows a switch', () => {
     const m = setup()

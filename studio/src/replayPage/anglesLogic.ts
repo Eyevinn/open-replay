@@ -36,26 +36,29 @@ export interface Sticky {
 }
 
 /**
- * The one function every camera switch goes through. Sticks the camera on the running playlist entry, else on the open
- * clip, else only switches the output. #7 and #10 fill the `stick` hooks; until then both are null.
+ * The one function every camera switch on PGM goes through. It cuts the camera straight to program and leaves the preview as it is
+ * (no swap), then sticks the camera on the running playlist entry, else on the open clip, else only switches the output.
  */
 export async function switchCamera(
   groupId: string,
   source: ReplaySource,
   program: number | null,
   sticky: Sticky,
-  api: { setPreview: (g: string, i: number) => Promise<unknown>; take: (g: string) => Promise<unknown> },
+  api: { cut: (g: string, i: number) => Promise<unknown> },
 ): Promise<{ toast: string | null }> {
-  if (source.index !== program) {
-    await api.setPreview(groupId, source.index)
-    await api.take(groupId)
-  }
+  if (source.index !== program) await api.cut(groupId, source.index)
   if (sticky.entry && sticky.entry.camera !== source.index) return { toast: `${sticky.entry.clip} in ${sticky.entry.playlist}: ${source.label}` }
   if (!sticky.entry && sticky.clip && sticky.clip.camera !== source.index) return { toast: `${sticky.clip.name}: ${source.label}` }
   return { toast: null }
 }
 
-/** A camera click with PRV active: only the preview is set. It is never taken, so the program is not touched. */
-export async function previewCamera(groupId: string, source: ReplaySource, preview: number | null, api: { setPreview: (g: string, i: number) => Promise<unknown> }): Promise<void> {
-  if (source.index !== preview) await api.setPreview(groupId, source.index)
+/**
+ * A camera click with PRV active: PRV shows that camera (at a time of its own, on clip player B when the replay has one).
+ * It is never taken, so the program is not touched.
+ */
+export async function previewCamera(groupId: string, source: ReplaySource, shown: number | null, api: { show: (g: string, i: number) => Promise<unknown> }): Promise<{ stoppedPlaylist: boolean; player: 'a' | 'b' | null }> {
+  if (source.index === shown) return { stoppedPlaylist: false, player: null }
+  const r = await api.show(groupId, source.index)
+  const player = typeof r === 'object' && r !== null && 'player' in r && (r.player === 'a' || r.player === 'b') ? r.player : null
+  return { stoppedPlaylist: typeof r === 'object' && r !== null && 'stoppedPlaylist' in r && r.stoppedPlaylist === true, player }
 }

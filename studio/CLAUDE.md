@@ -32,10 +32,12 @@ pnpm typecheck && pnpm build && pnpm test
 
 - `src/lib/replayV3/`: the client for Strom's replay API (typed state, exact `t` times in nanoseconds, events).
   `normalize.ts` is the only place that reads Strom's JSON.
-- `src/lib/replayApi.ts` and `src/lib/libraryApi.ts`: the Open Replay API (replay status, preview, take,
-  playlists and clips on the clip players; marks, clips and playlists).
+- `src/lib/replayApi.ts`, `src/lib/replaySetsApi.ts` and `src/lib/libraryApi.ts`: the Open Replay API (replay
+  status, preview, take, playlists and clips on the clip players; replay sets and starting a replay; marks, clips
+  and playlists).
 - `src/state/store.ts`: the data layer. Marks, clips and playlists live on the API and are shown at once, sent in
-  order and put back if refused; groups and outputs stay in the browser.
+  order and put back if refused; replay sets (how a replay finds its cameras, ADR-0006) live on the API too; only
+  outputs and settings stay in the browser.
 - `src/App.tsx`, `src/components/`, `src/screens/`: the replay page and the other screens.
 - `README.md` has the details and how to run the whole stack.
 

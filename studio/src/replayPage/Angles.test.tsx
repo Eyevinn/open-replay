@@ -23,6 +23,8 @@ const calls: string[] = []
 beforeEach(() => {
   calls.length = 0
   vi.spyOn(replayApi, 'setPreview').mockImplementation(async (_g, i) => (calls.push(`preview ${i}`), { program: null, preview: i }))
+  vi.spyOn(replayApi, 'previewCameraAt').mockImplementation(async (_g, i) => (calls.push(`prv camera ${i}`), { player: 'b' as const, source: i, at: '1', playing: true }))
+  vi.spyOn(replayApi, 'cutToProgram').mockImplementation(async (_g, i) => (calls.push(`cut ${i}`), { program: i, preview: null }))
   vi.spyOn(replayApi, 'take').mockImplementation(async () => (calls.push('take'), { program: null, preview: null }))
   vi.mocked(toast).mockClear()
 })
@@ -52,11 +54,11 @@ describe('the Angles row', () => {
     expect(screen.getByTestId('angle-0').className).not.toContain('on')
   })
 
-  it('sends preview then take on a click', async () => {
+  it('cuts the camera straight to program on a click, and leaves the preview alone', async () => {
     show(0)
     fireEvent.click(screen.getByTestId('angle-2'))
     expect(screen.getByTestId('angle-2').className).toContain('on')
-    await waitFor(() => expect(calls).toEqual(['preview 2', 'take']))
+    await waitFor(() => expect(calls).toEqual(['cut 2']))
   })
 
   it('sends nothing for the tile on program', () => {
@@ -68,7 +70,7 @@ describe('the Angles row', () => {
   it('switches with keys 1 to 9, and ignores a key with no tile', async () => {
     show(0)
     key('2')
-    await waitFor(() => expect(calls).toEqual(['preview 1', 'take']))
+    await waitFor(() => expect(calls).toEqual(['cut 1']))
     calls.length = 0
     key('9')
     expect(calls).toEqual([])
@@ -100,7 +102,7 @@ describe('the Angles row', () => {
   })
 
   it('rolls back and shows a toast when the switch fails', async () => {
-    vi.spyOn(replayApi, 'take').mockRejectedValue(new Error('503'))
+    vi.spyOn(replayApi, 'cutToProgram').mockRejectedValue(new Error('503'))
     show(0)
     fireEvent.click(screen.getByTestId('angle-1'))
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Could not switch to Camera 2: 503'))
@@ -125,6 +127,76 @@ describe('the mixer poll', () => {
     expect(result.current[0].program).toBe(0)
     await act(async () => void (await vi.advanceTimersByTimeAsync(3000)))
     expect(result.current[0].program).toBe(2)
+    vi.useRealTimers()
+  })
+})
+
+describe('a camera click with PRV selected, on a replay with clip player B (ADR-0007)', () => {
+  const prv = (over: Partial<Parameters<typeof Angles>[0]> = {}) =>
+    render(<Angles groupId="g" sources={sources} program={0} screen="prv" preview={1} prvOnClipPlayer {...over} />)
+  const tile = (i: number) => screen.getByTestId(`angle-${i}`)
+
+  it('shows the camera at a time of its own on clip player B, and never takes', async () => {
+    const onPreview = vi.fn()
+    prv({ onPreview })
+    fireEvent.click(tile(2))
+    await waitFor(() => expect(onPreview).toHaveBeenCalledWith(2, 'b'))
+    expect(calls).toEqual(['prv camera 2'])
+  })
+
+  it('tells which clip player took the camera, so the page can follow it (clip player A while B is on program)', async () => {
+    vi.spyOn(replayApi, 'previewCameraAt').mockResolvedValue({ player: 'a', source: 2, at: '1', playing: true })
+    const onPreview = vi.fn()
+    prv({ onPreview })
+    fireEvent.click(tile(2))
+    await waitFor(() => expect(onPreview).toHaveBeenCalledWith(2, 'a'))
+  })
+
+  it('does nothing for the camera PRV shows already', () => {
+    prv()
+    fireEvent.click(tile(1))
+    expect(calls).toEqual([])
+  })
+
+  it('outlines the camera PRV shows, not the one on program', () => {
+    prv()
+    expect(tile(1).className).toContain('on')
+    expect(tile(0).className).not.toContain('on')
+  })
+
+  it('says so, and goes back to the outline it had, when clip player B refuses', async () => {
+    vi.spyOn(replayApi, 'previewCameraAt').mockRejectedValue(new Error('Clip player B is not ready yet'))
+    prv()
+    fireEvent.click(tile(2))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Could not preview Camera 3: Clip player B is not ready yet'))
+    expect(tile(1).className).toContain('on')
+  })
+
+  it('says a playlist on PRV was stopped when the click took clip player B over from it', async () => {
+    vi.spyOn(replayApi, 'previewCameraAt').mockResolvedValue({ player: 'b', source: 2, at: '1', playing: true, stoppedPlaylist: true })
+    prv()
+    fireEvent.click(tile(2))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('The playlist on PRV was stopped to show this camera.'))
+  })
+
+  it('keeps setting the mixer preview on a replay without clip player B', async () => {
+    prv({ prvOnClipPlayer: false })
+    fireEvent.click(tile(2))
+    await waitFor(() => expect(calls).toEqual(['preview 2']))
+  })
+})
+
+describe('the mixer poll and PRV\'s camera', () => {
+  it('carries the camera PRV shows from the status, at first and on every poll', async () => {
+    vi.useFakeTimers()
+    const status = { running: true, mixer: { program: 0, preview: 3 }, previewCamera: 1 } as never
+    vi.spyOn(replayApi, 'replayStatus').mockResolvedValue({ running: true, mixer: { program: 0, preview: 3 }, previewCamera: 2 } as never)
+    const { result } = renderHook(() => useMixerPoll('g', status))
+    expect(result.current[0]).toEqual({ program: 0, preview: 3, previewCamera: 1 })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3100)
+    })
+    expect(result.current[0]).toEqual({ program: 0, preview: 3, previewCamera: 2 })
     vi.useRealTimers()
   })
 })

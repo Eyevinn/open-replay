@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Icon } from '../app/icons'
 import { formatClipLength, formatSpeed } from '../lib/format'
 import type { PlaylistRun } from '../lib/replayApi'
-import { SPEEDS, type Group, type Playlist } from '../model'
+import { SPEEDS, type GroupRef, type Playlist } from '../model'
 import { actions, useData } from '../state/store'
 import { PlaylistPlayer } from './PlaylistPlayer'
 
@@ -11,7 +11,7 @@ import { PlaylistPlayer } from './PlaylistPlayer'
  * this group, set each item's speed, play it on clip player A. Clips are added from the library here, or straight from
  * the controls with "Save clip and add".
  */
-export function PlaylistPanel({ group, activeId, onActive, onClose }: { group: Group; activeId: string | null; onActive: (id: string) => void; onClose: () => void }) {
+export function PlaylistPanel({ group, activeId, onActive, onClose }: { group: GroupRef; activeId: string | null; onActive: (id: string) => void; onClose: () => void }) {
   const { playlists: all, clips } = useData()
   const playlists = all.filter((p) => p.groupId === group.id)
   const [name, setName] = useState('')

@@ -55,8 +55,10 @@ export function lowestLeft(app: ParentNode): { panel: HTMLElement; content: Elem
  */
 export function startFit(app: HTMLElement): () => void {
   let zoom = 1
+  // The page sits beside the side menu, so it fits the room it has, not the window's width.
+  const roomWidth = () => app.parentElement?.clientWidth || window.innerWidth
   const scaleApp = (z?: number) => {
-    zoom = z ?? zoomFor(window.innerWidth, window.innerHeight)
+    zoom = z ?? zoomFor(roomWidth(), window.innerHeight)
     app.style.zoom = String(zoom)
     app.style.height = `${appHeightFor(window.innerHeight, zoom)}px`
   }
@@ -84,16 +86,13 @@ export function startFit(app: HTMLElement): () => void {
       if (pgm) pgm.style.width = ''
       if (prv) prv.style.width = ''
       viewer.style.minHeight = ''
-      if (meters) {
-        meters.style.marginLeft = ''
-        meters.style.height = ''
-      }
+      if (meters) meters.style.marginLeft = ''
       return
     }
     const maxW = viewer.clientWidth - 96 // room for the meter box (#3) and space either side of the picture
     const padB = parseFloat(getComputedStyle(main).paddingBottom) || 0
-    // In Both the viewer is only as tall as the two screens (#56) and the meter box gets the same height; the room
-    // that frees goes to the panels below. Alone, the picture sets the height itself and the meter box follows it.
+    // In Both the viewer is as tall as one big screen would make it, so the page does not jump on a switch; the
+    // two smaller screens sit in the middle of it. Alone, the picture sets the height itself.
     const sized = both ? viewer : v
     const bothW = bothScreenWidth(viewer.clientWidth)
     if (both) {
@@ -101,7 +100,6 @@ export function startFit(app: HTMLElement): () => void {
       prv.style.width = `${bothW}px`
     } else {
       viewer.style.minHeight = ''
-      if (meters) meters.style.height = ''
     }
     for (let i = 0; i < 4; i++) {
       const ut = app.querySelector('.a-ut')
@@ -112,8 +110,7 @@ export function startFit(app: HTMLElement): () => void {
       const h = R(sized).height
       const w = Math.max(Math.min(460, maxW), Math.min(maxW, ((h + slack) * 16) / 9)) // never narrower than 460: shrink the page instead
       if (both) {
-        const target = (bothW * 9) / 16
-        if (meters) meters.style.height = `${target}px`
+        const target = Math.max((w * 9) / 16, (bothW * 9) / 16)
         if (Math.abs(target - h) < 1) break
         viewer.style.minHeight = `${target}px`
       } else {

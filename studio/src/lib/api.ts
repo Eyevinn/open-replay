@@ -3,7 +3,8 @@ export const API_URL = ((import.meta.env.OPEN_REPLAY_API_URL as string | undefin
 
 /** An error reply from the API, with its HTTP status. */
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  /** `body` is the whole reply, for a caller that needs more than the message (a refused start carries its report). */
+  constructor(message: string, readonly status: number, readonly body?: unknown) {
     super(message)
   }
 }
@@ -16,6 +17,6 @@ export async function api<T>(path: string, init?: { method?: string; json?: unkn
     body: init?.json !== undefined ? JSON.stringify(init.json) : undefined,
   })
   const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
-  if (!res.ok) throw new ApiError(body.message ?? body.error ?? `${res.status} ${res.statusText}`, res.status)
+  if (!res.ok) throw new ApiError(body.message ?? body.error ?? `${res.status} ${res.statusText}`, res.status, body)
   return body as T
 }

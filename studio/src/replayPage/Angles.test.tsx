@@ -164,6 +164,13 @@ describe('a camera click with PRV selected, on a replay with clip player B (ADR-
     expect(tile(1).className).toContain('on')
   })
 
+  it('says a playlist on PRV was stopped when the click took clip player B over from it', async () => {
+    vi.spyOn(replayApi, 'previewCameraAt').mockResolvedValue({ player: 'b', source: 2, at: '1', playing: true, stoppedPlaylist: true })
+    prv()
+    fireEvent.click(tile(2))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('The playlist on PRV was stopped to show this camera.'))
+  })
+
   it('keeps setting the mixer preview on a replay without clip player B', async () => {
     prv({ prvOnClipPlayer: false })
     fireEvent.click(tile(2))

@@ -36,6 +36,8 @@ export async function switchCamera(
  * A camera click with PRV active: PRV shows that camera (at a time of its own, on clip player B when the replay has one).
  * It is never taken, so the program is not touched.
  */
-export async function previewCamera(groupId: string, source: ReplaySource, shown: number | null, api: { show: (g: string, i: number) => Promise<unknown> }): Promise<void> {
-  if (source.index !== shown) await api.show(groupId, source.index)
+export async function previewCamera(groupId: string, source: ReplaySource, shown: number | null, api: { show: (g: string, i: number) => Promise<unknown> }): Promise<{ stoppedPlaylist: boolean }> {
+  if (source.index === shown) return { stoppedPlaylist: false }
+  const r = await api.show(groupId, source.index)
+  return { stoppedPlaylist: typeof r === 'object' && r !== null && 'stoppedPlaylist' in r && r.stoppedPlaylist === true }
 }

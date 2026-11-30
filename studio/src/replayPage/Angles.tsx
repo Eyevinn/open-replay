@@ -54,7 +54,10 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
     setOptimistic(s.index)
     if (screen === 'prv') {
       previewCamera(groupId, s, shown, { show: prvOnClipPlayer ? previewCameraAt : setPreview }).then(
-        () => onPreview?.(s.index),
+        (r) => {
+          onPreview?.(s.index)
+          if (r.stoppedPlaylist) toast('The playlist on PRV was stopped to show this camera.')
+        },
         (e: unknown) => {
           setOptimistic(null)
           toast(`Could not preview ${s.label}: ${e instanceof Error ? e.message : String(e)}`)

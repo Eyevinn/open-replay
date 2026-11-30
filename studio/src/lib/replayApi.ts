@@ -78,7 +78,7 @@ export const setPreview = (groupId: string, source: number) => api<Mixer>(`${pat
  * transport then drives clip player B. The cameras' replay, which PGM shows, is not touched.
  */
 export const previewCameraAt = (groupId: string, source: number) =>
-  api<{ player: 'b'; source: number; at: string; playing: boolean }>(`${path(groupId)}/preview/camera`, { method: 'PUT', json: { source } })
+  api<{ player: 'b'; source: number; at: string; playing: boolean; stoppedPlaylist?: boolean }>(`${path(groupId)}/preview/camera`, { method: 'PUT', json: { source } })
 
 /**
  * Cut a source straight to program and leave the preview as it is: what a camera click with PGM selected does. Unlike Take, it does

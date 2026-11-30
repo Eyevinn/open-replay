@@ -55,7 +55,8 @@ body.rp-lock{overflow:hidden}
 .rp .a-top.no-speed{grid-template-columns:minmax(0,1fr)}
 .rp .a-spd{grid-area:spd}
 .rp .a-snab{grid-area:snab}
-.rp .a-ang{grid-area:ang}
+/* the strip is as tall as its tiles; the bottom row is 1fr and would stretch it over the room that is left */
+.rp .a-ang{grid-area:ang;align-self:start}
 .rp .a-pl{grid-area:pl;min-height:0;contain:size}
 .rp .a-ut{grid-area:ut}
 .rp .rp-panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { running, apiVersion } = vi.hoisted(() => {
@@ -39,6 +39,7 @@ vi.mock('../state/store', () => ({
   useData: () => ({ settings: {}, marks: [], clips: [], playlists: [], library: { status: 'loading' }, sets: [{ id: 'g1', name: 'Semi-final', gateway: 'tams.test', selector: { kind: 'tag', tag: 'a=b' }, cameras: {}, createdAt: '' }], setsState: { status: 'ok', error: '' }, outputs: [{ id: 'o1', name: 'Slot 1', uri: 'srt://127.0.0.1:5031?mode=caller' }] }),
 }))
 
+import { resetOverlays } from '../replayPage/overlays/overlayStore'
 import { Replay } from './Replay'
 import { replayStatus, stopReplay } from '../lib/replayApi'
 import { StartRefused, startReplay } from '../lib/replaySetsApi'
@@ -54,6 +55,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  // A dialog one test opened must not be there for the next (the overlay store is shared by the whole file).
+  act(() => resetOverlays())
   vi.unstubAllGlobals()
 })
 
@@ -84,7 +87,7 @@ describe('a replay changed from elsewhere while the page is open', () => {
     await waitFor(() => expect(vi.mocked(replayStatus).mock.calls.length).toBeGreaterThan(1))
     // Stop is pressed meanwhile and goes through.
     fireEvent.click(screen.getByRole('button', { name: 'Stop replay' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Stop replay', hidden: true }).catch(() => screen.getAllByRole('button', { name: 'Stop replay' }).at(-1)!))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop replay' }))
     expect(await screen.findByRole('button', { name: 'Start replay' })).toBeTruthy()
     // The old answer arrives: still running as far as it knew.
     answer(running)
@@ -140,7 +143,7 @@ describe('the replay route while a replay runs', () => {
     vi.mocked(stopReplay).mockResolvedValue({ running: false })
     render(<Replay groupId="g1" />)
     fireEvent.click(await screen.findByRole('button', { name: 'Stop replay' }))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Stop replay' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop replay' }))
     expect(await screen.findByRole('button', { name: 'Start replay' })).toBeTruthy()
     expect(stopReplay).toHaveBeenCalledWith('g1')
     expect(screen.queryByText('Connected')).toBeNull()
@@ -152,7 +155,7 @@ describe('the replay route while a replay runs', () => {
     render(<Replay groupId="g1" />)
     const before = await screen.findByRole('heading', { level: 1 })
     fireEvent.click(await screen.findByRole('button', { name: 'Restart replay' }))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restart replay' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restart replay' }))
     await waitFor(() => expect(startReplay).toHaveBeenCalledWith('g1', 'srt://127.0.0.1:5031'))
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).not.toBe(before))
     expect(screen.getByText('Connected')).toBeTruthy()

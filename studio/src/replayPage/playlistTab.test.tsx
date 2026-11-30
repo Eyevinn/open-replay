@@ -102,7 +102,7 @@ const TRACKS = [true, true, false, false]
 const item = (n: number, extra: Partial<Item> = {}): Item => ({ clipId: `clip:${n}`, speed: 1, audioTracks: [...TRACKS], ...extra })
 const plDoc = (id: string, name: string, items: Item[] = [], groupId = 'g1', autoPlay = true) => ({ id, name, groupId, items, autoPlay, endAction: 'freeze' })
 
-const cameras: Record<string, string> = { 'cam-1': 'Camera 1', 'cam-2': 'Camera 2' }
+const cameras: Record<string, string | undefined> = { 'cam-1': 'Camera 1', 'cam-2': 'Camera 2' }
 let program = 0
 async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | 'pgm'; inert: boolean }) {
   if (!keep) await prepare()
@@ -112,7 +112,7 @@ async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | '
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
-        <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id] ?? id} card={card} hooks={hooks} />
+        <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id]} card={card} hooks={hooks} />
         <OverlayHost />
       </>
     )
@@ -788,6 +788,16 @@ describe('rows', () => {
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     expect(rows()[2]!.querySelector('.c')!.textContent).toBe('Camera 2')
+  })
+  it('an entry whose camera is not in the group shows Unknown camera, with the ID in the title', async () => {
+    srv.playlists[0]!.items = [item(1, { streamId: 'cam-gone' }), item(2)]
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    const c = rows()[0]!.querySelector<HTMLElement>('.c')!
+    expect(c.textContent).toBe('Unknown camera')
+    expect(c.title).toBe('cam-gone')
+    expect(rows()[1]!.querySelector<HTMLElement>('.c')!.title).toBe('Camera 1')
   })
   it('the Track boxes toggle one entry only, and the whole item is sent', async () => {
     await setup()

@@ -12,7 +12,9 @@
 .rp .a-pl .crow .thumb{width:72px;height:40px;border-radius:5px;background:#000}
 .rp .a-pl .crow .mid{min-width:0}
 .rp .a-pl .crow .n{font-weight:500;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rp .a-pl .crow .c{font-size:14px;color:var(--dim)}
+.rp .a-pl .crow .c{font-size:14px;color:var(--dim);display:flex;align-items:center;white-space:nowrap;min-width:0;overflow:hidden}
+.rp .a-pl .crow .c .cam{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.rp .a-pl .crow .c .tg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 100 auto}
 .rp .a-pl .crow .mono{font-family:inherit;font-variant-numeric:tabular-nums;font-size:15px}
 .rp .a-pl .crow .inpl{opacity:0;transition:opacity .12s;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-flex;align-items:center;gap:2px;margin-left:6px;padding:0 6px;border-radius:999px;background:#1ec8c822;color:var(--teal);font-size:11px;font-weight:600;vertical-align:1px}
 .rp .a-pl .crow:hover .inpl{opacity:1}

@@ -80,8 +80,8 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
       clientB={clientB}
       programUrl={status.programUrl}
       previewUrl={status.previewUrl}
-      quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
-      side={{ groupId, card, tagStore, hooks, playlist, onTab: setTab, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
+      quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => members.find((m) => m.streamId === id)?.label || undefined }}
+      side={{ groupId, card, tagStore, hooks, playlist, onTab: setTab, cameraName: (id) => members.find((m) => m.streamId === id)?.label || undefined }}
       angle={programLabel(status, mixer)}
       prv={{
         groupId,

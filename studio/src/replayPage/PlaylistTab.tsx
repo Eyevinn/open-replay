@@ -13,6 +13,7 @@ import { RowName } from './RowName'
 import type { CardCtl } from './useCardClip'
 import type { ClippingCtl } from './useClipping'
 import { openOf, type PlaylistCtl } from './usePlaylistCtl'
+import { cameraText } from './cameraLabelLogic'
 import './playlistTab.css'
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -28,7 +29,7 @@ interface Row {
  * the Next line, and Clear, Save as and Cue; part B adds Play playlist and Stop (the backend's runner, from entry 1), the
  * playing row and marker, and Played / Left from the run's `index`.
  */
-export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string; card: CardCtl; ctl: PlaylistCtl }) {
+export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; card: CardCtl; ctl: PlaylistCtl }) {
   const clips = clipping.clips
   const view = useReplayView(client)
   const { open, next } = ctl
@@ -44,6 +45,10 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
   if (editing === null) frozen.current = null
   else frozen.current ??= live
   const rows = frozen.current ?? live
+  const camOf = (r: (typeof rows)[number]) => {
+    const id = r.item.streamId ?? r.clip.streamId
+    return cameraText(cameraName(id), id)
+  }
 
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [dropAt, setDropAt] = useState<number | null>(null)
@@ -141,14 +146,9 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
             <div className="thumb" />
             <div className="mid">
               <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />
-              {(() => {
-                const cam = cameraName(r.item.streamId ?? r.clip.streamId)
-                return (
-                  <span className="c" title={cam}>
-                    {cam}
-                  </span>
-                )
-              })()}
+              <span className="c" title={camOf(r).title}>
+                {camOf(r).text}
+              </span>
             </div>
             <span className="mono">{mmss(diffMs(r.clip.outT, r.clip.inT))}</span>
             <div className="trks">

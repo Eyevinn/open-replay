@@ -24,6 +24,7 @@ beforeEach(() => {
   calls.length = 0
   vi.spyOn(replayApi, 'setPreview').mockImplementation(async (_g, i) => (calls.push(`preview ${i}`), { program: null, preview: i }))
   vi.spyOn(replayApi, 'previewCameraAt').mockImplementation(async (_g, i) => (calls.push(`prv camera ${i}`), { player: 'b' as const, source: i, at: '1', playing: true }))
+  vi.spyOn(replayApi, 'cutToProgram').mockImplementation(async (_g, i) => (calls.push(`cut ${i}`), { program: i, preview: null }))
   vi.spyOn(replayApi, 'take').mockImplementation(async () => (calls.push('take'), { program: null, preview: null }))
   vi.mocked(toast).mockClear()
 })
@@ -53,11 +54,11 @@ describe('the Angles row', () => {
     expect(screen.getByTestId('angle-0').className).not.toContain('on')
   })
 
-  it('sends preview then take on a click', async () => {
+  it('cuts the camera straight to program on a click, and leaves the preview alone', async () => {
     show(0)
     fireEvent.click(screen.getByTestId('angle-2'))
     expect(screen.getByTestId('angle-2').className).toContain('on')
-    await waitFor(() => expect(calls).toEqual(['preview 2', 'take']))
+    await waitFor(() => expect(calls).toEqual(['cut 2']))
   })
 
   it('sends nothing for the tile on program', () => {
@@ -69,7 +70,7 @@ describe('the Angles row', () => {
   it('switches with keys 1 to 9, and ignores a key with no tile', async () => {
     show(0)
     key('2')
-    await waitFor(() => expect(calls).toEqual(['preview 1', 'take']))
+    await waitFor(() => expect(calls).toEqual(['cut 1']))
     calls.length = 0
     key('9')
     expect(calls).toEqual([])
@@ -101,7 +102,7 @@ describe('the Angles row', () => {
   })
 
   it('rolls back and shows a toast when the switch fails', async () => {
-    vi.spyOn(replayApi, 'take').mockRejectedValue(new Error('503'))
+    vi.spyOn(replayApi, 'cutToProgram').mockRejectedValue(new Error('503'))
     show(0)
     fireEvent.click(screen.getByTestId('angle-1'))
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Could not switch to Camera 2: 503'))

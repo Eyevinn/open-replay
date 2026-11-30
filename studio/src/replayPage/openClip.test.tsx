@@ -25,11 +25,10 @@ vi.mock('../state/store', async () => {
     }),
   }
 })
-// The replay API: the camera switch is a preview then a take.
+// The replay API: the camera switch is a cut straight to program.
 const calls: string[] = []
 vi.mock('../lib/replayApi', () => ({
-  setPreview: vi.fn(async (_g: string, i: number) => void calls.push(`preview ${i}`)),
-  take: vi.fn(async () => void calls.push('take')),
+  cutToProgram: vi.fn(async (_g: string, i: number) => void calls.push(`cut ${i}`)),
 }))
 vi.mock('../components/WhepVideo', () => ({ WhepVideo: () => <div /> }))
 
@@ -138,7 +137,7 @@ describe('opening a clip', () => {
   it('switches camera, cues In to Out plus 1 s with freeze, then seeks to In paused', async () => {
     const { send, stopPlaylist } = setup(viewAt(3000, { live: true, speed: 1 }))
     await open(stored[0]!)
-    expect(calls).toEqual(['preview 1', 'take', 'cue', 'seek'])
+    expect(calls).toEqual(['cut 1', 'cue', 'seek'])
     expect(onProgram).toHaveBeenCalledWith(1)
     expect(stopPlaylist).toHaveBeenCalled()
     expect(cmds(send)).toEqual([

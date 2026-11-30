@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { setPreview, take } from '../lib/replayApi'
+import { cutToProgram } from '../lib/replayApi'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { epochMs } from '../lib/replayV3/ns'
 import type { Command, Ns, ReplayView } from '../lib/replayV3/types'
@@ -138,8 +138,7 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
       const index = cam?.indexOf(clip.streamId) ?? null
       if (cam && index !== null && index !== cam.program) {
         try {
-          await setPreview(groupId, index)
-          await take(groupId)
+          await cutToProgram(groupId, index) // straight to program: whatever PRV shows stays
           cam.onProgram?.(index)
         } catch (e) {
           toast(`Could not switch camera: ${e instanceof Error ? e.message : String(e)}`)

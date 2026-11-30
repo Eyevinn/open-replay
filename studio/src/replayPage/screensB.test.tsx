@@ -46,6 +46,7 @@ beforeEach(() => {
   api.length = 0
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   vi.spyOn(replayApi, 'setPreview').mockImplementation(async (_g, i) => (api.push(`preview ${i}`), { program: null, preview: i }))
+  vi.spyOn(replayApi, 'cutToProgram').mockImplementation(async (_g, i) => (api.push(`cut ${i}`), { program: i, preview: null }))
   vi.spyOn(replayApi, 'take').mockImplementation(async () => (api.push('take'), { program: null, preview: null }))
   saveClip = vi.spyOn(actions, 'saveClip').mockImplementation(async (c) => ({ id: 'clip:9', number: 9, name: 'Clip 9', tags: [], ...c }) as never)
   addMark = vi.spyOn(actions, 'addMark').mockReturnValue('mark:9')
@@ -141,18 +142,18 @@ describe('camera tiles and keys 1 to 9', () => {
     await settle()
     expect(api).toEqual([])
   })
-  it('with PGM active a click is set preview, then take, as today', async () => {
+  it('with PGM active a click cuts the camera straight to program, and leaves the preview alone', async () => {
     const m = setup()
     fireEvent.click(m.tile(1))
     await settle()
-    expect(api).toEqual(['preview 1', 'take'])
+    expect(api).toEqual(['cut 1'])
     none(m.pgm, m.b)
   })
-  it('with PGM active a key is set preview, then take', async () => {
+  it('with PGM active a key cuts the camera straight to program', async () => {
     const m = setup()
     key('2')
     await settle()
-    expect(api).toEqual(['preview 1', 'take'])
+    expect(api).toEqual(['cut 1'])
   })
   it('the highlighted tile is the active screen\'s camera, and follows a switch', () => {
     const m = setup()

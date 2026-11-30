@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { WhepVideo } from '../components/WhepVideo'
-import { previewCameraAt, setPreview, take, type ReplaySource } from '../lib/replayApi'
+import { cutToProgram, previewCameraAt, setPreview, type ReplaySource } from '../lib/replayApi'
 import { RpIcon, toast } from './overlays'
 import { previewCamera, switchCamera, tileWidth, type Sticky } from './anglesLogic'
 import type { ScreenId } from './viewScreens'
@@ -62,7 +62,7 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
       )
       return
     }
-    switchCamera(groupId, s, on, sticky, { setPreview, take }).then(
+    switchCamera(groupId, s, on, sticky, { cut: cutToProgram }).then(
       (r) => {
         onProgram?.(s.index)
         if (r.toast) toast(r.toast)

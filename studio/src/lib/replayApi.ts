@@ -80,6 +80,12 @@ export const setPreview = (groupId: string, source: number) => api<Mixer>(`${pat
 export const previewCameraAt = (groupId: string, source: number) =>
   api<{ player: 'b'; source: number; at: string; playing: boolean }>(`${path(groupId)}/preview/camera`, { method: 'PUT', json: { source } })
 
+/**
+ * Cut a source straight to program and leave the preview as it is: what a camera click with PGM selected does. Unlike Take, it does
+ * not swap, so the picture in PRV stays where it was and the same camera can be on both.
+ */
+export const cutToProgram = (groupId: string, source: number) => api<Mixer>(`${path(groupId)}/program`, { method: 'PUT', json: { source } })
+
 /** Send the source in preview out as the program. */
 export const take = (groupId: string) => api<Mixer>(`${path(groupId)}/take`, { method: 'POST' })
 

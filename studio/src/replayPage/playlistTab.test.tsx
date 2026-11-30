@@ -80,9 +80,9 @@ vi.mock('../lib/api', () => {
   }
   return { api, ApiError, API_URL: 'http://api.test' }
 })
-vi.mock('../lib/replayApi', async (orig) => ({ ...(await orig<typeof import('../lib/replayApi')>()), setPreview: vi.fn(), take: vi.fn() }))
+vi.mock('../lib/replayApi', async (orig) => ({ ...(await orig<typeof import('../lib/replayApi')>()), setPreview: vi.fn(), take: vi.fn(), cutToProgram: vi.fn() }))
 
-import { setPreview, take } from '../lib/replayApi'
+import { cutToProgram, setPreview, take } from '../lib/replayApi'
 import { ApiError } from '../lib/api'
 import { actions, loadLibrary, useData } from '../state/store'
 import { replaySetsApi } from '../lib/replaySetsApi'
@@ -1082,8 +1082,7 @@ describe('footer', () => {
     fireEvent.click(screen.getByLabelText('Make the following one next')) // Clip 2
     fireEvent.click(document.querySelector('#cuePl')!)
     await vi.waitFor(() => expect(toastText()).toBe('Cued Clip 2. Space rolls it.'))
-    expect(setPreview).toHaveBeenCalledWith('g1', 1) // the entry's camera cam-2, not the clip's cam-1
-    expect(take).toHaveBeenCalled()
+    expect(cutToProgram).toHaveBeenCalledWith('g1', 1) // the entry's camera cam-2, not the clip's cam-1, cut straight to program
     const cmds = send.mock.calls.map((c) => c[0] as { cmd: string; in?: { t: string }; out?: { t: string }; to?: { t: string }; speed?: number })
     expect(cmds[0]).toMatchObject({ cmd: 'cue', in: { t: ns(200) } })
     expect(cmds[1]).toMatchObject({ cmd: 'seek', to: { t: ns(200) }, speed: 0 })

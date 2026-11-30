@@ -23,6 +23,7 @@ import type { SideTab } from './clipsTabLogic'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { useData } from '../state/store'
 import { cueClip, stopReplay, type ReplayStatus } from '../lib/replayApi'
+import { playSpeed } from './clipsTabLogic'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
 import { ask, toast } from './overlays/overlayStore'
 import './replayPage.css'
@@ -129,11 +130,11 @@ export function ReplayPage({
   useEffect(() => {
     if (prvClipId !== null && prvClipping.open === null) setPrvClipId(null)
   }, [prvClipId, prvClipping.open])
-  const loadInPrv = async (clip: Clip) => {
+  const loadInPrv = async (clip: Clip, o: { play?: boolean; speed?: number } = {}) => {
     if (!prv) return void toast('PRV is not available here')
     if (!prvCanLoad) return void toast('PRV has no free clip player to load a clip on.')
     try {
-      await cueClip(clip.groupId, clip.id, { player: prvPlayerId, play: false }) // PRV's clip player, held on its first frame, in preview
+      await cueClip(clip.groupId, clip.id, { player: prvPlayerId, play: o.play ?? false, speed: o.speed }) // PRV's clip player, held on its first frame (or playing), in preview
     } catch (e) {
       return void toast(`Could not load the clip in PRV: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -165,6 +166,25 @@ export function ReplayPage({
     }
     await viewer.clipping?.openClip(clip)
     toast(`Cued ${clip.name}. Space rolls it.`)
+  }
+  // A clip's Play button plays where the operator is working, on a clip player and never through the cameras' group (that made every tile
+  // play its angle of the clip): with PRV selected the clip plays in PRV's player, with PGM selected on PGM's player, which is cut to
+  // program. Returns false on a replay without clip players, where the Clips tab plays through the cameras as before.
+  const playHere = async (clip: Clip): Promise<boolean> => {
+    const on = screens.active === 'prv' ? players.prv : players.pgm
+    const speed = Math.min(1, playSpeed(on.speed))
+    if (screens.active === 'prv' && prv && clientB) {
+      if (!prvCanLoad) return void toast('PRV has no free clip player to play on.'), true
+      await loadInPrv(clip, { play: true, speed })
+      return true
+    }
+    if (!pgmPlayerId) return false
+    try {
+      await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: true, speed, program: true })
+    } catch (e) {
+      toast(`Could not play the clip: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    return true
   }
   const prvMarks = useMarks(prv?.groupId ?? '', players.prv.client, players.prv.view)
   const onPrv = drive.screen === 'prv'
@@ -259,7 +279,7 @@ export function ReplayPage({
             {angles && <Angles {...angles} screen={drive.screen} />}
           </section>
           <section className="rp-panel a-pl">
-            {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} cuedView={drive.view} {...side} />}
+            {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} {...side} />}
           </section>
           <section className="rp-panel a-ut">
             <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} tally={tally} />

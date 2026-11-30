@@ -197,38 +197,47 @@ describe('one click and double-click on a clip', () => {
   })
 })
 
-describe('Play on a clip row and Cue on the card go to PGM', () => {
+describe('Play on a clip row, and Cue on the card, go where the operator is working', () => {
   const play = (m: ReturnType<typeof setup>, name: string) => fireEvent.click(m.row(name).querySelector('[data-a="play"]')!)
+  const call = (i = 0) => (cue.mock.calls as unknown[][])[i]![2]
 
-  it('with PRV active, Play cues and plays on the PGM client, sends nothing to player B and keeps PRV active', async () => {
+  it('with PRV active, Play plays the clip on PRV\'s clip player and sends nothing to the cameras or to PGM', async () => {
     const m = setup()
     fireEvent.pointerDown(m.vid('vid2')!)
     expect(m.active()).toBe('prv')
     play(m, 'Clip 1')
     await settle()
-    expect(cmds(m.pgm)).toEqual(['cue', 'seek', 'play'])
-    expect(m.b.send).not.toHaveBeenCalled()
-    expect(cue).not.toHaveBeenCalled()
+    expect(call()).toMatchObject({ player: 'b', play: true })
+    expect(call()).not.toHaveProperty('program')
+    expect(m.pgm.send).not.toHaveBeenCalled()
     expect(m.active()).toBe('prv')
-    expect(toastText()).toBe('')
   })
 
-  it('with the view on PRV only, Play says it plays on PGM', async () => {
+  it('with the view on PRV only, Play plays in PRV too', async () => {
     const m = setup('prv')
     play(m, 'Clip 1')
     await settle()
-    expect(toastText()).toBe('Playing Clip 1 on PGM')
-    expect(cmds(m.pgm)).toEqual(['cue', 'seek', 'play'])
-    expect(m.b.send).not.toHaveBeenCalled()
+    expect(call()).toMatchObject({ player: 'b', play: true })
+    expect(m.pgm.send).not.toHaveBeenCalled()
     expect(m.active()).toBe('prv')
   })
 
-  it('with PGM active, Play changes nothing about the active screen', async () => {
+  it('with PGM active, Play plays the clip on PGM\'s clip player, cut to program, and sends nothing to the cameras (the tiles keep running)', async () => {
     const m = setup()
     play(m, 'Clip 1')
     await settle()
+    expect(call()).toMatchObject({ player: 'a', play: true, program: true })
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(m.b.send).not.toHaveBeenCalled()
     expect(m.active()).toBe('pgm')
+  })
+
+  it('on a replay without clip players, Play with PGM active plays through the cameras as before', async () => {
+    const m = setup('both', 'clips', true, 'b', null)
+    play(m, 'Clip 1')
+    await settle()
     expect(cmds(m.pgm)).toEqual(['cue', 'seek', 'play'])
+    expect(cue).not.toHaveBeenCalled()
   })
 
   it('Cue on the Last clip card loads the clip in PRV when PRV is selected, and leaves PGM and the cameras alone', async () => {

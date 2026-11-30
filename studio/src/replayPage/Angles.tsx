@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { WhepVideo } from '../components/WhepVideo'
 import { setPreview, take, type ReplaySource } from '../lib/replayApi'
 import { RpIcon, toast } from './overlays'
-import { switchCamera, tileWidth, type Sticky } from './anglesLogic'
+import { previewCamera, switchCamera, tileWidth, type Sticky } from './anglesLogic'
+import type { ScreenId } from './viewScreens'
 import { usePageKeys, type KeyMap } from './pageKeys'
 import './angles.css'
 
@@ -14,12 +15,18 @@ export interface AnglesProps {
   /** The camera now on program, after a switch of ours. */
   onProgram?: (index: number) => void
   sticky?: Sticky
+  /** Index of the camera in preview (PRV's camera), from the shared poll. */
+  preview?: number | null
+  /** The camera now in preview, after a click of ours with PRV active. */
+  onPreview?: (index: number) => void
+  /** The active screen (#41). PRV: a click sets the preview only and the highlight is PRV's camera. Default PGM. */
+  screen?: ScreenId
 }
 
 const NO_STICKY: Sticky = { clip: null, entry: null }
 
 /** The Angles row (#6): one tile per camera, the one on program outlined in teal. */
-export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICKY }: AnglesProps) {
+export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICKY, preview = null, onPreview, screen = 'pgm' }: AnglesProps) {
   const row = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [optimistic, setOptimistic] = useState<number | null>(null)
@@ -34,14 +41,25 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
     return () => ro.disconnect()
   }, [])
   // A poll result is the truth again.
-  useEffect(() => setOptimistic(null), [program])
+  useEffect(() => setOptimistic(null), [program, preview, screen])
 
-  const on = optimistic ?? program
+  const shown = screen === 'prv' ? preview : program
+  const on = optimistic ?? shown
   const w = width > 0 ? tileWidth(width, sources.length) : 184
 
   const pick = (s: ReplaySource) => {
     if (s.index === on) return
     setOptimistic(s.index)
+    if (screen === 'prv') {
+      previewCamera(groupId, s, shown, { setPreview }).then(
+        () => onPreview?.(s.index),
+        (e: unknown) => {
+          setOptimistic(null)
+          toast(`Could not preview ${s.label}: ${e instanceof Error ? e.message : String(e)}`)
+        },
+      )
+      return
+    }
     switchCamera(groupId, s, on, sticky, { setPreview, take }).then(
       (r) => {
         onProgram?.(s.index)

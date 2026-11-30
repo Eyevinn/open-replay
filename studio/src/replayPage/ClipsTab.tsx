@@ -14,6 +14,7 @@ import { usePlaylistCtl } from './usePlaylistCtl'
 import { mmss } from './quickLogic'
 import { filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, subLine, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
+import { canOpen } from './screens'
 import type { ClippingCtl } from './useClipping'
 import './clipsTab.css'
 
@@ -119,10 +120,12 @@ function ClipList({ client, clipping, speed, setSpeed, groupId, cameraName, card
   const selected = card.clip?.id ?? null
 
   const load = (c: Clip) => {
+    if (!canOpen(clipping)) return Promise.resolve()
     card.pick(c.id)
     return clipping.openClip(c)
   }
   const play = async (c: Clip) => {
+    if (!canOpen(clipping)) return // PRV cannot load a clip yet: never play on PGM from here
     await load(c)
     if (!speed) setSpeed(1)
     try {

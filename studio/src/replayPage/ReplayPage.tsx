@@ -3,7 +3,10 @@ import { Icon } from '../app/icons'
 import { useFullWindow } from '../app/fullWindow'
 import { href } from '../app/router'
 import type { ReplayV3Client } from '../lib/replayV3/client'
-import { clippingFor, marksFor, useScreenPlayers } from './screens'
+import { clippingFor, marksFor, panelClippingFor, useScreenPlayers } from './screens'
+import { useClipping } from './useClipping'
+import { useMarks } from './useMarks'
+import type { Clip } from '../model'
 import { startFit } from './layout'
 import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
@@ -51,6 +54,7 @@ export function ReplayPage({
   session,
   clientB = null,
   prvClip = false,
+  prv,
   ...viewer
 }: {
   title: string
@@ -74,6 +78,11 @@ export function ReplayPage({
   clientB?: ReplayV3Client | null
   /** A clip is on PRV (clip player B). Until #42 loads clips there, only a test sets it. */
   prvClip?: boolean
+  /**
+   * PRV's own part of the page (#41): the group, the camera in preview (its stream id and its name for the picture),
+   * and what happens when PRV saves a clip. Without it PRV has no Mark In / Out, no M and no camera name of its own.
+   */
+  prv?: { groupId: string; streamId: () => string | null; angle: string | null; onSaved?: (clip: Clip) => void }
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
   const { tally } = useData()
   const app = useRef<HTMLDivElement>(null)
@@ -84,6 +93,11 @@ export function ReplayPage({
   const { view, speed, setSpeed } = players.pgm
   const drive = players.active
   const { connected } = view
+  // PRV's own Mark In / Out and marks go through PRV's client: on a camera that sends nothing, so nothing moves PGM.
+  const prvStream = prv?.streamId ?? (() => null)
+  const prvClipping = useClipping(prv?.groupId ?? '', players.prv.client, prvStream, { view: players.prv.view, onSaved: prv?.onSaved })
+  const prvMarks = useMarks(prv?.groupId ?? '', players.prv.client, players.prv.view)
+  const onPrv = drive.screen === 'prv'
   const [call, setCall] = useState<'stopping' | 'restarting' | null>(null)
   useFullWindow()
   useEffect(() => {
@@ -160,7 +174,7 @@ export function ReplayPage({
         <main>
           <div className="a-top">
             <section className="rp-panel" id="prog">
-              <Viewer client={client} view={view} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: marksFor(drive, viewer.marks), clipping: clippingFor(drive, viewer.clipping) }} />
+              <Viewer client={client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: marksFor(drive, viewer.marks, prv ? prvMarks : undefined), clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
             </section>
             <section className="rp-panel a-speed speed">
               <span className="lbl">Speed</span>
@@ -168,13 +182,13 @@ export function ReplayPage({
             </section>
           </div>
           <section className="rp-panel a-snab">
-            {quick && <QuickPanel client={client} view={view} speed={speed} setSpeed={setSpeed} {...quick} />}
+            {quick && <QuickPanel {...quick} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={panelClippingFor(drive, quick.clipping)} />}
           </section>
           <section className="rp-panel a-ang">
-            {angles && <Angles {...angles} />}
+            {angles && <Angles {...angles} screen={drive.screen} />}
           </section>
           <section className="rp-panel a-pl">
-            {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} {...side} />}
+            {side && viewer.clipping && <SidePanel client={client} clipping={panelClippingFor(drive, viewer.clipping)} speed={speed} setSpeed={setSpeed} {...side} />}
           </section>
           <section className="rp-panel a-ut">
             <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} tally={tally} />

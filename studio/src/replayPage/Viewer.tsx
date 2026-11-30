@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { WhepVideo } from '../components/WhepVideo'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { diffMs, timecodeOf } from '../lib/replayV3/ns'
-import type { ReplayView } from '../lib/replayV3/types'
+import type { Command, ReplayView } from '../lib/replayV3/types'
 import { RpIcon, toast } from './overlays'
 import { useOutputSettings } from './useOutputSettings'
 import { positionOf } from './position'
@@ -21,6 +21,16 @@ export const DEFAULT_RESUME_SPEED = 1
 
 const noop = () => {}
 
+/** What PRV's picture shows (#41): its own view, camera name and set speed. Without it, PRV shows what PGM does. */
+export interface PrvShow {
+  view: ReplayView
+  /** The name of the camera in preview. */
+  angle: string | null
+  resumeSpeed: number
+  /** A clip is on PRV (clip player B), so its cue and play are a clip's. */
+  onClip: boolean
+}
+
 export interface ViewerProps {
   client: Pick<ReplayV3Client, 'send'>
   view: ReplayView
@@ -35,6 +45,8 @@ export interface ViewerProps {
   onActivate?: (screen: ScreenId) => void
   /** The name of the camera on air. */
   angle: string | null
+  /** PRV's own state for its picture's tag, timecode and angle text. */
+  prv?: PrvShow
   /** The clip on the picture (#7, #8) and the playlist entry it is (#10): none until those exist. */
   clip?: ClipInfo | null
   playlist?: PlaylistInfo | null
@@ -55,12 +67,10 @@ export interface ViewerProps {
 }
 
 /** The "Live / program" panel body: sound controls and meters, the program picture with its tags, and full screen. */
-export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven }: ViewerProps) {
+export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven }: ViewerProps) {
   const vid = useRef<HTMLDivElement>(null)
   const active = activeIn(mode, activeProp)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
-  const { live, speed, cursor } = view.motion
-  const behindMs = view.onAir.behindLiveEstimateMs ?? view.onAir.behindLiveMs
 
   // A clip open in edit mode (#7) is the clip on the picture, unless the page names another.
   const open = clipping?.open ?? null
@@ -76,11 +86,18 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
   const pause = () => {
     void Promise.resolve(client.send({ cmd: 'pause' })).catch((e: unknown) => toast(`Could not pause: ${e instanceof Error ? e.message : String(e)}`))
   }
-  // Esc: out of the clip or playlist, staying on the frame. Nothing happens, and Esc is not taken, without a clip.
+  // Esc closes the clip on the active screen only. Nothing happens, and Esc is not taken, without a clip there.
   usePageKeys({
     escape: () => {
+      if (active === 'prv') {
+        // PRV's clip is on clip player B (the driven client): leave it as PGM's is left, pause and uncue. Never PGM.
+        if (!prv?.onClip || prv.view.motion.cue === null) return false
+        const send = (cmd: Command) => Promise.resolve(ctl.client.send(cmd)).catch((e: unknown) => toast(`Could not send: ${e instanceof Error ? e.message : String(e)}`))
+        void send({ cmd: 'pause' }).then(() => send({ cmd: 'uncue' }))
+        toast('Left the clip')
+        return undefined
+      }
       if (!clip) return false
-      if (active === 'prv') return undefined // PGM is on air: Esc never reaches it from PRV
       if (open && clipping) clipping.closeClip('esc')
       else {
         pause()
@@ -90,9 +107,13 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
     },
   })
 
-  const tag = liveTagText({ live, speed, behindMs, clip: clip !== null, cued: cuedNow })
-  const clipText = clipTagText(clip, playlist)
-  const shownSpeed = speed ? speed : resumeSpeed
+  // Each screen's own tag, timecode and angle text, from its own state.
+  const shows: Record<ScreenId, { view: ReplayView; angle: string | null; resumeSpeed: number; clip: ClipInfo | null; playlist: PlaylistInfo | null; cued: boolean }> = {
+    pgm: { view, angle, resumeSpeed, clip, playlist, cued: cuedNow },
+    prv: prv
+      ? { view: prv.view, angle: prv.angle, resumeSpeed: prv.resumeSpeed, clip: null, playlist: null, cued: prv.onClip && prv.view.motion.cue !== null }
+      : { view, angle, resumeSpeed, clip, playlist, cued: cuedNow },
+  }
 
   const toggleSound = () => {
     const on = !prefs.on
@@ -115,6 +136,12 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
   // One screen: the same picture and tags on both (what each plays is #41). Only the active one is heard.
   const screen = (id: ScreenId) => {
     const pgm = id === 'pgm'
+    const sh = shows[id]
+    const { live, speed, cursor } = sh.view.motion
+    const behindMs = sh.view.onAir.behindLiveEstimateMs ?? sh.view.onAir.behindLiveMs
+    const tag = liveTagText({ live, speed, behindMs, clip: sh.clip !== null, cued: sh.cued })
+    const clipText = clipTagText(sh.clip, sh.playlist)
+    const shownSpeed = speed ? speed : sh.resumeSpeed
     return (
       <div
         className={`rp-vid${onAir ? ' air' : ''}${active === id ? ' act' : ''}`}
@@ -134,8 +161,8 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
         {clipText && (
           <span className="rp-ctx">
             <span>{clipText}</span>
-            {!playlist && (
-              <button type="button" title="Close the clip and stay on this frame (Esc)" aria-label="Close the clip" onClick={() => active === 'prv' || (open && clipping ? clipping.closeClip('x') : pause())}>
+            {!sh.playlist && (
+              <button type="button" title="Close the clip and stay on this frame (Esc)" aria-label="Close the clip" onClick={() => !pgm || (open && clipping ? clipping.closeClip('x') : pause())}>
                 ×
               </button>
             )}
@@ -144,7 +171,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
         <span className="rp-tc" title="Timecode">
           {cursor ? timecodeOf(cursor.frame, cursor.at) : '--:--:--:--'}
         </span>
-        <span className="rp-angtxt">{angleText(angle, shownSpeed)}</span>
+        <span className="rp-angtxt">{angleText(sh.angle, shownSpeed)}</span>
         {pgm && (
           <button type="button" className="rp-fs" title="Full screen" aria-label="Full screen" onClick={fullscreen}>
             <RpIcon name="full" size={20} />

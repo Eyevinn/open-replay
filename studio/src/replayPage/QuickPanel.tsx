@@ -8,6 +8,7 @@ import { createTagStore, type TagStore } from './chipMenus'
 import { CardRows, useChipOrder, type CardRowHooks } from './CardRows'
 import { RpIcon, toast } from './overlays'
 import { isCued, LENGTHS, loadLength, mmss, rangeFromLive, replaySpeed, saveLength } from './quickLogic'
+import { canOpen } from './screens'
 import { saveClip, type ClippingCtl } from './useClipping'
 import type { CardCtl } from './useCardClip'
 import './quick.css'
@@ -26,13 +27,15 @@ export interface QuickProps {
   tagStore?: TagStore
   /** No-op hooks for #9's and #10's menus and for stopping #10's run. */
   hooks?: CardRowHooks
+  /** The screen the panel drives (#41): on PRV with no time of its own (`inert`), Replay does nothing. Default: PGM. */
+  drive?: { screen: 'prv' | 'pgm'; inert: boolean }
 }
 
 const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel under the program viewer (#8): Replay, Clip and the length menu, then the Last clip card. */
-export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, cameraName, card, clipping, tagStore, hooks = NO_HOOKS }: QuickProps & { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; speed: number; setSpeed: (f: number) => void }) {
+export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, cameraName, card, clipping, tagStore, hooks = NO_HOOKS, drive }: QuickProps & { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; speed: number; setSpeed: (f: number) => void }) {
   const tags = useMemo(() => tagStore ?? createTagStore(groupId), [tagStore, groupId])
   const { settings } = useData()
   const fixedTags = useChipOrder(tags, settings?.markTags ?? [])
@@ -51,6 +54,7 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
   }
 
   const replay = () => {
+    if (drive?.inert) return // PRV on a camera has no time to go back in
     clipping.leave() // closes an open clip (and its cue); a playlist run has no owner yet (#10)
     const to = replaySpeed(speed)
     if (to !== speed) setSpeed(to)
@@ -118,6 +122,7 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
         {c ? (
           <>
             <CardHeader key={c.id} clip={c} isLast={card.isLast} cameraName={cameraName} cued={isCued(view, c)} saved={showSaved} onSaved={flashSaved} onCue={() => {
+              if (!canOpen(clipping)) return
               card.pick(c.id)
               void clipping.openClip(c).then(() => toast(`Cued ${c.name}. Space rolls it.`))
             }} />

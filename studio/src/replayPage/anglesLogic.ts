@@ -34,3 +34,8 @@ export async function switchCamera(
   if (!sticky.entry && sticky.clip && sticky.clip.camera !== source.index) return { toast: `${sticky.clip.name}: ${source.label}` }
   return { toast: null }
 }
+
+/** A camera click with PRV active: only the preview is set. It is never taken, so the program is not touched. */
+export async function previewCamera(groupId: string, source: ReplaySource, preview: number | null, api: { setPreview: (g: string, i: number) => Promise<unknown> }): Promise<void> {
+  if (source.index !== preview) await api.setPreview(groupId, source.index)
+}

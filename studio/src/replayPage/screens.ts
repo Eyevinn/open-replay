@@ -65,17 +65,23 @@ const sendTo = (d: Driven, cmd: Parameters<Sender['send']>[0]) =>
   void Promise.resolve(d.client.send(cmd)).catch((e: unknown) => toast(`Could not send: ${e instanceof Error ? e.message : String(e)}`))
 
 /**
- * The marks the transport and timeline get while `d` is the active screen. PGM keeps the page's; for PRV, going to a
- * mark and previous / next go by PRV's own view and client (nothing is sent on a camera). Dropping and deleting stay as
- * they are: a mark belongs to the group, and the per-screen Mark In / Out is a later part of #41.
+ * The marks the transport and timeline get while `d` is the active screen. PGM keeps the page's. For PRV, M, previous /
+ * next and going to a mark use PRV's own `own` marks (its client and view: on a camera they send nothing). The marks
+ * themselves and deleting one stay the group's. Without `own`, PRV can only go by its view.
  */
-export function marksFor(d: Driven, marks: MarksCtl | undefined): MarksCtl | undefined {
+export function marksFor(d: Driven, marks: MarksCtl | undefined, own?: MarksCtl): MarksCtl | undefined {
   if (!marks || d.screen === 'pgm') return marks
-  const goto = (m: { t: string }) => sendTo(d, { cmd: 'seek', to: { t: m.t }, speed: 0 })
+  const goto = own ? own.goto : (m: { t: string }) => sendTo(d, { cmd: 'seek', to: { t: m.t }, speed: 0 })
   return {
-    ...marks,
+    marks: marks.marks,
+    remove: marks.remove,
     goto,
+    drop: () => {
+      if (d.inert) return void toast(PRV_INERT)
+      own?.drop()
+    },
     step: (dir) => {
+      if (own) return own.step(dir)
       if (marks.marks.length === 0) return void toast('No marks yet (M)')
       const t = playheadT(d.view)
       const target = t ? stepTarget(numberMarks(marks.marks), t, dir) : null
@@ -85,12 +91,36 @@ export function marksFor(d: Driven, marks: MarksCtl | undefined): MarksCtl | und
   }
 }
 
+const PRV_INERT = "PRV has no time of its own on a camera yet, so it cannot mark"
+const PRV_CLIP = 'A clip cannot be loaded into PRV yet. Select PGM.'
+
 /**
  * The clip edit the transport and timeline get while `d` is active. An open clip is PGM's, so for PRV none is open,
- * no clip bars are drawn (loading a clip into PRV is #42) and opening, marking In / Out, leaving, trimming and
- * re-cueing do nothing here. Per-screen Mark In / Out is a later part of #41.
+ * no clip bars are drawn (loading a clip into PRV is #42) and opening, leaving, trimming and re-cueing do nothing here.
+ * Mark In and Mark Out are PRV's own (`own`, a second `useClipping` on PRV's client): its pending In and Out are shown,
+ * and on a camera, where PRV has no time, they do nothing.
  */
-export function clippingFor(d: Driven, clipping: ClippingCtl | undefined): ClippingCtl | undefined {
+export function clippingFor(d: Driven, clipping: ClippingCtl | undefined, own?: ClippingCtl): ClippingCtl | undefined {
   if (!clipping || d.screen === 'pgm') return clipping
-  return { ...clipping, open: null, clips: [], markIn: () => {}, markOut: () => {}, openClip: () => Promise.resolve(), closeClip: () => {}, leave: () => {}, gotoMark: () => {}, trim: () => {}, preparePlay: () => Promise.resolve() }
+  const mark = (f: (() => void) | undefined) => () => (d.inert || !f ? void toast(PRV_INERT) : f())
+  return { ...clipping, ...noOpen(), inT: own?.inT ?? null, outT: own?.outT ?? null, clips: [], markIn: mark(own?.markIn), markOut: mark(own?.markOut) }
+}
+
+/**
+ * The clip controls the Quick panel and the Clips and Playlist tabs get: PGM's as they are. For PRV, nothing opens,
+ * leaves or closes a clip, so none of them can cue or affect PGM. The clips stay listed. #42 loads clips into PRV.
+ */
+export function panelClippingFor(d: Driven, clipping: ClippingCtl): ClippingCtl {
+  return d.screen === 'pgm' ? clipping : { ...clipping, ...noOpen() }
+}
+
+/** True when a control may load a clip here; otherwise it has said why. */
+export function canOpen(clipping: ClippingCtl): boolean {
+  if (clipping.canOpen !== false) return true
+  toast(PRV_CLIP)
+  return false
+}
+
+function noOpen(): Pick<ClippingCtl, 'open' | 'canOpen' | 'openClip' | 'closeClip' | 'leave' | 'gotoMark' | 'trim' | 'preparePlay'> {
+  return { open: null, canOpen: false, openClip: () => Promise.resolve(), closeClip: () => {}, leave: () => {}, gotoMark: () => {}, trim: () => {}, preparePlay: () => Promise.resolve() }
 }

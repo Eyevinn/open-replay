@@ -11,6 +11,7 @@ import { chipTitle, clipOf, clips as clipsText, NEW_PLAYLIST, playedMs, totalMs 
 import { isCued, mmss } from './quickLogic'
 import { RowName } from './RowName'
 import type { CardCtl } from './useCardClip'
+import { canOpen } from './screens'
 import type { ClippingCtl } from './useClipping'
 import { openOf, type PlaylistCtl } from './usePlaylistCtl'
 import './playlistTab.css'
@@ -70,6 +71,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
   const cued = cueClip ? isCued(view, cueClip) : false
   const cue = () => {
     if (!cueEntry || !cueClip) return void toast('The playlist is empty')
+    if (!canOpen(clipping)) return
     card.pick(cueClip.id)
     // The entry's own camera when it has one, else the clip's; Next stays where it is.
     const clip = cueEntry.streamId ? { ...cueClip, streamId: cueEntry.streamId } : cueClip

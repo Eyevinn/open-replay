@@ -37,6 +37,8 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
   const groupClips = useMemo(() => all.filter((c) => c.groupId === groupId), [all, groupId])
   const cardRef = useRef<CardCtl | null>(null)
   const streamId = () => (program === null ? null : (members[program]?.streamId ?? null))
+  // PRV's camera is the mixer's preview source.
+  const prvStreamId = () => (mixer.preview === null ? null : (members[mixer.preview]?.streamId ?? null))
   const stopRun = useRef<() => void>(() => undefined)
   const clipping = useClipping(groupId, client, streamId, {
     view,
@@ -81,7 +83,13 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
       quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
       side={{ groupId, card, tagStore, hooks, playlist, onTab: setTab, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
       angle={programLabel(status, mixer)}
-      angles={{ groupId, sources: status.sources, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }) }}
+      prv={{
+        groupId,
+        streamId: prvStreamId,
+        angle: programLabel(status, { ...mixer, program: mixer.preview }),
+        onSaved: (c) => cardRef.current?.saved(c),
+      }}
+      angles={{ groupId, sources: status.sources, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }), preview: mixer.preview, onPreview: (preview) => setMixer({ ...mixer, preview }) }}
     />
   )
 }

@@ -21,6 +21,8 @@ export interface ClippingCtl {
   markOut: () => void
   /** The clip open in edit mode (#7 part C), or null. Kept current as it is trimmed. */
   open: Clip | null
+  /** False when this screen cannot load a clip (PRV, until #42): a control then says so instead of cueing. */
+  canOpen?: boolean
   /** Opens a clip in edit mode, cued on In. Shared: the clip bar, #8's Cue and #9's Clips call it. */
   openClip: (clip: Clip) => Promise<void>
   /** × and Esc: pause on the current frame, `uncue`, and close. Esc also toasts `Left the clip`. */

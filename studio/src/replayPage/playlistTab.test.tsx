@@ -91,6 +91,7 @@ import { chipTitle, totalMs, stepNext, nextAfterMove, nextAfterRemove, nowIndex,
 import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
+import { panelClippingFor, type Driven } from './screens'
 import type { CardRowHooks } from './CardRows'
 
 const T0 = 1_000_000_000_000_000_000n
@@ -103,7 +104,7 @@ const plDoc = (id: string, name: string, items: Item[] = [], groupId = 'g1', aut
 
 const cameras: Record<string, string> = { 'cam-1': 'Camera 1', 'cam-2': 'Camera 2' }
 let program = 0
-async function setup(hooks?: CardRowHooks, keep = false) {
+async function setup(hooks?: CardRowHooks, keep = false, d?: Pick<Driven, 'screen' | 'inert'>) {
   if (!keep) await prepare()
   const { client, send } = fakeReplayClient()
   const Host = () => {
@@ -111,7 +112,7 @@ async function setup(hooks?: CardRowHooks, keep = false) {
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
-        <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id] ?? id} card={card} hooks={hooks} />
+        <SidePanel client={client} clipping={d ? panelClippingFor(d as Driven, clipping) : clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id] ?? id} card={card} hooks={hooks} />
         <OverlayHost />
       </>
     )
@@ -1020,6 +1021,19 @@ describe('footer', () => {
     expect(cmds[1]).toMatchObject({ cmd: 'seek', to: { t: ns(200) }, speed: 0 })
     expect(cmds.some((c) => c.cmd === 'play')).toBe(false)
     expect(nextText()).toBe('Next: Clip 2 (01:05)')
+  })
+  it('Cue with PRV active opens nothing: no camera change, nothing sent to the PGM client', async () => {
+    srv.playlists[0]!.items = [item(1), item(2, { streamId: 'cam-2' })]
+    vi.mocked(setPreview).mockClear()
+    vi.mocked(take).mockClear()
+    const { send } = await setup(undefined, false, { screen: 'prv', inert: false })
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    fireEvent.click(document.querySelector('#cuePl')!)
+    expect(toastText()).toBe('A clip cannot be loaded into PRV yet. Select PGM.')
+    expect(send).not.toHaveBeenCalled()
+    expect(setPreview).not.toHaveBeenCalled()
+    expect(take).not.toHaveBeenCalled()
   })
   it('Cue with no Next uses the first entry; with the clip\'s own camera it does not switch', async () => {
     const { send } = await setup()

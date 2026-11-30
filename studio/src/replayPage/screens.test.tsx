@@ -228,12 +228,12 @@ describe('PRV active: nothing reaches PGM or its clip (part A)', () => {
     touched(c.clipping)
     none(m.pgm)
   })
-  it('M drops a group mark only, and sends nothing to PGM', () => {
+  it('M never calls the page\'s PGM mark (PRV marks go through its own client, see screensB.test)', () => {
     const c = ctls()
     const m = setup({ extra: c.extra })
     m.prv()
     key('m')
-    expect(c.marks.drop).toHaveBeenCalledTimes(1)
+    expect(c.marks.drop).not.toHaveBeenCalled()
     touched(c.clipping)
     none(m.pgm)
   })

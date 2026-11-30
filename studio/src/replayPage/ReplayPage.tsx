@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Icon } from '../app/icons'
 import { useFullWindow } from '../app/fullWindow'
 import { href } from '../app/router'
@@ -9,7 +9,7 @@ import { useMarks } from './useMarks'
 import type { Clip } from '../model'
 import { diffMs } from '../lib/replayV3/ns'
 import { startFit } from './layout'
-import { gridFor, gridVars, PANELS, speedColumnFor } from './panelsLogic'
+import { gridFor, gridVars, PANELS, phoneAreas, speedColumnFor } from './panelsLogic'
 import { usePanels } from './usePanels'
 import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
@@ -28,6 +28,7 @@ import type { Member } from '../model'
 import { cueClip, startReplay, stopReplay, type ReplayStatus } from '../lib/replayApi'
 import { ask, toast } from './overlays/overlayStore'
 import './replayPage.css'
+import { PanelStrip } from './PanelStrip'
 
 /** What the header's Stop replay and Restart replay need (#38). `onStatus` hands the new status to the route. */
 export interface ReplaySession {
@@ -89,8 +90,8 @@ export function ReplayPage({
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
   const { tally } = useData()
   const app = useRef<HTMLDivElement>(null)
-  // Which panels show (#46): kept in this browser. Nothing changes it yet but storage; the header's strip comes next.
-  const { shown } = usePanels()
+  // Which panels show (#46): kept in this browser; the header's strip changes it.
+  const { shown, toggle } = usePanels()
   const shownKey = PANELS.filter((p) => shown[p]).join()
   // Which screens show and which is active live here, so that the controls can follow the active screen (#41).
   const screens = useViewScreens()
@@ -171,9 +172,9 @@ export function ReplayPage({
       <div className="rp" ref={app}>
         <header className="rp-head">
           <h1>{title}</h1>
-          <span className="ch" />
-          <span className="sp" />
           <ViewSwitch mode={screens.mode} onChange={screens.setMode} />
+          <PanelStrip shown={shown} toggle={toggle} />
+          <span className="sp" />
           {connected ? (
             <span className="rp-pill ok">
               <i />
@@ -206,7 +207,7 @@ export function ReplayPage({
             <Icon name="gear" size={17} />
           </a>
         </header>
-        <main style={gridVars(gridFor(shown, speedColumnFor(shown)))}>
+        <main style={{ ...gridVars(gridFor(shown, speedColumnFor(shown))), '--rp-phone-areas': phoneAreas(shown) } as CSSProperties}>
           <div className={`a-top${shown.screens && shown.speed ? '' : ' no-speed'}`}>
             <section className="rp-panel" id="prog">
               <Viewer hideScreens={!shown.screens} client={client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert, clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: marksFor(drive, viewer.marks, prv ? prvMarks : undefined), clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />

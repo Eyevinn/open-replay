@@ -50,14 +50,15 @@ describe('the switch', () => {
 
 describe('the page: switch and active screen', () => {
   const page = () => render(<ReplayPage title="G" client={fakeReplayClient().client} programUrl="http://api.test/pgm" previewUrl="http://api.test/prv" />)
-  const on = () => screen.getAllByRole('button', { pressed: true }).map((b) => b.textContent)
+  const on = () => within(document.querySelector<HTMLElement>('#vseg')!).getAllByRole('button', { pressed: true }).map((b) => b.textContent)
 
-  it('puts the switch between the spacer and the Connected pill', () => {
+  it('puts the switch just after the title, then the layout button, then the spacer', () => {
     const { container } = page()
-    const head = container.querySelector('.rp-head')!
-    const kids = [...head.children]
-    expect(kids.indexOf(container.querySelector('.sp')!) + 1).toBe(kids.indexOf(container.querySelector('#vseg')!))
-    expect(kids.indexOf(container.querySelector('#vseg')!) + 1).toBe(kids.indexOf(container.querySelector('.rp-pill')!))
+    const kids = [...container.querySelector('.rp-head')!.children]
+    expect(kids[0]!.tagName).toBe('H1')
+    expect(kids[1]!.id).toBe('vseg')
+    expect(kids[2]!.id).toBe('layout')
+    expect(kids[3]!.className).toBe('sp')
   })
   it('starts on Both, with PGM active, and shows both screens', () => {
     const { container } = page()

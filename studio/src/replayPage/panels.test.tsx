@@ -1,4 +1,4 @@
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReplayPage } from './ReplayPage'
 import { resetOverlays } from './overlays/overlayStore'
@@ -77,5 +77,36 @@ describe('the panels of the replay page', () => {
     })
     const { container } = page()
     for (const p of PANELS) expect(has(container, SEL[p]), p).toBe(true)
+  })
+})
+
+describe('the panel strip', () => {
+  const label = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('.rp-strip button')].find((b) => b.textContent === name)!
+  it('has the six labels in order, none with a badge on the layout button', () => {
+    const { container } = page()
+    expect([...container.querySelectorAll('.rp-strip button')].map((b) => b.textContent)).toEqual(['Screens', 'Speed', 'Clip', 'Cameras', 'Library', 'Output'])
+    expect(container.querySelector('.rp-layout-btn')!.textContent).toBe('')
+  })
+  it('keeps the strip buttons out of the tab order while closed', () => {
+    const { container } = page()
+    const btns = () => [...container.querySelectorAll<HTMLButtonElement>('.rp-strip button')]
+    expect(btns().every((b) => b.tabIndex === -1)).toBe(true)
+    fireEvent.click(container.querySelector('.rp-layout-btn')!)
+    expect(btns().every((b) => b.tabIndex === 0)).toBe(true)
+    expect(container.querySelector('.rp-layout-btn')!.getAttribute('title')).toBe('Hide the panel buttons')
+  })
+  it('hides and shows a panel on a click, follows with aria-pressed, and keeps it after a remount', () => {
+    const first = page()
+    fireEvent.click(label('Cameras'))
+    expect(has(first.container, '.a-ang')).toBe(false)
+    expect(label('Cameras').getAttribute('aria-pressed')).toBe('false')
+    expect(label('Cameras').getAttribute('title')).toBe('Show Cameras on this page')
+    first.unmount()
+    const second = page()
+    expect(has(second.container, '.a-ang')).toBe(false)
+    expect(label('Cameras').getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(label('Cameras'))
+    expect(has(second.container, '.a-ang')).toBe(true)
+    expect(label('Cameras').getAttribute('aria-pressed')).toBe('true')
   })
 })

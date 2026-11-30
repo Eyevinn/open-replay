@@ -58,3 +58,9 @@ export function gridVars(g: PageGrid): Record<string, string> {
   const cols = g.columns.replace(/[\d.]+fr/g, (t) => `minmax(0,${t})`)
   return { '--rp-cols': cols, '--rp-rows': g.rows, '--rp-areas': g.areas.map((a) => `"${a}"`).join(' ') }
 }
+
+/** The stacked page on a phone (≤ 700 px): the shown panels in page order, one per row, so a hidden one leaves no empty row. */
+export function phoneAreas(shown: Shown): string {
+  const order: [string, boolean][] = [['top', true], ['snab', shown.clip], ['ang', shown.cameras], ['pl', shown.library], ['ut', shown.output]]
+  return order.filter(([, on]) => on).map(([a]) => `"${a}"`).join(' ')
+}

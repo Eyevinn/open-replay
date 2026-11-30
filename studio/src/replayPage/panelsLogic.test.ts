@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { allShown, gridFor, gridVars, loadShown, PANELS, saveShown, speedColumnFor, type PanelId } from './panelsLogic'
+import { allShown, gridFor, gridVars, phoneAreas, loadShown, PANELS, saveShown, speedColumnFor, type PanelId } from './panelsLogic'
 
 const without = (...hidden: PanelId[]) => ({ ...allShown(), ...Object.fromEntries(hidden.map((h) => [h, false])) })
 const grid = (...hidden: PanelId[]) => {
@@ -77,5 +77,13 @@ describe('the saved panel set', () => {
     })
     expect(loadShown()).toEqual(allShown())
     expect(() => saveShown(without('clip'))).not.toThrow()
+  })
+})
+
+describe('phoneAreas', () => {
+  it('stacks every panel by default and leaves out the hidden ones', () => {
+    expect(phoneAreas(allShown())).toBe('"top" "snab" "ang" "pl" "ut"')
+    expect(phoneAreas({ ...allShown(), clip: false, library: false })).toBe('"top" "ang" "ut"')
+    expect(phoneAreas({ ...allShown(), clip: false, cameras: false, library: false, output: false })).toBe('"top"')
   })
 })

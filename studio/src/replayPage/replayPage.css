@@ -24,8 +24,8 @@ body.rp-lock{overflow:hidden}
 
 .rp .rp-head{display:flex;justify-content:flex-start;align-items:center;gap:12px;margin:0;padding:14px 39px 12px}
 .rp .rp-head h1{margin:0;font-size:19px;font-weight:700}
-.rp .rp-head .ch{color:var(--dim);font-size:14px}
 .rp .rp-head .sp{flex:1}
+.rp .rp-head h1,.rp .rp-head .rp-pill,.rp .rp-head .rp-hbtn,.rp .rp-head .gear,.rp .rp-head .rp-vseg{flex-shrink:0;white-space:nowrap}
 .rp .rp-head .rp-pill{font-size:13px;padding:4px 11px;gap:7px;border-radius:7px}
 .rp .rp-head .rp-pill i{width:7px;height:7px}
 .rp .rp-head .gear{width:32px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line2);border-radius:7px;background:#202020;color:var(--dim);text-decoration:none}
@@ -63,7 +63,7 @@ body.rp-lock{overflow:hidden}
 @media (max-width:700px){
   body.rp-lock{overflow:auto}
   .rp{height:auto}
-  .rp main{grid-template-columns:1fr;grid-template-rows:auto;grid-template-areas:"top" "snab" "ang" "pl" "ut"}
+  .rp main{grid-template-columns:1fr;grid-template-rows:auto;grid-template-areas:var(--rp-phone-areas,"top" "snab" "ang" "pl" "ut")}
   .rp .a-spd{grid-area:auto;min-height:260px}
   .rp .a-pl{contain:none}
 }

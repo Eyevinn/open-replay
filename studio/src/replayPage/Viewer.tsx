@@ -50,10 +50,12 @@ export interface ViewerProps {
   marks?: MarksCtl
   /** Mark In, Mark Out and the clips (#7). */
   clipping?: ClippingCtl
+  /** What the timeline and transport follow: the active screen's player (#41). Without it they follow `client` and `view`. */
+  driven?: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; resumeSpeed: number; setResumeSpeed: (factor: number) => void; marks?: MarksCtl; clipping?: ClippingCtl }
 }
 
 /** The "Live / program" panel body: sound controls and meters, the program picture with its tags, and full screen. */
-export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping }: ViewerProps) {
+export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven }: ViewerProps) {
   const vid = useRef<HTMLDivElement>(null)
   const active = activeIn(mode, activeProp)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
@@ -63,9 +65,12 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
   // A clip open in edit mode (#7) is the clip on the picture, unless the page names another.
   const open = clipping?.open ?? null
   const clip: ClipInfo | null = clipProp ?? (open ? { name: open.name, lengthMs: diffMs(open.outT, open.inT) } : null)
-  const { start } = positionOf(view)
+  // The timeline and transport follow the active screen (#41); the picture's own tags stay on `view`.
+  const ctl = driven ?? { client, view, resumeSpeed, setResumeSpeed, marks, clipping }
+  const driveOpen = ctl.clipping?.open ?? null
+  const { start } = positionOf(ctl.view)
   const afterMs = Number(useOutputSettings(view.grid.outputFrameNs).ns / 1_000_000n)
-  const clipWindow = open && start ? { inMs: diffMs(open.inT, start.t), outMs: diffMs(open.outT, start.t), endMs: diffMs(open.outT, start.t) + afterMs } : null
+  const clipWindow = driveOpen && start ? { inMs: diffMs(driveOpen.inT, start.t), outMs: diffMs(driveOpen.outT, start.t), endMs: diffMs(driveOpen.outT, start.t) + afterMs } : null
   const cuedNow = cued || (open !== null && view.motion.cue !== null)
 
   const pause = () => {
@@ -75,6 +80,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
   usePageKeys({
     escape: () => {
       if (!clip) return false
+      if (active === 'prv') return undefined // PGM is on air: Esc never reaches it from PRV
       if (open && clipping) clipping.closeClip('esc')
       else {
         pause()
@@ -129,7 +135,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
           <span className="rp-ctx">
             <span>{clipText}</span>
             {!playlist && (
-              <button type="button" title="Close the clip and stay on this frame (Esc)" aria-label="Close the clip" onClick={() => (open && clipping ? clipping.closeClip('x') : pause())}>
+              <button type="button" title="Close the clip and stay on this frame (Esc)" aria-label="Close the clip" onClick={() => active === 'prv' || (open && clipping ? clipping.closeClip('x') : pause())}>
                 ×
               </button>
             )}
@@ -194,8 +200,8 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
         {mode !== 'pgm' && screen('prv')}
         {mode !== 'prv' && screen('pgm')}
       </div>
-      <Timeline client={client} view={view} clip={clipWindow} marks={marks} clipping={clipping} />
-      <Transport client={client} view={view} resumeSpeed={resumeSpeed} setResumeSpeed={setResumeSpeed} marks={marks} clipping={clipping} />
+      <Timeline client={ctl.client} view={ctl.view} clip={clipWindow} marks={ctl.marks} clipping={ctl.clipping} />
+      <Transport client={ctl.client} view={ctl.view} resumeSpeed={ctl.resumeSpeed} setResumeSpeed={ctl.setResumeSpeed} marks={ctl.marks} clipping={ctl.clipping} />
     </>
   )
 }

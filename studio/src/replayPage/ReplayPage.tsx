@@ -3,11 +3,10 @@ import { Icon } from '../app/icons'
 import { useFullWindow } from '../app/fullWindow'
 import { href } from '../app/router'
 import type { ReplayV3Client } from '../lib/replayV3/client'
-import { useReplayView } from '../lib/replayV3/useReplayV3'
+import { clippingFor, marksFor, useScreenPlayers } from './screens'
 import { startFit } from './layout'
 import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
-import { useSetSpeed } from './speedState'
 import { Angles, type AnglesProps } from './Angles'
 import { useViewScreens } from './viewScreens'
 import { ViewSwitch } from './ViewSwitch'
@@ -50,6 +49,8 @@ export function ReplayPage({
   side,
   output,
   session,
+  clientB = null,
+  prvClip = false,
   ...viewer
 }: {
   title: string
@@ -69,14 +70,20 @@ export function ReplayPage({
   output?: { playlist: PlaylistCtl | null; tab: SideTab }
   /** The running replay, for the header's Stop replay and Restart replay (#38); without it the header has neither. */
   session?: ReplaySession
+  /** Clip player B's replay client, when the replay has it: PRV's player while a clip is on PRV (#41). */
+  clientB?: ReplayV3Client | null
+  /** A clip is on PRV (clip player B). Until #42 loads clips there, only a test sets it. */
+  prvClip?: boolean
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
-  const view = useReplayView(client)
   const { tally } = useData()
-  const { connected } = view
-  const { speed, setSpeed } = useSetSpeed(view.motion.live)
   const app = useRef<HTMLDivElement>(null)
   // Which screens show and which is active live here, so that the controls can follow the active screen (#41).
   const screens = useViewScreens()
+  // Each screen has its own player; the transport, timeline, fader and keys follow the active one.
+  const players = useScreenPlayers({ client, clientB, active: screens.active, prvClip })
+  const { view, speed, setSpeed } = players.pgm
+  const drive = players.active
+  const { connected } = view
   const [call, setCall] = useState<'stopping' | 'restarting' | null>(null)
   useFullWindow()
   useEffect(() => {
@@ -153,11 +160,11 @@ export function ReplayPage({
         <main>
           <div className="a-top">
             <section className="rp-panel" id="prog">
-              <Viewer client={client} view={view} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} />
+              <Viewer client={client} view={view} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: marksFor(drive, viewer.marks), clipping: clippingFor(drive, viewer.clipping) }} />
             </section>
             <section className="rp-panel a-speed speed">
               <span className="lbl">Speed</span>
-              <SpeedFader client={client} view={view} speed={speed} setSpeed={setSpeed} />
+              <SpeedFader key={drive.screen} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} />
             </section>
           </div>
           <section className="rp-panel a-snab">

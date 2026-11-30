@@ -12,6 +12,17 @@ export function useReplayClient(opts: ReplayClientOptions): ReplayV3Client {
   return client
 }
 
+/** Like `useReplayClient`, but only while `opts` is given: nothing connects for `null`. */
+export function useOptionalReplayClient(opts: ReplayClientOptions | null): ReplayV3Client | null {
+  const client = useMemo(() => (opts ? new ReplayV3Client(opts) : null), [opts?.baseUrl, opts?.flowId, opts?.group, opts?.stateMs]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!client) return
+    client.start()
+    return () => client.dispose()
+  }, [client])
+  return client
+}
+
 export const useReplayView = (client: ReplayV3Client): ReplayView => useSyncExternalStore(client.subscribe, client.getView)
 export const useReplayEvents = (client: ReplayV3Client): ReplayEvent[] => useSyncExternalStore(client.subscribe, client.getEvents)
 

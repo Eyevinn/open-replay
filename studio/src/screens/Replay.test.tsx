@@ -28,6 +28,7 @@ vi.mock('../lib/replayApi', () => ({
 }))
 vi.mock('../lib/replayV3/useReplayV3', () => ({
   useReplayApi: () => (apiVersion.v ? { version: apiVersion.v, features: [] } : undefined),
+  useOptionalReplayClient: () => null,
   useReplayClient: () => ({ subscribe: () => () => {}, getView: () => ({ connected: true, motion: { speed: null, live: null, cue: null, ramping: false, ramp: null, cursor: null }, onAir: { behindLiveMs: null, behindLiveEstimateMs: null, ageMs: null }, range: { start: null, liveEdge: null, liveEdgeEstimate: null, end: null }, liveMargin: { ms: null, source: null }, grid: { outputFrameNs: null, sourceFrameNs: null } }) }),
   useReplayView: (c: { getView: () => unknown }) => c.getView(),
 }))

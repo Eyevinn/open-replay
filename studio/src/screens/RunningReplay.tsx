@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { createTagStore } from '../replayPage/chipMenus'
 import type { CardRowHooks } from '../replayPage/CardRows'
 import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
-import { useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
+import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import { useData } from '../state/store'
@@ -26,6 +26,8 @@ export function RunningReplay({ groupId, title, status, fallback, onStatus }: { 
 function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: string; status: Running; onStatus: (status: ReplayStatus) => void }) {
   const [mixer, setMixer] = useMixerPoll(groupId, status)
   const client = useReplayClient({ baseUrl: status.stromUrl, flowId: status.flowId, group: status.group })
+  // Clip player B has a replay group of its own (`studio-<group>-b`); it is PRV's player while a clip is on PRV (#41).
+  const clientB = useOptionalReplayClient(status.clipPlayers.some((p) => p.player === 'b') ? { baseUrl: status.stromUrl, flowId: status.flowId, group: `${status.group}-b` } : null)
   const view = useReplayView(client)
   // The camera selected now is the one on program; the sources run in the order of the group's members.
   const { groups, outputs } = useData()
@@ -73,6 +75,7 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
       clipping={clipping}
       output={{ playlist, tab }}
       client={client}
+      clientB={clientB}
       programUrl={status.programUrl}
       previewUrl={status.previewUrl}
       quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}

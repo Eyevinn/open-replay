@@ -20,7 +20,7 @@ export interface MarksCtl {
 }
 
 /** The playhead's exact time, or the live point (live edge minus the margin) while live. Null when not known. */
-function playheadT(view: ReplayView): string | null {
+export function playheadT(view: ReplayView): string | null {
   if (view.motion.live === true) {
     const edge = view.range.liveEdge ?? view.range.liveEdgeEstimate
     if (edge) return addMs(edge.t, -(view.liveMargin.ms ?? DEFAULT_LIVE_MARGIN_MS))

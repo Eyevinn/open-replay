@@ -63,9 +63,11 @@ describe('runPlayerFor', () => {
     expect(runPlayerFor('prv', { pgm: 'a' }, both)).toBe('b')
   })
 
-  it('runs it for PRV on clip player A while B is on program', () => {
+  it('runs it for PRV on clip player A while B is on program, and for PGM on B itself, so PRV\'s player is not borrowed', () => {
     expect(runPlayerFor('prv', { pgm: 'b' }, both)).toBe('a')
-    expect(runPlayerFor('pgm', { pgm: 'b' }, both)).toBe('a')
+    expect(runPlayerFor('pgm', { pgm: 'b' }, both)).toBe('b')
+    expect(runPlayerFor('pgm', { pgm: 'a' }, both)).toBe('a')
+    expect(runPlayerFor('pgm', { pgm: 'cameras' }, both)).toBe('a')
   })
 
   it('uses A whatever is selected on a replay without clip player B', () => {

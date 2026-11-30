@@ -44,12 +44,14 @@ export function prvPlayerFor(feeders: Pick<ScreenFeeders, 'pgm'>, clipPlayers: P
 }
 
 /**
- * The clip player a playlist runs on for the selected screen: PGM's is A (it is taken, so it goes on air), PRV's is its own player
- * (`prvPlayerFor`), which plays in preview and is put on air by Take. Without a clip player B (an older replay) it is A whatever is
- * selected. `null` when PRV has no player.
+ * The clip player a playlist runs on for the selected screen. PGM's is the clip player that is on program already (a Take put it
+ * there: the playlist then replaces what it plays, and PRV's player is not borrowed), else A, which is cut to program. PRV's is its
+ * own player (`prvPlayerFor`), which plays in preview and is put on air by Take. Without a clip player B (an older replay) it is A
+ * whatever is selected. `null` when PRV has no player.
  */
 export function runPlayerFor(screen: 'pgm' | 'prv', feeders: Pick<ScreenFeeders, 'pgm'>, clipPlayers: Players): 'a' | 'b' | null {
-  if (screen === 'pgm' || !clipPlayers.some((c) => c.player === 'b')) return 'a'
+  if (screen === 'pgm') return feeders.pgm === 'a' || feeders.pgm === 'b' ? feeders.pgm : 'a'
+  if (!clipPlayers.some((c) => c.player === 'b')) return 'a'
   return prvPlayerFor(feeders, clipPlayers)
 }
 

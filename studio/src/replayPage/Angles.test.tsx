@@ -140,8 +140,16 @@ describe('a camera click with PRV selected, on a replay with clip player B (ADR-
     const onPreview = vi.fn()
     prv({ onPreview })
     fireEvent.click(tile(2))
-    await waitFor(() => expect(onPreview).toHaveBeenCalledWith(2))
+    await waitFor(() => expect(onPreview).toHaveBeenCalledWith(2, 'b'))
     expect(calls).toEqual(['prv camera 2'])
+  })
+
+  it('tells which clip player took the camera, so the page can follow it (clip player A while B is on program)', async () => {
+    vi.spyOn(replayApi, 'previewCameraAt').mockResolvedValue({ player: 'a', source: 2, at: '1', playing: true })
+    const onPreview = vi.fn()
+    prv({ onPreview })
+    fireEvent.click(tile(2))
+    await waitFor(() => expect(onPreview).toHaveBeenCalledWith(2, 'a'))
   })
 
   it('does nothing for the camera PRV shows already', () => {

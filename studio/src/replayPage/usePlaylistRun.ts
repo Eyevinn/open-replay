@@ -43,7 +43,7 @@ async function toProgram(groupId: string) {
  * Reads the run once on mount (a run started earlier carries on) and again every `RUN_POLL_MS` while one is going; the
  * timer is cleared when the run ends and on unmount. `enabled: false` asks nothing.
  */
-export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId = 'a'): RunCtl {
+export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId = 'a', takes: boolean = player === 'a'): RunCtl {
   // One status per player, so that a run on A keeps its state while the operator works on PRV (B), and the other way round.
   const [runs, setRuns] = useState<Record<PlayerId, PlaylistRun | null>>({ a: null, b: null })
   const run = runs[player]
@@ -85,14 +85,14 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
       try {
         const r = await playPlaylist(groupId, playlistId, player, { preview: true, secondsAfter, startIndex })
         if (live.current) setRuns((m) => ({ ...m, [player]: r }))
-        if (player === 'a') await toProgram(groupId)
+        if (takes) await toProgram(groupId)
         return true
       } catch (e) {
         toast(why(e)) // a 409 carries the backend's own words, e.g. that Strom's clip queue is not there yet
         return false
       }
     },
-    [groupId, player],
+    [groupId, player, takes],
   )
 
   const stop = useCallback(async () => {

@@ -18,8 +18,8 @@ export interface AnglesProps {
   /** Index of the camera in preview (PRV's camera), from the shared poll. */
   preview?: number | null
   /** The camera now in preview, after a click of ours with PRV active. */
-  onPreview?: (index: number) => void
-  /** The replay has clip player B, so PRV can show a camera at a time of its own (ADR-0007). Without it a click only sets the mixer's preview. */
+  onPreview?: (index: number, player: 'a' | 'b' | null) => void
+  /** PRV has a clip player free, so it can show a camera at a time of its own (ADR-0007). Without it a click only sets the mixer's preview. */
   prvOnClipPlayer?: boolean
   /** The active screen (#41). PRV: a click sets the preview only and the highlight is PRV's camera. Default PGM. */
   screen?: ScreenId
@@ -55,7 +55,7 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
     if (screen === 'prv') {
       previewCamera(groupId, s, shown, { show: prvOnClipPlayer ? previewCameraAt : setPreview }).then(
         (r) => {
-          onPreview?.(s.index)
+          onPreview?.(s.index, r.player)
           if (r.stoppedPlaylist) toast('The playlist on PRV was stopped to show this camera.')
         },
         (e: unknown) => {

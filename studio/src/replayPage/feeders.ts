@@ -29,18 +29,26 @@ export function screenFeeders(mixer: Pick<Mixer, 'program' | 'preview'>, clipPla
   return { pgm, prv, prvOwn: prv !== null && prv !== pgm }
 }
 
+type Players = { player: 'a' | 'b' }[]
+
 /**
- * The clip player a playlist runs on for the selected screen: PGM's is A (it is taken, so it goes on air), PRV's is B (it plays in
- * preview and Take puts it on air). `null` when PRV is selected but B is what is on program (after a Take): PRV has no player to run
- * it on. Without a clip player B (an older replay) it is A whatever is selected.
+ * The clip player that feeds PRV (ADR-0007): the one that is not on program. Clip player B normally; clip player A once B has been
+ * taken and is on air, so that PRV always has a player of its own to cue on. `null` on a replay without clip player B, or while B is
+ * on air and there is no A.
  */
-export function runPlayerFor(screen: 'pgm' | 'prv', feeders: Pick<ScreenFeeders, 'pgm'>, hasPlayerB: boolean): 'a' | 'b' | null {
-  if (!hasPlayerB || screen === 'pgm') return 'a'
-  return feeders.pgm === 'b' ? null : 'b'
+export function prvPlayerFor(feeders: Pick<ScreenFeeders, 'pgm'>, clipPlayers: Players): 'a' | 'b' | null {
+  const has = (p: 'a' | 'b') => clipPlayers.some((c) => c.player === p)
+  if (!has('b')) return null
+  if (feeders.pgm === 'b') return has('a') ? 'a' : null
+  return 'b'
 }
 
 /**
- * Whether a camera picked for PRV goes onto clip player B (a time of its own, ADR-0007). Not when B is what is on program, after a
- * Take: cueing B would change the program, so PRV then goes by the mixer's preview. Not on a replay without clip player B either.
+ * The clip player a playlist runs on for the selected screen: PGM's is A (it is taken, so it goes on air), PRV's is its own player
+ * (`prvPlayerFor`), which plays in preview and is put on air by Take. Without a clip player B (an older replay) it is A whatever is
+ * selected. `null` when PRV has no player.
  */
-export const prvUsesB = (feeders: Pick<ScreenFeeders, 'pgm'>, hasPlayerB: boolean): boolean => hasPlayerB && feeders.pgm !== 'b'
+export function runPlayerFor(screen: 'pgm' | 'prv', feeders: Pick<ScreenFeeders, 'pgm'>, clipPlayers: Players): 'a' | 'b' | null {
+  if (screen === 'pgm' || !clipPlayers.some((c) => c.player === 'b')) return 'a'
+  return prvPlayerFor(feeders, clipPlayers)
+}

@@ -54,6 +54,7 @@ export function ReplayPage({
   output,
   session,
   clientB = null,
+  prvPlayerId = 'b',
   programClient,
   prvClient,
   prvClip = false,
@@ -82,8 +83,10 @@ export function ReplayPage({
   output?: { playlist: PlaylistCtl | null; tab: SideTab }
   /** The running replay, for the header's Stop replay and Restart replay (#38); without it the header has neither. */
   session?: ReplaySession
-  /** Clip player B's replay client, when the replay has it: PRV's player while a clip is on PRV (#41). */
+  /** The replay client of PRV's clip player, when it has one (#41): clip player B normally, clip player A while B is on program (ADR-0007). Named for B, its usual owner. */
   clientB?: ReplayV3Client | null
+  /** Which clip player `clientB` is: the one a clip is cued on for PRV. Default B. */
+  prvPlayerId?: 'a' | 'b'
   /** The player that feeds PGM now, when that is not the cameras' (`client`): clip player A or B on program (ADR-0007). */
   programClient?: ReplayV3Client
   /** The player that feeds PRV: null when PRV shows the same group as PGM (it then mirrors PGM). Left out: clip player B when `prvClip` or `prvCamera` says so. */
@@ -92,7 +95,7 @@ export function ReplayPage({
   prvClip?: boolean
   /** PRV shows a camera at a time of its own on clip player B (ADR-0007): its controls drive B, but the whole-recording cue it holds is not a clip. */
   prvCamera?: boolean
-  /** PRV can be given a clip: false while clip player B is what is on program (after a Take), because loading it would cue the program. */
+  /** PRV can be given a clip: false when it has no clip player free, because loading one on the player that is on program would cue the program. */
   prvCanLoad?: boolean
   /** The view mode and the selected screen, when the parent needs them too (the playlist's run follows the selected screen). Left out: the page holds them. */
   screens?: ViewScreens
@@ -125,9 +128,9 @@ export function ReplayPage({
   }, [prvClipId, prvClipping.open])
   const loadInPrv = async (clip: Clip) => {
     if (!prv) return void toast('PRV is not available here')
-    if (!prvCanLoad) return void toast('Clip player B is on air, so PRV cannot load a clip. Take the preview first.')
+    if (!prvCanLoad) return void toast('PRV has no free clip player to load a clip on.')
     try {
-      await cueClip(clip.groupId, clip.id, { player: 'b', play: false }) // clip player B, held on its first frame, in preview
+      await cueClip(clip.groupId, clip.id, { player: prvPlayerId, play: false }) // PRV's clip player, held on its first frame, in preview
     } catch (e) {
       return void toast(`Could not load the clip in PRV: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -142,8 +145,8 @@ export function ReplayPage({
   // frame, and PGM, the cameras' tiles and any playlist on air are left alone; with PGM selected it is cued on the cameras.
   const cueHere = async (clip: Clip) => {
     if (screens.active === 'prv' && prv && clientB) {
-      // B is what is on program (after a Take): PRV has no player to cue on, and cueing on the cameras would cut the program away from B.
-      if (!prvCanLoad) return void toast('Clip player B is on air, so PRV has nothing to cue on. Take it back first (Take), then cue.')
+      // PRV has no free clip player: cueing on the cameras instead would cut the program away from what is on air.
+      if (!prvCanLoad) return void toast('PRV has no free clip player to cue on.')
       await loadInPrv(clip)
       return void toast(`Cued ${clip.name} in PRV. Space rolls it.`)
     }

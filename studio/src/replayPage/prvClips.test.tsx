@@ -79,7 +79,7 @@ afterEach(() => {
 })
 
 /** PGM at 100 % on camera 1, clip player B paused with a cue. `mode` is the view; the Clips tab shows. */
-function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' = 'clips', prvCanLoad?: boolean) {
+function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' = 'clips', prvCanLoad?: boolean, prvPlayerId?: 'a' | 'b') {
   localStorage.setItem('open-replay.replay.view', mode)
   localStorage.setItem('open-replay.replay.sideTab', tab)
   const pgm = fakeReplayClient(viewOf(1, 1800))
@@ -98,6 +98,7 @@ function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' 
         side={{ groupId: 'g1', card, cameraName: (id) => id }}
         prv={{ groupId: 'g1', streamId: () => 'cam-3', angle: 'Camera 3' }}
         prvCanLoad={prvCanLoad}
+        prvPlayerId={prvPlayerId}
       />
     )
   }
@@ -310,16 +311,26 @@ describe('Cue on the Playlist tab goes where the operator is working', () => {
     expect(m.active()).toBe('prv')
   })
 
-  it('with PRV selected while clip player B is on program, says so and changes nothing: it does not cue on PGM', async () => {
+  it('with PRV selected and no free clip player, says so and changes nothing: it does not cue on PGM', async () => {
     withList()
     const m = setup('both', 'playlist', false)
     fireEvent.pointerDown(m.vid('vid2')!)
     fireEvent.click(cueButton())
     await settle()
-    expect(toastText()).toMatch(/B is on air/)
+    expect(toastText()).toMatch(/no free clip player/)
     expect(cue).not.toHaveBeenCalled()
     expect(m.pgm.send).not.toHaveBeenCalled()
     expect(playPlaylist).not.toHaveBeenCalled()
+  })
+
+  it('with PRV selected loads the entry on clip player A when A is PRV\'s player (B is on program)', async () => {
+    withList()
+    const m = setup('both', 'playlist', true, 'a')
+    fireEvent.pointerDown(m.vid('vid2')!)
+    fireEvent.click(cueButton())
+    await settle()
+    expect((cue.mock.calls as unknown[][])[0]![2]).toMatchObject({ player: 'a', play: false })
+    expect(m.pgm.send).not.toHaveBeenCalled()
   })
 
   it('with PGM selected cues the first entry on the cameras, as before', async () => {

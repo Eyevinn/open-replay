@@ -19,31 +19,39 @@ export interface Stream {
   lagMs: number
 }
 
-export interface Member {
-  streamId: StreamId
-  /** The key the operator presses to pick this angle. */
-  key: number
-  /** Overrides the stream's own label. */
-  label: string
-  /** Trim added to this stream's timestamps, for writers that are not perfectly aligned. */
-  offsetMs: number
+/** How a replay finds its cameras (ADR-0006): the backend resolves it in the TAMS store each time a replay starts. */
+export type Selector =
+  /** The cameras Open Live recorded for a production. */
+  | { kind: 'production'; productionId: string }
+  /** Every stream carrying one tag, as `key=value`. */
+  | { kind: 'tag'; tag: string }
+  /** TAMS flows named one by one. */
+  | { kind: 'endpoints'; flowIds: string[] }
+
+/** What the operator edited about one camera of a set, kept under the camera's key. */
+export interface CameraEdit {
+  label?: string
+  /** Trim added to this camera's timestamps. Stored; not yet sent to Strom. */
+  offsetMs?: number
 }
 
-/** A tag rule: streams with this tag value join the group by themselves. */
-export interface TagRule {
-  tag: string
-  value: string
-}
-
-/** A named, ordered set of streams that share one timeline. A fixed list, or a tag rule. */
-export interface Group {
+/**
+ * A replay set: a name and a selector, kept by the backend. Its id is the replay's group id, which marks, clips and
+ * playlists use. The cameras are not part of it: they are found in the store each time.
+ */
+export interface ReplaySet {
   id: string
   name: string
-  members: Member[]
-  rule: TagRule | null
-  createdAt: number
-  lastOpenedAt: number | null
+  /** The TAMS gateway the set reads: one per set. */
+  gateway: string
+  selector: Selector
+  /** Edits by camera key (`video_in_N` for a production, else the flow id). */
+  cameras: Record<string, CameraEdit>
+  createdAt: string
 }
+
+/** What a screen needs to name a replay: its id (the replay's group id) and name. */
+export type GroupRef = Pick<ReplaySet, 'id' | 'name'>
 
 /** A moment on the timeline. */
 export interface Mark {
@@ -66,6 +74,8 @@ export interface Clip {
   number: number
   name: string
   streamId: StreamId
+  /** The camera's key in its replay set, so another angle of the range can be found. Old clips have none. */
+  cameraKey?: string
   at: number
   durationMs: number
   tags: string[]
@@ -119,7 +129,6 @@ export interface Settings {
 
 /** What the studio keeps between visits. */
 export interface UserData {
-  groups: Group[]
   marks: Mark[]
   clips: Clip[]
   playlists: Playlist[]

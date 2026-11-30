@@ -9,7 +9,7 @@ import { api } from './api'
  */
 
 interface MarkDoc { id: string; groupId: string; t: string; utcMs?: number }
-interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; inT: string; outT: string; utcMs?: number; tags?: string[] }
+interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; cameraKey?: string; inT: string; outT: string; utcMs?: number; tags?: string[] }
 interface PlaylistDoc { id: string; name: string; groupId: string; items: { clipId: string; streamId?: string; speed?: number; audioTracks?: AudioTracks }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
 
 /** TAI runs ahead of UTC by this much (leap seconds). Only used to show a time for an item the API holds no wall clock for. */
@@ -23,14 +23,14 @@ const markFromApi = (d: MarkDoc): Mark => ({ id: d.id, groupId: d.groupId, t: d.
 
 /** The server gives a new clip its number, so none is sent. */
 const clipToApi = (c: Clip): Omit<ClipDoc, 'number'> => ({
-  id: c.id, groupId: c.groupId, name: c.name, streamId: c.streamId,
+  id: c.id, groupId: c.groupId, name: c.name, streamId: c.streamId, ...(c.cameraKey ? { cameraKey: c.cameraKey } : {}),
   inT: c.inT, outT: c.outT,
   utcMs: c.at, tags: c.tags,
 })
 const clipFromApi = (d: ClipDoc): Clip => {
   const { inT, outT } = d
   return {
-    id: d.id, groupId: d.groupId, number: d.number, name: d.name, streamId: d.streamId,
+    id: d.id, groupId: d.groupId, number: d.number, name: d.name, streamId: d.streamId, ...(d.cameraKey ? { cameraKey: d.cameraKey } : {}),
     inT, outT, at: d.utcMs ?? approxUtcMs(inT),
     durationMs: Number((BigInt(outT) - BigInt(inT)) / 1_000_000n),
     tags: d.tags ?? [],

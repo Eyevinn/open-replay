@@ -6,10 +6,10 @@ import { ReplayPage } from './ReplayPage'
 import { actions } from '../state/store'
 import { makeView } from './testView'
 import { cancelLayer } from './overlays/overlayStore'
-import type { Member } from '../model'
 
 const { startReplay, stopReplay } = vi.hoisted(() => ({ startReplay: vi.fn(), stopReplay: vi.fn() }))
-vi.mock('../lib/replayApi', async (orig) => ({ ...(await orig<typeof import('../lib/replayApi')>()), startReplay, stopReplay }))
+vi.mock('../lib/replayApi', async (orig) => ({ ...(await orig<typeof import('../lib/replayApi')>()), stopReplay }))
+vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay }))
 
 class FakeResizeObserver {
   observe() {}
@@ -86,11 +86,10 @@ describe('the replay page header', () => {
 })
 
 describe('Stop replay and Restart replay in the header (#38)', () => {
-  const members = [{ streamId: 's1', key: 1, label: 'Cam 1', offsetMs: 0 }] as Member[]
   const srt = 'srt://127.0.0.1:5031?mode=caller'
   const setup = (connected: boolean, over: { srtUri?: string | null } = {}) => {
     const onStatus = vi.fn()
-    render(<ReplayPage title="Semi-final" client={fakeClient(connected)} session={{ groupId: 'g1', srtUri: srt, outputName: 'Slot 1', members, onStatus, ...over }} />)
+    render(<ReplayPage title="Semi-final" client={fakeClient(connected)} session={{ groupId: 'g1', srtUri: srt, outputName: 'Slot 1', onStatus, ...over }} />)
     return onStatus
   }
   const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
@@ -136,7 +135,7 @@ describe('Stop replay and Restart replay in the header (#38)', () => {
     expect(stopReplay).toHaveBeenCalledWith('g1')
   })
 
-  it('Restart warns of about 10 seconds and calls startReplay once with the srtUri, title and members', async () => {
+  it('Restart warns of about 10 seconds and calls startReplay once with the replay id and the srtUri', async () => {
     const next = { running: true, flowId: 'f2' }
     startReplay.mockResolvedValue(next)
     const onStatus = setup(true)
@@ -146,7 +145,7 @@ describe('Stop replay and Restart replay in the header (#38)', () => {
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Restart replay' }))
     await waitFor(() => expect(onStatus).toHaveBeenCalledWith(next))
     expect(startReplay).toHaveBeenCalledTimes(1)
-    expect(startReplay).toHaveBeenCalledWith('g1', 'Semi-final', srt, members)
+    expect(startReplay).toHaveBeenCalledWith('g1', srt)
   })
 
   it('Restart is disabled with a reason when there is no srtUri', () => {
@@ -179,3 +178,15 @@ describe('Stop replay and Restart replay in the header (#38)', () => {
     expect(button('Stop replay').disabled).toBe(true)
   })
 })
+
+describe('Take in the header', () => {
+  it('is there, enabled, when a different camera is in preview, and not there without a mixer', () => {
+    const { unmount } = render(<ReplayPage title="Semi-final" client={fakeClient(true)} take={{ groupId: 'g1', program: 0, preview: 1, onMixer: vi.fn() }} />)
+    const take = within(document.querySelector('.rp-head') as HTMLElement).getByRole('button', { name: 'Take' }) as HTMLButtonElement
+    expect(take.disabled).toBe(false)
+    unmount()
+    render(<ReplayPage title="Semi-final" client={fakeClient(true)} />)
+    expect(screen.queryByRole('button', { name: 'Take' })).toBeNull()
+  })
+})
+

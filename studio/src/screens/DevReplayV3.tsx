@@ -28,7 +28,7 @@ function Run({ baseUrl, flowId, group }: { baseUrl: string; flowId: string; grou
             }
           />
         </main>
-        <PlaylistPanel group={{ id: groupId, name: 'Dev replay', members: [], rule: null, createdAt: 0, lastOpenedAt: null }} activeId={active?.id ?? null} onActive={setActiveId} onClose={() => undefined} />
+        <PlaylistPanel group={{ id: groupId, name: 'Dev replay' }} activeId={active?.id ?? null} onActive={setActiveId} onClose={() => undefined} />
       </div>
       <ControlsV3 client={client} groupId={groupId} programStreamId={programStreamId} addTo={active ? { id: active.id, name: active.name } : null} />
     </div>

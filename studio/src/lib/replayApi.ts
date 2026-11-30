@@ -1,4 +1,3 @@
-import type { Member } from '../model'
 import { api, API_URL } from './api'
 
 /** A source of the running replay, with its own video. */
@@ -16,6 +15,14 @@ export interface Mixer {
   preview: number | null
 }
 
+/** A camera of the running replay: the TAMS flow it plays and its key in the replay set (null when the replay did not start from a set). */
+export interface RunningCamera {
+  index: number
+  label: string
+  flowId: string | null
+  key: string | null
+}
+
 /** A clip player of the replay, and the mixer input it is on (after the cameras). */
 export interface ClipPlayerInput {
   player: 'a' | 'b'
@@ -25,11 +32,11 @@ export interface ClipPlayerInput {
 
 export type ReplayStatus =
   | { running: false }
-  | { running: true; stromUrl: string; flowId: string; state: string; group: string; previewUrl: string; programUrl: string | null; sources: ReplaySource[]; clipPlayers: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
+  | { running: true; stromUrl: string; flowId: string; state: string; group: string; previewUrl: string; programUrl: string | null; sources: ReplaySource[]; cameras: RunningCamera[]; clipPlayers: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
 
 type Playback =
   | { running: false }
-  | { running: true; flowId: string; state: string; group: string; stromPath: string; previewPath: string; programPath?: string; sources: { index: number; label: string; path: string }[]; clipPlayers?: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
+  | { running: true; flowId: string; state: string; group: string; stromPath: string; previewPath: string; programPath?: string; sources: { index: number; label: string; path: string }[]; cameras?: RunningCamera[]; clipPlayers?: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
 
 /** The API hands out paths on itself (under its Strom proxy prefix); the controller and the video players want full addresses. */
 const resolve = (p: Playback): ReplayStatus =>
@@ -43,6 +50,7 @@ const resolve = (p: Playback): ReplayStatus =>
         previewUrl: `${API_URL}${p.previewPath}`,
         programUrl: p.programPath ? `${API_URL}${p.programPath}` : null, // absent on a backend from before the program video
         sources: p.sources.map((s) => ({ index: s.index, label: s.label, url: `${API_URL}${s.path}` })),
+        cameras: p.cameras ?? [],
         mixer: p.mixer,
         clipPlayers: p.clipPlayers ?? [],
         liveMarginMs: p.liveMarginMs,
@@ -55,9 +63,7 @@ const path = (groupId: string) => `/groups/${encodeURIComponent(groupId)}/playba
 
 export const replayStatus = async (groupId: string) => resolve(await api<Playback>(path(groupId)))
 
-/** Start the replay of a group: its sources side by side, the program going out over SRT to `srtUri`. */
-export const startReplay = async (groupId: string, name: string, srtUri: string, members: Pick<Member, 'streamId' | 'label'>[]) =>
-  resolve(await api<Playback>(path(groupId), { method: 'PUT', json: { name, srtUri, members } }))
+// A replay is started from its replay set: `startReplay` in `replaySetsApi.ts`.
 
 export const stopReplay = async (groupId: string) => resolve(await api<Playback>(path(groupId), { method: 'DELETE' }))
 

@@ -5,31 +5,30 @@ import { Empty } from './Page'
 import { Groups } from '../screens/Groups'
 import { GroupDetail } from '../screens/GroupDetail'
 import { Streams } from '../screens/Streams'
+import { NewReplay } from '../screens/NewReplay'
 import { Outputs } from '../screens/Outputs'
 import { SettingsScreen } from '../screens/Settings'
 import { Replay } from '../screens/Replay'
 import { useIsFullWindow } from './fullWindow'
 import { DevReplayV3 } from '../screens/DevReplayV3'
 import { useData } from '../state/store'
-import type { Group } from '../model'
+import type { ReplaySet } from '../model'
 
 const NAV: { path: string; label: string; icon: IconName }[] = [
-  { path: 'groups', label: 'Groups', icon: 'groups' },
+  { path: 'groups', label: 'Replays', icon: 'groups' },
   { path: 'streams', label: 'Streams', icon: 'streams' },
   { path: 'outputs', label: 'Outputs', icon: 'outputs' },
 ]
 
-/** Where the old `#/library` and `#/playlists` links land: the replay page of the group opened last, else Groups. */
-export function legacyTarget(groups: Group[]): string {
-  let last: Group | undefined
-  for (const g of groups) if (g.lastOpenedAt !== null && (!last || g.lastOpenedAt > (last.lastOpenedAt ?? 0))) last = g
-  return last ? `replay/${encodeURIComponent(last.id)}` : 'groups'
+/** Where the old `#/library` and `#/playlists` links land: the replay page when there is exactly one replay, else the list. */
+export function legacyTarget(sets: ReplaySet[]): string {
+  return sets.length === 1 ? `replay/${encodeURIComponent(sets[0]!.id)}` : 'groups'
 }
 
 /** Replaces the address (no history entry, so Back does not return to the removed screen). */
 function LegacyRedirect() {
-  const { groups } = useData()
-  const target = legacyTarget(groups)
+  const { sets } = useData()
+  const target = legacyTarget(sets)
   useEffect(() => {
     window.location.replace(href(target))
   }, [target])
@@ -39,6 +38,7 @@ function LegacyRedirect() {
 function Screen({ route }: { route: string[] }) {
   const [a, b] = route
   if (!a || (a === 'groups' && !b)) return <Groups />
+  if (a === 'groups' && b === 'new') return <NewReplay />
   if (a === 'groups' && b) return <GroupDetail id={b} />
   if (a === 'streams') return <Streams />
   if (a === 'library' || a === 'playlists') return <LegacyRedirect />
@@ -48,8 +48,8 @@ function Screen({ route }: { route: string[] }) {
   if (a === 'dev' && b === 'replay-v3') return <DevReplayV3 />
   return (
     <div className="page">
-      <Empty title="That page doesn't exist" action={<a className="btn" href={href('groups')}>Back to groups</a>}>
-        Check the address, or start from your groups.
+      <Empty title="That page doesn't exist" action={<a className="btn" href={href('groups')}>Back to replays</a>}>
+        Check the address, or start from your replays.
       </Empty>
     </div>
   )
@@ -66,7 +66,7 @@ export function Shell() {
   return (
     <div className={`shell${full ? ' shell-full' : ''}`}>
       {!full && <nav className="rail" aria-label="Main">
-        <a className="rail-mark" href={href('groups')} aria-label="Open Replay, groups" title="Open Replay">
+        <a className="rail-mark" href={href('groups')} aria-label="Open Replay, replays" title="Open Replay">
           OR
         </a>
         {NAV.map((n) => (

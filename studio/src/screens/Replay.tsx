@@ -2,33 +2,26 @@ import { useCallback, useEffect, useState } from 'react'
 import { Page } from '../app/Page'
 import { href } from '../app/router'
 import { Pill } from '../components/Bits'
+import { CameraReportList } from '../components/CameraReportList'
 import { RunningReplay } from './RunningReplay'
-import { replayStatus, startReplay, type ReplayStatus } from '../lib/replayApi'
+import { replayStatus, type ReplayStatus } from '../lib/replayApi'
+import { StartRefused, startReplay, type SetReport } from '../lib/replaySetsApi'
 import { useData } from '../state/store'
-import { ADHOC_KEY } from './Streams'
-import type { Member } from '../model'
+import { selectorSummary } from './Groups'
 
-function readAdhoc(): Member[] {
-  try {
-    const raw = sessionStorage.getItem(ADHOC_KEY)
-    return raw ? ((JSON.parse(raw) as { members: Member[] }).members ?? []) : []
-  } catch {
-    return []
-  }
-}
-
-/** Where a group is replayed: choose the output and start the replay while it is stopped, then the replay page. */
+/** Where a replay runs: choose the output and start it while it is stopped, then the replay page. */
 export function Replay({ groupId }: { groupId?: string }) {
-  const { groups, outputs } = useData()
-  const group = groupId && groupId !== 'adhoc' ? groups.find((g) => g.id === groupId) : undefined
-  const members = group ? group.members : groupId === 'adhoc' ? readAdhoc() : []
-  const title = group ? group.name : groupId === 'adhoc' ? 'Unsaved selection' : 'Replay'
-  const id = group?.id ?? groupId ?? ''
+  const { sets, setsState, outputs } = useData()
+  const set = groupId ? sets.find((g) => g.id === groupId) : undefined
+  const title = set ? set.name : 'Replay'
+  const id = set?.id ?? groupId ?? ''
 
   const [outputId, setOutputId] = useState('')
   const [status, setStatus] = useState<ReplayStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // A start the backend refused: which cameras failed the check, and why.
+  const [refused, setRefused] = useState<SetReport | null>(null)
 
   const running = status?.running === true ? status : null
   // A running replay shows the output it really sends to; otherwise the one chosen here.
@@ -50,9 +43,11 @@ export function Replay({ groupId }: { groupId?: string }) {
   const run = async (job: () => Promise<ReplayStatus>) => {
     setBusy(true)
     setError('')
+    setRefused(null)
     try {
       setStatus(await job())
     } catch (e) {
+      if (e instanceof StartRefused) setRefused(e.report)
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
@@ -61,17 +56,17 @@ export function Replay({ groupId }: { groupId?: string }) {
   const start = () => {
     if (!output) return setError('Choose an output first.')
     if (!output.uri.trim()) return setError(`${output.name} has no SRT address yet. Set one under Outputs.`)
-    void run(() => startReplay(id, title, output.uri.trim(), members))
+    void run(() => startReplay(id, output.uri.trim()))
   }
 
   const setup = (
     <Page
       title={title}
-      subtitle={members.length > 0 ? `${members.length} stream${members.length === 1 ? '' : 's'}: ${[...members].sort((a, b) => a.key - b.key).map((m) => `${m.key} ${m.label}`).join(' · ')}` : undefined}
+      subtitle={set ? selectorSummary(set.selector) : undefined}
       actions={
         <>
           <a className="btn" href={href('groups')}>
-            Back to groups
+            Back to replays
           </a>
         </>
       }
@@ -101,14 +96,14 @@ export function Replay({ groupId }: { groupId?: string }) {
               ))}
             </select>
           </label>
-          <button className="primary" disabled={busy || members.length === 0 || !id || id === 'adhoc'} onClick={start}>
+          <button className="primary" disabled={busy || !set} onClick={start}>
             {busy ? 'Starting…' : 'Start replay'}
           </button>
         </div>
-        <p className="muted small">Starting builds the replay of this group (about 10 seconds). Nothing is sent until you start.</p>
-        {id === 'adhoc' && (
+        <p className="muted small">Starting finds the cameras in the store, checks them, and builds the replay (about 10 seconds). Nothing is sent until you start.</p>
+        {!set && setsState.status === 'ok' && (
           <p className="notice">
-            A replay plays a saved group. <a href={href('streams')}>Save your selection as a group</a> to replay it.
+            This replay doesn't exist. <a href={href('groups')}>Back to replays</a>
           </p>
         )}
         {error && (
@@ -116,13 +111,14 @@ export function Replay({ groupId }: { groupId?: string }) {
             {error}
           </p>
         )}
+        {refused && <CameraReportList report={refused} />}
       </section>
       )}
       {running?.outdated && (
         <p className="notice">
           This replay was started with an older version of the desk, so it cannot be driven from here. Restart it
           {running.srtUri ? ` (it keeps sending to ${running.srtUri})` : ''}.{' '}
-          <button className="link" disabled={busy || !running.srtUri} onClick={() => void run(() => startReplay(id, title, running.srtUri ?? '', members))}>
+          <button className="link" disabled={busy || !running.srtUri} onClick={() => void run(() => startReplay(id, running.srtUri ?? ''))}>
             Restart replay
           </button>
         </p>
@@ -130,7 +126,7 @@ export function Replay({ groupId }: { groupId?: string }) {
       {running && !running.outdated && (
         <p className="notice">
           This replay runs on a Strom that has only the first replay API, which the replay page cannot drive. Update Strom, or stop the replay on{' '}
-          <a href={href(`groups/${id}`)}>the group's screen</a> and start it again.
+          <a href={href(`groups/${id}`)}>the replay's screen</a> and start it again.
         </p>
       )}
     </Page>

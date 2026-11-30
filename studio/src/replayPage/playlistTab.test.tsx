@@ -85,6 +85,7 @@ vi.mock('../lib/replayApi', async (orig) => ({ ...(await orig<typeof import('../
 import { setPreview, take } from '../lib/replayApi'
 import { ApiError } from '../lib/api'
 import { actions, loadLibrary, useData } from '../state/store'
+import { replaySetsApi } from '../lib/replaySetsApi'
 import { OverlayHost } from './overlays'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { SidePanel } from './ClipsTab'
@@ -549,8 +550,9 @@ describe('chips', () => {
     await vi.waitFor(() => expect(chips()).toEqual(['New playlist 0']))
     expect(screen.getByText('The playlist is empty. Add clips from Clips.')).toBeTruthy()
   })
-  it('a new group starts with one empty playlist called "New playlist"', async () => {
-    const id = actions.createGroup('Match', [], null)
+  it('a new replay starts with one empty playlist called "New playlist"', async () => {
+    vi.spyOn(replaySetsApi, 'create').mockResolvedValue({ id: 'rs-9', name: 'Match', gateway: 'tams.test', selector: { kind: 'tag', tag: 'a=b' }, cameras: {}, createdAt: '' })
+    const id = await actions.createSet('Match', { kind: 'tag', tag: 'a=b' })
     await vi.waitFor(() => expect(calls('POST').some((c) => c.path === '/playlists')).toBe(true))
     expect(calls('POST').find((c) => c.path === '/playlists')!.json).toMatchObject({ name: 'New playlist', groupId: id, autoPlay: true })
   })

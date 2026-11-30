@@ -12,6 +12,7 @@ import { startFit } from './layout'
 import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
 import { Angles, type AnglesProps } from './Angles'
+import { TakeButton, type TakeProps } from './TakeButton'
 import { useViewScreens } from './viewScreens'
 import { ViewSwitch } from './ViewSwitch'
 import { Viewer, type ViewerProps } from './Viewer'
@@ -22,8 +23,8 @@ import { OutputPanel } from './OutputPanel'
 import type { SideTab } from './clipsTabLogic'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { useData } from '../state/store'
-import type { Member } from '../model'
-import { cueClip, startReplay, stopReplay, type ReplayStatus } from '../lib/replayApi'
+import { cueClip, stopReplay, type ReplayStatus } from '../lib/replayApi'
+import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
 import { ask, toast } from './overlays/overlayStore'
 import './replayPage.css'
 
@@ -34,7 +35,6 @@ export interface ReplaySession {
   srtUri: string | null
   /** The name of the output the program goes to, for the Stop dialog. */
   outputName: string
-  members: Member[]
   onStatus: (status: ReplayStatus) => void
 }
 
@@ -49,6 +49,7 @@ export function ReplayPage({
   previewUrl = null,
   angle = null,
   angles,
+  take,
   quick,
   side,
   output,
@@ -67,6 +68,8 @@ export function ReplayPage({
   angle?: string | null
   /** The Angles row's cameras and the camera on program; without it the panel stays empty. */
   angles?: AnglesProps
+  /** Take (preview to program) in the header; without it there is no button. */
+  take?: TakeProps
   /** The Quick replay / clip panel and the Last clip card (#8); without it the panel stays empty. */
   quick?: QuickProps
   /** The right-hand panel's tabs and the Clips tab (#9); without it the panel stays empty. */
@@ -134,7 +137,8 @@ export function ReplayPage({
     try {
       session.onStatus(await job())
     } catch (e) {
-      toast(e instanceof Error ? e.message : String(e))
+      // A refused start names the cameras that failed the check.
+      toast(e instanceof StartRefused ? [e.message, ...problemLines(e.report)].join(' ') : e instanceof Error ? e.message : String(e))
     } finally {
       setCall(null)
     }
@@ -149,7 +153,7 @@ export function ReplayPage({
     session &&
     ask(
       { title: 'Restart the replay?', text: 'The program output stops for about 10 seconds.', ok: 'Restart replay' },
-      () => void run('restarting', () => startReplay(session.groupId, title, session.srtUri ?? '', session.members)),
+      () => void run('restarting', () => startReplay(session.groupId, session.srtUri ?? '')),
     )
 
   return (
@@ -160,6 +164,7 @@ export function ReplayPage({
           <span className="ch" />
           <span className="sp" />
           <ViewSwitch mode={screens.mode} onChange={screens.setMode} />
+          {take && <TakeButton {...take} />}
           {connected ? (
             <span className="rp-pill ok">
               <i />

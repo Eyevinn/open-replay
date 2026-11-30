@@ -1,11 +1,11 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createTagStore } from '../replayPage/chipMenus'
 import type { CardRowHooks } from '../replayPage/CardRows'
 import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
 import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
-import { useData } from '../state/store'
+import { actions, useData } from '../state/store'
 import { usePlaylistCtl } from '../replayPage/usePlaylistCtl'
 import { useCardClip, type CardCtl } from '../replayPage/useCardClip'
 import { useClipping } from '../replayPage/useClipping'
@@ -29,16 +29,17 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
   // Clip player B has a replay group of its own (`studio-<group>-b`); it is PRV's player while a clip is on PRV (#41).
   const clientB = useOptionalReplayClient(status.clipPlayers.some((p) => p.player === 'b') ? { baseUrl: status.stromUrl, flowId: status.flowId, group: `${status.group}-b` } : null)
   const view = useReplayView(client)
-  // The camera selected now is the one on program; the sources run in the order of the group's members.
-  const { groups, outputs } = useData()
+  // The camera selected now is the one on program; the cameras are the running replay's own, in mixer input order (ADR-0006).
+  const { outputs } = useData()
   const program = mixer.program
-  const members = groups.find((g) => g.id === groupId)?.members ?? []
+  const cameras = status.cameras
+  useEffect(() => actions.setCameras(groupId, cameras), [groupId, cameras])
   const { clips: all } = useData()
   const groupClips = useMemo(() => all.filter((c) => c.groupId === groupId), [all, groupId])
   const cardRef = useRef<CardCtl | null>(null)
-  const streamId = () => (program === null ? null : (members[program]?.streamId ?? null))
+  const streamId = () => (program === null ? null : (cameras[program]?.flowId ?? null))
   // PRV's camera is the mixer's preview source.
-  const prvStreamId = () => (mixer.preview === null ? null : (members[mixer.preview]?.streamId ?? null))
+  const prvStreamId = () => (mixer.preview === null ? null : (cameras[mixer.preview]?.flowId ?? null))
   const stopRun = useRef<() => void>(() => undefined)
   const clipping = useClipping(groupId, client, streamId, {
     view,
@@ -47,7 +48,7 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
     onSaved: (c) => cardRef.current?.saved(c),
     camera: {
       indexOf: (streamId) => {
-        const i = members.findIndex((m) => m.streamId === streamId)
+        const i = cameras.findIndex((c) => c.flowId === streamId)
         return i < 0 ? null : i
       },
       program,
@@ -72,7 +73,7 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
   return (
     <ReplayPage
       title={title}
-      session={{ groupId, srtUri: status.srtUri ?? null, outputName: outputs.find((o) => o.uri.trim() === status.srtUri)?.name ?? 'its output', members, onStatus }}
+      session={{ groupId, srtUri: status.srtUri ?? null, outputName: outputs.find((o) => o.uri.trim() === status.srtUri)?.name ?? 'its output', onStatus }}
       marks={marks}
       clipping={clipping}
       output={{ playlist, tab }}
@@ -80,8 +81,8 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
       clientB={clientB}
       programUrl={status.programUrl}
       previewUrl={status.previewUrl}
-      quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
-      side={{ groupId, card, tagStore, hooks, playlist, onTab: setTab, cameraName: (id) => members.find((m) => m.streamId === id)?.label || id }}
+      quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || id }}
+      side={{ groupId, card, tagStore, hooks, playlist, onTab: setTab, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || id }}
       angle={programLabel(status, mixer)}
       prv={{
         groupId,
@@ -89,6 +90,7 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
         angle: programLabel(status, { ...mixer, program: mixer.preview }),
         onSaved: (c) => cardRef.current?.saved(c),
       }}
+      take={{ groupId, program: mixer.program, preview: mixer.preview, onMixer: setMixer }}
       angles={{ groupId, sources: status.sources, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }), preview: mixer.preview, onPreview: (preview) => setMixer({ ...mixer, preview }) }}
     />
   )

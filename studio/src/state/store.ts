@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react'
-import { DEFAULT_AUDIO_TRACKS, type Clip, type Group, type Mark, type Member, type Output, type Playlist, type Settings, type Stream, type TagRule, type UserData } from '../model'
+import { DEFAULT_AUDIO_TRACKS, type CameraEdit, type Clip, type Mark, type Output, type Playlist, type ReplaySet, type Selector, type Settings, type Stream, type UserData } from '../model'
 import { fetchStreams } from './tams'
 import { libraryApi, libraryId } from '../lib/libraryApi'
+import { replaySetsApi } from '../lib/replaySetsApi'
 import { addMs } from '../lib/replayV3/ns'
 
 /** v2: the earlier prototype kept demo groups under v1, which point at streams that do not exist. */
@@ -16,17 +17,19 @@ export const DEFAULT_OUTPUTS: Output[] = [
 ]
 
 function emptyUserData(): UserData {
-  return { groups: [], marks: [], clips: [], playlists: [], outputs: DEFAULT_OUTPUTS, settings: { markTags: DEFAULT_MARK_TAGS, openLive: { enabled: false, url: '' } } }
+  return { marks: [], clips: [], playlists: [], outputs: DEFAULT_OUTPUTS, settings: { markTags: DEFAULT_MARK_TAGS, openLive: { enabled: false, url: '' } } }
 }
 
 function load(): UserData {
   try {
     const raw = localStorage.getItem(KEY)
     if (raw) {
-      const saved = JSON.parse(raw) as UserData & { channels?: { id: string; name: string; outputUri: string }[] }
+      const saved = JSON.parse(raw) as UserData & { channels?: { id: string; name: string; outputUri: string }[]; groups?: unknown }
       // An earlier version kept these as channels that also held a group.
       if (!saved.outputs) saved.outputs = DEFAULT_OUTPUTS
       delete saved.channels
+      // Groups used to be kept here, with stream ids that went stale (ADR-0006). Replay sets live on the API now, and the old groups are dropped.
+      delete saved.groups
       // Marks, clips and playlists used to live here; they live on the API now, and the old ones are dropped.
       return { ...saved, marks: [], clips: [], playlists: [] }
     }
@@ -47,6 +50,11 @@ let store: StoreState = { status: 'loading', streams: [], error: '', updatedAt: 
 export type LibraryState = { status: 'loading' | 'ok' | 'error'; error: string }
 let library: LibraryState = { status: 'loading', error: '' }
 
+/** The replay sets, read from the API (ADR-0006), and what went wrong if they could not be. */
+export type SetsState = { status: 'loading' | 'ok' | 'error'; error: string }
+let sets: ReplaySet[] = []
+let setsState: SetsState = { status: 'loading', error: '' }
+
 /** What components see: the user's data, the store and the library state together, so any of them changing re-renders. */
 /**
  * Whether the director has the replay on air (#11). Nothing reports it yet: it stays off, has no control in the UI and is
@@ -54,17 +62,17 @@ let library: LibraryState = { status: 'loading', error: '' }
  */
 let tally = false
 
-type Snapshot = UserData & { store: StoreState; library: LibraryState; tally: boolean }
-let snapshot: Snapshot = { ...data, store, library, tally }
+type Snapshot = UserData & { store: StoreState; library: LibraryState; tally: boolean; sets: ReplaySet[]; setsState: SetsState }
+let snapshot: Snapshot = { ...data, store, library, tally, sets, setsState }
 const publish = () => {
-  snapshot = { ...data, store, library, tally }
+  snapshot = { ...data, store, library, tally, sets, setsState }
   listeners.forEach((l) => l())
 }
 
 function set(next: UserData) {
   data = next
   try {
-    // Marks, clips and playlists belong to the API; only groups, outputs and settings are kept here.
+    // Marks, clips, playlists and replay sets belong to the API; only outputs and settings are kept here.
     localStorage.setItem(KEY, JSON.stringify({ ...data, marks: [], clips: [], playlists: [] }))
   } catch {
     // The studio still works without storage; the changes just do not survive a reload.
@@ -139,6 +147,17 @@ export async function loadLibrary() {
   publish()
 }
 
+/** Read the replay sets from the API. */
+export async function loadSets() {
+  try {
+    sets = await replaySetsApi.list()
+    setsState = { status: 'ok', error: '' }
+  } catch (err) {
+    setsState = { ...setsState, status: 'error', error: err instanceof Error ? err.message : String(err) }
+  }
+  publish()
+}
+
 let timer: ReturnType<typeof setInterval> | undefined
 let libraryTimer: ReturnType<typeof setInterval> | undefined
 let reading = false
@@ -166,7 +185,11 @@ const subscribe = (l: () => void) => {
     void refreshStreams()
     timer = setInterval(() => void refreshStreams(), REFRESH_MS)
     void loadLibrary()
-    libraryTimer = setInterval(() => void loadLibrary(), LIBRARY_REFRESH_MS)
+    void loadSets()
+    libraryTimer = setInterval(() => {
+      void loadLibrary()
+      void loadSets()
+    }, LIBRARY_REFRESH_MS)
   }
   return () => {
     listeners.delete(l)
@@ -186,61 +209,7 @@ export const streamById = (id: string): Stream | undefined => store.streams.find
 
 export const newId = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(0, 8)}`
 
-export const ruleMatches = (s: Stream, rule: TagRule) => s.tags[rule.tag] === rule.value
-export const matchingStreams = (rule: TagRule) => store.streams.filter((s) => ruleMatches(s, rule))
-
-/** Tag pairs that every one of these streams has, as `tag=value`. */
-export function commonTags(list: Stream[]): TagRule[] {
-  const first = list[0]
-  if (!first) return []
-  return Object.entries(first.tags)
-    .filter(([tag, value]) => list.every((s) => s.tags[tag] === value))
-    .map(([tag, value]) => ({ tag, value }))
-}
-
-/** The tag Open Live puts on the flows of one production, and a studio group can follow. */
-export const GROUP_TAG = 'replay_group'
-
-export interface SuggestedGroup {
-  name: string
-  rule: TagRule
-  streams: Stream[]
-}
-
-/** Streams the store tags with a group that no studio group follows yet. */
-export function suggestedGroups(streams: Stream[], groups: Group[]): SuggestedGroup[] {
-  const byName = new Map<string, Stream[]>()
-  for (const s of streams) {
-    const name = s.tags[GROUP_TAG]
-    if (name) byName.set(name, [...(byName.get(name) ?? []), s])
-  }
-  return [...byName]
-    .filter(([name]) => !groups.some((g) => g.rule?.tag === GROUP_TAG && g.rule.value === name))
-    .map(([name, list]) => ({ name, rule: { tag: GROUP_TAG, value: name }, streams: sortByAngle(list) }))
-}
-
-/** Cameras in the order the producer numbered them: angle video_in_2 before video_in_10. */
-export function sortByAngle(list: Stream[]): Stream[] {
-  const n = (s: Stream) => Number(/(\d+)$/.exec(s.tags.angle ?? '')?.[1] ?? Infinity)
-  return [...list].sort((a, b) => n(a) - n(b) || a.label.localeCompare(b.label))
-}
-
-/** The members for a set of streams: keys 1, 2, 3 in angle order, named after the source. */
-export function membersFor(list: Stream[]): Member[] {
-  return sortByAngle(list).map((s, i) => ({ streamId: s.id, key: i + 1, label: s.tags.source_name || s.label, offsetMs: 0 }))
-}
-
 export const isLive = (s: Stream) => s.endedAt === null
-export const groupIsLive = (g: Group) => g.members.some((m) => streamById(m.streamId)?.endedAt === null)
-
-function nextKey(members: Member[]): number {
-  const used = new Set(members.map((m) => m.key))
-  let k = 1
-  while (used.has(k)) k++
-  return k
-}
-
-const memberOf = (s: Stream, members: Member[]): Member => ({ streamId: s.id, key: nextKey(members), label: s.label, offsetMs: 0 })
 
 /**
  * Change a playlist's items here and on the API. The promise settles when the write does (rejects when the API
@@ -267,65 +236,58 @@ function editItems(playlistId: string, fn: (items: Playlist['items']) => Playlis
   return done
 }
 
-/** Fire and forget: failures are logged and never block creating the group. One at a time, the server keeps the list in one document. */
+/** Fire and forget: failures are logged and never block creating the set. One at a time, the server keeps the list in one document. */
 async function seedTags(groupId: string, names: string[]) {
   for (const name of names) {
     try {
       await libraryApi.createTag(groupId, name)
     } catch (err) {
-      console.warn(`could not add the tag "${name}" to the new group`, err)
+      console.warn(`could not add the tag "${name}" to the new replay`, err)
     }
   }
 }
 
+/** The camera key of each camera of a running replay, by group and flow id, so a clip saved on a camera remembers its key (ADR-0006). Not shown anywhere, so it does not publish. */
+const cameraKeys = new Map<string, Map<string, string>>()
+
 export const actions = {
-  createGroup(name: string, members: Member[], rule: TagRule | null): string {
-    const id = newId('g')
-    update((d) => ({ ...d, groups: [...d.groups, { id, name, members, rule, createdAt: Date.now(), lastOpenedAt: null }] }))
-    actions.createPlaylist('New playlist', id, { autoPlay: true }) // a group always has at least one playlist (#10)
-    void seedTags(id, data.settings.markTags) // a new group's tag list starts as Settings' mark tags; the server does not seed
-    return id
+  /** The running replay's cameras: set by the replay page, read when a clip is saved. */
+  setCameras(groupId: string, cameras: { flowId: string | null; key: string | null }[]) {
+    cameraKeys.set(groupId, new Map(cameras.flatMap((c) => (c.flowId && c.key ? [[c.flowId, c.key] as const] : []))))
   },
-  updateGroup(id: string, patch: Partial<Pick<Group, 'name' | 'rule'>>) {
-    update((d) => ({ ...d, groups: d.groups.map((g) => (g.id === id ? { ...g, ...patch } : g)) }))
+  /**
+   * Make a replay set on the API (ADR-0006) and answer its id, which is the replay's group id. A new set gets a playlist
+   * (#10) and the Settings' mark tags, as a new group did. Rejects when the API refused.
+   */
+  async createSet(name: string, selector: Selector): Promise<string> {
+    const created = await replaySetsApi.create(name, selector)
+    sets = [created, ...sets.filter((x) => x.id !== created.id)]
+    publish()
+    actions.createPlaylist('New playlist', created.id, { autoPlay: true }) // a replay always has at least one playlist (#10)
+    void seedTags(created.id, data.settings.markTags) // a new replay's tag list starts as Settings' mark tags; the server does not seed
+    return created.id
   },
-  openGroup(id: string) {
-    update((d) => ({ ...d, groups: d.groups.map((g) => (g.id === id ? { ...g, lastOpenedAt: Date.now() } : g)) }))
+  /** Rename a set. Rejects when the API refused. */
+  async renameSet(id: string, name: string): Promise<void> {
+    const saved = await replaySetsApi.patch(id, { name })
+    sets = sets.map((x) => (x.id === id ? saved : x))
+    publish()
   },
-  deleteGroup(id: string) {
+  /** Edit one camera of a set: its label or its offset, by camera key. Rejects when the API refused. */
+  async editCamera(id: string, key: string, edit: CameraEdit): Promise<void> {
+    const cur = sets.find((x) => x.id === id)
+    if (!cur) return
+    const saved = await replaySetsApi.patch(id, { cameras: { ...cur.cameras, [key]: { ...cur.cameras[key], ...edit } } })
+    sets = sets.map((x) => (x.id === id ? saved : x))
+    publish()
+  },
+  /** Delete a set, and the marks and clips that belong to it. The recordings stay. A running replay keeps running: stop it first. */
+  async deleteSet(id: string): Promise<void> {
+    await replaySetsApi.remove(id)
     const gone = [...data.marks.filter((m) => m.groupId === id).map((m) => () => libraryApi.deleteMark(m.id)), ...data.clips.filter((c) => c.groupId === id).map((c) => () => libraryApi.deleteClip(c.id))]
-    update((d) => ({
-      ...d,
-      groups: d.groups.filter((g) => g.id !== id),
-      marks: d.marks.filter((m) => m.groupId !== id),
-      clips: d.clips.filter((c) => c.groupId !== id),
-    }))
+    sets = sets.filter((x) => x.id !== id)
+    update((d) => ({ ...d, marks: d.marks.filter((m) => m.groupId !== id), clips: d.clips.filter((c) => c.groupId !== id) }))
     for (const op of gone) write(op)
-  },
-  setMember(groupId: string, streamId: string, patch: Partial<Pick<Member, 'key' | 'label' | 'offsetMs'>>) {
-    update((d) => ({
-      ...d,
-      groups: d.groups.map((g) =>
-        g.id === groupId ? { ...g, members: g.members.map((m) => (m.streamId === streamId ? { ...m, ...patch } : m)) } : g,
-      ),
-    }))
-  },
-  removeMember(groupId: string, streamId: string) {
-    update((d) => ({
-      ...d,
-      groups: d.groups.map((g) => (g.id === groupId ? { ...g, members: g.members.filter((m) => m.streamId !== streamId) } : g)),
-    }))
-  },
-  addMembers(groupId: string, add: Stream[]) {
-    update((d) => ({
-      ...d,
-      groups: d.groups.map((g) => {
-        if (g.id !== groupId) return g
-        const members = [...g.members]
-        for (const s of add) if (!members.some((m) => m.streamId === s.id)) members.push(memberOf(s, members))
-        return { ...g, members }
-      }),
-    }))
   },
 
   deleteClip(clipId: string) {
@@ -335,17 +297,6 @@ export const actions = {
       playlists: d.playlists.map((p) => ({ ...p, items: p.items.filter((i) => i.clipId !== clipId) })),
     }))
     write(() => libraryApi.deleteClip(clipId)) // the API also takes it out of the playlists
-  },
-  clipFromMark(markId: string) {
-    const mark = data.marks.find((m) => m.id === markId)
-    const first = mark && data.groups.find((g) => g.id === mark.groupId)?.members[0]
-    if (!mark || !first) return
-    const clip: Clip = { id: libraryId('clip'), groupId: mark.groupId, number: 0, name: PENDING_CLIP_NAME, streamId: first.streamId, at: mark.at, durationMs: 10_000, tags: [], inT: mark.t, outT: addMs(mark.t, 10_000) }
-    update((d) => ({ ...d, marks: d.marks.filter((m) => m.id !== markId), clips: [...d.clips, clip] }))
-    write(async () => {
-      await createClipOnServer(clip)
-      await libraryApi.deleteMark(markId)
-    })
   },
   addMark(mark: Omit<Mark, 'id'>): string {
     const full: Mark = { ...mark, id: libraryId('mark') }
@@ -364,8 +315,9 @@ export const actions = {
    * Save a clip (#7; #8's Clip button saves through the same call). It shows at once; the promise answers with the
    * clip as the server saved it, named `Clip N` from the server's number, and rejects if the server refused.
    */
-  saveClip(clip: Pick<Clip, 'groupId' | 'streamId' | 'inT' | 'outT' | 'at' | 'durationMs'>): Promise<Clip> {
-    const full: Clip = { ...clip, id: libraryId('clip'), number: 0, name: PENDING_CLIP_NAME, tags: [] }
+  saveClip(clip: Pick<Clip, 'groupId' | 'streamId' | 'inT' | 'outT' | 'at' | 'durationMs'> & Pick<Partial<Clip>, 'cameraKey'>): Promise<Clip> {
+    const cameraKey = clip.cameraKey ?? cameraKeys.get(clip.groupId)?.get(clip.streamId)
+    const full: Clip = { ...clip, ...(cameraKey ? { cameraKey } : {}), id: libraryId('clip'), number: 0, name: PENDING_CLIP_NAME, tags: [] }
     update((d) => ({ ...d, clips: [...d.clips, full] }))
     return new Promise<Clip>((resolve, reject) => {
       write(async () => {
@@ -539,7 +491,7 @@ export const actions = {
     update((d) => ({ ...d, settings: { ...d.settings, ...patch } }))
   },
 
-  /** Forget every group and output and reset the settings. Marks, clips and playlists are kept by the API, and the recordings stay in the store. */
+  /** Forget every output and reset the settings. Marks, clips and playlists are kept by the API, and the recordings stay in the store. */
   clearStudioData() {
     set({ ...emptyUserData(), marks: data.marks, clips: data.clips, playlists: data.playlists })
   },

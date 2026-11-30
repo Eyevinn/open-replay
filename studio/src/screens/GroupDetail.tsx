@@ -1,26 +1,98 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Empty, Page } from '../app/Page'
 import { go, href } from '../app/router'
 import { Icon } from '../app/icons'
-import { RecordedState } from '../components/Bits'
+import { Pill } from '../components/Bits'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { replayStatus, stopReplay } from '../lib/replayApi'
-import { useNow } from '../lib/useNow'
-import { actions, getStreams, matchingStreams, streamById, useData } from '../state/store'
+import { replaySetsApi, type CameraReport, type SetReport } from '../lib/replaySetsApi'
+import { actions, useData } from '../state/store'
+import { selectorSummary } from './Groups'
 
-/** Edit what is in a group: its rule, and each stream's key, label and offset. */
+/** One camera of a replay: what the store holds for it now, and the label and offset the operator gave it. */
+function CameraRow({ setId, camera, label, offsetMs }: { setId: string; camera: CameraReport; label: string; offsetMs: number }) {
+  const [name, setName] = useState(label)
+  const [offset, setOffset] = useState(String(offsetMs))
+  const [error, setError] = useState('')
+  const save = (edit: { label?: string; offsetMs?: number }) => actions.editCamera(setId, camera.key, edit).then(() => setError(''), (e) => setError(e instanceof Error ? e.message : String(e)))
+  return (
+    <tr>
+      <td className="muted">{camera.key}</td>
+      <td>
+        <input aria-label={`Label for ${camera.label}`} type="text" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== label && void save({ label: name.trim() })} />
+      </td>
+      <td>
+        <input
+          aria-label={`Offset in milliseconds for ${camera.label}`}
+          className="offset"
+          type="text"
+          inputMode="numeric"
+          value={offset}
+          onChange={(e) => setOffset(e.target.value)}
+          onBlur={() => {
+            if (!/^-?\d+$/.test(offset.trim())) return setError('The offset must be whole milliseconds, for example -40.')
+            if (Number(offset) !== offsetMs) void save({ offsetMs: Number(offset) })
+          }}
+        />
+      </td>
+      <td className="muted">{camera.width && camera.height ? `${camera.width}×${camera.height}` : ''}</td>
+      <td>
+        {camera.ok ? (
+          <>
+            <Pill tone="ok">OK</Pill>
+            {camera.stale && <Pill tone="warn">Stopped?</Pill>}
+          </>
+        ) : (
+          <>
+            <Pill tone="bad">Failed</Pill> <span className="muted">{camera.message ?? camera.reason}</span>
+          </>
+        )}
+        {error && (
+          <span className="error" role="alert">
+            {' '}
+            {error}
+          </span>
+        )}
+      </td>
+    </tr>
+  )
+}
+
+/** A replay: its name, where its cameras come from, what the store holds for each camera now, and Stop replay. */
 export function GroupDetail({ id }: { id: string }) {
-  const { groups, outputs } = useData()
-  const now = useNow()
-  const group = groups.find((g) => g.id === id)
-  const [adding, setAdding] = useState('')
-  const [restarted, setRestarted] = useState(false)
+  const { sets, setsState, outputs } = useData()
+  const set = sets.find((g) => g.id === id)
+  const [report, setReport] = useState<SetReport | null>(null)
+  const [reportError, setReportError] = useState('')
+  const [checking, setChecking] = useState(false)
+  const [name, setName] = useState('')
+  const [nameError, setNameError] = useState('')
   // Stopping a replay ends the program feed to its output. The replay page has its own Stop replay (#38).
   const [srtUri, setSrtUri] = useState<string | null | undefined>(undefined) // undefined: not running
   const [unknown, setUnknown] = useState(false) // the status call failed: a broken replay is when Stop is needed
   const [confirming, setConfirming] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState('')
+
+  useEffect(() => setName(set?.name ?? ''), [set?.name])
+
+  const check = useCallback(async () => {
+    setChecking(true)
+    setReportError('')
+    try {
+      setReport(await replaySetsApi.check(id))
+    } catch (e) {
+      setReport(null)
+      setReportError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setChecking(false)
+    }
+  }, [id])
+  const exists = set !== undefined
+  useEffect(() => {
+    if (exists) void check()
+  }, [exists, check])
+
   useEffect(() => {
     let cancelled = false
     replayStatus(id)
@@ -39,29 +111,26 @@ export function GroupDetail({ id }: { id: string }) {
     }
   }, [id])
 
-  if (!group) {
+  if (!set) {
     return (
-      <Page title="Group">
-        <Empty title="This group doesn't exist" action={<a className="btn" href={href('groups')}>Back to groups</a>}>
-          It may have been deleted.
-        </Empty>
+      <Page title="Replay">
+        {setsState.status === 'loading' ? (
+          <p className="muted">Reading the replays…</p>
+        ) : (
+          <Empty title="This replay doesn't exist" action={<a className="btn" href={href('groups')}>Back to replays</a>}>
+            It may have been deleted.
+          </Empty>
+        )}
       </Page>
     )
   }
 
-  const members = [...group.members].sort((a, b) => a.key - b.key)
-  const dupKeys = members.filter((m, i) => members.findIndex((o) => o.key === m.key) !== i).map((m) => m.key)
-  const rules = [...new Set(getStreams().flatMap((s) => Object.entries(s.tags).map(([tag, value]) => `${tag}=${value}`)))].sort()
-  const waiting = group.rule ? matchingStreams(group.rule).filter((s) => !group.members.some((m) => m.streamId === s.id)) : []
-  const addable = getStreams().filter((s) => !group.members.some((m) => m.streamId === s.id))
-
-  const markChanged = () => setRestarted(false)
-  const outputName = srtUri ? (outputs.find((o) => o.uri.trim() === srtUri)?.name ?? 'its output') : 'its output'
+  const outputName = outputs.find((o) => o.uri.trim() === srtUri)?.name ?? 'its output'
   const stop = async () => {
     setStopping(true)
     setStopError('')
     try {
-      await stopReplay(id)
+      await stopReplay(set.id)
       setSrtUri(undefined)
       setUnknown(false)
       setConfirming(false)
@@ -75,143 +144,84 @@ export function GroupDetail({ id }: { id: string }) {
 
   return (
     <Page
-      title={group.name}
-      subtitle="Edit the streams in this group."
+      title={set.name}
+      subtitle={selectorSummary(set.selector)}
       actions={
         <>
           <a className="btn" href={href('groups')}>
-            Back to groups
+            Back to replays
           </a>
-          <button className="primary" onClick={() => { actions.openGroup(group.id); go(`replay/${group.id}`) }}>
+          <button className="primary" onClick={() => go(`replay/${set.id}`)}>
             <Icon name="play" size={14} fill /> Open replay
           </button>
         </>
       }
     >
-      <div className="form-row">
+      <section className="panel">
         <label className="field">
           <span>Name</span>
-          <input type="text" value={group.name} onChange={(e) => { actions.updateGroup(group.id, { name: e.target.value }); markChanged() }} />
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={() => name.trim() && name.trim() !== set.name && actions.renameSet(set.id, name.trim()).then(() => setNameError(''), (e) => setNameError(e instanceof Error ? e.message : String(e)))}
+          />
         </label>
-        <label className="field">
-          <span>Streams join</span>
-          <select
-            value={group.rule ? `${group.rule.tag}=${group.rule.value}` : ''}
-            onChange={(e) => {
-              const v = e.target.value
-              const [tag, ...rest] = v.split('=')
-              actions.updateGroup(group.id, { rule: v && tag ? { tag, value: rest.join('=') } : null })
-              markChanged()
-            }}
-          >
-            <option value="">Only the ones listed here</option>
-            {rules.map((r) => (
-              <option key={r} value={r}>
-                Any stream with {r}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+        {nameError && (
+          <p className="error" role="alert">
+            {nameError}
+          </p>
+        )}
+        <p className="muted small">The cameras are found in the store each time the replay starts. You cannot change where they come from: make a new replay for that.</p>
+      </section>
 
-      {waiting.length > 0 && (
-        <p className="notice">
-          {waiting.length} stream{waiting.length === 1 ? '' : 's'} match{waiting.length === 1 ? 'es' : ''} the rule but {waiting.length === 1 ? 'is' : 'are'} not in the group yet.{' '}
-          <button className="link" onClick={() => { actions.addMembers(group.id, waiting); markChanged() }}>
-            Add {waiting.length === 1 ? 'it' : 'them'}
+      <section className="panel">
+        <div className="card-head">
+          <h2>Cameras</h2>
+          <button disabled={checking} onClick={() => void check()}>
+            {checking ? 'Checking…' : 'Check again'}
           </button>
-        </p>
-      )}
-
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Key</th>
-            <th>Label</th>
-            <th>Stream</th>
-            <th>Offset</th>
-            <th>State</th>
-            <th>
-              <span className="sr-only">Remove</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {members.map((m) => {
-            const s = streamById(m.streamId)
-            return (
-              <tr key={m.streamId}>
-                <td>
-                  <input aria-label={`Key for ${m.label}`} className="key-input" type="number" min={1} value={m.key} onChange={(e) => { const k = parseInt(e.target.value, 10); if (k >= 1) { actions.setMember(group.id, m.streamId, { key: k }); markChanged() } }} />
-                </td>
-                <td>
-                  <input aria-label={`Label for ${m.label}`} type="text" value={m.label} onChange={(e) => { actions.setMember(group.id, m.streamId, { label: e.target.value }); markChanged() }} />
-                </td>
-                <td className="muted">{s ? `${s.label} · ${s.format}` : 'Not in the store'}</td>
-                <td>
-                  <input aria-label={`Offset in milliseconds for ${m.label}`} className="offset" type="number" value={m.offsetMs} onChange={(e) => { const o = parseInt(e.target.value, 10); if (!Number.isNaN(o)) { actions.setMember(group.id, m.streamId, { offsetMs: o }); markChanged() } }} /> <span className="muted">ms</span>
-                </td>
-                <td>{s ? <RecordedState stream={s} now={now} /> : <span className="muted">Missing</span>}</td>
-                <td>
-                  <button className="icon-btn" aria-label={`Remove ${m.label}`} onClick={() => { actions.removeMember(group.id, m.streamId); markChanged() }}>
-                    <Icon name="x" size={14} />
-                  </button>
-                </td>
+        </div>
+        {reportError && (
+          <p className="notice" role="alert">
+            The store could not be checked: {reportError}
+          </p>
+        )}
+        {report?.problems.map((p) => (
+          <p key={p} className="notice" role="alert">
+            {p}
+          </p>
+        ))}
+        {report && report.cameras.length > 0 && (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Camera</th>
+                <th>Name</th>
+                <th>Offset (ms)</th>
+                <th>Size</th>
+                <th>Check</th>
               </tr>
-            )
-          })}
-          {members.length === 0 && (
-            <tr>
-              <td colSpan={6} className="muted center">
-                This group has no streams. Add one below.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-      {dupKeys.length > 0 && (
-        <p className="error" role="alert">
-          Two streams share key {[...new Set(dupKeys)].join(', ')}. Give each its own key.
-        </p>
-      )}
-
-      <div className="add-row">
-        <label className="field-inline">
-          <span className="sr-only">Add a stream</span>
-          <select value={adding} onChange={(e) => setAdding(e.target.value)}>
-            <option value="">Add a stream…</option>
-            {addable.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label} ({Object.entries(s.tags).map(([k, v]) => `${k}=${v}`).join(', ') || 'no tags'})
-              </option>
-            ))}
-          </select>
-        </label>
-        <button
-          onClick={() => {
-            const s = addable.find((x) => x.id === adding)
-            if (s) {
-              actions.addMembers(group.id, [s])
-              setAdding('')
-              markChanged()
-            }
-          }}
-        >
-          Add
-        </button>
-      </div>
+            </thead>
+            <tbody>
+              {report.cameras.map((c) => (
+                <CameraRow key={c.flowId} setId={set.id} camera={c} label={set.cameras[c.key]?.label ?? c.label} offsetMs={set.cameras[c.key]?.offsetMs ?? 0} />
+              ))}
+            </tbody>
+          </table>
+        )}
+        {report && !report.ok && <p className="muted small">The replay will not start until every camera passes.</p>}
+        <p className="muted small">Offsets are kept here but not yet sent to Strom.</p>
+      </section>
 
       <div className="footer-note">
-        <p className="muted">Changing the streams restarts this group's replay session (about 10 seconds), so do it off air.</p>
         <div className="btn-row">
-          <button onClick={() => setRestarted(true)}>Restart replay session</button>
           {(srtUri !== undefined || unknown) && (
             <button className="danger" onClick={() => setConfirming(true)}>
               Stop replay
             </button>
           )}
           {unknown && <span className="muted" role="status">The state of the replay is unknown: its status could not be read.</span>}
-          {restarted && <span className="muted" role="status">Restart requested. This is a prototype: nothing runs yet.</span>}
         </div>
         {stopError && (
           <p className="error" role="alert">
@@ -221,7 +231,7 @@ export function GroupDetail({ id }: { id: string }) {
       </div>
       {confirming && (
         <ConfirmDialog
-          text={`Stop the replay for ${group.name}? The program output to ${outputName} stops.`}
+          text={`Stop the replay for ${set.name}? The program output to ${outputName} stops.`}
           confirmLabel="Stop replay"
           busy={stopping}
           onConfirm={() => void stop()}

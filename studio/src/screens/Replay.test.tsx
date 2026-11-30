@@ -11,6 +11,7 @@ const { running, apiVersion } = vi.hoisted(() => {
     previewUrl: '',
     programUrl: null,
     sources: [],
+    cameras: [],
     clipPlayers: [],
     mixer: { program: 0, preview: 1 },
     liveMarginMs: 1000,
@@ -22,10 +23,10 @@ const { running, apiVersion } = vi.hoisted(() => {
 
 vi.mock('../lib/replayApi', () => ({
   replayStatus: vi.fn().mockResolvedValue(running),
-  startReplay: vi.fn(),
   stopReplay: vi.fn(),
   playlistRun: vi.fn().mockResolvedValue({ running: false }),
 }))
+vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: vi.fn() }))
 vi.mock('../lib/replayV3/useReplayV3', () => ({
   useReplayApi: () => (apiVersion.v ? { version: apiVersion.v, features: [] } : undefined),
   useOptionalReplayClient: () => null,
@@ -33,12 +34,13 @@ vi.mock('../lib/replayV3/useReplayV3', () => ({
   useReplayView: (c: { getView: () => unknown }) => c.getView(),
 }))
 vi.mock('../state/store', () => ({
-  actions: {},
-  useData: () => ({ settings: {}, marks: [], clips: [], playlists: [], library: { status: 'loading' }, groups: [{ id: 'g1', name: 'Semi-final', members: [], rule: null, createdAt: 0, lastOpenedAt: null }], outputs: [] }),
+  actions: { setCameras: () => {} },
+  useData: () => ({ settings: {}, marks: [], clips: [], playlists: [], library: { status: 'loading' }, sets: [{ id: 'g1', name: 'Semi-final', gateway: 'tams.test', selector: { kind: 'tag', tag: 'a=b' }, cameras: {}, createdAt: '' }], setsState: { status: 'ok', error: '' }, outputs: [{ id: 'o1', name: 'Slot 1', uri: 'srt://127.0.0.1:5031?mode=caller' }] }),
 }))
 
 import { Replay } from './Replay'
-import { replayStatus, startReplay, stopReplay } from '../lib/replayApi'
+import { replayStatus, stopReplay } from '../lib/replayApi'
+import { StartRefused, startReplay } from '../lib/replaySetsApi'
 
 class FakeResizeObserver {
   observe() {}
@@ -68,7 +70,7 @@ describe('the replay route while a replay runs', () => {
     apiVersion.v = 1
     render(<Replay groupId="g1" />)
     await waitFor(() => expect(screen.getByText(/only the first replay API/)).toBeTruthy())
-    expect(screen.getByRole('link', { name: "the group's screen" }).getAttribute('href')).toBe('#/groups/g1')
+    expect(screen.getByRole('link', { name: "the replay's screen" }).getAttribute('href')).toBe('#/groups/g1')
     expect(screen.queryByText('Stop replay')).toBeNull()
   })
 
@@ -89,8 +91,41 @@ describe('the replay route while a replay runs', () => {
     const before = await screen.findByRole('heading', { level: 1 })
     fireEvent.click(await screen.findByRole('button', { name: 'Restart replay' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restart replay' }))
-    await waitFor(() => expect(startReplay).toHaveBeenCalledWith('g1', 'Semi-final', 'srt://127.0.0.1:5031', []))
+    await waitFor(() => expect(startReplay).toHaveBeenCalledWith('g1', 'srt://127.0.0.1:5031'))
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).not.toBe(before))
     expect(screen.getByText('Connected')).toBeTruthy()
+  })
+})
+
+describe('starting a stopped replay', () => {
+  const chooseAndStart = async () => {
+    vi.mocked(replayStatus).mockResolvedValue({ running: false })
+    render(<Replay groupId="g1" />)
+    fireEvent.change(await screen.findByLabelText('Send the program to'), { target: { value: 'o1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start replay' }))
+  }
+
+  it('starts the replay of the set with the chosen output', async () => {
+    vi.mocked(startReplay).mockResolvedValue({ ...running, srtUri: 'srt://127.0.0.1:5031?mode=caller' })
+    await chooseAndStart()
+    await waitFor(() => expect(startReplay).toHaveBeenCalledWith('g1', 'srt://127.0.0.1:5031?mode=caller'))
+    expect(await screen.findByText('Connected')).toBeTruthy()
+  })
+
+  it('names each camera that failed the check when the backend refuses the start, and stays on the start screen', async () => {
+    vi.mocked(startReplay).mockRejectedValue(
+      new StartRefused('The replay was not started: a camera failed the check.', {
+        ok: false,
+        problems: [],
+        cameras: [
+          { key: 'video_in_0', label: 'Cam A', flowId: 'f-a', ok: true },
+          { key: 'video_in_1', label: 'Cam B', flowId: 'f-b', ok: false, reason: 'no_footage', message: 'The stream has no recording yet.' },
+        ],
+      }),
+    )
+    await chooseAndStart()
+    expect(await screen.findByText('The replay was not started: a camera failed the check.')).toBeTruthy()
+    expect(screen.getByText('The stream has no recording yet.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Start replay' })).toBeTruthy()
   })
 })

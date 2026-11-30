@@ -477,6 +477,22 @@ describe('play with preview while the player is on air', () => {
   });
 });
 
+describe('play with program: the player goes on air by a cut, and PRV is left alone', () => {
+  beforeEach(() => setup(true));
+
+  it('cuts clip player A to program without touching the preview mixer', async () => {
+    const { playlist } = await library();
+    const status = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
+    const a = status.clipPlayers.find((p: { player: string }) => p.player === 'a').index as number;
+    mock.mixerCalls.length = 0;
+    const res = await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, preview: true, program: true } });
+    expect(res.statusCode).toBe(200);
+    expect(mock.mixerCalls).toContain(`vm cut ${a}`);
+    expect(mock.mixerCalls.some((c) => c.startsWith('pvw'))).toBe(false);
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+});
+
 describe('a camera in PRV while clip player B has run a playlist', () => {
   beforeEach(() => setup(true));
   const preview = () => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/preview/camera', payload: { source: 0 } });

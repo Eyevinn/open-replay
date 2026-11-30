@@ -9,7 +9,7 @@ import { cueCameraOnB, PrvCameraError } from '../lib/prv-camera.js';
 import { clipGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
 import type { StromClient } from '../lib/strom.js';
 import type { Services } from '../services.js';
-import { clipInputIn, flowOf, listFlows, programInput, showInPreview, type StromFlow } from './playback.js';
+import { clipInputIn, cutToInput, flowOf, listFlows, programInput, showInPreview, type StromFlow } from './playback.js';
 
 type Doc = Record<string, unknown> & { _id: string; type?: string };
 
@@ -128,6 +128,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         playlistId: z.string().min(1),
         /** Show the clip player in preview, so Take sends it to air. */
         preview: z.boolean().default(true),
+        /** Put the player on program with a cut when the run has started. The preview is left as it is (a Take would swap it). */
+        program: z.boolean().default(false),
         /** Seconds added after the last entry's out point, so the player holds on its last frame a while longer. */
         secondsAfter,
         /** The entry to start with, from 0, in the playlist's stored entries. */
@@ -181,7 +183,9 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     }
     // The player goes in preview so that a Take can put it on air. When it is on air already there is nothing to take, and showing it in
     // preview too would put the playlist's first frame in PRV as well.
-    if (req.body.preview && (await programInput(strom, found.flow).catch(() => null)) !== found.input) await showInPreview(strom, found.flow, found.input).catch(() => undefined);
+    if (req.body.preview && !req.body.program && (await programInput(strom, found.flow).catch(() => null)) !== found.input) await showInPreview(strom, found.flow, found.input).catch(() => undefined);
+    // Straight to air, as a cut: what PRV shows is not touched.
+    if (req.body.program) await cutToInput(strom, found.flow, found.input).catch(() => undefined);
     const entry = { runner, playlistId: req.body.playlistId, skipped };
     runners.set(keyOf(groupId, player), entry);
     return statusOf(entry);

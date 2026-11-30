@@ -111,6 +111,18 @@ async function mixerState(strom: StromClient, flow: StromFlow): Promise<z.infer<
   return { program, preview: num(pvw.body['program_input']) };
 }
 
+/**
+ * Cut a source straight to program. The main mixer cuts to whatever is on its own preview bus, so the source is put there first.
+ * The PRV picture is the preview mixer's and is not touched, and nothing is swapped. A source already on air is left as it is.
+ */
+export async function cutToInput(strom: StromClient, flow: StromFlow, input: number): Promise<void> {
+  const now = await mixerState(strom, flow);
+  if (now.program === input) return;
+  await strom.request(`${mixerPath(flow)}/preview`, { method: 'PUT', json: { source: { input } } });
+  const cut = await strom.request(`${mixerPath(flow)}/transition`, { method: 'POST', json: { from_input: now.program ?? 0, to_input: input, transition_type: 'cut' } });
+  if (!cut.ok) throw new Error(`Strom would not cut: ${JSON.stringify(cut.body).slice(0, 160)}`);
+}
+
 /** The input the program mixer has on air now, or null when it is not known. */
 export async function programInput(strom: StromClient, flow: StromFlow): Promise<number | null> {
   const main = await strom.request(`${mixerPath(flow)}/state`);
@@ -280,12 +292,7 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
       const flow = flowOf(await listFlows(strom), req.params.groupId);
       if (!flow) return reply.code(404).send({ error: 'This group has no replay running.' });
       if (req.body.source >= inputCount(flow)) return reply.code(409).send({ error: `There is no source ${req.body.source + 1}.` });
-      const now = await mixerState(strom, flow);
-      if (now.program === req.body.source) return now;
-      // The main mixer cuts to whatever is on its own preview bus, so put the source there. The PRV picture is the preview mixer's, which is not touched.
-      await strom.request(`${mixerPath(flow)}/preview`, { method: 'PUT', json: { source: { input: req.body.source } } });
-      const cut = await strom.request(`${mixerPath(flow)}/transition`, { method: 'POST', json: { from_input: now.program ?? 0, to_input: req.body.source, transition_type: 'cut' } });
-      if (!cut.ok) return reply.code(502).send({ error: `Strom would not cut: ${JSON.stringify(cut.body).slice(0, 160)}` });
+      await cutToInput(strom, flow, req.body.source);
       return await mixerState(strom, flow);
     } catch (err) {
       return reply.code(502).send({ error: failed(err) });

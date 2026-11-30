@@ -4,7 +4,7 @@ import type { DocumentScope } from 'nano';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import type { ReplaySetDoc } from '../db/replay-set-types.js';
-import { buildReplayFlow, CLIP_PLAYERS, clipBlockOf, clipInputOf, endpointOf, isCameraBlock, MAX_CAMERAS, MIXER_BLOCK, PREVIEW_BLOCK, replayGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
+import { buildReplayFlow, CLIP_PLAYERS, clipBlockOf, clipGroupOf, clipInputOf, endpointOf, isCameraBlock, MAX_CAMERAS, MIXER_BLOCK, PREVIEW_BLOCK, replayGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
 import type { StromClient } from '../lib/strom.js';
 import type { Services } from '../services.js';
@@ -50,6 +50,8 @@ const playbackSchema = z.discriminatedUnion('running', [
     /** The cameras of the replay in mixer input order: the TAMS flow each plays and its camera key (null when the replay was not started from a set). */
     cameras: z.array(z.object({ index: z.number().int(), label: z.string(), flowId: z.string().nullable(), key: z.string().nullable() })),
     mixer: mixerSchema,
+    /** The camera PRV shows at a time of its own, on clip player B (ADR-0007), as its index in `sources`; null when PRV shows something else. */
+    previewCamera: z.number().int().nullable(),
     /** The clip players this replay has, and the mixer input each is on, so a program or preview index past the cameras can be named. */
     clipPlayers: z.array(z.object({ player: z.enum(['a', 'b']), index: z.number().int(), label: z.string() })),
     /** How far behind the live edge `live` parks the cursor, in ms. The studio uses the same value for its own live commands. */
@@ -108,6 +110,23 @@ async function mixerState(strom: StromClient, flow: StromFlow): Promise<z.infer<
   return { program, preview: num(pvw.body['program_input']) };
 }
 
+/** The `client_ref` of the cue that puts a camera on clip player B for PRV: `prv-camera-<index>`. It tells a camera at its own time from a clip. */
+export const PRV_CAMERA_REF = 'prv-camera-';
+
+/** Which camera clip player B shows in PRV, from the ref of its cue; null when PRV is not on B, or B holds a clip. */
+async function previewCameraOf(strom: StromClient, flow: StromFlow, groupId: string, mixer: z.infer<typeof mixerSchema>): Promise<number | null> {
+  const input = clipInputIn(flow, 'b');
+  if (input === null || mixer.preview !== input) return null;
+  try {
+    const st = await strom.request(`/api/replay/${flow.id}/${encodeURIComponent(clipGroupOf(groupId, 'b'))}/state`);
+    const ref = (st.body['queue'] as { clip_ref?: unknown } | undefined)?.clip_ref;
+    const m = typeof ref === 'string' && ref.startsWith(PRV_CAMERA_REF) ? /^(\d+)$/.exec(ref.slice(PRV_CAMERA_REF.length)) : null;
+    return m ? Number(m[1]) : null;
+  } catch {
+    return null; // a status never fails because PRV's camera could not be read
+  }
+}
+
 const flowIdOf = (b: StromBlock) => /\/flows\/([^/?#]+)/.exec(String(b.properties?.['source'] ?? ''))?.[1] ?? null;
 
 /** The camera key of each running flow id, from what the set's last start stored; empty when the replay did not start from a set or has been replaced. */
@@ -142,6 +161,7 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, groupId
     previewPath: `${STROM_PROXY_PREFIX}/whep/${endpointOf(groupId, 'pvw')}`,
     programPath: `${STROM_PROXY_PREFIX}/whep/${endpointOf(groupId, 'pgm')}`,
     sources,
+    previewCamera: await previewCameraOf(strom, flow, groupId, mixer),
     cameras: players.map((b, i) => ({ index: i, label: b.name ?? `Source ${i + 1}`, flowId: flowIdOf(b), key: keys.get(flowIdOf(b) ?? '') ?? null })),
     mixer,
     clipPlayers,

@@ -36,6 +36,8 @@ interface Group {
   timer?: ReturnType<typeof setTimeout>;
   seq: number;
   sockets: Set<WebSocket>;
+  /** Paused with no cue, at `cursor`: the state of the cameras' group after a seek. */
+  parked?: boolean;
 }
 
 export interface MockOptions {
@@ -65,6 +67,8 @@ export class MockStrom {
   private readonly features: string[];
   private readonly holdAtEnd: boolean;
   private readonly failSource: string | undefined;
+  /** The end of the recording, which every group reports as `range.live_edge`. */
+  liveEdge = '1800000100000000000';
   private readonly groups = new Map<string, Group>();
   private server?: Server;
   private wss?: WebSocketServer;
@@ -107,6 +111,11 @@ export class MockStrom {
     await new Promise<void>((resolve) => this.server?.close(() => resolve()) ?? resolve());
   }
 
+  /** Put a group (the cameras') at a position, live at 1x or paused on it, with no cue. */
+  setRest(group: string, cursor: string, live: boolean): void {
+    for (const g of this.groups.values()) if (g.name === group) Object.assign(g, { cursor: BigInt(cursor), live, parked: !live });
+  }
+
   /** What the group is doing now. */
   playingRef(group: string): string | null {
     for (const g of this.groups.values()) if (g.name === group) return g.current?.client_ref ?? null;
@@ -136,9 +145,9 @@ export class MockStrom {
     if (path === '/api/flows') {
       const flows = new Map<string, { id: string; gst_state: string; blocks: unknown[] }>();
       for (const g of this.groups.values()) {
-        const f = flows.get(g.flowId) ?? { id: g.flowId, gst_state: 'Playing', blocks: [] };
+        const f = flows.get(g.flowId) ?? { id: g.flowId, gst_state: 'Playing', blocks: [{ id: 'pvw', block_definition_id: 'builtin.vision_mixer', properties: {} }] as unknown[] };
         const clip = /-([ab])$/.exec(g.name);
-        f.blocks.push({ id: clip ? `clip${clip[1]!.toUpperCase()}` : 'cam1', block_definition_id: 'builtin.media_player', properties: { group: g.name, mode: 'timeline' } });
+        f.blocks.push({ id: clip ? `clip${clip[1]!.toUpperCase()}` : 'cam1', block_definition_id: 'builtin.media_player', properties: { group: g.name, mode: 'timeline', ...(clip ? {} : { source: 'tams+https://gw.test/flows/cam-flow-1' }) } });
         flows.set(g.flowId, f);
       }
       return send(200, { flows: [...flows.values()] });
@@ -187,10 +196,12 @@ export class MockStrom {
     return {
       ready: 'ready',
       time_domain: 'tai',
+      range: { start: t('1'), live_edge: t(this.liveEdge) },
       // `motion` is null until there is media. The cue is {in, out, end_action} with `in` and `out` as instants {t}, as Strom gives them.
       motion: g.current
         ? { speed: g.playing ? g.current.speed : 0, live: false, cursor: { at: t(this.cursorOf(g)) }, cue: { in: t(g.current.in), out: t(g.current.out), end_action: g.current.end_action }, ramp: null }
-        : g.live ? { speed: 1, live: true, cursor: { at: t(g.cursor) }, cue: null, ramp: null } : null,
+        : g.live ? { speed: 1, live: true, cursor: { at: t(g.cursor) }, cue: null, ramp: null }
+          : g.parked ? { speed: 0, live: false, cursor: { at: t(g.cursor) }, cue: null, ramp: null } : null,
       queue: { clip_ref: g.current?.client_ref ?? null, waiting: g.queue.length },
     };
   }
@@ -234,6 +245,12 @@ export class MockStrom {
       case 'clear_queue':
         g.queue = [];
         return null;
+      case 'seek': { // move the cursor; the cue and the queue stay
+        const to = (cmd['to'] as { t?: unknown } | undefined)?.t;
+        if (typeof to !== 'string') return { status: 400, error: 'invalid', message: 'to.t is required' };
+        g.cursor = BigInt(to);
+        return null;
+      }
       case 'pause': // speed 0 where the cursor is: the cue, the position and the queue stay
         this.halt(g);
         return null;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createTagStore } from '../replayPage/chipMenus'
 import type { CardRowHooks } from '../replayPage/CardRows'
 import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
+import { screenFeeders } from '../replayPage/feeders'
 import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import type { ReplayStatus } from '../lib/replayApi'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
@@ -27,8 +28,15 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
   const [mixer, setMixer] = useMixerPoll(groupId, status)
   const client = useReplayClient({ baseUrl: status.stromUrl, flowId: status.flowId, group: status.group })
   // Clip player B has a replay group of its own (`studio-<group>-b`); it is PRV's player while a clip is on PRV (#41).
+  // Clip player A (playlists) has one too: it can be what is on program, and then PGM follows it (ADR-0007).
+  const clientA = useOptionalReplayClient(status.clipPlayers.some((p) => p.player === 'a') ? { baseUrl: status.stromUrl, flowId: status.flowId, group: `${status.group}-a` } : null)
   const clientB = useOptionalReplayClient(status.clipPlayers.some((p) => p.player === 'b') ? { baseUrl: status.stromUrl, flowId: status.flowId, group: `${status.group}-b` } : null)
   const view = useReplayView(client)
+  // Which group feeds each screen now: the program and preview inputs say whether it is a camera, clip player A or clip player B.
+  const feeders = screenFeeders(mixer, status.clipPlayers)
+  const clientFor = { cameras: client, a: clientA, b: clientB }
+  const programClient = (feeders.pgm && clientFor[feeders.pgm]) || client
+  const prvClient = feeders.prvOwn && feeders.prv ? (clientFor[feeders.prv] ?? null) : null
   // The camera selected now is the one on program; the cameras are the running replay's own, in mixer input order (ADR-0006).
   const { outputs } = useData()
   const program = mixer.program
@@ -81,8 +89,8 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
       output={{ playlist, tab }}
       client={client}
       clientB={clientB}
-      // PRV is clip player B whenever B is what the preview mixer shows: a camera at its own time, a clip, or B held where it stands.
-      prvClip={bInput !== null && mixer.preview === bInput}
+      programClient={programClient}
+      prvClient={prvClient}
       prvCamera={previewCamera !== null}
       programUrl={status.programUrl}
       previewUrl={status.previewUrl}

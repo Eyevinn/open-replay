@@ -54,6 +54,8 @@ export function ReplayPage({
   output,
   session,
   clientB = null,
+  programClient,
+  prvClient,
   prvClip = false,
   prvCamera = false,
   prv,
@@ -80,6 +82,10 @@ export function ReplayPage({
   session?: ReplaySession
   /** Clip player B's replay client, when the replay has it: PRV's player while a clip is on PRV (#41). */
   clientB?: ReplayV3Client | null
+  /** The player that feeds PGM now, when that is not the cameras' (`client`): clip player A or B on program (ADR-0007). */
+  programClient?: ReplayV3Client
+  /** The player that feeds PRV: null when PRV shows the same group as PGM (it then mirrors PGM). Left out: clip player B when `prvClip` or `prvCamera` says so. */
+  prvClient?: ReplayV3Client | null
   /** A clip is on PRV (clip player B) from the start. A double-click on a clip in the Clips tab puts one there (#42). */
   prvClip?: boolean
   /** PRV shows a camera at a time of its own on clip player B (ADR-0007): its controls drive B, but the whole-recording cue it holds is not a clip. */
@@ -97,7 +103,9 @@ export function ReplayPage({
   // Each screen has its own player; the transport, timeline, fader and keys follow the active one.
   // The clip on PRV (#42): put on clip player B by a double-click in the Clips tab. Clip player A and PGM are not touched.
   const [prvClipId, setPrvClipId] = useState<string | null>(null)
-  const players = useScreenPlayers({ client, clientB, active: screens.active, prvClip: prvClip || prvClipId !== null || prvCamera })
+  // A clip loaded in PRV by a double-click makes clip player B PRV's player at once, before the status says B is in preview.
+  const prvPlayer = prvClipId !== null ? clientB : prvClient !== undefined ? prvClient : prvClip || prvCamera ? clientB : null
+  const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active })
   const { view, speed, setSpeed } = players.pgm
   const drive = players.active
   const { connected } = view
@@ -201,7 +209,7 @@ export function ReplayPage({
         <main>
           <div className="a-top">
             <section className="rp-panel" id="prog">
-              <Viewer client={client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: marksFor(drive, viewer.marks, prv ? prvMarks : undefined), clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
+              <Viewer client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: marksFor(drive, viewer.marks, prv ? prvMarks : undefined), clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
             </section>
             <section className="rp-panel a-speed speed">
               <span className="lbl">Speed</span>

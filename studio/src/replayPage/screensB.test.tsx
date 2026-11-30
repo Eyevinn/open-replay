@@ -117,6 +117,18 @@ const cmds = (s: { send: { mock: { calls: unknown[][] } } }) => s.send.mock.call
 const flag = (name: 'in' | 'out') => document.querySelector(`.io.${name}`)
 const settle = () => act(async () => {})
 
+describe('camera tiles fill (#56)', () => {
+  it('fill follows the mode: on with both screens, off with one', () => {
+    const m = setup()
+    const angles = () => m.container.querySelector('#angles')!
+    expect(angles().classList.contains('fill')).toBe(true)
+    fireEvent.click(screen.getByTitle('Hide PRV'))
+    expect(angles().classList.contains('fill')).toBe(false)
+    fireEvent.click(screen.getByTitle('Show PRV'))
+    expect(angles().classList.contains('fill')).toBe(true)
+  })
+})
+
 describe('camera tiles and keys 1 to 9', () => {
   it('with PRV active a click sets the preview only, never takes, and sends nothing to either client', async () => {
     const m = setup()

@@ -103,7 +103,7 @@ const TRACKS = [true, true, false, false]
 const item = (n: number, extra: Partial<Item> = {}): Item => ({ clipId: `clip:${n}`, speed: 1, audioTracks: [...TRACKS], ...extra })
 const plDoc = (id: string, name: string, items: Item[] = [], groupId = 'g1', autoPlay = true) => ({ id, name, groupId, items, autoPlay, endAction: 'freeze' })
 
-const cameras: Record<string, string> = { 'cam-1': 'Camera 1', 'cam-2': 'Camera 2' }
+const cameras: Record<string, string | undefined> = { 'cam-1': 'Camera 1', 'cam-2': 'Camera 2' }
 let program = 0
 async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | 'pgm'; inert: boolean }) {
   if (!keep) await prepare()
@@ -113,7 +113,7 @@ async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | '
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
-        <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id] ?? id} card={card} hooks={hooks} />
+        <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id]} card={card} hooks={hooks} />
         <OverlayHost />
       </>
     )
@@ -240,8 +240,12 @@ describe('playing a playlist (part B)', () => {
     await setup()
     await vi.waitFor(() => expect(nowRows()).toEqual([1]))
     expect(rows()[1]!.querySelector('svg')).not.toBeNull()
-    expect(rows()[0]!.children[1]!.querySelector('svg')).toBeNull()
-    expect(rows()[1]!.children[1]!.querySelector('svg')).not.toBeNull()
+    expect(rows()[0]!.querySelector('.num')!.querySelector('svg')).toBeNull()
+    expect(rows()[0]!.querySelector('.num')!.textContent).toBe('1')
+    expect(rows()[1]!.querySelector('.num')!.classList.contains('playing')).toBe(true)
+    expect(rows()[1]!.querySelector('.num')!.querySelector('svg')).not.toBeNull()
+    expect(rows()[1]!.querySelector('.num')!.textContent).toBe('')
+    expect(rows()[1]!.children).toHaveLength(7)
     expect(chip('Highlights').querySelector('svg')).not.toBeNull()
     expect(chip('Replays').querySelector('svg')).toBeNull()
     expect(nextText()).toBe('Next: Clip 3 (00:10)')
@@ -746,8 +750,8 @@ describe('rows', () => {
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    expect([...document.querySelectorAll('.thead > span')].map((s) => s.textContent)).toEqual(['', '', '#', 'Clip', 'Length', 'Track 1', 'Track 2', 'Track 3', 'Track 4', ''])
-    expect(rows().map((r) => [r.children[2]!.textContent, r.querySelector('.n')!.textContent, r.querySelector('.c')!.textContent, r.querySelector('.mono')!.textContent])).toEqual([
+    expect([...document.querySelectorAll('.thead > span')].map((s) => s.textContent)).toEqual(['', '#', 'Clip', 'Length', 'Audio', ''])
+    expect(rows().map((r) => [r.querySelector('.num')!.textContent, r.querySelector('.n')!.textContent, r.querySelector('.c')!.textContent, r.querySelector('.mono')!.textContent])).toEqual([
       ['1', 'Clip 1', 'Camera 1', '00:05'],
       ['2', 'Clip 3', 'Camera 1', '00:10'], // the entry's own camera wins over the clip's (cam-2)
       ['3', 'Clip 2', 'Camera 1', '01:05'],
@@ -755,7 +759,14 @@ describe('rows', () => {
     expect(rows()[0]!.querySelector('.n')!.getAttribute('title')).toBe('Double-click to rename')
     expect(rows()[0]!.querySelector('.more')!.getAttribute('title')).toBe('Take out of the playlist')
     expect(rows()[0]!.querySelector('[data-icon="grip"]')).toBeTruthy()
-    expect(rows()[0]!.querySelectorAll('.ck')).toHaveLength(4)
+    expect(rows()[0]!.querySelectorAll('.trks > .ck')).toHaveLength(4)
+    expect([...rows()[0]!.querySelectorAll('.ck')].map((b) => [b.textContent, b.getAttribute('aria-label'), b.getAttribute('title'), b.querySelector('svg')])).toEqual([
+      ['1', 'Track 1', 'Audio track 1', null],
+      ['2', 'Track 2', 'Audio track 2', null],
+      ['3', 'Track 3', 'Audio track 3', null],
+      ['4', 'Track 4', 'Audio track 4', null],
+    ])
+    expect(rows()[0]!.querySelector('span.c')!.getAttribute('title')).toBe('Camera 1')
     expect(times()).toEqual(['01:20', '00:00', '01:20']) // Total, Played (no run), Left
   })
   it('a clip without an entry camera shows its own camera', async () => {
@@ -763,6 +774,16 @@ describe('rows', () => {
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     expect(rows()[2]!.querySelector('.c')!.textContent).toBe('Camera 2')
+  })
+  it('an entry whose camera is not in the group shows Unknown camera, with the ID in the title', async () => {
+    srv.playlists[0]!.items = [item(1, { streamId: 'cam-gone' }), item(2)]
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    const c = rows()[0]!.querySelector<HTMLElement>('.c')!
+    expect(c.textContent).toBe('Unknown camera')
+    expect(c.title).toBe('cam-gone')
+    expect(rows()[1]!.querySelector<HTMLElement>('.c')!.title).toBe('Camera 1')
   })
   it('the Track boxes toggle one entry only, and the whole item is sent', async () => {
     await setup()
@@ -1094,5 +1115,90 @@ describe('footer', () => {
     await vi.waitFor(() => expect(toastText()).toBe('Cued Clip 1. Space rolls it.'))
     expect(setPreview).not.toHaveBeenCalled() // cam-1 is on program already
     expect(send.mock.calls[0]![0]).toMatchObject({ cmd: 'cue', in: { t: ns(100) } })
+  })
+})
+
+describe('a run that failed (#45)', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }))
+  afterEach(() => vi.useRealTimers())
+  const WHY = 'Strom could not switch to the source of item 2 (Clip 2).'
+  const fail = () => (srv.run = { running: false, state: 'failed', playlistId: 'p1', index: 1, total: 3, error: WHY })
+  const tick = (ms = 1000) => act(async () => void vi.advanceTimersByTime(ms))
+  const note = () => document.querySelector('.failnote')?.textContent ?? null
+  /** A controller whose run was going, then failed on the next poll. */
+  async function failedCtl() {
+    run({ index: 1 })
+    const { usePlaylistCtl } = await import('./usePlaylistCtl')
+    await prepare()
+    const hook = renderHook(() => usePlaylistCtl('g1'))
+    await vi.waitFor(() => expect(hook.result.current.isPlaying(hook.result.current.open!)).toBe(true))
+    fail()
+    await tick()
+    await vi.waitFor(() => expect(hook.result.current.failed).toBe(WHY))
+    return hook
+  }
+
+  it('running then failed toasts the backend\'s error once, over later ticks, and shows it as a note', async () => {
+    run({ index: 1 })
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    expect(note()).toBeNull()
+    fail()
+    await tick()
+    await vi.waitFor(() => expect(toastText()).toBe(WHY))
+    expect(note()).toBe(WHY)
+    expect(playBtn().textContent).toContain('Play playlist')
+    resetOverlays() // a second toast would show again
+    const gets = srv.gets
+    await tick(5000)
+    expect(srv.gets).toBe(gets) // the poll that saw failed was the last one
+    expect(toastText()).toBe('')
+    expect(note()).toBe(WHY)
+  })
+  it('Play playlist, Stop and opening another playlist take the note away; it stays gone when the playlist is opened again', async () => {
+    const play = await failedCtl()
+    play.unmount()
+    for (const how of ['play', 'stop', 'switch'] as const) {
+      const { result, unmount } = await failedCtl()
+      if (how === 'play') {
+        act(() => result.current.play())
+        await vi.waitFor(() => expect(result.current.failed).toBeNull())
+      } else if (how === 'stop') {
+        await act(async () => result.current.stop())
+        expect(result.current.failed).toBeNull()
+      } else {
+        act(() => void result.current.switchTo('p2'))
+        expect(result.current.failed).toBeNull()
+        act(() => void result.current.switchTo('p1'))
+        expect(result.current.open?.id).toBe('p1')
+        expect(result.current.failed).toBeNull()
+      }
+      unmount()
+      cleanup()
+    }
+  })
+  it('a failed run found on mount shows the note and does not toast', async () => {
+    await prepare()
+    fail()
+    await setup(undefined, true)
+    await vi.waitFor(() => expect(note()).toBe(WHY))
+    expect(toastText()).toBe('')
+    const gets = srv.gets
+    await tick(5000)
+    expect(srv.gets).toBe(gets)
+    expect(toastText()).toBe('')
+  })
+  it('finished and stopped give neither a toast nor a note', async () => {
+    for (const end of ['finished', 'stopped']) {
+      run({ index: 1 })
+      await setup()
+      await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+      srv.run = { running: false, state: end, playlistId: 'p1', index: 2 }
+      await tick()
+      await vi.waitFor(() => expect(playBtn().textContent).toContain('Play playlist'))
+      expect(toastText()).toBe('')
+      expect(note()).toBeNull()
+      cleanup()
+    }
   })
 })

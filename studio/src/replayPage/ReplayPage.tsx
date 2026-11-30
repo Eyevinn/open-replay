@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Icon } from '../app/icons'
 import { href } from '../app/router'
 import type { ReplayV3Client } from '../lib/replayV3/client'
@@ -8,6 +8,8 @@ import { useMarks } from './useMarks'
 import type { Clip } from '../model'
 import { diffMs } from '../lib/replayV3/ns'
 import { startFit } from './layout'
+import { gridFor, gridVars, PANELS, phoneAreas, speedColumnFor } from './panelsLogic'
+import { usePanels } from './usePanels'
 import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
 import { Angles, type AnglesProps } from './Angles'
@@ -27,6 +29,7 @@ import { playSpeed } from './clipsTabLogic'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
 import { ask, toast } from './overlays/overlayStore'
 import './replayPage.css'
+import { PanelStrip } from './PanelStrip'
 
 /** What the header's Stop replay and Restart replay need (#38). `onStatus` hands the new status to the route. */
 export interface ReplaySession {
@@ -111,6 +114,9 @@ export function ReplayPage({
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
   const { tally } = useData()
   const app = useRef<HTMLDivElement>(null)
+  // Which panels show (#46): kept in this browser; the header's strip changes it.
+  const { shown, toggle } = usePanels()
+  const shownKey = PANELS.filter((p) => shown[p]).join()
   // Which screens show and which is active live here, so that the controls can follow the active screen (#41).
   const ownScreens = useViewScreens()
   const screens = screensProp ?? ownScreens
@@ -193,7 +199,8 @@ export function ReplayPage({
     document.body.classList.add('rp-lock')
     return () => document.body.classList.remove('rp-lock')
   }, [])
-  useLayoutEffect(() => startFit(app.current!), [])
+  // Fit again when a panel appears or goes: the fit looks for its panels when it starts.
+  useLayoutEffect(() => startFit(app.current!), [shownKey])
 
   // Both calls go to the Open Replay API, not to Strom, so they work while the page says Offline.
   const run = async (kind: 'stopping' | 'restarting', job: () => Promise<ReplayStatus>) => {
@@ -221,14 +228,22 @@ export function ReplayPage({
       () => void run('restarting', () => startReplay(session.groupId, session.srtUri ?? '')),
     )
 
+  // Beside the screens, or (screens hidden) a column of its own at the page's full height (#46).
+  const speedPanel = (
+    <section className={`rp-panel speed ${shown.screens ? 'a-speed' : 'a-spd'}`}>
+      <span className="lbl">Speed</span>
+      <SpeedFader key={drive.screen} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} />
+    </section>
+  )
+
   return (
     <>
       <div className="rp" ref={app}>
         <header className="rp-head">
           <h1>{title}</h1>
-          <span className="ch" />
+          <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} />
+          <PanelStrip shown={shown} toggle={toggle} />
           <span className="sp" />
-          <ViewSwitch mode={screens.mode} onChange={screens.setMode} />
           {take && <TakeButton {...take} />}
           {connected ? (
             <span className="rp-pill ok">
@@ -262,28 +277,34 @@ export function ReplayPage({
             <Icon name="gear" size={17} />
           </a>
         </header>
-        <main>
-          <div className="a-top">
+        <main style={{ ...gridVars(gridFor(shown, speedColumnFor(shown))), '--rp-phone-areas': phoneAreas(shown) } as CSSProperties}>
+          <div className={`a-top${shown.screens && shown.speed ? '' : ' no-speed'}`}>
             <section className="rp-panel" id="prog">
-              <Viewer client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: marksFor(drive, viewer.marks, prv ? prvMarks : undefined), clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: marksFor(drive, viewer.marks, prv ? prvMarks : undefined), clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
             </section>
-            <section className="rp-panel a-speed speed">
-              <span className="lbl">Speed</span>
-              <SpeedFader key={drive.screen} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} />
-            </section>
+            {shown.screens && shown.speed && speedPanel}
           </div>
-          <section className="rp-panel a-snab">
-            {quick && <QuickPanel {...quick} cue={cueHere} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
-          </section>
-          <section className="rp-panel a-ang">
-            {angles && <Angles {...angles} screen={drive.screen} />}
-          </section>
-          <section className="rp-panel a-pl">
-            {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} {...side} />}
-          </section>
-          <section className="rp-panel a-ut">
-            <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} tally={tally} />
-          </section>
+          {speedColumnFor(shown) && speedPanel}
+          {shown.clip && (
+            <section className="rp-panel a-snab">
+              {quick && <QuickPanel {...quick} cue={cueHere} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
+            </section>
+          )}
+          {shown.cameras && (
+            <section className="rp-panel a-ang">
+              {angles && <Angles {...angles} screen={drive.screen} fill={screens.mode === 'both'} />}
+            </section>
+          )}
+          {shown.library && (
+            <section className="rp-panel a-pl">
+              {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} {...side} />}
+            </section>
+          )}
+          {shown.output && (
+            <section className="rp-panel a-ut">
+              <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} tally={tally} />
+            </section>
+          )}
         </main>
       </div>
       <OverlayHost />

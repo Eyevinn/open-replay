@@ -35,7 +35,7 @@ import { useClipping } from './useClipping'
 const T0 = 1_000_000_000_000n
 const ns = (s: number) => (T0 + BigInt(Math.round(s * 1000)) * 1_000_000n).toString()
 const inst = (s: number) => ({ t: ns(s), utc: new Date(Date.parse('2026-01-01T10:00:00.000Z') + s * 1000).toISOString() })
-const mk = (n: number, a: number, b: number): Clip => ({ id: `clip:${n}`, groupId: 'g1', number: n, name: `Clip ${n}`, streamId: 'cam-1', inT: ns(a), outT: ns(b), at: 0, durationMs: (b - a) * 1000, tags: [] })
+const mk = (n: number, a: number, b: number, streamId = 'cam-1'): Clip => ({ id: `clip:${n}`, groupId: 'g1', number: n, name: `Clip ${n}`, streamId, inT: ns(a), outT: ns(b), at: 0, durationMs: (b - a) * 1000, tags: [] })
 const setStored = (c: Clip[]) => {
   stored = c
   listeners.forEach((l) => l())
@@ -56,7 +56,7 @@ function setup(v: ReplayView = viewWith(), speed = 1, d?: { screen: 'prv' | 'pgm
     ctl = clipping
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     cardRef.current = card
-    return <QuickPanel client={client} view={v} speed={speed} setSpeed={setSpeed} groupId="g1" streamId={() => 'cam-1'} cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id)} card={card} clipping={clipping} drive={d} />
+    return <QuickPanel client={client} view={v} speed={speed} setSpeed={setSpeed} groupId="g1" streamId={() => 'cam-1'} cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : undefined)} card={card} clipping={clipping} drive={d} />
   }
   const cardRef: { current: ReturnType<typeof useCardClip> | null } = { current: null }
   const r = render(<Host />)
@@ -142,6 +142,13 @@ describe('the card', () => {
   it('shows the empty text with no clips', () => {
     setup()
     expect(screen.getByText('Press Clip or Mark Out. The clip shows up here to tag and put in a playlist.')).toBeTruthy()
+  })
+  it('shows Unknown camera with the ID in the title when the camera left the group', () => {
+    setStored([mk(1, 0, 5, 'cam-gone')])
+    setup()
+    const c = document.querySelector<HTMLElement>('.lcm .lcc')!
+    expect(c.textContent).toBe('Unknown camera')
+    expect(c.title).toBe('cam-gone')
   })
   it('shows the newest clip as LAST CLIP, with camera and mm:ss', () => {
     setStored([mk(1, 0, 5), mk(2, 10, 85)])

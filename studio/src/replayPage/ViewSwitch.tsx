@@ -1,16 +1,49 @@
-import { VIEW_MODES, type ViewMode } from './viewerPrefs'
+import { useEffect, useRef, useState } from 'react'
+import type { ViewMode } from './viewerPrefs'
+import type { ScreenId } from './viewScreens'
 
-const LABEL: Record<ViewMode, string> = { both: 'Both', prv: 'PRV', pgm: 'PGM' }
+const SCREENS: ScreenId[] = ['prv', 'pgm']
+const LABEL: Record<ScreenId, string> = { prv: 'PRV', pgm: 'PGM' }
+/** How long the "only screen showing" shake stays, as a fallback if no animationend arrives. */
+const SHAKE_MS = 400
 
-/** The header's switch for which screens to show (#vseg). */
-export function ViewSwitch({ mode, onChange }: { mode: ViewMode; onChange: (mode: ViewMode) => void }) {
+const shows = (mode: ViewMode, s: ScreenId) => mode === 'both' || mode === s
+
+/**
+ * The header's switch for which screens to show (#vseg): one on/off toggle per screen. At least one screen always
+ * shows, so the only lit toggle does nothing but shake. Turning a screen on also makes it active.
+ */
+export function ViewSwitch({ mode, onChange, onActivate }: { mode: ViewMode; onChange: (mode: ViewMode) => void; onActivate: (screen: ScreenId) => void }) {
+  const [shaking, setShaking] = useState<ScreenId | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  const click = (s: ScreenId) => {
+    const other: ScreenId = s === 'prv' ? 'pgm' : 'prv'
+    if (!shows(mode, s)) {
+      onChange('both')
+      onActivate(s)
+    } else if (mode === 'both') {
+      onChange(other) // hides s; the other screen becomes active
+    } else {
+      setShaking(s)
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => setShaking(null), SHAKE_MS)
+    }
+  }
+
   return (
     <div className="rp-vseg" id="vseg" role="group" aria-label="Which screens to show" title="Which screens to show">
-      {VIEW_MODES.map((m) => (
-        <button key={m} type="button" className={m === mode ? 'on' : ''} aria-pressed={m === mode} onClick={() => onChange(m)}>
-          {LABEL[m]}
-        </button>
-      ))}
+      {SCREENS.map((s) => {
+        const on = shows(mode, s)
+        const title = !on ? `Show ${LABEL[s]}` : mode === 'both' ? `Hide ${LABEL[s]}` : `${LABEL[s]} is the only screen showing`
+        const cls = [on ? 'on' : '', shaking === s ? 'shake' : ''].filter(Boolean).join(' ')
+        return (
+          <button key={s} type="button" className={cls} aria-pressed={on} title={title} onClick={() => click(s)} onAnimationEnd={() => setShaking(null)}>
+            {LABEL[s]}
+          </button>
+        )
+      })}
     </div>
   )
 }

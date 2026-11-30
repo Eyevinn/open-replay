@@ -30,7 +30,7 @@ vi.mock('../lib/replayApi', () => ({ setPreview: vi.fn(), take: vi.fn(), playlis
 import { OverlayHost } from './overlays'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { SidePanel } from './ClipsTab'
-import { loadTab, playSpeed, playlistNamesOf, sortClips, subLine } from './clipsTabLogic'
+import { loadTab, playSpeed, playlistNamesOf, sortClips } from './clipsTabLogic'
 import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
@@ -53,7 +53,7 @@ function setup(speed = 1, mode: ViewMode = 'both', onPrv: Clip | null = null) {
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
-        <SidePanel client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId="g1" cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id)} card={card} prv={prv} mode={mode} />
+        <SidePanel client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId="g1" cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : undefined)} card={card} prv={prv} mode={mode} />
         <OverlayHost />
       </>
     )
@@ -81,9 +81,7 @@ describe('logic', () => {
     const b = { ...mk(2, 10, 20), inT: (BigInt(a.inT) + 1n).toString() } // differs only past 2^53
     expect(sortClips([a, b, mk(3, 5, 6)]).map((c) => c.id)).toEqual(['clip:2', 'clip:1', 'clip:3'])
   })
-  it('builds the second line, the badge names and the play speed', () => {
-    expect(subLine('Cam', [])).toBe('Cam')
-    expect(subLine('Cam', ['Goal', 'Foul'])).toBe('Cam · Goal, Foul')
+  it('builds the badge names and the play speed', () => {
     expect(playlistNamesOf('c', [{ name: 'A', items: [{ clipId: 'c', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }] }, { name: 'B', items: [] }, { name: 'C', items: [{ clipId: 'x', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }, { clipId: 'c', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }] }])).toEqual(['A', 'C'])
     expect(playSpeed(0)).toBe(1)
     expect(playSpeed(0.5)).toBe(0.5)
@@ -132,6 +130,17 @@ describe('clip rows', () => {
     expect(row('Clip 1').querySelector('.thumb')).toBeTruthy()
     expect([...row('Clip 1').querySelectorAll('button')].map((b) => b.title)).toEqual(['Play', 'Add to a playlist, set tags', 'Delete'])
     expect(document.body.textContent).not.toMatch(/%/)
+  })
+  it('shows Unknown camera, with the stream ID in the title, for a camera not in the group', () => {
+    stored = [mk(1, 0, 5, { streamId: 'cam-gone', tags: ['Goal'] }), mk(2, 10, 20)]
+    setup()
+    openClips()
+    const cam = row('Clip 1').querySelector<HTMLElement>('.c .cam')!
+    expect(cam.textContent).toBe('Unknown camera')
+    expect(cam.title).toBe('cam-gone')
+    expect(row('Clip 1').textContent).not.toContain('cam-gone')
+    expect(row('Clip 1').querySelector('.c')!.textContent).toContain('Unknown camera · Goal')
+    expect(row('Clip 2').querySelector<HTMLElement>('.c .cam')!.title).toBe('Camera 1')
   })
   it('selects the row of the Last clip card clip and follows a click', async () => {
     stored = [mk(1, 0, 5), mk(2, 10, 15)]

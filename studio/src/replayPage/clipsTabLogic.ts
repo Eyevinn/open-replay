@@ -35,11 +35,6 @@ export function playlistNamesOf(clipId: string, playlists: readonly Pick<Playlis
   return playlists.filter((p) => p.items.some((i) => i.clipId === clipId)).map((p) => p.name)
 }
 
-/** The second line of a row: the camera, then " · " and the tags when there are some. */
-export function subLine(camera: string, tags: readonly string[]): string {
-  return tags.length ? `${camera} · ${tags.join(', ')}` : camera
-}
-
 /** Play's speed: the fader's, or 100 % when the fader is at 0. */
 export const playSpeed = (fader: number): number => (fader === 0 ? 1 : fader)
 

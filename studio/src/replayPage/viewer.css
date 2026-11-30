@@ -51,3 +51,12 @@
   .rp .rp-viewer.both #vid2,.rp .rp-viewer.both #vid{width:calc(100% - 96px);margin:6px 0 0 96px}
   .rp .rp-viewer.both #vid2{margin-top:0}
 }
+
+/* Both (#56): the meter box is as tall as the screens and centred with them; a tighter box to fit the shorter height */
+.rp .rp-viewer.both{align-items:center}
+.rp .rp-viewer.both .rp-vleft{align-self:center;padding:8px;gap:6px;border-radius:6px 0 0 6px}
+.rp .rp-viewer.both .rp-mtr{min-height:0}
+.rp .rp-viewer.both .rp-mtr .bars span{font-size:12px}
+.rp .rp-viewer.both .rp-mtr .scale{font-size:11px;padding:18px 0 0}
+.rp .rp-viewer.both .rp-mtr .scale span:nth-child(even){visibility:hidden}
+.rp .rp-viewer.both .rp-ljud .ic,.rp .rp-viewer.both .rp-vol .ic{width:16px;height:16px}

@@ -13,14 +13,14 @@ export interface SoundPrefs {
   volumeDb: number
 }
 
-const read = (k: string): string | null => {
+export const read = (k: string): string | null => {
   try {
     return localStorage.getItem(k)
   } catch {
     return null
   }
 }
-const write = (k: string, v: string) => {
+export const write = (k: string, v: string) => {
   try {
     localStorage.setItem(k, v)
   } catch {

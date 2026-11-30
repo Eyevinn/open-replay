@@ -9,6 +9,26 @@ export function tileWidth(rowWidth: number, n: number): number {
   return Math.min(TILE_MAX, (rowWidth - TILE_GAP * (n - 1)) / n)
 }
 
+export const TILE_FILL_MAX = 360
+
+/**
+ * Tile width in px when the tiles fill the panel (both screens showing). Tries 1 to n rows and keeps the widest 16:10
+ * tile that fits the row width and the panel height: at most 360, never under today's one-row `tileWidth`. A tie goes
+ * to fewer rows.
+ */
+export function tileFill(rowWidth: number, height: number, n: number): number {
+  const floor = tileWidth(rowWidth, n)
+  if (n <= 0 || rowWidth <= 0 || height <= 0) return floor
+  let best = floor
+  for (let rows = 1; rows <= n; rows++) {
+    const perRow = Math.ceil(n / rows)
+    const byWidth = (rowWidth - TILE_GAP * (perRow - 1)) / perRow
+    const byHeight = ((height - TILE_GAP * (rows - 1)) / rows) * 1.6
+    best = Math.max(best, Math.min(byWidth, byHeight, TILE_FILL_MAX))
+  }
+  return best
+}
+
 /** What a camera switch also changes: the open clip (#7) and the playlist entry playing (#10). Both null for now. */
 export interface Sticky {
   clip: { name: string; camera: number } | null

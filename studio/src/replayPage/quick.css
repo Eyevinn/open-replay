@@ -13,7 +13,8 @@
 @keyframes lcflash{0%{border-color:var(--teal);box-shadow:0 0 0 3px #1ec8c855}100%{}}
 .rp .lastc .lcn{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--dim);cursor:default;min-width:0}
 .rp .lastc .lcn .lcl{font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint,#777)}
-.rp .lastc .lcn .lcm{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:6px;background:#ffffff0d;color:#bbb;font-size:12px;white-space:nowrap}
+.rp .lastc .lcn .lcm{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:6px;background:#ffffff0d;color:#bbb;font-size:12px;white-space:nowrap;min-width:0;max-width:100%}
+.rp .lastc .lcn .lcm .lcc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .rp .lastc .lcn .lcm i{width:1px;height:10px;background:#ffffff26}
 .rp .lastc .lcn b{font-size:15px;min-width:0;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rp .lastc .lcn input{font-size:14px;padding:2px 6px}

@@ -4,6 +4,7 @@ import { Viewer, type ViewerProps } from './Viewer'
 import { ViewSwitch } from './ViewSwitch'
 import { ReplayPage } from './ReplayPage'
 import { activeIn, useViewScreens } from './viewScreens'
+import type { ViewMode } from './viewerPrefs'
 import { resetOverlays } from './overlays/overlayStore'
 import { fakeReplayClient, makeView } from './testView'
 
@@ -33,62 +34,145 @@ function viewer(props: Partial<ViewerProps> = {}) {
 const vid = (c: HTMLElement, id: 'vid' | 'vid2') => c.querySelector<HTMLElement>(`#${id}`)!
 
 describe('the switch', () => {
-  it('has Both, PRV, PGM in that order and the tooltip Which screens to show', () => {
-    render(<ViewSwitch mode="both" onChange={() => {}} />)
-    expect(screen.getByTitle('Which screens to show')).toBeTruthy()
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Both', 'PRV', 'PGM'])
-  })
-  it('marks the chosen button teal (on) and reports a click', () => {
+  const sw = (mode: ViewMode) => {
     const onChange = vi.fn()
-    render(<ViewSwitch mode="prv" onChange={onChange} />)
-    expect(screen.getByText('PRV').className).toBe('on')
-    expect(screen.getByText('Both').className).toBe('')
+    const onActivate = vi.fn()
+    render(<ViewSwitch mode={mode} onChange={onChange} onActivate={onActivate} />)
+    return { onChange, onActivate }
+  }
+  it('has PRV then PGM, no Both, and the tooltip Which screens to show', () => {
+    sw('both')
+    const group = screen.getByRole('group', { name: 'Which screens to show' })
+    expect(group.getAttribute('title')).toBe('Which screens to show')
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['PRV', 'PGM'])
+  })
+  it.each([
+    ['both', ['PRV', 'PGM']],
+    ['prv', ['PRV']],
+    ['pgm', ['PGM']],
+  ] as const)('in %s, aria-pressed and class on are true exactly for the showing screens', (mode, lit) => {
+    sw(mode)
+    for (const b of screen.getAllByRole('button')) {
+      const isOn = (lit as readonly string[]).includes(b.textContent ?? '')
+      expect(b.getAttribute('aria-pressed')).toBe(String(isOn))
+      expect(b.classList.contains('on')).toBe(isOn)
+    }
+  })
+  it('gives the tooltips Hide X, X is the only screen showing, Show X', () => {
+    const a = sw('both')
+    expect(screen.getByText('PRV').title).toBe('Hide PRV')
+    expect(screen.getByText('PGM').title).toBe('Hide PGM')
+    expect(a.onChange).not.toHaveBeenCalled()
+    cleanup()
+    sw('pgm')
+    expect(screen.getByText('PGM').title).toBe('PGM is the only screen showing')
+    expect(screen.getByText('PRV').title).toBe('Show PRV')
+    cleanup()
+    sw('prv')
+    expect(screen.getByText('PRV').title).toBe('PRV is the only screen showing')
+    expect(screen.getByText('PGM').title).toBe('Show PGM')
+  })
+  it('both showing: PRV hides PRV (mode pgm), PGM hides PGM (mode prv)', () => {
+    const a = sw('both')
+    fireEvent.click(screen.getByText('PRV'))
+    expect(a.onChange).toHaveBeenCalledWith('pgm')
+    cleanup()
+    const b = sw('both')
     fireEvent.click(screen.getByText('PGM'))
-    expect(onChange).toHaveBeenCalledWith('pgm')
+    expect(b.onChange).toHaveBeenCalledWith('prv')
+  })
+  it('one screen showing: the grey toggle turns its screen on (mode both) and makes it active', () => {
+    const a = sw('pgm')
+    fireEvent.click(screen.getByText('PRV'))
+    expect(a.onChange).toHaveBeenCalledWith('both')
+    expect(a.onActivate).toHaveBeenCalledWith('prv')
+    cleanup()
+    const b = sw('prv')
+    fireEvent.click(screen.getByText('PGM'))
+    expect(b.onChange).toHaveBeenCalledWith('both')
+    expect(b.onActivate).toHaveBeenCalledWith('pgm')
+  })
+  it('the only lit toggle changes nothing and shakes, then stops', () => {
+    vi.useFakeTimers()
+    try {
+      const a = sw('pgm')
+      const pgm = screen.getByText('PGM')
+      fireEvent.click(pgm)
+      expect(a.onChange).not.toHaveBeenCalled()
+      expect(a.onActivate).not.toHaveBeenCalled()
+      expect(pgm.classList.contains('shake')).toBe(true)
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(pgm.classList.contains('shake')).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
 describe('the page: switch and active screen', () => {
   const page = () => render(<ReplayPage title="G" client={fakeReplayClient().client} programUrl="http://api.test/pgm" previewUrl="http://api.test/prv" />)
-  const on = () => screen.getAllByRole('button', { pressed: true }).map((b) => b.textContent)
+  const seg = (c: HTMLElement) => within(c.querySelector<HTMLElement>('#vseg')!)
+  const on = () => within(document.querySelector<HTMLElement>('#vseg')!).getAllByRole('button', { pressed: true }).map((b) => b.textContent)
 
-  it('puts the switch between the spacer and the Connected pill', () => {
+  it('puts the switch just after the title, then the layout button, then the spacer', () => {
     const { container } = page()
-    const head = container.querySelector('.rp-head')!
-    const kids = [...head.children]
-    expect(kids.indexOf(container.querySelector('.sp')!) + 1).toBe(kids.indexOf(container.querySelector('#vseg')!))
-    expect(kids.indexOf(container.querySelector('#vseg')!) + 1).toBe(kids.indexOf(container.querySelector('.rp-pill')!))
+    const kids = [...container.querySelector('.rp-head')!.children]
+    expect(kids[0]!.tagName).toBe('H1')
+    expect(kids[1]!.id).toBe('vseg')
+    expect(kids[2]!.id).toBe('layout')
+    expect(kids[3]!.className).toBe('sp')
   })
-  it('starts on Both, with PGM active, and shows both screens', () => {
+  it('starts with both toggles lit, PGM active, and shows both screens', () => {
     const { container } = page()
-    expect(on()).toEqual(['Both'])
+    expect(on()).toEqual(['PRV', 'PGM'])
     expect(vid(container, 'vid2')).toBeTruthy()
     expect(vid(container, 'vid').className).toContain('act')
     expect(vid(container, 'vid2').className).not.toContain('act')
   })
-  it('keeps the choice after a reload', () => {
+  it.each(['both', 'prv', 'pgm'] as const)('restores a saved %s after a remount', (m) => {
+    localStorage.setItem('open-replay.replay.view', m)
+    page()
+    expect(on()).toEqual(m === 'both' ? ['PRV', 'PGM'] : [m.toUpperCase()])
+  })
+  it('saves what the toggles set, and keeps it after a reload', () => {
     const first = page()
-    fireEvent.click(within(first.container.querySelector<HTMLElement>('#vseg')!).getByText('PRV'))
+    fireEvent.click(seg(first.container).getByText('PGM'))
+    expect(localStorage.getItem('open-replay.replay.view')).toBe('prv')
     first.unmount()
     const { container } = page()
     expect(on()).toEqual(['PRV'])
     expect(vid(container, 'vid2')).toBeTruthy()
     expect(container.querySelector('#vid')).toBeNull()
+    fireEvent.click(seg(container).getByText('PGM'))
+    expect(localStorage.getItem('open-replay.replay.view')).toBe('both')
   })
-  it('PRV and PGM show that screen alone and make it active; Both keeps the active one', () => {
+  it('hiding a screen leaves the other active; turning one on makes it active', () => {
     const { container } = page()
-    const seg = within(container.querySelector<HTMLElement>('#vseg')!)
-    fireEvent.click(seg.getByText('PRV'))
+    const s = seg(container)
+    fireEvent.click(s.getByText('PGM'))
     expect(container.querySelector('#vid')).toBeNull()
     expect(vid(container, 'vid2').className).toContain('act')
-    fireEvent.click(seg.getByText('Both'))
+    fireEvent.click(s.getByText('PGM'))
+    expect(on()).toEqual(['PRV', 'PGM'])
+    expect(vid(container, 'vid').className).toContain('act')
+    expect(vid(container, 'vid2').className).not.toContain('act')
+    fireEvent.click(s.getByText('PRV'))
+    expect(container.querySelector('#vid2')).toBeNull()
+    fireEvent.click(s.getByText('PRV'))
     expect(vid(container, 'vid2').className).toContain('act')
     expect(vid(container, 'vid').className).not.toContain('act')
-    fireEvent.click(seg.getByText('PGM'))
-    expect(container.querySelector('#vid2')).toBeNull()
-    expect(vid(container, 'vid').className).toContain('act')
-    fireEvent.click(seg.getByText('Both'))
-    expect(vid(container, 'vid').className).toContain('act')
+  })
+  it('the only lit toggle changes nothing on the page', () => {
+    const { container } = page()
+    localStorage.setItem('open-replay.replay.view', 'pgm')
+    cleanup()
+    const again = page()
+    fireEvent.click(seg(again.container).getByText('PGM'))
+    expect(on()).toEqual(['PGM'])
+    expect(again.container.querySelector('#vid2')).toBeNull()
+    expect(container).toBeTruthy()
   })
   it('makes a screen active on pointer down, but not on a button inside it', () => {
     const { container } = page()

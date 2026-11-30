@@ -12,11 +12,12 @@ import { PlaylistTab } from './PlaylistTab'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { usePlaylistCtl } from './usePlaylistCtl'
 import { mmss } from './quickLogic'
-import { filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, subLine, type SideTab } from './clipsTabLogic'
+import { filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
 import type { ViewMode } from './viewerPrefs'
 import type { ReplayView } from '../lib/replayV3/types'
 import type { ClippingCtl } from './useClipping'
+import { cameraText } from './cameraLabelLogic'
 import './clipsTab.css'
 
 /** What the Clips tab needs of PRV (#42): load a clip there, and which clip is there (a deleted clip leaves it). */
@@ -32,7 +33,7 @@ export interface PrvLoad {
 export interface ClipsTabProps {
   groupId: string
   /** The camera's display name for a row's second line. */
-  cameraName: (streamId: string) => string
+  cameraName: (streamId: string) => string | undefined
   /** The Last clip card (#8): its clip is the selected row. */
   card: CardCtl
   /** The group's tag list, shared with the Last clip card so a tag made on one shows on the other (default: one for this group). */
@@ -170,7 +171,10 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
             <div className="mid">
               <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
               <div className="c">
-                {subLine(cameraName(c.streamId), c.tags)}
+                <span className="cam" title={cameraText(cameraName(c.streamId), c.streamId).title}>
+                  {cameraText(cameraName(c.streamId), c.streamId).text}
+                </span>
+                {c.tags.length > 0 && <span className="tg">{` · ${c.tags.join(', ')}`}</span>}
                 {inPl && (
                   <span className="inpl">
                     <RpIcon name="play" /> {inPl}

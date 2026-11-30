@@ -10,6 +10,7 @@ import { RpIcon, toast } from './overlays'
 import { isCued, LENGTHS, loadLength, mmss, rangeFromLive, replaySpeed, saveLength } from './quickLogic'
 import { saveClip, type ClippingCtl } from './useClipping'
 import type { CardCtl } from './useCardClip'
+import { cameraText } from './cameraLabelLogic'
 import './quick.css'
 
 export const SAVED_SHOW_MS = 1200
@@ -19,7 +20,7 @@ export interface QuickProps {
   /** The camera going out now (its stream id), or null when none is known. */
   streamId: () => string | null
   /** The camera's display name for the card's pill. */
-  cameraName: (streamId: string) => string
+  cameraName: (streamId: string) => string | undefined
   card: CardCtl
   clipping: ClippingCtl
   /** The group's tag list (default: one for this group, read from the server). */
@@ -136,9 +137,10 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
   )
 }
 
-function CardHeader({ clip, isLast, cameraName, cued, saved, onSaved, onCue }: { clip: Clip; isLast: boolean; cameraName: (id: string) => string; cued: boolean; saved: boolean; onSaved: () => void; onCue: () => void }) {
+function CardHeader({ clip, isLast, cameraName, cued, saved, onSaved, onCue }: { clip: Clip; isLast: boolean; cameraName: (id: string) => string | undefined; cued: boolean; saved: boolean; onSaved: () => void; onCue: () => void }) {
   const [editing, setEditing] = useState(false)
   const done = useRef(false)
+  const cam = cameraText(cameraName(clip.streamId), clip.streamId)
 
   const finish = (text: string, save: boolean) => {
     if (done.current) return
@@ -176,7 +178,9 @@ function CardHeader({ clip, isLast, cameraName, cued, saved, onSaved, onCue }: {
         </b>
       )}
       <span className="lcm">
-        {cameraName(clip.streamId)}
+        <span className="lcc" title={cam.title}>
+          {cam.text}
+        </span>
         <i />
         <span className="mono">{mmss(diffMs(clip.outT, clip.inT))}</span>
       </span>

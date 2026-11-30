@@ -107,8 +107,8 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
       prvCanLoad={prvPlayer !== null}
       programUrl={status.programUrl}
       previewUrl={status.previewUrl}
-      quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || id }}
-      side={{ groupId, card, tagStore, hooks, playlist, onTab: setTab, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || id }}
+      quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || undefined }}
+      side={{ groupId, card, tagStore, hooks, playlist, onTab: setTab, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || undefined }}
       angle={programLabel(status, mixer)}
       prv={{
         groupId,

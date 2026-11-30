@@ -35,6 +35,20 @@ interface Box {
 }
 
 /**
+ * The lowest panel of the left column that shows (Cameras, else Clip, else the top row), and the element whose bottom
+ * is where its content ends (#46): the Angles tiles, the Clip panel's last child or the transport.
+ */
+export function lowestLeft(app: ParentNode): { panel: HTMLElement; content: Element } {
+  const cameras = app.querySelector<HTMLElement>('.a-ang')
+  if (cameras) return { panel: cameras, content: app.querySelector('#angles') ?? cameras }
+  const clip = app.querySelector<HTMLElement>('.a-snab')
+  if (clip) return { panel: clip, content: clip.lastElementChild ?? clip }
+  const top = app.querySelector<HTMLElement>('.a-top')!
+  const prog = top.querySelector('#prog')
+  return { panel: top, content: prog?.lastElementChild ?? top }
+}
+
+/**
  * Keeps the page exactly as tall as the window: zooms it down on a small window, then sizes the program picture
  * (`#vid`, 16:9) so the bottom row ends 16 px above the bottom. Returns a function that stops it.
  * `getBoundingClientRect` reports zoomed pixels, so every measure divides by the zoom.
@@ -59,10 +73,8 @@ export function startFit(app: HTMLElement): () => void {
     const prv = app.querySelector<HTMLElement>('#vid2')
     const viewer = app.querySelector<HTMLElement>('#viewer')
     const main = app.querySelector<HTMLElement>('main')
-    const ang = app.querySelector<HTMLElement>('.a-ang')
-    const angles = app.querySelector<HTMLElement>('#angles')
     const v = pgm ?? prv // the screen that sets the size when one shows alone
-    if (!v || !viewer || !main || !ang || !angles) return
+    if (!v || !viewer || !main) return
     const both = pgm !== null && prv !== null
     const meters = viewer.querySelector<HTMLElement>('.rp-vleft')
     // meters and picture(s) are joined, and the group is centred in the panel (mockup: centerVid)
@@ -74,13 +86,16 @@ export function startFit(app: HTMLElement): () => void {
       if (pgm) pgm.style.width = ''
       if (prv) prv.style.width = ''
       viewer.style.minHeight = ''
-      if (meters) meters.style.marginLeft = ''
+      if (meters) {
+        meters.style.marginLeft = ''
+        meters.style.height = ''
+      }
       return
     }
     const maxW = viewer.clientWidth - 96 // room for the meter box (#3) and space either side of the picture
     const padB = parseFloat(getComputedStyle(main).paddingBottom) || 0
-    // In Both the viewer is as tall as one big screen would make it, so the page does not jump on a switch; the
-    // two smaller screens sit in the middle of it. Alone, the picture sets the height itself.
+    // In Both the viewer is only as tall as the two screens (#56) and the meter box gets the same height; the room
+    // that frees goes to the panels below. Alone, the picture sets the height itself and the meter box follows it.
     const sized = both ? viewer : v
     const bothW = bothScreenWidth(viewer.clientWidth)
     if (both) {
@@ -88,16 +103,19 @@ export function startFit(app: HTMLElement): () => void {
       prv.style.width = `${bothW}px`
     } else {
       viewer.style.minHeight = ''
+      if (meters) meters.style.height = ''
     }
     for (let i = 0; i < 4; i++) {
       const ut = app.querySelector('.a-ut')
       const utEnd = ut && ut.lastElementChild ? R(ut.lastElementChild).bottom : 0
-      const end = Math.min(R(main).bottom - padB, R(ang).bottom) - 16
-      const slack = Math.min(end - R(angles).bottom, end - utEnd) // the bottom row must fit the Angles tiles and the Output panel
+      const low = lowestLeft(app)
+      const end = Math.min(R(main).bottom - padB, R(low.panel).bottom) - 16
+      const slack = Math.min(end - R(low.content).bottom, end - utEnd) // the left column's last panel must fit its content, and the Output panel
       const h = R(sized).height
       const w = Math.max(Math.min(460, maxW), Math.min(maxW, ((h + slack) * 16) / 9)) // never narrower than 460: shrink the page instead
       if (both) {
-        const target = Math.max((w * 9) / 16, (bothW * 9) / 16)
+        const target = (bothW * 9) / 16
+        if (meters) meters.style.height = `${target}px`
         if (Math.abs(target - h) < 1) break
         viewer.style.minHeight = `${target}px`
       } else {

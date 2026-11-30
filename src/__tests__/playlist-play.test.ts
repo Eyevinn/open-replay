@@ -459,20 +459,22 @@ describe('a camera in PRV while clip player B has run a playlist', () => {
   const preview = () => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/preview/camera', payload: { source: 0 } });
   const runOnB = (playlist: string) => app.inject({ method: 'PUT', url: url('?player=b'), payload: { playlistId: playlist } });
 
-  it('is refused while the playlist runs on B, and allowed once it has stopped or finished', async () => {
+  it('takes B over from a playlist that runs there, and says so', async () => {
     mock.setRest('studio-g1', sec(T0 + 5), true);
     const { playlist } = await library();
     expect((await runOnB(playlist)).statusCode).toBe(200);
-    const refused = await preview();
-    expect(refused.statusCode).toBe(409);
-    expect(refused.json().error).toMatch(/playing a playlist/);
-    // A stopped run leaves its record behind, but it no longer holds the player.
-    await app.inject({ method: 'DELETE', url: url('?player=b') });
-    expect((await preview()).statusCode).toBe(200);
-    // ... and so does one that ran to its end.
+    const taken = await preview();
+    expect(taken.statusCode).toBe(200);
+    expect(taken.json().stoppedPlaylist).toBe(true);
+    expect((await app.inject(url('?player=b'))).json().state).toBe('stopped');
+  });
+
+  it('does not say a playlist was stopped when none ran, or one only ran to its end', async () => {
+    mock.setRest('studio-g1', sec(T0 + 5), true);
+    const { playlist } = await library();
+    expect((await preview()).json().stoppedPlaylist).toBeUndefined();
     expect((await runOnB(playlist)).statusCode).toBe(200);
     await until(async () => (await app.inject(url('?player=b'))).json().state === 'finished');
-    expect((await preview()).statusCode).toBe(200);
+    expect((await preview()).json().stoppedPlaylist).toBeUndefined();
   });
 });
-

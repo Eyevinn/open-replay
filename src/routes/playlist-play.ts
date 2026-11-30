@@ -224,7 +224,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   r.put('/groups/:groupId/playback/preview/camera', {
     schema: {
       tags: ['playback'],
-      description: "Show a camera in PRV at a time of its own, on clip player B. It starts where the cameras' replay is (or at `at`), paused unless the replay is live or `play` says so.",
+      description: "Show a camera in PRV at a time of its own, on clip player B. It starts where the cameras' replay is (or at `at`), paused unless the replay is live or `play` says so. A playlist running on B is stopped (`stoppedPlaylist`).",
       params,
       body: z.object({
         /** The camera, by its index in the status's `sources`. */
@@ -234,12 +234,15 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         /** Play from there at 1x. Left out: play when the cameras' replay is live, else wait on the frame. */
         play: z.boolean().optional(),
       }),
-      response: { 200: z.object({ player: z.literal('b'), source: z.number().int(), at: z.string(), playing: z.boolean() }), 404: error, 409: error, 502: error, 503: error },
+      response: { 200: z.object({ player: z.literal('b'), source: z.number().int(), at: z.string(), playing: z.boolean(), stoppedPlaylist: z.boolean().optional() }), 404: error, 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
     if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
-    if (isBusy(groupId, 'b')) return reply.code(409).send({ error: 'Clip player B is playing a playlist. Stop it first.' });
+    // PRV is one screen: picking a camera for it takes B over, so a playlist running there is stopped rather than refusing the pick.
+    const running = runners.get(keyOf(groupId, 'b'));
+    const stoppedPlaylist = running !== undefined && isBusy(groupId, 'b');
+    if (stoppedPlaylist) await running.runner.stop();
     const found = await clipPlayerOf(strom, groupId, 'b', false);
     if ('error' in found) return reply.code(found.status).send({ error: found.error });
 
@@ -250,7 +253,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     try {
       const { at, playing } = await cueCameraOnB(strom, { flowId: found.flowId, groupId, bGroup: found.group, camera, index: req.body.source, at: req.body.at, play: req.body.play });
       await showInPreview(strom, found.flow, found.input);
-      return { player: 'b' as const, source: req.body.source, at, playing };
+      return { player: 'b' as const, source: req.body.source, at, playing, ...(stoppedPlaylist ? { stoppedPlaylist: true } : {}) };
     } catch (err) {
       if (err instanceof PrvCameraError) return reply.code(409).send({ error: err.message });
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });

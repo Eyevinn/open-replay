@@ -209,6 +209,11 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl }
           )}
         </button>
       </div>
+      {ctl.failed && (
+        <div className="failnote" role="alert">
+          {ctl.failed}
+        </div>
+      )}
     </>
   )
 }

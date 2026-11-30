@@ -1111,3 +1111,88 @@ describe('footer', () => {
     expect(send.mock.calls[0]![0]).toMatchObject({ cmd: 'cue', in: { t: ns(100) } })
   })
 })
+
+describe('a run that failed (#45)', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }))
+  afterEach(() => vi.useRealTimers())
+  const WHY = 'Strom could not switch to the source of item 2 (Clip 2).'
+  const fail = () => (srv.run = { running: false, state: 'failed', playlistId: 'p1', index: 1, total: 3, error: WHY })
+  const tick = (ms = 1000) => act(async () => void vi.advanceTimersByTime(ms))
+  const note = () => document.querySelector('.failnote')?.textContent ?? null
+  /** A controller whose run was going, then failed on the next poll. */
+  async function failedCtl() {
+    run({ index: 1 })
+    const { usePlaylistCtl } = await import('./usePlaylistCtl')
+    await prepare()
+    const hook = renderHook(() => usePlaylistCtl('g1'))
+    await vi.waitFor(() => expect(hook.result.current.isPlaying(hook.result.current.open!)).toBe(true))
+    fail()
+    await tick()
+    await vi.waitFor(() => expect(hook.result.current.failed).toBe(WHY))
+    return hook
+  }
+
+  it('running then failed toasts the backend\'s error once, over later ticks, and shows it as a note', async () => {
+    run({ index: 1 })
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    expect(note()).toBeNull()
+    fail()
+    await tick()
+    await vi.waitFor(() => expect(toastText()).toBe(WHY))
+    expect(note()).toBe(WHY)
+    expect(playBtn().textContent).toContain('Play playlist')
+    resetOverlays() // a second toast would show again
+    const gets = srv.gets
+    await tick(5000)
+    expect(srv.gets).toBe(gets) // the poll that saw failed was the last one
+    expect(toastText()).toBe('')
+    expect(note()).toBe(WHY)
+  })
+  it('Play playlist, Stop and opening another playlist take the note away; it stays gone when the playlist is opened again', async () => {
+    const play = await failedCtl()
+    play.unmount()
+    for (const how of ['play', 'stop', 'switch'] as const) {
+      const { result, unmount } = await failedCtl()
+      if (how === 'play') {
+        act(() => result.current.play())
+        await vi.waitFor(() => expect(result.current.failed).toBeNull())
+      } else if (how === 'stop') {
+        await act(async () => result.current.stop())
+        expect(result.current.failed).toBeNull()
+      } else {
+        act(() => void result.current.switchTo('p2'))
+        expect(result.current.failed).toBeNull()
+        act(() => void result.current.switchTo('p1'))
+        expect(result.current.open?.id).toBe('p1')
+        expect(result.current.failed).toBeNull()
+      }
+      unmount()
+      cleanup()
+    }
+  })
+  it('a failed run found on mount shows the note and does not toast', async () => {
+    await prepare()
+    fail()
+    await setup(undefined, true)
+    await vi.waitFor(() => expect(note()).toBe(WHY))
+    expect(toastText()).toBe('')
+    const gets = srv.gets
+    await tick(5000)
+    expect(srv.gets).toBe(gets)
+    expect(toastText()).toBe('')
+  })
+  it('finished and stopped give neither a toast nor a note', async () => {
+    for (const end of ['finished', 'stopped']) {
+      run({ index: 1 })
+      await setup()
+      await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+      srv.run = { running: false, state: end, playlistId: 'p1', index: 2 }
+      await tick()
+      await vi.waitFor(() => expect(playBtn().textContent).toContain('Play playlist'))
+      expect(toastText()).toBe('')
+      expect(note()).toBeNull()
+      cleanup()
+    }
+  })
+})

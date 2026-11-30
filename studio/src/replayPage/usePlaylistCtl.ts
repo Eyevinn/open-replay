@@ -21,6 +21,8 @@ export interface PlaylistCtl {
   now: number | null
   /** The run of the open playlist has ended by itself and holds the last frame. */
   finished: boolean
+  /** Why the last run of the open playlist failed (the backend's words), until Play, Stop or opening another playlist; else null. */
+  failed: string | null
   /** Play playlist: from the first entry, or from `startIndex` (a double-click on a row); the playlist goes to PGM. Toasts "The playlist is empty", or the backend's refusal. */
   play: (startIndex?: number) => void
   /** Stop: DELETE the run. */
@@ -106,6 +108,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   const state = runCtl.run?.playlistId === open?.id ? runCtl.run : null
   const now = open && state?.running ? nowIndex(state.index, ids(open), snapshot.current?.playlistId === open.id ? snapshot.current.ids : null) : null
   const finished = state?.state === 'finished'
+  const failed = runCtl.failure && (!runCtl.failure.playlistId || runCtl.failure.playlistId === open?.id) ? runCtl.failure.error : null
   const nowRef = useRef(now)
   nowRef.current = now
 
@@ -114,6 +117,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     if (!o) return
     if (!o.items.length) return void toast('The playlist is empty')
     const ids0 = ids(o)
+    runRef.current.dismissFailure()
     // Earlier edits go to the server first: the runner reads the playlist from there.
     void actions
       .settled()
@@ -122,7 +126,10 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
         if (started) snapshot.current = { playlistId: o.id, ids: ids0 }
       })
   }, [])
-  const stop = useCallback(() => runRef.current.stop(), [])
+  const stop = useCallback(() => {
+    runRef.current.dismissFailure()
+    return runRef.current.stop()
+  }, [])
 
   const switchTo = useCallback(
     (p: Playlist | string) => {
@@ -133,6 +140,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
         toast(`"${o.name}" is playing. Stop the playlist first.`)
         return false
       }
+      runRef.current.dismissFailure()
       actions.openPlaylist(groupId, id)
       setNexts((m) => {
         const { [id]: _gone, ...rest } = m // opening starts at the first entry
@@ -217,5 +225,5 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     [isPlaying, hooks],
   )
 
-  return { playlists, open, next, isPlaying, now, finished, play, stop, switchTo, setNext, step, moveAbove, removeEntry, clear, hooks, menus }
+  return { playlists, open, next, isPlaying, now, finished, failed, play, stop, switchTo, setNext, step, moveAbove, removeEntry, clear, hooks, menus }
 }

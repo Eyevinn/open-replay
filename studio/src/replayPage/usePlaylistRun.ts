@@ -19,7 +19,13 @@ export interface RunCtl {
   play: (playlistId: string, secondsAfter: number, startIndex?: number) => Promise<boolean>
   /** DELETE: ends the run. */
   stop: () => Promise<void>
+  /** The run ended in `failed` and nobody has dismissed it: the playlist and the backend's words. */
+  failure: { playlistId?: string; error: string } | null
+  /** Takes the failed note away (Play, Stop and opening another playlist do). */
+  dismissFailure: () => void
 }
+
+const FAILED_TEXT = 'The playlist run failed.'
 
 /**
  * A playlist starts on clip player A in preview; a playlist always runs on PGM, so the Studio takes it (the interim step
@@ -42,6 +48,9 @@ async function toProgram(groupId: string) {
  */
 export function usePlaylistRun(groupId: string, enabled = true): RunCtl {
   const [run, setRun] = useState<PlaylistRun | null>(null)
+  const [failure, setFailure] = useState<RunCtl['failure']>(null)
+  // `running` of the last answer taken; undefined before the first.
+  const was = useRef<boolean | undefined>(undefined)
   // A poll that started before a Play or Stop must not overwrite its answer.
   const epoch = useRef(0)
   const live = useRef(true)
@@ -56,7 +65,15 @@ export function usePlaylistRun(groupId: string, enabled = true): RunCtl {
     const at = epoch.current
     playlistRun(groupId).then(
       (r) => {
-        if (live.current && at === epoch.current && r) setRun(r)
+        if (!live.current || at !== epoch.current || !r) return
+        const error = r.error || FAILED_TEXT
+        if (r.state === 'failed') {
+          // Running then failed: tell it once (polling stops with it). Failed on the first read: show the note only.
+          if (was.current === true) toast(error)
+          if (was.current !== false) setFailure({ playlistId: r.playlistId, error })
+        }
+        was.current = r.running
+        setRun(r)
       },
       () => undefined, // not answering is not a run
     )
@@ -78,7 +95,11 @@ export function usePlaylistRun(groupId: string, enabled = true): RunCtl {
       epoch.current++
       try {
         const r = await playPlaylist(groupId, playlistId, 'a', { preview: true, secondsAfter, startIndex })
-        if (live.current) setRun(r)
+        if (live.current) {
+          was.current = r.running
+          setFailure(null)
+          setRun(r)
+        }
         await toProgram(groupId)
         return true
       } catch (e) {
@@ -93,11 +114,17 @@ export function usePlaylistRun(groupId: string, enabled = true): RunCtl {
     epoch.current++
     try {
       const r = await stopPlaylist(groupId)
-      if (live.current) setRun(r)
+      if (live.current) {
+        was.current = r.running
+        setFailure(null)
+        setRun(r)
+      }
     } catch (e) {
       toast(`Could not stop the playlist: ${why(e)}`)
     }
   }, [groupId])
 
-  return { run, active, play, stop }
+  const dismissFailure = useCallback(() => setFailure(null), [])
+
+  return { run, active, play, stop, failure, dismissFailure }
 }

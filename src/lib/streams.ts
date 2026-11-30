@@ -1,4 +1,4 @@
-import type { TamsClient } from './tams.js';
+import { TamsHttpError, type TamsClient } from './tams.js';
 
 /** A recorded stream found in the store: a TAMS flow with the extent of its segments. */
 export interface Stream {
@@ -38,6 +38,50 @@ export function parseTimerange(tr: string): { start: number; end: number } | nul
   return { start, end: m[3] !== undefined ? Number(m[3]) * 1000 + Number(m[4]) / 1e6 : start };
 }
 
+/** A flow's oldest and newest segment (each list is empty when the flow has none). */
+function firstAndLastSegments(tams: TamsClient, id: string): Promise<[Segment[], Segment[]]> {
+  return Promise.all([
+    tams.get<Segment[]>(`/flows/${id}/segments?limit=1`),
+    tams.get<Segment[]>(`/flows/${id}/segments?limit=1&reverse_order=true`),
+  ]);
+}
+
+/** `[1764165000:0_1764165001:500)` (seconds:nanoseconds) as start and end in whole nanoseconds, exact (no float). */
+export function parseTimerangeNs(tr: string): { start: bigint; end: bigint } | null {
+  const m = /^[[(]?(-?\d+):(\d+)(?:_(-?\d+):(\d+))?/.exec(tr);
+  if (!m) return null;
+  const ns = (sec: string, frac: string) => BigInt(sec) * 1_000_000_000n + BigInt(frac) * (sec.startsWith('-') ? -1n : 1n);
+  const start = ns(m[1]!, m[2]!);
+  return { start, end: m[3] !== undefined ? ns(m[3], m[4]!) : start };
+}
+
+/**
+ * What a stream holds, in ns: from its first segment's start to its last segment's end. `null` when it has no
+ * segments or does not exist (the store answers 404). Any other failure throws, so a caller can tell
+ * "gone" from "cannot be read".
+ */
+export async function streamExtentNs(tams: TamsClient, id: string): Promise<{ start: bigint; end: bigint } | null> {
+  try {
+    const [first, last] = await firstAndLastSegments(tams, id);
+    const a = first[0] && parseTimerangeNs(first[0].timerange);
+    const b = last[0] && parseTimerangeNs(last[0].timerange);
+    return a && b ? { start: a.start, end: b.end } : null;
+  } catch (err) {
+    if (err instanceof TamsHttpError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+/** The label of a flow, or `null` when it cannot be read. */
+export async function streamLabel(tams: TamsClient, id: string): Promise<string | null> {
+  try {
+    const f = await tams.get<Flow>(`/flows/${id}`);
+    return f.label || f.description || null;
+  } catch {
+    return null;
+  }
+}
+
 function formatOf(f: Flow): string {
   if (f.frame_height) {
     const fps = f.frame_rate ? Math.round(f.frame_rate.numerator / (f.frame_rate.denominator || 1)) : '';
@@ -50,10 +94,7 @@ function formatOf(f: Flow): string {
 export const LIVE_WITHIN_MS = 15_000;
 
 async function toStream(tams: TamsClient, f: Flow, now: number): Promise<Stream | null> {
-  const [first, last] = await Promise.all([
-    tams.get<Segment[]>(`/flows/${f.id}/segments?limit=1`),
-    tams.get<Segment[]>(`/flows/${f.id}/segments?limit=1&reverse_order=true`),
-  ]);
+  const [first, last] = await firstAndLastSegments(tams, f.id);
   const a = first[0] && parseTimerange(first[0].timerange);
   const b = last[0] && parseTimerange(last[0].timerange);
   // A flow with no segments holds nothing to replay.

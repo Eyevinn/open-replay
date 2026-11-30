@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/index.js';
 import { StromClient } from '../lib/strom.js';
-import type { TamsClient } from '../lib/tams.js';
+import { TamsHttpError, type TamsClient } from '../lib/tams.js';
 import { buildServer } from '../server.js';
 import { MockStrom } from './mock-strom.js';
 
@@ -52,7 +52,7 @@ const url = (p: string) => `/api/v1/groups/g1/playback/playlist${p}`;
 type Reply = { statusCode: number; json: () => Record<string, any> };
 const post = async (path: string, payload: object): Promise<Reply> => (await app.inject({ method: 'POST', url: `/api/v1${path}`, payload })) as unknown as Reply;
 
-async function setup(withClipPlayer: boolean, features?: string[]) {
+async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (path: string) => Promise<unknown>) {
   mock = new MockStrom({ timeScale: 0.02, ...(features ? { features } : {}) });
   mock.addGroup('f1', 'studio-g1');
   if (withClipPlayer) {
@@ -61,7 +61,7 @@ async function setup(withClipPlayer: boolean, features?: string[]) {
   }
   const strom = new StromClient({ url: await mock.listen(), key: undefined });
   db = fakeDb();
-  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, tams: { host: 'gw.test' } as TamsClient });
+  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, tams: { host: 'gw.test', ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
 }
 
 async function library(autoPlay = true) {
@@ -451,5 +451,110 @@ describe('a group with no running replay', () => {
     const res = await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } });
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toMatch(/no running replay/);
+  });
+});
+
+/** A fake store: each stream holds [from, to] seconds after T0. A stream not listed answers 404; `broken` ones throw `err`. */
+function fakeTams(streams: Record<string, [number, number]>, opts: { broken?: Record<string, Error>; empty?: string[] } = {}) {
+  const reads: string[] = [];
+  const get = async (path: string): Promise<unknown> => {
+    reads.push(path);
+    const m = /^\/flows\/([^/?]+)(\/segments)?/.exec(path)!;
+    const id = m[1]!;
+    const bad = opts.broken?.[id];
+    if (bad) throw bad;
+    const range = streams[id];
+    if (!range) throw new TamsHttpError(404, path);
+    if (!m[2]) return { id, label: `Camera ${id}` };
+    if (opts.empty?.includes(id)) return [];
+    const [from, to] = range;
+    const at = path.includes('reverse_order') ? [T0 + to - 1, T0 + to] : [T0 + from, T0 + from + 1];
+    return [{ timerange: `[${at[0]}:0_${at[1]}:0)` }];
+  };
+  return { get, reads };
+}
+const clipPut = (payload: object) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=b', payload });
+const mkClip = async (name: string, streamId: string, from: number, len: number) =>
+  (await post('/clips', { groupId: 'g1', name, streamId, inT: sec(T0 + from), outT: sec(T0 + from + len) })).json().id as string;
+const mkPlaylist = async (items: object[]) => (await post('/playlists', { groupId: 'g1', name: 'P', autoPlay: true, items })).json().id as string;
+const cmds = () => mock.commands.filter((c) => c['cmd'] === 'cue' || c['cmd'] === 'cue_next' || c['cmd'] === 'play');
+
+describe('checking the stream and range before cueing', () => {
+  it('refuses a playlist whose clip is on a stream the store does not have, and sends Strom nothing', async () => {
+    const tams = fakeTams({ 'cam-1': [0, 100] });
+    await setup(true, undefined, tams.get);
+    const a = await mkClip('Goal', 'cam-1', 0, 4);
+    const b = await mkClip('Foul', 'cam-9', 10, 6);
+    const res = await put({ playlistId: await mkPlaylist([{ clipId: a }, { clipId: b }]) });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/"Foul".*cam-9.*no longer exists/);
+    expect(mock.commands).toEqual([]);
+  });
+
+  it('treats a stream with no segments as no footage, and names its label when it can be read', async () => {
+    const tams = fakeTams({ 'cam-1': [0, 100] }, { empty: ['cam-1'] });
+    await setup(true, undefined, tams.get);
+    const a = await mkClip('Goal', 'cam-1', 0, 4);
+    const res = await put({ playlistId: await mkPlaylist([{ clipId: a }]) });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/"Goal".*"Camera cam-1".*no footage/);
+    expect(mock.commands).toEqual([]);
+  });
+
+  it('refuses a clip outside its stream\'s range on both PUTs, and sends Strom nothing', async () => {
+    const tams = fakeTams({ 'cam-1': [0, 100] });
+    await setup(true, undefined, tams.get);
+    const early = await mkClip('Early', 'cam-1', -5, 4);
+    const late = await mkClip('Late', 'cam-1', 98, 4);
+    const ok = await mkClip('Fine', 'cam-1', 96, 4);
+    for (const bad of [early, late]) {
+      const pl = await put({ playlistId: await mkPlaylist([{ clipId: ok }, { clipId: bad }]) });
+      expect(pl.statusCode).toBe(409);
+      expect(pl.json().error).toMatch(/outside what stream/);
+      const one = await clipPut({ clipId: bad });
+      expect(one.statusCode).toBe(409);
+      expect(one.json().error).toMatch(/outside what stream/);
+    }
+    expect(mock.commands).toEqual([]);
+    // Exactly at the edge is fine, and a clip PUT with a missing stream is refused too.
+    expect((await clipPut({ clipId: ok })).statusCode).toBe(200);
+    expect((await clipPut({ clipId: ok, streamId: 'cam-9' })).statusCode).toBe(409);
+  });
+
+  it('checks against the clip\'s own out, not the one extended by secondsAfter', async () => {
+    const tams = fakeTams({ 'cam-1': [0, 100] });
+    await setup(true, undefined, tams.get);
+    const edge = await mkClip('Edge', 'cam-1', 96, 4);
+    expect((await clipPut({ clipId: edge, secondsAfter: 5 })).statusCode).toBe(200);
+    const res = await put({ playlistId: await mkPlaylist([{ clipId: edge }]), secondsAfter: 5 });
+    expect(res.statusCode).toBe(200);
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+
+  it('checks a playlist item on its own streamId, and reads each stream once', async () => {
+    const tams = fakeTams({ 'cam-1': [0, 100], 'cam-2': [200, 300] });
+    await setup(true, undefined, tams.get);
+    const a = await mkClip('Goal', 'cam-1', 0, 4);
+    const b = await mkClip('Foul', 'cam-1', 10, 4);
+    // cam-1 holds both clips, but cam-2 does not hold the range of the second.
+    const res = await put({ playlistId: await mkPlaylist([{ clipId: a }, { clipId: b, streamId: 'cam-2' }, { clipId: a }]) });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/"Foul".*cam-2/);
+    expect(tams.reads.filter((p) => p.startsWith('/flows/cam-1/segments'))).toHaveLength(2);
+    expect(mock.commands).toEqual([]);
+  });
+
+  it('goes on as before when the store cannot be read (token, network, 5xx), on both PUTs', async () => {
+    const boom = { 'cam-1': new Error('token service answered 500') };
+    await setup(true, undefined, fakeTams({ 'cam-1': [0, 1] }, { broken: boom }).get);
+    const a = await mkClip('Goal', 'cam-1', 0, 4);
+    expect((await clipPut({ clipId: a })).statusCode).toBe(200);
+    expect((await put({ playlistId: await mkPlaylist([{ clipId: a }]) })).statusCode).toBe(200);
+    expect(cmds().length).toBeGreaterThan(0);
+    await app.inject({ method: 'DELETE', url: url('') });
+    await mock.close();
+    await setup(true, undefined, fakeTams({ 'cam-1': [0, 1] }, { broken: { 'cam-1': new TamsHttpError(503, '/flows/cam-1') } }).get);
+    const b = await mkClip('Goal', 'cam-1', 0, 4);
+    expect((await clipPut({ clipId: b })).statusCode).toBe(200);
   });
 });

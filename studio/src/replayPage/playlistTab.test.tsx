@@ -142,25 +142,26 @@ const playBtn = () => document.querySelector<HTMLElement>('#playPl')!
 const nowRows = () => rows().flatMap((r, i) => (r.classList.contains('now') ? [i] : []))
 
 describe('playing a playlist (part B)', () => {
-  it('Play playlist sends PUT with the playlist, preview and Seconds after to clip player A; the button turns into Stop', async () => {
+  it('Play playlist sends PUT with the playlist, program and Seconds after to clip player A; the button turns into Stop', async () => {
     await setup()
     await loaded()
     expect(playBtn().textContent).toContain('Play playlist')
     fireEvent.click(playBtn())
     await vi.waitFor(() => expect(playBtn().textContent).toContain('Stop'))
     expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toEqual([
-      { method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', preview: true, secondsAfter: 1 } },
+      { method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', preview: false, program: true, secondsAfter: 1 } },
     ])
   })
-  it('a double-click on row N starts from entry N (startIndex), then take; Play playlist sends none', async () => {
+  it('a double-click on row N starts from entry N (startIndex), cut to program; Play playlist sends none', async () => {
     vi.mocked(take).mockReset()
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     fireEvent.doubleClick(rows()[2]!.querySelector('.thumb')!)
-    await vi.waitFor(() => expect(take).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toHaveLength(1))
     const puts = calls('PUT').filter((c) => c.path.includes('/playback/'))
-    expect(puts).toEqual([{ method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', preview: true, secondsAfter: 1, startIndex: 2 } }])
+    expect(puts).toEqual([{ method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', preview: false, program: true, secondsAfter: 1, startIndex: 2 } }])
+    expect(take).not.toHaveBeenCalled()
   })
   it('a double-click on row 0 leaves startIndex out', async () => {
     await setup()
@@ -168,7 +169,7 @@ describe('playing a playlist (part B)', () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     fireEvent.doubleClick(rows()[0]!.querySelector('.thumb')!)
     await vi.waitFor(() => expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toHaveLength(1))
-    expect(calls('PUT').find((c) => c.path.includes('/playback/'))!.json).toEqual({ playlistId: 'p1', preview: true, secondsAfter: 1 })
+    expect(calls('PUT').find((c) => c.path.includes('/playback/'))!.json).toEqual({ playlistId: 'p1', preview: false, program: true, secondsAfter: 1 })
   })
   it('a double-click on the name renames and does not play; on a button it does not play either', async () => {
     await setup()
@@ -181,33 +182,16 @@ describe('playing a playlist (part B)', () => {
     await act(async () => {})
     expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toEqual([])
   })
-  it('a playlist start is followed by take, so it plays on PGM (#42)', async () => {
+  it('a playlist start on PGM asks the backend to cut it to program: no Take, so what PRV shows is not swapped (#42)', async () => {
     vi.mocked(take).mockReset()
     await setup()
     await loaded()
     fireEvent.click(playBtn())
-    await vi.waitFor(() => expect(take).toHaveBeenCalledTimes(1))
-    expect(take).toHaveBeenCalledWith('g1')
-    expect(setPreview).not.toHaveBeenCalled() // the playlist is already in preview: only take
-    expect(toastText()).toBe('')
-  })
-  it('take answering 409 (the source in preview is already on air) is no error: the run goes on, no toast', async () => {
-    vi.mocked(take).mockReset().mockRejectedValueOnce(new ApiError('The source in preview is already on air', 409))
-    await setup()
-    await loaded()
-    fireEvent.click(playBtn())
     await vi.waitFor(() => expect(playBtn().textContent).toContain('Stop'))
-    await vi.waitFor(() => expect(take).toHaveBeenCalledTimes(1))
-    await act(async () => {})
+    expect(take).not.toHaveBeenCalled()
+    expect(setPreview).not.toHaveBeenCalled()
+    expect(calls('PUT').find((c) => c.path.includes('/playback/playlist'))!.json).toMatchObject({ program: true, preview: false })
     expect(toastText()).toBe('')
-  })
-  it('take failing for another reason says so, and the run still shows', async () => {
-    vi.mocked(take).mockReset().mockRejectedValueOnce(new ApiError('Strom is not answering', 502))
-    await setup()
-    await loaded()
-    fireEvent.click(playBtn())
-    await vi.waitFor(() => expect(toastText()).toBe('The playlist started but could not go to program: Strom is not answering'))
-    expect(playBtn().textContent).toContain('Stop')
   })
   it('a refused start (409) does not take', async () => {
     vi.mocked(take).mockReset()

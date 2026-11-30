@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { playlistRun, playPlaylist, stopPlaylist, take, type PlayerId, type PlaylistRun } from '../lib/replayApi'
-import { ApiError } from '../lib/api'
+import { playlistRun, playPlaylist, stopPlaylist, type PlayerId, type PlaylistRun } from '../lib/replayApi'
 import { toast } from './overlays'
 import { RUN_POLL_MS } from './playlistTabLogic'
 
@@ -16,27 +15,12 @@ export interface RunCtl {
   /** A run is going (the runner's state is `running`). */
   active: boolean
   /**
-   * PUT: from the first entry (or `startIndex`). On clip player A it is then taken, so it plays on PGM (#42); on clip player B it
-   * stays in preview, and Take puts it on air. Refused (409, ...) with the backend's message as a toast; answers whether it started.
+   * PUT: from the first entry (or `startIndex`). On PGM it is cut to program, so it plays on air and PRV is not touched (#42); on PRV it
+   * plays in preview, and Take puts it on air. Refused (409, ...) with the backend's message as a toast; answers whether it started.
    */
   play: (playlistId: string, secondsAfter: number, startIndex?: number) => Promise<boolean>
   /** DELETE: ends the run. */
   stop: () => Promise<void>
-}
-
-/**
- * A playlist starts on clip player A in preview; a playlist always runs on PGM, so the Studio takes it (the interim step
- * until Eyevinn/open-replay#11 starts it on program directly). Take answers 409 when the source in preview is already on
- * air (a restart while A is on program): that is where we want it, so it is no error. Any other refusal is told, and the
- * run still goes on in preview.
- */
-async function toProgram(groupId: string) {
-  try {
-    await take(groupId)
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 409) return
-    toast(`The playlist started but could not go to program: ${why(e)}`)
-  }
 }
 
 /**
@@ -83,9 +67,9 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
     async (playlistId: string, secondsAfter: number, startIndex?: number) => {
       epoch.current++
       try {
-        const r = await playPlaylist(groupId, playlistId, player, { preview: true, secondsAfter, startIndex })
+        // On PGM the player is cut to program by the backend, and PRV is left as it is (a Take would swap it). On PRV it plays in preview.
+        const r = await playPlaylist(groupId, playlistId, player, { preview: !takes, program: takes, secondsAfter, startIndex })
         if (live.current) setRuns((m) => ({ ...m, [player]: r }))
-        if (takes) await toProgram(groupId)
         return true
       } catch (e) {
         toast(why(e)) // a 409 carries the backend's own words, e.g. that Strom's clip queue is not there yet

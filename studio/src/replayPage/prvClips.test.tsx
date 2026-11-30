@@ -273,15 +273,15 @@ describe('double-click on a playlist row plays from there, on PGM', () => {
   const withList = () => {
     lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audioTracks: T }, { clipId: 'clip:2', speed: 1, audioTracks: T }] }]
   }
-  it.each(['prv', 'pgm'] as const)('with %s active: PUT to player A with startIndex 1, then take, nothing to either replay client', async (screenId) => {
+  it.each(['prv', 'pgm'] as const)('with %s active: PUT to player A with startIndex 1, cut to program (no Take), nothing to either replay client', async (screenId) => {
     withList()
     const m = setup('both', 'playlist')
     fireEvent.pointerDown(m.vid(screenId === 'prv' ? 'vid2' : 'vid')!)
     expect(m.active()).toBe(screenId)
     fireEvent.doubleClick(document.querySelector('.prow[data-index="1"] .thumb')!)
     await settle()
-    expect(playPlaylist).toHaveBeenCalledWith('g1', 'p1', 'a', expect.objectContaining({ startIndex: 1 }))
-    expect(replayApi.take).toHaveBeenCalledTimes(1)
+    expect(playPlaylist).toHaveBeenCalledWith('g1', 'p1', 'a', expect.objectContaining({ startIndex: 1, program: true }))
+    expect(replayApi.take).not.toHaveBeenCalled()
     expect(m.active()).toBe(screenId)
     expect(m.pgm.send).not.toHaveBeenCalled()
     expect(m.b.send).not.toHaveBeenCalled()
@@ -352,13 +352,13 @@ describe('Play playlist follows the selected screen', () => {
   }
   const playButton = () => screen.getByRole('button', { name: /Play playl/ })
 
-  it('with PGM selected runs on clip player A and takes it', async () => {
+  it('with PGM selected runs on clip player A and cuts it to program, without a Take', async () => {
     withList()
     const m = setup('both', 'playlist')
     fireEvent.pointerDown(m.vid('vid')!)
     fireEvent.click(playButton())
     await settle()
-    expect(playPlaylist).toHaveBeenCalledWith('g1', 'p1', 'a', expect.anything())
-    expect(replayApi.take).toHaveBeenCalledTimes(1)
+    expect(playPlaylist).toHaveBeenCalledWith('g1', 'p1', 'a', expect.objectContaining({ preview: false, program: true }))
+    expect(replayApi.take).not.toHaveBeenCalled()
   })
 })

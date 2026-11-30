@@ -21,11 +21,11 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('a playlist run on PGM (clip player A)', () => {
-  it('starts on A in preview and is taken, so it plays on air', async () => {
+  it('starts on A and is cut to program by the backend, so it plays on air and PRV is not touched', async () => {
     const { result } = renderHook(() => usePlaylistRun('g1', true, 'a'))
     await act(async () => void (await result.current.play('p1', 1)))
-    expect(play).toHaveBeenCalledWith('g1', 'p1', 'a', expect.objectContaining({ preview: true, secondsAfter: 1 }))
-    expect(take).toHaveBeenCalledTimes(1)
+    expect(play).toHaveBeenCalledWith('g1', 'p1', 'a', expect.objectContaining({ preview: false, program: true, secondsAfter: 1 }))
+    expect(take).not.toHaveBeenCalled()
     expect(result.current.active).toBe(true)
   })
 })

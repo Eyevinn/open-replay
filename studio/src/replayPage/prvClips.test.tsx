@@ -240,14 +240,13 @@ describe('Play on a clip row and Cue on the card go to PGM', () => {
     expect(m.active()).toBe('prv')
   })
 
-  it('Cue on the Last clip card cues on the cameras when PGM is selected, and does not touch clip player B', async () => {
+  it('Cue on the Last clip card loads the clip in PRV even when PGM is selected, and sends nothing to the cameras (the tiles keep running)', async () => {
     const m = setup()
     fireEvent.pointerDown(m.vid('vid')!)
     fireEvent.click(screen.getByRole('button', { name: /Cue/ }))
     await settle()
-    expect(cmds(m.pgm)).toEqual(['cue', 'seek'])
-    expect(cue).not.toHaveBeenCalled()
-    expect(m.active()).toBe('pgm')
+    expect((cue.mock.calls as unknown[][])[0]![2]).toMatchObject({ player: 'b', play: false })
+    expect(m.pgm.send).not.toHaveBeenCalled()
   })
 })
 
@@ -333,14 +332,16 @@ describe('Cue on the Playlist tab goes where the operator is working', () => {
     expect(m.pgm.send).not.toHaveBeenCalled()
   })
 
-  it('with PGM selected cues the first entry on the cameras, as before', async () => {
+  it('with PGM selected it loads the first entry in PRV all the same, and nothing is cued on the cameras', async () => {
     withList()
     const m = setup('both', 'playlist')
     fireEvent.pointerDown(m.vid('vid')!)
     fireEvent.click(cueButton())
     await settle()
-    expect(cmds(m.pgm)).toContain('cue')
-    expect(cue).not.toHaveBeenCalled()
+    expect((cue.mock.calls as unknown[][]).map((c) => c[1])).toEqual(['clip:1'])
+    expect((cue.mock.calls as unknown[][])[0]![2]).toMatchObject({ player: 'b', play: false })
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(playPlaylist).not.toHaveBeenCalled()
   })
 })
 

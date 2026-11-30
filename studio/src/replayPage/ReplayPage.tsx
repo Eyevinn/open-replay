@@ -141,14 +141,15 @@ export function ReplayPage({
     else screens.activate('prv')
   }
   const prvLoad: PrvLoad = { load: loadInPrv, open: prvClipping.open, leave: prvClipping.leave }
-  // Cue goes where the operator is working: with PRV selected the clip is loaded in PRV (clip player B), held on its first
-  // frame, and PGM, the cameras' tiles and any playlist on air are left alone; with PGM selected it is cued on the cameras.
+  // Cue always loads in PRV (the operator's own monitor, as in a real replay system): the clip is held on its first frame on PRV's
+  // clip player, and Take puts it on air. Nothing is cued on the cameras' group, so the tiles keep running and PGM and PRV do not
+  // mirror each other. A replay without a clip player B has no PRV player, so it is cued on the cameras as before.
   const cueHere = async (clip: Clip) => {
-    if (screens.active === 'prv' && prv && clientB) {
+    if (prv && clientB) {
       // PRV has no free clip player: cueing on the cameras instead would cut the program away from what is on air.
       if (!prvCanLoad) return void toast('PRV has no free clip player to cue on.')
       await loadInPrv(clip)
-      return void toast(`Cued ${clip.name} in PRV. Space rolls it.`)
+      return void toast(`Cued ${clip.name} in PRV. Space rolls it, Take puts it on air.`)
     }
     await viewer.clipping?.openClip(clip)
     toast(`Cued ${clip.name}. Space rolls it.`)

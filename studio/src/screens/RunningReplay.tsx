@@ -81,6 +81,8 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
       output={{ playlist, tab }}
       client={client}
       clientB={clientB}
+      // PRV is clip player B whenever B is what the preview mixer shows: a camera at its own time, a clip, or B held where it stands.
+      prvClip={bInput !== null && mixer.preview === bInput}
       prvCamera={previewCamera !== null}
       programUrl={status.programUrl}
       previewUrl={status.previewUrl}

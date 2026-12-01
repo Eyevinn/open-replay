@@ -29,9 +29,11 @@ function fakeDb(): Db {
       docsMap.delete(id);
       return { ok: true };
     },
-    find: async ({ selector }: { selector: Record<string, unknown> }) => ({
-      docs: [...docsMap.values()].filter((d) => Object.entries(selector).every(([k, v]) => (typeof v === 'object' && v !== null ? true : d[k] === v))),
-    }),
+    find: async ({ selector, sort }: { selector: Record<string, unknown>; sort?: Record<string, string>[] }) => {
+      // CouchDB refuses a sort that mixes directions; the fake must too, or a test passes where the real database fails.
+      if (new Set((sort ?? []).flatMap((x) => Object.values(x))).size > 1) throw err(400);
+      return { docs: [...docsMap.values()].filter((d) => Object.entries(selector).every(([k, v]) => (typeof v === 'object' && v !== null ? true : d[k] === v))) };
+    },
   };
   return { server: { db: { get: async () => ({}) } }, docs } as unknown as Db;
 }

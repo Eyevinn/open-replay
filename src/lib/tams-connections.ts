@@ -86,7 +86,7 @@ export class Connections {
   }
 
   async list(): Promise<ConnectionView[]> {
-    const found = await this.docs.find({ selector: { type: 'tams-connection', createdAt: { $gt: null } }, sort: [{ type: 'desc' }, { createdAt: 'asc' }], limit: 200 });
+    const found = await this.docs.find({ selector: { type: 'tams-connection', createdAt: { $gt: null } }, sort: [{ type: 'asc' }, { createdAt: 'asc' }], limit: 200 });
     const own = found.docs.map((d) => this.view(d));
     const def = this.defaultView();
     return def ? [def, ...own] : own;

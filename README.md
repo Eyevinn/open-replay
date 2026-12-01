@@ -16,20 +16,65 @@ pnpm dev                  # http://localhost:3000, OpenAPI UI at /docs
 
 `docker compose up --build` runs CouchDB and the API together, with the Studio built into the image (below). Set `COUCHDB_PORT` if 5984 is taken.
 
-## One service (ADR-0010)
+## Configuration
 
-The image holds the API and the Studio, and serves both from one address: the Studio at `/`, the API at `/api/v1`. The Studio is built from
-`Eyevinn/open-replay-studio` while the image is built (`--build-arg STUDIO_REF=<branch or tag>` picks the version; `main` by default). It calls
-the API on its own origin, so it needs no address and no CORS. The service listens on `PORT`, 8080 in the image, which is what OSC expects.
+The environment is this list, and nothing else (ADR-0010). [`.env.example`](.env.example) has the same list with comments. A secret belongs in a secret
+store, never in the repo, a ticket or a chat.
 
-**The environment is the list in [`.env.example`](.env.example), and nothing else.** Required: `COUCHDB_URL` (with `COUCHDB_USER` and
-`COUCHDB_PASSWORD` as secrets, kept out of the address) and `STROM_URL`. The store: `TAMS_GATEWAY_URL` is the Default store and `OSC_ACCESS_TOKEN`
-reads it; more stores are added in the Studio. Secrets: `COUCHDB_PASSWORD`, `STROM_AUTH_TOKEN`, `OSC_ACCESS_TOKEN`, `API_KEY`. Optional: `PORT`,
-`LOG_LEVEL`, `CORS_ORIGIN`, `API_KEY`, `ENCODER_PREFERENCE`, `REPLAY_LIVE_MARGIN_MS`, and `TAMS_RETENTION_MINUTES` (development stores only).
+| Variable | Needed | Secret | Default | What it does |
+|---|---|---|---|---|
+| `COUCHDB_URL` | required | no | | The CouchDB the library lives in, without credentials: `http://couch:5984` |
+| `COUCHDB_USER`, `COUCHDB_PASSWORD` | with a password-protected CouchDB | **yes** | | Put into the address above. Set both or neither. An address that already has `user:password@` also works |
+| `COUCHDB_NAME` | optional | no | `open-replay` | The database |
+| `STROM_URL` | required to run replays | no | | The Strom that runs them. Without it the replay routes answer 503 |
+| `STROM_AUTH_TOKEN` | if Strom needs a key | **yes** | | Sent to Strom as a Bearer token. The browser reaches Strom only through `/api/v1/strom`, which adds it |
+| `TAMS_GATEWAY_URL` | optional | no | | The **Default** TAMS store (ADR-0009). More are added in the Studio, under Settings. Without any store the store routes answer 503 |
+| `OSC_ACCESS_TOKEN` | to read an OSC store | **yes** | | Exchanged for the gateway's short-lived token, and handed to Strom for each replay flow. Never sent to a host that is not an OSC gateway |
+| `PORT` | optional | no | `3000`; `8080` in the image | |
+| `LOG_LEVEL` | optional | no | `info` | |
+| `CORS_ORIGIN` | optional | no | | Only for a Studio served from another address than this API (local development). Not needed when the API serves the Studio |
+| `API_KEY` | optional | **yes** | | Shared secret for `/api/v1` (Bearer or `X-API-Key`). See Auth below |
+| `ENCODER_PREFERENCE` | optional | no | `auto` | `auto` (hardware first, then software), `hardware` or `software` |
+| `REPLAY_LIVE_MARGIN_MS` | optional | no | unset | Leave unset: Strom keeps or computes its own live margin (ADR-0008). Set it only to force one |
+| `TAMS_RETENTION_MINUTES` | optional | no | off | **Development stores only.** Every minute, delete the Default store's segments older than this (5 or more), for everyone who uses it, including footage that marks and clips point at. Will move into the TAMS gateway |
 
-**Auth.** Behind OSC's proxy the instance is closed to anyone without a token, so `API_KEY` is optional (the API warns at start when it is unset).
+On OSC's private "My Apps" route, OSC sets `PORT` and `APP_URL` itself; do not set them there.
+
+**Auth.** Behind OSC's proxy the instance is closed to anyone without a token, so `API_KEY` is optional, and the API warns at start when it is unset.
 The Studio sends no key: with `API_KEY` set, the Studio gets 401 on every call. Use `API_KEY` only for a service that is not behind such a proxy and is
 used without the Studio.
+
+## One service (ADR-0010)
+
+The image holds the API and the Studio and serves both from one address: the Studio at `/`, the API at `/api/v1`. The [Dockerfile](Dockerfile)
+builds the Studio from `Eyevinn/open-replay-studio` while the image is built (`--build-arg STUDIO_REF=<branch or tag>` picks the version, `main` by
+default, and `STUDIO_REPO` another repository) and puts it in `public/`; the API serves that folder when it exists. The Studio calls its own origin, so it
+needs no address and no CORS.
+
+```bash
+docker build -t open-replay .
+docker run -p 8080:8080 -e COUCHDB_URL=... -e COUCHDB_USER=... -e COUCHDB_PASSWORD=... -e STROM_URL=... open-replay
+```
+
+Because the Studio comes from its GitHub branch, a Studio change has to be merged there before an image built from `main` contains it.
+
+## Deploy on OSC
+
+**Status: nothing is deployed or submitted yet.** What follows is what OSC's own tool documentation says (read 2026-12-01), plus what we have to do for it.
+There are two routes:
+
+1. **A catalog service, like Open Live (the route to aim for).** The repository is submitted to OSC's public catalog together with its environment
+   variables (a name and whether each is mandatory), reviewed, and then anyone in a workspace can create an instance from it, filling in the
+   variables. Open Live runs this way: its instance runs the image `ghcr.io/eyevinn-osaas/open-live`. For us the variables are the table above: mark `COUCHDB_URL` and
+   `STROM_URL` mandatory, and the rest optional. Both repositories are public. How the image gets built and published for the catalog is not in the tool
+   documentation I read, so ask OSC before relying on the Dockerfile here.
+2. **A private "My App".** OSC clones the repository, runs `npm install`, `npm run build` and `npm start` from the repository root, as `NODE_ENV=production`,
+   and expects the app on `PORT` (8080). Secrets go in a parameter store that the app is bound to. This route does **not** use our Dockerfile, so the
+   Studio is not built into the app: `npm run build` would have to fetch and build it into `public/` first, which is not set up. It suits a single
+   person's test instance, not the service.
+
+Either way, create the first instance with: a CouchDB (OSC has one as a service), `STROM_URL` (the shared Strom), `OSC_ACCESS_TOKEN` (a secret), and
+`TAMS_GATEWAY_URL` for the first store. Then add other stores in the Studio. Leave `API_KEY` unset.
 
 ## API
 

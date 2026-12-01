@@ -253,3 +253,18 @@ describe('useViewScreens', () => {
     expect(activeIn('both', 'prv')).toBe('prv')
   })
 })
+
+describe('a popped-out window (#47)', () => {
+  it('starts on PGM whatever the browser saved, and saves nothing', () => {
+    localStorage.setItem('open-replay.replay.view', 'prv')
+    const { result } = renderHook(() => useViewScreens({ popped: true }))
+    expect(result.current.mode).toBe('pgm')
+    expect(result.current.active).toBe('pgm')
+    act(() => result.current.setMode('prv'))
+    expect(result.current.active).toBe('prv')
+    expect(localStorage.getItem('open-replay.replay.view')).toBe('prv')
+    localStorage.setItem('open-replay.replay.view', 'both')
+    act(() => result.current.setMode('pgm'))
+    expect(localStorage.getItem('open-replay.replay.view')).toBe('both')
+  })
+})

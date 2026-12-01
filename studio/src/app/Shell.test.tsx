@@ -9,7 +9,7 @@ vi.mock('../screens/NewReplay', () => ({ NewReplay: () => <div>new replay screen
 vi.mock('../screens/Streams', () => ({ Streams: () => <div>streams screen</div> }))
 vi.mock('../screens/Outputs', () => ({ Outputs: () => <div>outputs screen</div> }))
 vi.mock('../screens/Settings', () => ({ SettingsScreen: () => <div>settings screen</div> }))
-vi.mock('../screens/Replay', () => ({ Replay: ({ groupId }: { groupId?: string }) => <div>replay page of {groupId}</div> }))
+vi.mock('../screens/Replay', () => ({ Replay: ({ groupId, panel }: { groupId?: string; panel?: string }) => <div>replay page of {groupId}{panel ? ` panel ${panel}` : ''}</div> }))
 vi.mock('../screens/DevReplayV3', () => ({ DevReplayV3: () => <div>dev page</div> }))
 
 import { Shell, legacyTarget } from './Shell'
@@ -73,5 +73,21 @@ describe('old links', () => {
 
   it('goes to Replays when there are none', () => {
     expect(legacyTarget([])).toBe('groups')
+  })
+})
+
+describe('a popped-out panel (#47)', () => {
+  it.each([['viewer', 'screens'], ['speed', 'speed'], ['clip', 'clip'], ['cameras', 'cameras'], ['library', 'library'], ['output', 'output']])('#/replay/g1/%s shows panel %s with no side menu', async (seg, panel) => {
+    window.location.hash = `#/replay/g1/${seg}`
+    render(<Shell />)
+    expect(await screen.findByText(`replay page of g1 panel ${panel}`)).toBeTruthy()
+    expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull()
+  })
+
+  it('an unknown panel shows the normal replay page, with the side menu', async () => {
+    window.location.hash = '#/replay/g1/nope'
+    render(<Shell />)
+    expect(await screen.findByText('replay page of g1')).toBeTruthy()
+    expect(screen.getByRole('navigation', { name: 'Main' })).toBeTruthy()
   })
 })

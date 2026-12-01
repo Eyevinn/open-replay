@@ -12,6 +12,7 @@ import { usePlaylistCtl } from '../replayPage/usePlaylistCtl'
 import { useCardClip, type CardCtl } from '../replayPage/useCardClip'
 import { useClipping } from '../replayPage/useClipping'
 import { useMarks } from '../replayPage/useMarks'
+import type { PanelId } from '../replayPage/panelsLogic'
 import { ReplayPage } from '../replayPage/ReplayPage'
 import { useOutputSettings } from '../replayPage/useOutputSettings'
 import { loadTab, type SideTab } from '../replayPage/clipsTabLogic'
@@ -19,13 +20,13 @@ import { loadTab, type SideTab } from '../replayPage/clipsTabLogic'
 type Running = Extract<ReplayStatus, { running: true }>
 
 /** A running replay: the page when Strom serves replay API v3, otherwise `fallback` (it says what is wrong). */
-export function RunningReplay({ groupId, title, status, fallback, onStatus }: { groupId: string; title: string; status: Running; fallback: ReactNode; onStatus: (status: ReplayStatus) => void }) {
+export function RunningReplay({ groupId, title, panel, status, fallback, onStatus }: { groupId: string; title: string; panel?: PanelId; status: Running; fallback: ReactNode; onStatus: (status: ReplayStatus) => void }) {
   const api = useReplayApi(status.stromUrl)
   if (!api) return <p className="muted">Connecting to the replay…</p>
-  return api.version >= 2 ? <V3Page groupId={groupId} title={title} status={status} onStatus={onStatus} /> : <>{fallback}</>
+  return api.version >= 2 ? <V3Page groupId={groupId} title={title} panel={panel} status={status} onStatus={onStatus} /> : <>{fallback}</>
 }
 
-function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: string; status: Running; onStatus: (status: ReplayStatus) => void }) {
+function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; title: string; panel?: PanelId; status: Running; onStatus: (status: ReplayStatus) => void }) {
   const [mixer, setMixer] = useMixerPoll(groupId, status)
   const client = useReplayClient({ baseUrl: status.stromUrl, flowId: status.flowId, group: status.group })
   // Clip player B has a replay group of its own (`studio-<group>-b`); it is PRV's player while a clip is on PRV (#41).
@@ -92,6 +93,7 @@ function V3Page({ groupId, title, status, onStatus }: { groupId: string; title: 
   return (
     <ReplayPage
       title={title}
+      panel={panel}
       session={{ groupId, srtUri: status.srtUri ?? null, outputName: outputs.find((o) => o.uri.trim() === status.srtUri)?.name ?? 'its output', onStatus }}
       marks={marks}
       clipping={clipping}

@@ -18,14 +18,15 @@ export interface ViewScreens {
 /** The screen that is active in `mode`, given the one asked for: a screen that is not shown cannot be active. */
 export const activeIn = (mode: ViewMode, wanted: ScreenId): ScreenId => (mode === 'both' ? wanted : mode)
 
-/** The view mode (kept in this browser) and the active screen, held by the page so that others can follow it. */
-export function useViewScreens(): ViewScreens {
-  const [mode, setModeState] = useState<ViewMode>(loadViewMode)
+/** The view mode (kept in this browser, except in a popped-out window) and the active screen, held by the page so that others can follow it. */
+export function useViewScreens({ popped = false }: { popped?: boolean } = {}): ViewScreens {
+  // A popped-out window (#47) starts on PGM and neither reads nor writes the browser's saved mode: it is its own, not synced with the main window.
+  const [mode, setModeState] = useState<ViewMode>(() => (popped ? 'pgm' : loadViewMode()))
   const [wanted, setWanted] = useState<ScreenId>('pgm')
   const setMode = useCallback((m: ViewMode) => {
     setModeState(m)
-    saveViewMode(m)
+    if (!popped) saveViewMode(m)
     if (m !== 'both') setWanted(m)
-  }, [])
+  }, [popped])
   return { mode, active: activeIn(mode, wanted), setMode, activate: setWanted }
 }

@@ -12,6 +12,7 @@ import { Replay } from '../screens/Replay'
 import { DevReplayV3 } from '../screens/DevReplayV3'
 import { useData } from '../state/store'
 import type { ReplaySet } from '../model'
+import { panelFromSegment } from '../replayPage/panelsLogic'
 
 const NAV: { path: string; label: string; icon: IconName }[] = [
   { path: 'groups', label: 'Replays', icon: 'groups' },
@@ -54,13 +55,15 @@ function Screen({ route }: { route: string[] }) {
   )
 }
 
-/** The rail, then the current screen. */
+/** The rail, then the current screen. A popped-out panel (`#/replay/<group>/<panel>`, #47) has no rail: the window is the panel's. */
 export function Shell() {
   const route = useRoute()
+  const popped = route[0] === 'replay' && route[1] && route[2] ? panelFromSegment(route[2]) : null
   const active = !route[0] || route[0] === 'replay' ? 'groups' : route[0]
   useEffect(() => {
     if (!window.location.hash) go('groups')
   }, [])
+  if (popped) return <main className="content popped"><Replay groupId={route[1]} panel={popped} /></main>
   return (
     <div className="shell">
       <nav className="rail" aria-label="Main">

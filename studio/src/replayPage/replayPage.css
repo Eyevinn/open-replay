@@ -65,6 +65,15 @@ body.rp-lock{overflow:hidden}
 /* the program picture: 16:9; until the fit (layout.ts) sets an inline width, and on a phone, it is the viewer minus the meter box; the rest of its style is in viewer.css */
 .rp #vid,.rp #vid2{aspect-ratio:16/9;width:calc(100% - 96px);background:#000}
 
+/* A popped-out window (#47): no zoom and no grid; the header, then the one panel filling the rest with 10 px around it. */
+.rp.solo{display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.rp.solo .rp-head{padding:10px 10px 0}
+.rp.solo .rp-head h1{font-size:15px}
+.rp.solo main{display:flex;flex-direction:column;flex:1;min-height:0;padding:10px}
+.rp.solo main>.rp-panel{flex:1;min-height:0;contain:none;overflow:auto}
+.rp.solo #prog{display:flex;flex-direction:column;overflow:hidden}
+.rp.solo #prog .rp-viewer{flex:0 0 auto}
+
 /* phone width: one column, the page scrolls */
 @media (max-width:700px){
   body.rp-lock{overflow:auto}

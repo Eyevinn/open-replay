@@ -10,9 +10,10 @@ import { useData } from '../state/store'
 import { selectorSummary } from './Groups'
 import { toast } from '../replayPage/overlays'
 import { change, WATCH_MS } from './replayWatch'
+import type { PanelId } from '../replayPage/panelsLogic'
 
 /** Where a replay runs: choose the output and start it while it is stopped, then the replay page. */
-export function Replay({ groupId }: { groupId?: string }) {
+export function Replay({ groupId, panel }: { groupId?: string; panel?: PanelId }) {
   const { sets, setsState, outputs } = useData()
   const set = groupId ? sets.find((g) => g.id === groupId) : undefined
   const title = set ? set.name : 'Replay'
@@ -176,6 +177,6 @@ export function Replay({ groupId }: { groupId?: string }) {
   )
 
   // The replay page needs Strom's replay API v3; with the first API `setup` says so. Stop and Restart replay are in the page's header.
-  if (running && !running.outdated) return <RunningReplay key={running.flowId} groupId={id} title={title} status={running} fallback={setup} onStatus={(st) => { setLost(null); setStatus(st) }} />
+  if (running && !running.outdated) return <RunningReplay key={running.flowId} groupId={id} title={title} panel={panel} status={running} fallback={setup} onStatus={(st) => { setLost(null); setStatus(st) }} />
   return setup
 }

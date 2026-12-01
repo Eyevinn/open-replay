@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { appHeightFor, bothScreenWidth, meterOffset, SCREEN_GAP, zoomFor } from './layout'
+import { describe, expect, it, vi } from 'vitest'
+import { appHeightFor, bothScreenWidth, meterOffset, SCREEN_GAP, soloPictureWidth, startSoloFit, zoomFor } from './layout'
 
 describe('zoomFor', () => {
   it('is 1 at the design size', () => expect(zoomFor(1440, 880)).toBe(1))
@@ -42,4 +42,44 @@ describe('bothScreenWidth', () => {
   })
   it('is never negative on a tiny viewer', () => expect(bothScreenWidth(0)).toBe(0))
   it('grows with a wider viewer', () => expect(bothScreenWidth(1000)).toBe(441))
+})
+
+describe('soloPictureWidth (#47)', () => {
+  it('Both at 960 x 600: the width allows (960-40-2-118)/2 = 400 but the height allows less', () => {
+    // viewer 876 wide, 330 px left for the pictures: 330 * 16/9 = 586 > 379, so the width rules
+    expect(soloPictureWidth(876, 330, true)).toBe(Math.floor(bothScreenWidth(876)))
+  })
+  it('is held down by the height when the window is wide and short', () => {
+    expect(soloPictureWidth(1800, 200, true)).toBe(355) // 200 * 16 / 9
+  })
+  it('one screen leaves room for the meter box', () => {
+    expect(soloPictureWidth(700, 1000, false)).toBe(604)
+  })
+  it('never goes negative', () => {
+    expect(soloPictureWidth(50, 100, true)).toBe(0)
+    expect(soloPictureWidth(500, -20, false)).toBe(0)
+  })
+})
+
+describe('startSoloFit (#47)', () => {
+  it('sizes both screens to the window, leaving the height the timeline and transport need', async () => {
+    document.body.innerHTML = `<div class="rp"><main><section id="prog"><div id="viewer"><div class="rp-vleft"></div><div id="vid2"></div><div id="vid"></div></div><div class="rp-scrub"></div><div class="rp-transport"></div></section></main></div>`
+    const q = (s: string) => document.querySelector<HTMLElement>(s)!
+    const def = (el: HTMLElement, p: string, v: number) => Object.defineProperty(el, p, { configurable: true, value: v })
+    def(q('#prog'), 'clientHeight', 420)
+    def(q('#viewer'), 'clientWidth', 900)
+    def(q('.rp-scrub'), 'offsetHeight', 60)
+    def(q('.rp-transport'), 'offsetHeight', 60)
+    def(q('.rp-vleft'), 'offsetWidth', 96)
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    vi.stubGlobal('requestAnimationFrame', (f: () => void) => (f(), 0))
+    const stop = startSoloFit(q('.rp'))
+    // 420 - 120 = 300 px for the pictures: 300 * 16/9 = 533 wide at most; the width allows (900-118)/2 = 391
+    expect(q('#vid').style.width).toBe('391px')
+    expect(q('#vid2').style.width).toBe('391px')
+    def(q('#prog'), 'clientHeight', 240) // a shorter window: 120 px left, 213 wide
+    window.dispatchEvent(new Event('resize'))
+    expect(q('#vid').style.width).toBe('213px')
+    stop()
+  })
 })

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { allShown, gridFor, gridVars, phoneAreas, loadShown, PANELS, saveShown, speedColumnFor, type PanelId } from './panelsLogic'
+import { allShown, gridFor, gridVars, onlyShown, panelFromSegment, phoneAreas, popupName, POPUP_SIZE, loadShown, PANELS, saveShown, segmentOf, speedColumnFor, type PanelId } from './panelsLogic'
 
 const without = (...hidden: PanelId[]) => ({ ...allShown(), ...Object.fromEntries(hidden.map((h) => [h, false])) })
 const grid = (...hidden: PanelId[]) => {
@@ -85,5 +85,35 @@ describe('phoneAreas', () => {
     expect(phoneAreas(allShown())).toBe('"top" "snab" "ang" "pl" "ut"')
     expect(phoneAreas({ ...allShown(), clip: false, library: false })).toBe('"top" "ang" "ut"')
     expect(phoneAreas({ ...allShown(), clip: false, cameras: false, library: false, output: false })).toBe('"top"')
+  })
+})
+
+describe('the route of a popped-out panel (#47)', () => {
+  it('maps the URL segment to a panel: viewer is Screens', () => {
+    expect(panelFromSegment('viewer')).toBe('screens')
+    for (const p of ['speed', 'clip', 'cameras', 'library', 'output']) expect(panelFromSegment(p)).toBe(p)
+  })
+  it('an unknown segment, `screens` itself or none is not a panel', () => {
+    expect(panelFromSegment('nope')).toBeNull()
+    expect(panelFromSegment('screens')).toBeNull()
+    expect(panelFromSegment(undefined)).toBeNull()
+    expect(panelFromSegment('')).toBeNull()
+  })
+  it('segmentOf is the inverse', () => {
+    for (const p of PANELS) expect(panelFromSegment(segmentOf(p))).toBe(p)
+  })
+  it('has the sizes of the issue and a window name per group and panel', () => {
+    expect(POPUP_SIZE).toEqual({
+      screens: { width: 960, height: 600 },
+      speed: { width: 180, height: 560 },
+      clip: { width: 820, height: 260 },
+      cameras: { width: 960, height: 280 },
+      library: { width: 560, height: 780 },
+      output: { width: 560, height: 260 },
+    })
+    expect(popupName('g1', 'speed')).toBe('or-g1-speed')
+  })
+  it('onlyShown shows one panel', () => {
+    expect(PANELS.filter((p) => onlyShown('clip')[p])).toEqual(['clip'])
   })
 })

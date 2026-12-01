@@ -7,8 +7,8 @@ import { useClipping } from './useClipping'
 import { useMarks } from './useMarks'
 import type { Clip } from '../model'
 import { diffMs } from '../lib/replayV3/ns'
-import { startFit } from './layout'
-import { gridFor, gridVars, PANELS, phoneAreas, speedColumnFor } from './panelsLogic'
+import { startFit, startSoloFit } from './layout'
+import { gridFor, gridVars, onlyShown, PANELS, phoneAreas, popupName, POPUP_SIZE, segmentOf, speedColumnFor, type PanelId } from './panelsLogic'
 import { usePanels } from './usePanels'
 import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
@@ -29,7 +29,8 @@ import { playSpeed } from './clipsTabLogic'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
 import { ask, toast } from './overlays/overlayStore'
 import './replayPage.css'
-import { PanelStrip } from './PanelStrip'
+import { PANEL_LABEL, PanelStrip } from './PanelStrip'
+import { ScreenPick } from './ScreenPick'
 
 /** What the header's Stop replay and Restart replay need (#38). `onStatus` hands the new status to the route. */
 export interface ReplaySession {
@@ -67,6 +68,7 @@ export function ReplayPage({
   prvCanLoad = true,
   screens: screensProp,
   prv,
+  panel,
   ...viewer
 }: {
   title: string
@@ -111,14 +113,19 @@ export function ReplayPage({
    * and what happens when PRV saves a clip. Without it PRV has no Mark In / Out, no M and no camera name of its own.
    */
   prv?: { groupId: string; streamId: () => string | null; angle: string | null; onSaved?: (clip: Clip) => void }
+  /** A popped-out window (#47): only this panel, under a small header with its panel name and a PRV / PGM switch. No rail, no zoom, nothing saved. */
+  panel?: PanelId
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
   const { tally } = useData()
   const app = useRef<HTMLDivElement>(null)
   // Which panels show (#46): kept in this browser; the header's strip changes it.
-  const { shown, toggle, marksOn, toggleMarks } = usePanels()
+  const stored = usePanels()
+  const { toggle, marksOn, toggleMarks } = stored
+  // A popped-out window shows its one panel, whatever the browser has saved for the main page.
+  const shown = panel ? onlyShown(panel) : stored.shown
   const shownKey = PANELS.filter((p) => shown[p]).join()
   // Which screens show and which is active live here, so that the controls can follow the active screen (#41).
-  const ownScreens = useViewScreens()
+  const ownScreens = useViewScreens({ popped: panel !== undefined })
   const screens = screensProp ?? ownScreens
   // Each screen has its own player; the transport, timeline, fader and keys follow the active one.
   // The clip on PRV (#42): put on clip player B by a double-click in the Clips tab. Clip player A and PGM are not touched.
@@ -200,7 +207,30 @@ export function ReplayPage({
     return () => document.body.classList.remove('rp-lock')
   }, [])
   // Fit again when a panel appears or goes: the fit looks for its panels when it starts.
-  useLayoutEffect(() => startFit(app.current!), [shownKey])
+  // A popped-out window is not zoomed to the design (#47): only its Screens panel is fitted, to the window.
+  useLayoutEffect(() => (panel ? (panel === 'screens' ? startSoloFit(app.current!) : undefined) : startFit(app.current!)), [shownKey, panel])
+  // The title of a popped-out window: `<panel name> · <group name>`.
+  const panelName = panel ? PANEL_LABEL[panel].name : ''
+  useEffect(() => {
+    if (!panel) return
+    const before = document.title
+    document.title = `${panelName} · ${title}`
+    return () => {
+      document.title = before
+    }
+  }, [panel, panelName, title])
+  // The arrow in the strip (#47): the panel opens in a window of its own and goes from this page. A blocked window leaves it here.
+  const popGroup = session?.groupId ?? prv?.groupId
+  const popOut = popGroup
+    ? (id: PanelId) => {
+        const { width, height } = POPUP_SIZE[id]
+        const url = new URL(href(`replay/${encodeURIComponent(popGroup)}/${segmentOf(id)}`), window.location.href).href
+        const win = window.open(url, popupName(popGroup, id), `popup,width=${width},height=${height}`)
+        if (!win) return void toast('The browser blocked the new window. Allow popups for this page.')
+        win.focus?.()
+        if (shown[id]) toggle(id)
+      }
+    : undefined
 
   // Both calls go to the Open Replay API, not to Strom, so they work while the page says Offline.
   const run = async (kind: 'stopping' | 'restarting', job: () => Promise<ReplayStatus>) => {
@@ -239,13 +269,52 @@ export function ReplayPage({
     </section>
   )
 
+  const progPanel = (
+    <section className="rp-panel" id="prog">
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
+    </section>
+  )
+  const clipPanel = (
+    <section className="rp-panel a-snab">
+      {quick && <QuickPanel {...quick} cue={cueHere} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
+    </section>
+  )
+  const camerasPanel = <section className="rp-panel a-ang">{angles && <Angles {...angles} screen={drive.screen} />}</section>
+  const libraryPanel = (
+    <section className="rp-panel a-pl">
+      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} marks={activeMarks} marksTab={marksOn} {...side} />}
+    </section>
+  )
+  const outputPanel = (
+    <section className="rp-panel a-ut">
+      <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} tally={tally} />
+    </section>
+  )
+
+  // A popped-out window (#47): the one panel under a small header, filling the window. Its own PRV / PGM switch picks the screen its controls and keys drive.
+  if (panel) {
+    const solo = { screens: progPanel, speed: speedPanel, clip: clipPanel, cameras: camerasPanel, library: libraryPanel, output: outputPanel }[panel]
+    return (
+      <>
+        <div className="rp solo" ref={app}>
+          <header className="rp-head">
+            <h1>{PANEL_LABEL[panel].name}</h1>
+            {panel === 'screens' ? <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} /> : <ScreenPick active={screens.active} onPick={screens.setMode} />}
+          </header>
+          <main>{solo}</main>
+        </div>
+        <OverlayHost />
+      </>
+    )
+  }
+
   return (
     <>
       <div className="rp" ref={app}>
         <header className="rp-head">
           <h1>{title}</h1>
           <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} />
-          <PanelStrip shown={shown} toggle={toggle} marksOn={marksOn} toggleMarks={toggleMarks} />
+          <PanelStrip shown={shown} toggle={toggle} marksOn={marksOn} toggleMarks={toggleMarks} popOut={popOut} />
           <span className="sp" />
           {take && <TakeButton {...take} />}
           {connected ? (
@@ -282,32 +351,14 @@ export function ReplayPage({
         </header>
         <main style={{ ...gridVars(gridFor(shown, speedColumnFor(shown))), '--rp-phone-areas': phoneAreas(shown) } as CSSProperties}>
           <div className={`a-top${shown.screens && shown.speed ? '' : ' no-speed'}`}>
-            <section className="rp-panel" id="prog">
-              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
-            </section>
+            {progPanel}
             {shown.screens && shown.speed && speedPanel}
           </div>
           {speedColumnFor(shown) && speedPanel}
-          {shown.clip && (
-            <section className="rp-panel a-snab">
-              {quick && <QuickPanel {...quick} cue={cueHere} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
-            </section>
-          )}
-          {shown.cameras && (
-            <section className="rp-panel a-ang">
-              {angles && <Angles {...angles} screen={drive.screen} />}
-            </section>
-          )}
-          {shown.library && (
-            <section className="rp-panel a-pl">
-              {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} marks={activeMarks} marksTab={marksOn} {...side} />}
-            </section>
-          )}
-          {shown.output && (
-            <section className="rp-panel a-ut">
-              <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} tally={tally} />
-            </section>
-          )}
+          {shown.clip && clipPanel}
+          {shown.cameras && camerasPanel}
+          {shown.library && libraryPanel}
+          {shown.output && outputPanel}
         </main>
       </div>
       <OverlayHost />

@@ -11,6 +11,9 @@ const KEY = 'open-replay.replay.hiddenPanels'
 
 export const allShown = (): Shown => ({ screens: true, speed: true, clip: true, cameras: true, library: true, output: true })
 
+/** Only `id` shows: what a popped-out window (#47) has. */
+export const onlyShown = (id: PanelId): Shown => ({ screens: false, speed: false, clip: false, cameras: false, library: false, output: false, [id]: true })
+
 /** The saved hidden set (a JSON list of panel ids), as the panels that show. Anything unreadable shows all. */
 export function loadShown(): Shown {
   const shown = allShown()
@@ -73,3 +76,25 @@ export function phoneAreas(shown: Shown): string {
   const order: [string, boolean][] = [['top', true], ['snab', shown.clip], ['ang', shown.cameras], ['pl', shown.library], ['ut', shown.output]]
   return order.filter(([, on]) => on).map(([a]) => `"${a}"`).join(' ')
 }
+
+/** The panel a popped-out window shows (#47), from the URL's last segment: `viewer` is the Screens panel. An unknown one is null. */
+export function panelFromSegment(segment: string | undefined): PanelId | null {
+  if (segment === 'viewer') return 'screens'
+  return (PANELS as readonly string[]).includes(segment ?? '') && segment !== 'screens' ? (segment as PanelId) : null
+}
+
+/** The URL segment of a panel: `viewer` for Screens, else its id. */
+export const segmentOf = (id: PanelId): string => (id === 'screens' ? 'viewer' : id)
+
+/** The window a panel opens in (#47), width x height in pixels. */
+export const POPUP_SIZE: Record<PanelId, { width: number; height: number }> = {
+  screens: { width: 960, height: 600 },
+  speed: { width: 180, height: 560 },
+  clip: { width: 820, height: 260 },
+  cameras: { width: 960, height: 280 },
+  library: { width: 560, height: 780 },
+  output: { width: 560, height: 260 },
+}
+
+/** The window name of a group's panel: opening it again brings the same window back. */
+export const popupName = (groupId: string, id: PanelId): string => `or-${groupId}-${id}`

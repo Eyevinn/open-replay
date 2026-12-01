@@ -152,3 +152,56 @@ export function startFit(app: HTMLElement): () => void {
     app.style.height = ''
   }
 }
+
+/**
+ * The width of each picture in a popped-out Screens window (#47): what the width allows (Both: `bothScreenWidth`; one screen:
+ * the viewer minus the meter box) and what the height left for the pictures allows (16:9), whichever is smaller.
+ */
+export function soloPictureWidth(viewerWidth: number, availableHeight: number, both: boolean): number {
+  const byWidth = both ? bothScreenWidth(viewerWidth) : viewerWidth - 96
+  return Math.max(0, Math.floor(Math.min(byWidth, (Math.max(0, availableHeight) * 16) / 9)))
+}
+
+/**
+ * Fits the Screens panel of a popped-out window to the window (#47): no zoom. The pictures take the width of the window and
+ * leave the height the timeline and transport need, so nothing scrolls. Returns a function that stops it.
+ */
+export function startSoloFit(app: HTMLElement): () => void {
+  const fit = () => {
+    const prog = app.querySelector<HTMLElement>('#prog')
+    const viewer = app.querySelector<HTMLElement>('#viewer')
+    const pgm = app.querySelector<HTMLElement>('#vid')
+    const prv = app.querySelector<HTMLElement>('#vid2')
+    if (!prog || !viewer || (!pgm && !prv)) return
+    const css = getComputedStyle(prog)
+    let rest = 0
+    for (const el of Array.from(prog.children)) {
+      if (el === viewer) continue
+      const c = getComputedStyle(el)
+      rest += (el as HTMLElement).offsetHeight + (parseFloat(c.marginTop) || 0) + (parseFloat(c.marginBottom) || 0)
+    }
+    const inner = prog.clientHeight - (parseFloat(css.paddingTop) || 0) - (parseFloat(css.paddingBottom) || 0)
+    const both = pgm !== null && prv !== null
+    const w = soloPictureWidth(viewer.clientWidth, inner - rest, both)
+    if (pgm) pgm.style.width = `${w}px`
+    if (prv) prv.style.width = `${w}px`
+    const meters = viewer.querySelector<HTMLElement>('.rp-vleft')
+    if (meters) meters.style.marginLeft = `${meterOffset(viewer.clientWidth, both ? w * 2 + SCREEN_GAP : w, meters.offsetWidth)}px`
+  }
+  const refit = () => requestAnimationFrame(fit)
+  const observer = new ResizeObserver(refit)
+  observer.observe(app)
+  for (const el of app.querySelectorAll('#prog, #prog > *')) observer.observe(el)
+  const switches = new MutationObserver(refit)
+  const viewerEl = app.querySelector('#viewer')
+  if (viewerEl) switches.observe(viewerEl, { attributes: true, attributeFilter: ['data-view'] })
+  window.addEventListener('resize', refit)
+  refit()
+  const t = setTimeout(fit, 300) // fonts and layout settling
+  return () => {
+    observer.disconnect()
+    switches.disconnect()
+    window.removeEventListener('resize', refit)
+    clearTimeout(t)
+  }
+}

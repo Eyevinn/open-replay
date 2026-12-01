@@ -5,7 +5,7 @@ import { Icon } from '../app/icons'
 import { RecordedState, TagList } from '../components/Bits'
 import { ReplayPanel } from '../components/ReplayPanel'
 import { useNow } from '../lib/useNow'
-import { productionOptions, replayTagsFor, setReplayPrefill } from '../lib/productionTags'
+import { productionOptions } from '../lib/productionTags'
 import { isLive, useData } from '../state/store'
 
 /** Browse what the store holds: every recorded stream with its tags, format and extent. Replays are made under Replays. */
@@ -74,16 +74,6 @@ export function Streams() {
             ))}
           </select>
         </label>
-        {production && (
-          <button
-            onClick={() => {
-              setReplayPrefill(replayTagsFor(production))
-              go('groups/new')
-            }}
-          >
-            Make replay from this
-          </button>
-        )}
         <label className="field-inline">
           <span className="sr-only">Filter by tag</span>
           <select value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}>
@@ -99,14 +89,24 @@ export function Streams() {
           <input type="checkbox" checked={liveOnly} onChange={(e) => setLiveOnly(e.target.checked)} /> Live only
         </label>
       </div>
-      <p className="muted" aria-label="Streams in the store">
-        {store.status === 'ok'
-          ? shown.length === all.length
-            ? `${all.length} stream${all.length === 1 ? '' : 's'} in the store`
-            : `${shown.length} of ${all.length} streams in the store`
-          : store.status === 'loading'
-            ? 'Reading the store'
-            : 'Store not reachable'}
+      <p className="muted" aria-label="Streams shown">
+        {store.status === 'ok' ? `${shown.length} stream${shown.length === 1 ? '' : 's'} shown` : store.status === 'loading' ? 'Reading the store' : 'Store not reachable'}
+        {shown.length > 0 && !shown.every((x) => picked.has(x.id)) && (
+          <>
+            {' · '}
+            <button className="link" onClick={() => setPicked((p) => new Set([...p, ...shown.map((x) => x.id)]))}>
+              Select all
+            </button>
+          </>
+        )}
+        {shown.some((x) => picked.has(x.id)) && (
+          <>
+            {' · '}
+            <button className="link" onClick={() => setPicked((p) => new Set([...p].filter((id) => !shown.some((x) => x.id === id))))}>
+              Unselect all
+            </button>
+          </>
+        )}
       </p>
       <div className="streams-layout">
         <div className="streams-main">

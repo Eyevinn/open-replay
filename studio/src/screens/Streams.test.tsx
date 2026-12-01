@@ -12,7 +12,6 @@ const outputs = [
 vi.mock('../state/store', () => ({ useData: () => ({ store: { status: 'ok', streams }, outputs }), isLive: () => false, actions: { createSet } }))
 vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: start }))
 
-import { takeReplayPrefill } from '../lib/productionTags'
 import { StartRefused } from '../lib/replaySetsApi'
 import { Streams } from './Streams'
 
@@ -39,22 +38,42 @@ describe('the production filter', () => {
     expect(screen.queryByText('Label d')).toBeNull()
   })
 
-  it('shows Make replay from this only with a production chosen, and hands New replay the capture tags', () => {
-    render(<Streams />)
-    expect(screen.queryByRole('button', { name: 'Make replay from this' })).toBeNull()
-    pick('openlive-production=p1')
-    fireEvent.click(screen.getByRole('button', { name: 'Make replay from this' }))
-    expect(window.location.hash).toBe('#/groups/new')
-    expect(takeReplayPrefill()).toEqual(['openlive-production=p1', 'openlive-role=iso'])
-  })
-})
+  const count = () => screen.getByLabelText('Streams shown').textContent
+  const picks = () => screen.getAllByRole('checkbox', { name: /^Select / }).filter((c) => (c as HTMLInputElement).checked).length
 
-describe('the count and the page actions', () => {
-  it('says how many streams the store holds above the list, and how many the filters leave', () => {
+  it('says how many streams are shown after the filters', () => {
     render(<Streams />)
-    expect(screen.getByLabelText('Streams in the store').textContent).toBe('4 streams in the store')
+    expect(count()).toContain('4 streams shown')
     pick('openlive-production=p1')
-    expect(screen.getByLabelText('Streams in the store').textContent).toBe('2 of 4 streams in the store')
+    expect(count()).toContain('2 streams shown')
+  })
+
+  it('has no Make replay from this button, now that the panel takes the streams', () => {
+    render(<Streams />)
+    pick('openlive-production=p1')
+    expect(screen.queryByRole('button', { name: 'Make replay from this' })).toBeNull()
+  })
+
+  it('selects all the streams that are shown, and unselects them', () => {
+    render(<Streams />)
+    fireEvent.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(picks()).toBe(4)
+    expect(screen.queryByRole('button', { name: 'Select all' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Unselect all' }))
+    expect(picks()).toBe(0)
+    expect(screen.queryByRole('button', { name: 'Unselect all' })).toBeNull()
+  })
+
+  it('acts only on what the filters leave, and keeps what was picked out of view', () => {
+    render(<Streams />)
+    pick('openlive-production=p1')
+    fireEvent.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(picks()).toBe(2)
+    pick('production=old')
+    fireEvent.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(screen.getByRole('complementary', { name: 'Replay' }).textContent).toContain('Cameras (3)')
+    fireEvent.click(screen.getByRole('button', { name: 'Unselect all' }))
+    expect(screen.getByRole('complementary', { name: 'Replay' }).textContent).toContain('Cameras (2)')
   })
 
   it('has no New replay button; a replay starts from the panel, which waits for streams', () => {

@@ -79,6 +79,8 @@ export interface Clip {
   at: number
   durationMs: number
   tags: string[]
+  /** When the server stored the clip (ISO 8601); a clip not yet answered has the browser's time. Orders clips with the same In (#57). Absent only in old fixtures. */
+  createdAt?: string
 }
 
 /** The four audio-track switches of an entry, Track 1 to 4. Stored only: the replay flow has no audio yet. */

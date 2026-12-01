@@ -44,6 +44,11 @@ vi.mock('../lib/api', () => {
       return srv.run
     }
     if (path.startsWith('/clips?')) return srv.clips
+    if (path === '/clips' && method === 'POST') {
+      const doc = { ...json, id: json!.id as string, number: srv.clips.reduce((n, c) => Math.max(n, Number(c.number ?? 0)), 0) + 1, rev: 'r', createdAt: new Date(Date.now() + srv.clips.length * 1000).toISOString() }
+      srv.clips.push(doc)
+      return doc
+    }
     if (path.startsWith('/playlists?')) return srv.playlists
     if (path.startsWith('/marks?')) return []
     if (/^\/groups\/[^/]+\/tags$/.test(path)) return method === 'GET' ? [] : { name: json!.name, count: 0 }
@@ -104,6 +109,11 @@ const item = (n: number, extra: Partial<Item> = {}): Item => ({ clipId: `clip:${
 const plDoc = (id: string, name: string, items: Item[] = [], groupId = 'g1', autoPlay = true) => ({ id, name, groupId, items, autoPlay, endAction: 'freeze' })
 
 const cameras: Record<string, string | undefined> = { 'cam-1': 'Camera 1', 'cam-2': 'Camera 2' }
+const cameraChoices = [
+  { streamId: 'cam-1', label: 'Camera 1' },
+  { streamId: 'cam-2', label: 'Camera 2' },
+  { streamId: 'cam-3', label: 'Camera 3' },
+]
 let program = 0
 async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | 'pgm'; inert: boolean }) {
   if (!keep) await prepare()
@@ -113,7 +123,7 @@ async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | '
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
-        <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id]} card={card} hooks={hooks} />
+        <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id]} cameras={cameraChoices} card={card} hooks={hooks} />
         <OverlayHost />
       </>
     )
@@ -752,9 +762,9 @@ describe('rows', () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     expect([...document.querySelectorAll('.thead > span')].map((s) => s.textContent)).toEqual(['', '#', 'Clip', 'Length', 'Audio', ''])
     expect(rows().map((r) => [r.querySelector('.num')!.textContent, r.querySelector('.n')!.textContent, r.querySelector('.c')!.textContent, r.querySelector('.mono')!.textContent])).toEqual([
-      ['1', 'Clip 1', 'Camera 1', '00:05'],
-      ['2', 'Clip 3', 'Camera 1', '00:10'], // the entry's own camera wins over the clip's (cam-2)
-      ['3', 'Clip 2', 'Camera 1', '01:05'],
+      ['1', 'Clip 1', 'Camera 1▾', '00:05'],
+      ['2', 'Clip 3', 'Camera 1▾', '00:10'], // the entry's own camera wins over the clip's (cam-2)
+      ['3', 'Clip 2', 'Camera 1▾', '01:05'],
     ])
     expect(rows()[0]!.querySelector('.n')!.getAttribute('title')).toBe('Double-click to rename')
     expect(rows()[0]!.querySelector('.more')!.getAttribute('title')).toBe('Take out of the playlist')
@@ -766,24 +776,25 @@ describe('rows', () => {
       ['3', 'Track 3', 'Audio track 3', null],
       ['4', 'Track 4', 'Audio track 4', null],
     ])
-    expect(rows()[0]!.querySelector('span.c')!.getAttribute('title')).toBe('Camera 1')
+    expect(rows()[0]!.querySelector('.c .angbtn')!.getAttribute('title')).toBe('Camera 1: pick the angle')
+    expect(rows()[0]!.querySelector('.c .nm')!.getAttribute('title')).toBe('Camera 1')
     expect(times()).toEqual(['01:20', '00:00', '01:20']) // Total, Played (no run), Left
   })
   it('a clip without an entry camera shows its own camera', async () => {
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    expect(rows()[2]!.querySelector('.c')!.textContent).toBe('Camera 2')
+    expect(rows()[2]!.querySelector('.c')!.textContent).toBe('Camera 2▾')
   })
   it('an entry whose camera is not in the group shows Unknown camera, with the ID in the title', async () => {
     srv.playlists[0]!.items = [item(1, { streamId: 'cam-gone' }), item(2)]
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(2))
-    const c = rows()[0]!.querySelector<HTMLElement>('.c')!
+    const c = rows()[0]!.querySelector<HTMLElement>('.c .nm')!
     expect(c.textContent).toBe('Unknown camera')
     expect(c.title).toBe('cam-gone')
-    expect(rows()[1]!.querySelector<HTMLElement>('.c')!.title).toBe('Camera 1')
+    expect(rows()[1]!.querySelector<HTMLElement>('.c .nm')!.title).toBe('Camera 1')
   })
   it('the Track boxes toggle one entry only, and the whole item is sent', async () => {
     await setup()
@@ -1051,7 +1062,7 @@ describe('footer', () => {
     // the copy keeps each entry's camera and Track choices
     expect(chips()).toEqual(['Highlights 2', 'Replays 1', 'Final cut 2'])
     await vi.waitFor(() => expect(rows()).toHaveLength(2))
-    expect(rows()[0]!.querySelector('.c')!.textContent).toBe('Camera 2')
+    expect(rows()[0]!.querySelector('.c')!.textContent).toBe('Camera 2▾')
     expect([...rows()[0]!.querySelectorAll('.ck')].map((b) => b.className.includes('on'))).toEqual([false, true, true, false])
     fireEvent.click(chip('Highlights')) // the original stays
     expect(rowNames()).toEqual(['Clip 1', 'Clip 2'])
@@ -1200,5 +1211,114 @@ describe('a run that failed (#45)', () => {
       expect(note()).toBeNull()
       cleanup()
     }
+  })
+})
+
+describe('the angle menu on an entry (#57)', () => {
+  const camBtn = (i: number) => rows()[i]!.querySelector<HTMLElement>('.angbtn')!
+  const openMenu = (i: number) => fireEvent.click(camBtn(i))
+  const menuItems = () => [...screen.getByRole('menu').querySelectorAll<HTMLElement>('[role^="menuitem"]')]
+  const ready = async (n = 3) => {
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(n))
+  }
+
+  it('opens under the camera button with the cameras, the current one ticked, and + Add another angle', async () => {
+    await ready()
+    expect(camBtn(0).getAttribute('aria-haspopup')).toBe('menu')
+    expect(camBtn(0).getAttribute('aria-expanded')).toBe('false')
+    openMenu(0)
+    expect(camBtn(0).getAttribute('aria-expanded')).toBe('true')
+    expect(menuItems().map((m) => [m.getAttribute('role'), m.textContent, m.getAttribute('aria-checked')])).toEqual([
+      ['menuitemradio', 'Camera 1'.padStart(9, '✓'), 'true'],
+      ['menuitemradio', 'Camera 2', 'false'],
+      ['menuitemradio', 'Camera 3', 'false'],
+      ['menuitem', '+ Add another angle', null],
+    ])
+  })
+
+  it('closes on Esc, and on a click outside', async () => {
+    await ready()
+    openMenu(0)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    openMenu(0)
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('a click or double-click in the menu never selects, plays or renames the row', async () => {
+    await ready()
+    openMenu(1)
+    expect(rows()[1]!.className).not.toContain('sel')
+    fireEvent.doubleClick(screen.getByRole('menu'))
+    fireEvent.doubleClick(camBtn(1))
+    expect(calls('PUT')).toEqual([]) // a double-click on a row plays the playlist
+    fireEvent.click(menuItems()[1]!)
+    expect(rows()[1]!.className).not.toContain('sel')
+  })
+
+  it('picking a camera changes that entry only: the playlist is patched, the clip is not', async () => {
+    srv.playlists[0]!.items = [item(1), item(1), item(2)]
+    await ready()
+    openMenu(1)
+    fireEvent.click(menuItems()[1]!)
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+    const [c] = calls('PATCH')
+    expect(c!.path).toBe('/playlists/p1')
+    expect((c!.json as { items: Item[] }).items.map((i) => i.streamId)).toEqual([undefined, 'cam-2', undefined])
+    expect(rows()[1]!.querySelector('.nm')!.textContent).toBe('Camera 2')
+    expect(rows()[0]!.querySelector('.nm')!.textContent).toBe('Camera 1')
+    expect(calls('PATCH').some((x) => x.path.startsWith('/clips/'))).toBe(false)
+  })
+
+  it('picking the entry\'s camera again sends nothing', async () => {
+    await ready()
+    openMenu(0)
+    fireEvent.click(menuItems()[0]!)
+    expect(calls('PATCH')).toEqual([])
+  })
+
+  it('+ Add another angle makes a separate clip from the next camera and puts its entry right below, with the row\'s speed and Tracks', async () => {
+    srv.clips[0]!.tags = ['Goal']
+    srv.playlists[0]!.items = [item(1, { speed: 0.5, audioTracks: [false, true, true, false] }), item(2), item(3)]
+    await ready()
+    openMenu(0)
+    fireEvent.click(menuItems()[3]!)
+    await vi.waitFor(() => expect(rows()).toHaveLength(4))
+    await vi.waitFor(() => expect(calls('POST').some((c) => c.path === '/clips')).toBe(true))
+    const post = calls('POST').find((c) => c.path === '/clips')!.json as Record<string, unknown>
+    expect(post).toMatchObject({ groupId: 'g1', streamId: 'cam-2', inT: ns(100), outT: ns(105), tags: ['Goal'] })
+    expect(post.id).not.toBe('clip:1')
+    expect(rowNames().slice(0, 2)).toEqual(['Clip 1', expect.stringMatching(/^Clip/)])
+    expect(rows()[1]!.querySelector('.nm')!.textContent).toBe('Camera 2')
+    expect(rows()[2]!.querySelector('.n')!.textContent).toBe('Clip 2') // nothing else moved
+    await vi.waitFor(() => expect(calls('PATCH').filter((c) => c.path === '/playlists/p1').length).toBeGreaterThan(0))
+    const items = (calls('PATCH').filter((c) => c.path === '/playlists/p1').at(-1)!.json as { items: Item[] }).items
+    expect(items.map((i) => i.clipId)).toEqual(['clip:1', post.id, 'clip:2', 'clip:3'])
+    expect(items[1]).toMatchObject({ speed: 0.5, audioTracks: [false, true, true, false] })
+    expect(items[1]!.streamId).toBeUndefined() // the new clip's own camera
+    // its own clip: the server's number gives it a name that is not the original's
+    await vi.waitFor(() => expect(rows()[1]!.querySelector('.n')!.textContent).toMatch(/^Clip \d+$/))
+    expect(rows()[1]!.querySelector('.n')!.textContent).not.toBe('Clip 1')
+    // the new row is the selected one
+    expect(rows()[1]!.className).toContain('sel')
+    expect(rows()[0]!.className).not.toContain('sel')
+  })
+
+  it('+ Add another angle wraps round after the last camera', async () => {
+    srv.playlists[0]!.items = [item(1, { streamId: 'cam-3' })]
+    await ready(1)
+    openMenu(0)
+    fireEvent.click(menuItems()[3]!)
+    await vi.waitFor(() => expect(calls('POST').some((c) => c.path === '/clips')).toBe(true))
+    expect((calls('POST').find((c) => c.path === '/clips')!.json as { streamId: string }).streamId).toBe('cam-1')
+  })
+
+  it('only one row looks selected when a clip is in the playlist twice: the first entry of the selected clip', async () => {
+    srv.playlists[0]!.items = [item(1), item(3), item(2), item(3)] // the card shows the newest clip, Clip 3
+    await ready(4)
+    expect(rows().flatMap((r, i) => (r.className.includes('sel') ? [i] : []))).toEqual([1])
   })
 })

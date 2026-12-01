@@ -7,10 +7,13 @@ let stored: Clip[] = []
 const listeners = new Set<() => void>()
 const saveClipAction = vi.fn()
 const renameClip = vi.fn()
+const setClipCamera = vi.fn()
+const addClipAngle = vi.fn()
+let cams: { streamId: string; label: string }[] | undefined
 vi.mock('../state/store', async () => {
   const { useSyncExternalStore } = await import('react')
   return {
-    actions: { saveClip: (c: unknown) => saveClipAction(c), renameClip: (id: string, n: string) => renameClip(id, n), updateClip: vi.fn() },
+    actions: { saveClip: (c: unknown) => saveClipAction(c), renameClip: (id: string, n: string) => renameClip(id, n), updateClip: vi.fn(), setClipCamera: (id: string, s: string) => setClipCamera(id, s), addClipAngle: (id: string, s: string) => addClipAngle(id, s) },
     useData: () => ({
       clips: useSyncExternalStore(
         (l) => (listeners.add(l), () => void listeners.delete(l)),
@@ -56,7 +59,7 @@ function setup(v: ReplayView = viewWith(), speed = 1, d?: { screen: 'prv' | 'pgm
     ctl = clipping
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     cardRef.current = card
-    return <QuickPanel client={client} view={v} speed={speed} setSpeed={setSpeed} groupId="g1" streamId={() => 'cam-1'} cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : undefined)} card={card} clipping={clipping} drive={d} />
+    return <QuickPanel client={client} view={v} speed={speed} setSpeed={setSpeed} groupId="g1" streamId={() => 'cam-1'} cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id === 'cam-2' ? 'Camera 2' : undefined)} cameras={cams} card={card} clipping={clipping} drive={d} />
   }
   const cardRef: { current: ReturnType<typeof useCardClip> | null } = { current: null }
   const r = render(<Host />)
@@ -69,6 +72,9 @@ beforeEach(() => {
   resetOverlays()
   saveClipAction.mockReset()
   renameClip.mockReset()
+  setClipCamera.mockReset()
+  addClipAngle.mockReset()
+  cams = undefined
 })
 afterEach(() => {
   cleanup()
@@ -285,5 +291,46 @@ describe('PRV active (#41 part B)', () => {
     const { send } = setup(viewWith({ live: false, speed: 0 }), 1, { screen: 'pgm', inert: false })
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: /Cue/ })))
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'cue' }))
+  })
+})
+
+describe('the card\'s camera pill is the angle menu (#57)', () => {
+  const two = [
+    { streamId: 'cam-1', label: 'Camera 1' },
+    { streamId: 'cam-2', label: 'Camera 2' },
+  ]
+  const pill = () => document.querySelector<HTMLElement>('.lcm .angbtn')!
+  const items = () => [...screen.getByRole('menu').querySelectorAll<HTMLElement>('[role^="menuitem"]')]
+
+  it('stays plain text when the page gives no cameras', () => {
+    setStored([mk(1, 0, 5)])
+    setup()
+    expect(pill()).toBeNull()
+    expect(document.querySelector('.lcm .lcc')!.textContent).toBe('Camera 1')
+  })
+  it('opens with the cameras and + Add another angle, and picking changes the clip\'s camera', () => {
+    cams = two
+    setStored([mk(1, 0, 5)])
+    setup()
+    expect(pill().textContent).toBe('Camera 1▾')
+    fireEvent.click(pill())
+    expect(items().map((i) => i.textContent)).toEqual(['✓Camera 1', 'Camera 2', '+ Add another angle'])
+    fireEvent.click(items()[1]!)
+    expect(setClipCamera).toHaveBeenCalledWith('clip:1', 'cam-2')
+  })
+  it('+ Add another angle makes the new clip the card\'s clip', async () => {
+    cams = two
+    setStored([mk(1, 0, 5)])
+    const made = mk(2, 0, 5, 'cam-2')
+    addClipAngle.mockImplementation(() => {
+      setStored([...stored, made])
+      return { clip: made, saved: Promise.resolve(made) }
+    })
+    setup()
+    fireEvent.click(pill())
+    await act(async () => void fireEvent.click(items()[2]!))
+    expect(addClipAngle).toHaveBeenCalledWith('clip:1', 'cam-2')
+    expect(screen.getByText('Clip 2')).toBeTruthy()
+    expect(toasts()[0]).toBe('Saved Clip 2 from Camera 2')
   })
 })

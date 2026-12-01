@@ -36,6 +36,13 @@ describe('the library on the API', () => {
     expect(lib.playlists[0]).toEqual({ id: 'playlist:1', name: 'Highlights', items: [{ clipId: 'clip:1', speed: 0.5, audioTracks: [true, true, false, false] }], autoPlay: true, endAction: 'loop' })
   })
 
+  it('reads when the server stored a clip (createdAt), which orders clips with the same In, and never sends it back', async () => {
+    const sent = stubFetch({ '/marks': [], '/playlists': [], '/clips': [{ id: 'clip:1', groupId: 'g1', number: 1, name: 'Clip 1', streamId: 'cam-1', inT: '1800000000000000000', outT: '1800000008000000000', createdAt: '2026-12-01T10:00:00.000Z' }] })
+    const lib = await libraryApi.load()
+    expect(lib.clips[0]?.createdAt).toBe('2026-12-01T10:00:00.000Z')
+    await libraryApi.createClip(lib.clips[0]!)
+    expect(JSON.stringify(sent.find((c) => c.method === 'POST')!.body)).not.toContain('createdAt')
+  })
   it('shows a wall-clock time for an item the API holds none for, 37 s behind the axis', async () => {
     stubFetch({ '/marks': [{ id: 'mark:2', groupId: 'g1', t: '1800000000000000000' }], '/clips': [], '/playlists': [] })
     const lib = await libraryApi.load()

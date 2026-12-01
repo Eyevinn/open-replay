@@ -127,8 +127,9 @@ async function createClipOnServer(clip: Clip): Promise<Clip> {
   if (typeof doc?.number !== 'number') return clip
   const number = doc.number
   const name = clip.name === PENDING_CLIP_NAME ? `Clip ${number}` : clip.name
-  const saved = { ...clip, number, name }
-  update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, number, name } : c)) }))
+  const createdAt = typeof doc.createdAt === 'string' ? doc.createdAt : clip.createdAt
+  const saved = { ...clip, number, name, ...(createdAt ? { createdAt } : {}) }
+  update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, number, name, ...(createdAt ? { createdAt } : {}) } : c)) }))
   if (name !== clip.name) await libraryApi.patchClip(clip.id, { name })
   return saved
 }
@@ -250,6 +251,25 @@ async function seedTags(groupId: string, names: string[]) {
 /** The camera key of each camera of a running replay, by group and flow id, so a clip saved on a camera remembers its key (ADR-0006). Not shown anywhere, so it does not publish. */
 const cameraKeys = new Map<string, Map<string, string>>()
 
+/** Put a new clip into the data at once and send it; `saved` settles when the server has answered (named `Clip N` from its number). */
+function insertClip(clip: Pick<Clip, 'groupId' | 'streamId' | 'inT' | 'outT' | 'at' | 'durationMs'> & Pick<Partial<Clip>, 'cameraKey' | 'tags'>): { clip: Clip; saved: Promise<Clip> } {
+  const cameraKey = clip.cameraKey ?? cameraKeys.get(clip.groupId)?.get(clip.streamId)
+  const full: Clip = { ...clip, ...(cameraKey ? { cameraKey } : {}), id: libraryId('clip'), number: 0, name: PENDING_CLIP_NAME, tags: clip.tags ?? [], createdAt: new Date().toISOString() }
+  update((d) => ({ ...d, clips: [...d.clips, full] }))
+  const saved = new Promise<Clip>((resolve, reject) => {
+    write(async () => {
+      try {
+        resolve(await createClipOnServer(full))
+      } catch (e) {
+        reject(e)
+        throw e
+      }
+    })
+  })
+  saved.catch(() => {}) // a caller that ignores the promise must not raise an unhandled rejection
+  return { clip: full, saved }
+}
+
 export const actions = {
   /** The running replay's cameras: set by the replay page, read when a clip is saved. */
   setCameras(groupId: string, cameras: { flowId: string | null; key: string | null }[]) {
@@ -315,20 +335,17 @@ export const actions = {
    * Save a clip (#7; #8's Clip button saves through the same call). It shows at once; the promise answers with the
    * clip as the server saved it, named `Clip N` from the server's number, and rejects if the server refused.
    */
-  saveClip(clip: Pick<Clip, 'groupId' | 'streamId' | 'inT' | 'outT' | 'at' | 'durationMs'> & Pick<Partial<Clip>, 'cameraKey'>): Promise<Clip> {
-    const cameraKey = clip.cameraKey ?? cameraKeys.get(clip.groupId)?.get(clip.streamId)
-    const full: Clip = { ...clip, ...(cameraKey ? { cameraKey } : {}), id: libraryId('clip'), number: 0, name: PENDING_CLIP_NAME, tags: [] }
-    update((d) => ({ ...d, clips: [...d.clips, full] }))
-    return new Promise<Clip>((resolve, reject) => {
-      write(async () => {
-        try {
-          resolve(await createClipOnServer(full))
-        } catch (e) {
-          reject(e)
-          throw e
-        }
-      })
-    })
+  saveClip(clip: Pick<Clip, 'groupId' | 'streamId' | 'inT' | 'outT' | 'at' | 'durationMs'> & Pick<Partial<Clip>, 'cameraKey' | 'tags'>): Promise<Clip> {
+    return insertClip(clip).saved
+  },
+  /**
+   * Add another angle (#57): a new clip of its own (own id, own number and `Clip N` name from the server) with the same group, In, Out and tags as
+   * `clipId`, from `streamId`. It shows at once (`clip`, number 0); `saved` answers with the clip as the server stored it. Null when there is no such clip.
+   */
+  addClipAngle(clipId: string, streamId: string): { clip: Clip; saved: Promise<Clip> } | null {
+    const src = data.clips.find((c) => c.id === clipId)
+    if (!src) return null
+    return insertClip({ groupId: src.groupId, streamId, inT: src.inT, outT: src.outT, at: src.at, durationMs: src.durationMs, tags: [...src.tags] })
   },
   /** Trim a clip's In and Out (#7 edit mode): shows at once, then the API is told. */
   updateClip(clipId: string, patch: { inT?: string; outT?: string }) {
@@ -341,6 +358,17 @@ export const actions = {
       }),
     }))
     write(() => libraryApi.patchClip(clipId, patch))
+  },
+  /**
+   * Change a clip's own camera (#57): shows at once, then the API is told (`streamId`, and the camera's key when this replay knows it).
+   * A clip that is still pending is patched after the server has made it (the writes go in order).
+   */
+  setClipCamera(clipId: string, streamId: string) {
+    const cur = data.clips.find((c) => c.id === clipId)
+    if (!cur || cur.streamId === streamId) return
+    const cameraKey = cameraKeys.get(cur.groupId)?.get(streamId)
+    update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, streamId, ...(cameraKey ? { cameraKey } : {}) } : c)) }))
+    write(() => libraryApi.patchClip(clipId, { streamId, ...(cameraKey ? { cameraKey } : {}) }))
   },
   /**
    * Rename a clip (#8): shows at once; the promise resolves when the API has stored it and rejects when it refused
@@ -424,6 +452,17 @@ export const actions = {
     // A playlist entry starts at 100 % (ADR-0004): not the fader's speed, and a clip has none.
     return editItems(playlistId, (items) => [...items, { clipId, speed: 1, audioTracks: [...DEFAULT_AUDIO_TRACKS] }])
   },
+  /** A new entry for `clipId` right below the entry at `index`, with that entry's speed and Track choices (#57). Nothing else moves. */
+  addItemAfter(playlistId: string, index: number, clipId: string): Promise<void> {
+    if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
+    return editItems(playlistId, (items) => {
+      const at = items[index]
+      if (!at) return items
+      const next = [...items]
+      next.splice(index + 1, 0, { clipId, speed: at.speed, audioTracks: [...at.audioTracks] })
+      return next
+    })
+  },
   /** Take every entry of a clip out of a playlist (#8 Playlist row). */
   removeClipFromPlaylist(playlistId: string, clipId: string): Promise<void> {
     return editItems(playlistId, (items) => (items.some((i) => i.clipId === clipId) ? items.filter((i) => i.clipId !== clipId) : items))
@@ -451,6 +490,10 @@ export const actions = {
       next.splice(from < target ? target - 1 : target, 0, it!)
       return next
     })
+  },
+  /** The camera one entry plays from (#57); the clip itself is unchanged. Applies from the entry's next play. */
+  setItemCamera(playlistId: string, index: number, streamId: string) {
+    editItems(playlistId, (items) => (items[index] && items[index]!.streamId !== streamId ? items.map((it, i) => (i === index ? { ...it, streamId } : it)) : items))
   },
   /** Track 1 to 4 (`track` 0 to 3) of one entry. */
   setItemTrack(playlistId: string, index: number, track: number, on: boolean) {

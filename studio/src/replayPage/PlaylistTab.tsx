@@ -14,9 +14,11 @@ import { RowName } from './RowName'
 import type { CardCtl } from './useCardClip'
 import type { ClippingCtl } from './useClipping'
 import { openOf, type PlaylistCtl } from './usePlaylistCtl'
-import { cameraText } from './cameraLabelLogic'
+import { AngleMenu } from './AngleMenu'
+import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import './playlistTab.css'
 
+const NO_CAMERAS: CameraChoice[] = []
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 interface Row {
@@ -30,7 +32,7 @@ interface Row {
  * the Next line, and Clear, Save as and Cue; part B adds Play playlist and Stop (the backend's runner, from entry 1), the
  * playing row and marker, and Played / Left from the run's `index`.
  */
-export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl, cue: cueOn, cuedView }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip) => Promise<void> | void; cuedView?: ReplayView }) {
+export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = NO_CAMERAS, card, ctl, cue: cueOn, cuedView }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; cameras?: CameraChoice[]; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip) => Promise<void> | void; cuedView?: ReplayView }) {
   const clips = clipping.clips
   const clientView = useReplayView(client)
   // Whether the first entry is cued is read from the screen the clip was cued on, when the page says which.
@@ -48,10 +50,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl, 
   if (editing === null) frozen.current = null
   else frozen.current ??= live
   const rows = frozen.current ?? live
-  const camOf = (r: (typeof rows)[number]) => {
-    const id = r.item.streamId ?? r.clip.streamId
-    return cameraText(cameraName(id), id)
-  }
+  const streamOf = (r: Row) => r.item.streamId ?? r.clip.streamId
 
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [dropAt, setDropAt] = useState<number | null>(null)
@@ -71,7 +70,9 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl, 
   const durations = items.map((i) => clipOf(clips, i.clipId)?.durationMs ?? 0)
   const played = Math.min(total, playedMs(durations, now, ctl.finished))
   const running = open ? ctl.isPlaying(open) : false
+  // Only one row looks selected: the first entry of the selected clip, also when the playlist holds it twice.
   const selected = card.clip?.id ?? null
+  const selectedIndex = selected === null ? null : (rows.find((r) => r.clip.id === selected)?.index ?? null)
 
   const cueEntry = items[next ?? 0]
   const cueClip = cueEntry ? clipOf(clips, cueEntry.clipId) : undefined
@@ -100,6 +101,29 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl, 
       )
     })
   }
+  // `+ Add another angle`: a new clip from the next camera, put in as a new entry right below this one with its speed and Tracks; it is selected and scrolled into view.
+  const [reveal, setReveal] = useState<number | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (reveal === null) return
+    const row = [...(listRef.current?.querySelectorAll<HTMLElement>('.prow') ?? [])].find((e) => e.dataset.index === String(reveal))
+    if (!row) return
+    row.scrollIntoView?.({ block: 'nearest' })
+    setReveal(null)
+  }, [reveal, items])
+  const addAngle = (r: Row) => {
+    const to = nextCamera(cameras, streamOf(r))
+    const made = open && to && actions.addClipAngle(r.clip.id, to.streamId)
+    if (!open || !to || !made) return
+    void actions.addItemAfter(open.id, r.index, made.clip.id)
+    if (next !== null && next > r.index) ctl.setNext(next + 1) // Next stays on its entry
+    card.pick(made.clip.id)
+    setReveal(r.index + 1)
+    made.saved.then(
+      (saved) => toast(`Saved ${saved.name} from ${to.label}`),
+      (e: unknown) => toast(`Could not add the angle: ${why(e)}`),
+    )
+  }
   const takeOut = (r: Row) =>
     ask({ title: `Take "${r.clip.name}" out of the playlist?`, text: 'The clip stays under Clips.', ok: 'Take out' }, () => ctl.removeEntry(r.index))
 
@@ -114,12 +138,12 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl, 
         <span className="trk">Audio</span>
         <span />
       </div>
-      <div className="list">
+      <div className="list" ref={listRef}>
         {items.length === 0 && <div className="empty">The playlist is empty. Add clips from Clips.</div>}
         {rows.map((r) => (
           <div
             key={r.index}
-            className={`prow${r.index === now ? ' now' : r.clip.id === selected ? ' sel' : ''}${dragFrom !== null && dropAt === r.index && dragFrom !== r.index ? ' drop' : ''}`}
+            className={`prow${r.index === now ? ' now' : r.index === selectedIndex ? ' sel' : ''}${dragFrom !== null && dropAt === r.index && dragFrom !== r.index ? ' drop' : ''}`}
             data-index={r.index}
             onDoubleClick={(e) => !(e.target as Element).closest('button, input') && ctl.play(r.index)} // the name's own double-click renames and stops here
             draggable={editing !== r.index}
@@ -149,9 +173,9 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, card, ctl, 
             <div className="thumb" />
             <div className="mid">
               <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />
-              <span className="c" title={camOf(r).title}>
-                {camOf(r).text}
-              </span>
+              <div className="c">
+                <AngleMenu variant="entry" cameras={cameras} streamId={streamOf(r)} name={cameraName(streamOf(r))} canAdd={nextCamera(cameras, streamOf(r)) !== null} onPick={(sid) => open && actions.setItemCamera(open.id, r.index, sid)} onAdd={() => addAngle(r)} />
+              </div>
             </div>
             <span className="mono">{mmss(diffMs(r.clip.outT, r.clip.inT))}</span>
             <div className="trks">

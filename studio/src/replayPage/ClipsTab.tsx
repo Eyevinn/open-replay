@@ -17,7 +17,8 @@ import type { CardCtl } from './useCardClip'
 import type { ViewMode } from './viewerPrefs'
 import type { ReplayView } from '../lib/replayV3/types'
 import type { ClippingCtl } from './useClipping'
-import { cameraText } from './cameraLabelLogic'
+import { AngleMenu } from './AngleMenu'
+import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import { MarksTab } from './MarksTab'
 import type { MarksCtl } from './useMarks'
 import './clipsTab.css'
@@ -36,6 +37,8 @@ export interface ClipsTabProps {
   groupId: string
   /** The camera's display name for a row's second line. */
   cameraName: (streamId: string) => string | undefined
+  /** The group's cameras in their key order: the angle menu lists them (#57). Without them the camera is plain text. */
+  cameras?: CameraChoice[]
   /** The Last clip card (#8): its clip is the selected row. */
   card: CardCtl
   /** The group's tag list, shared with the Last clip card so a tag made on one shows on the other (default: one for this group). */
@@ -52,7 +55,9 @@ const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel's tab row and body (#9): Clips and Playlist and the Playlist tab (#10). */
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView }) {
+const NO_CAMERAS: CameraChoice[] = []
+
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView }) {
   const [kept, setTab] = useState<SideTab>(loadTab)
   // The Marks tab (#64) is there only while its switch is on; off, a kept `marks` shows Clips.
   const marksOn = marksTab && marks !== undefined
@@ -110,15 +115,15 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
         )}
       </div>
       <div id="sideBody" className="sidebody">
-        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} />}
+        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} />}
         {tab === 'marks' && marks && <MarksTab marks={marks} />}
-        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} card={card} ctl={ctl} cue={cue} cuedView={cuedView} />}
+        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} ctl={ctl} cue={cue} cuedView={cuedView} />}
       </div>
     </div>
   )
 }
 
-function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupId, cameraName, card, tags, hooks, filter, setFilter, playlists }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; playOn?: (clip: Clip) => Promise<boolean> | boolean; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
+function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tags, hooks, filter, setFilter, playlists }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; playOn?: (clip: Clip) => Promise<boolean> | boolean; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
   const tagDocs = useSyncExternalStore(tags.subscribe, tags.tags)
   const ordered = useMemo(() => orderTags(tagDocs), [tagDocs])
   const [loaded, setLoaded] = useState(false)
@@ -169,6 +174,27 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
       void tags.refresh().catch(() => {}) // the counts change
     })
 
+  // `+ Add another angle`: a new clip of the same moment from the next camera. Its row is selected and scrolled into view once it is drawn.
+  const [reveal, setReveal] = useState<string | null>(null)
+  useEffect(() => {
+    if (reveal === null) return
+    const row = [...document.querySelectorAll<HTMLElement>('.rp .a-pl .crow')].find((r) => r.dataset.clip === reveal)
+    if (!row) return
+    row.scrollIntoView?.({ block: 'nearest' })
+    setReveal(null)
+  }, [reveal, rows])
+  const addAngle = (c: Clip) => {
+    const to = nextCamera(cameras, c.streamId)
+    const made = to && actions.addClipAngle(c.id, to.streamId)
+    if (!to || !made) return
+    card.pick(made.clip.id)
+    setReveal(made.clip.id)
+    made.saved.then(
+      (saved) => toast(`Saved ${saved.name} from ${to.label}`),
+      (e: unknown) => toast(`Could not add the angle: ${why(e)}`),
+    )
+  }
+
   const openAdd = (c: Clip) => modal(({ close }) => <AddBox clipId={c.id} groupId={groupId} tags={tags} hooks={hooks} close={close} />)
 
   return (
@@ -185,9 +211,7 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
             <div className="mid">
               <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
               <div className="c">
-                <span className="cam" title={cameraText(cameraName(c.streamId), c.streamId).title}>
-                  {cameraText(cameraName(c.streamId), c.streamId).text}
-                </span>
+                <AngleMenu variant="clip" cameras={cameras} streamId={c.streamId} name={cameraName(c.streamId)} canAdd={nextCamera(cameras, c.streamId) !== null} onPick={(sid) => actions.setClipCamera(c.id, sid)} onAdd={() => addAngle(c)} />
                 {c.tags.length > 0 && <span className="tg">{` · ${c.tags.join(', ')}`}</span>}
                 {inPl && (
                   <span className="inpl">

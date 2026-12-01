@@ -22,12 +22,22 @@ export function saveTab(t: SideTab): void {
   }
 }
 
-/** Newest first by In time, compared as BigInt (never as a number: the times are too long). A copy; the input is untouched. */
+const createdMs = (c: Clip): number => {
+  const t = c.createdAt ? Date.parse(c.createdAt) : NaN
+  return Number.isNaN(t) ? Number.MAX_SAFE_INTEGER : t
+}
+
+/**
+ * Newest first by In time, compared as BigInt (never as a number: the times are too long). Clips with the same In come in the
+ * order they were made, oldest first (`createdAt`, then the server's number), so a clip's other angles follow it (#57). A clip with no
+ * `createdAt` counts as the newest. A copy; the input is untouched.
+ */
 export function sortClips(clips: readonly Clip[]): Clip[] {
   return [...clips].sort((a, b) => {
     const x = BigInt(a.inT)
     const y = BigInt(b.inT)
-    return x === y ? 0 : x < y ? 1 : -1
+    if (x !== y) return x < y ? 1 : -1
+    return createdMs(a) - createdMs(b) || a.number - b.number || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   })
 }
 

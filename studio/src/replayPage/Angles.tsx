@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { WhepVideo } from '../components/WhepVideo'
 import { cutToProgram, previewCameraAt, setPreview, type ReplaySource } from '../lib/replayApi'
 import { RpIcon, toast } from './overlays'
-import { previewCamera, switchCamera, tileFill, tileWidth, type Sticky } from './anglesLogic'
+import { cutsPicture, NO_STICKY, previewCamera, sticks, switchCamera, switchPrvClip, tileFill, tileWidth, type Sticky } from './anglesLogic'
 import type { ScreenId } from './viewScreens'
 import { usePageKeys, type KeyMap } from './pageKeys'
 import './angles.css'
@@ -14,7 +14,11 @@ export interface AnglesProps {
   program: number | null
   /** The camera now on program, after a switch of ours. */
   onProgram?: (index: number) => void
+  /** What a click also changes: the loaded clip or playing entry of the active screen (#57). Left out: nothing is loaded. */
   sticky?: Sticky
+  /** A source's TAMS flow id (the camera's stream id) and the source a stream id is. Not used here: the page builds `sticky` from them, since a clip's and an entry's camera are streams. */
+  streamIdOf?: (index: number) => string | null
+  indexOfStream?: (streamId: string) => number | null
   /** Index of the camera in preview (PRV's camera), from the shared poll. */
   preview?: number | null
   /** The camera now in preview, after a click of ours with PRV active. */
@@ -26,8 +30,6 @@ export interface AnglesProps {
   /** Both screens show: size the tiles to the panel's room (`tileFill`) and let them wrap. */
   fill?: boolean
 }
-
-const NO_STICKY: Sticky = { clip: null, entry: null }
 
 /** The Angles row (#6): one tile per camera, the one on program outlined in teal. */
 export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICKY, preview = null, onPreview, screen = 'pgm', prvOnClipPlayer = false, fill = false }: AnglesProps) {
@@ -62,9 +64,23 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
   const w = width <= 0 ? 184 : fill ? tileFill(width, height, sources.length) : tileWidth(width, sources.length)
 
   const pick = (s: ReplaySource) => {
-    if (s.index === on) return
-    setOptimistic(s.index)
     if (screen === 'prv') {
+      const clip = sticky.clip
+      if (clip?.where === 'prv') {
+        // A clip on PRV: cue it again there with this camera and save it. The picture on PGM is not touched.
+        if (clip.camera === s.index) return
+        setOptimistic(s.index)
+        switchPrvClip(s, clip).then(
+          (r) => r.toast && toast(r.toast),
+          (e: unknown) => {
+            setOptimistic(null)
+            toast(`Could not show ${clip.name} from ${s.label}: ${e instanceof Error ? e.message : String(e)}`)
+          },
+        )
+        return
+      }
+      if (s.index === on) return
+      setOptimistic(s.index)
       previewCamera(groupId, s, shown, { show: prvOnClipPlayer ? previewCameraAt : setPreview }).then(
         (r) => {
           onPreview?.(s.index, r.player)
@@ -77,9 +93,13 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
       )
       return
     }
+    // With something loaded the click also saves its camera, so it is not skipped when the camera is already on air.
+    if (s.index === on && !sticks(sticky)) return
+    const cuts = cutsPicture(sticky)
+    if (cuts) setOptimistic(s.index)
     switchCamera(groupId, s, on, sticky, { cut: cutToProgram }).then(
       (r) => {
-        onProgram?.(s.index)
+        if (r.cut) onProgram?.(s.index)
         if (r.toast) toast(r.toast)
       },
       (e: unknown) => {

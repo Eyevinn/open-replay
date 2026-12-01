@@ -7,10 +7,12 @@ let lists: { name: string; items: { clipId: string; speed: number }[] }[] = []
 const listeners = new Set<() => void>()
 const renameClip = vi.fn()
 const deleteClip = vi.fn()
+const setClipCamera = vi.fn()
+const addClipAngle = vi.fn()
 vi.mock('../state/store', async () => {
   const { useSyncExternalStore } = await import('react')
   return {
-    actions: { renameClip: (id: string, n: string) => renameClip(id, n), deleteClip: (id: string) => deleteClip(id), updateClip: vi.fn(), saveClip: vi.fn() },
+    actions: { renameClip: (id: string, n: string) => renameClip(id, n), deleteClip: (id: string) => deleteClip(id), updateClip: vi.fn(), saveClip: vi.fn(), setClipCamera: (id: string, s: string) => setClipCamera(id, s), addClipAngle: (id: string, s: string) => addClipAngle(id, s) },
     loadLibrary: vi.fn(),
     useData: () => ({
       clips: useSyncExternalStore(
@@ -39,6 +41,10 @@ import type { ViewMode } from './viewerPrefs'
 const T0 = 1_000_000_000_000_000_000n // too long for a double: sorting must use BigInt
 const ns = (s: number) => (T0 + BigInt(s) * 1_000_000_000n + 1n).toString()
 const mk = (n: number, a: number, b: number, extra: Partial<Clip> = {}): Clip => ({ id: `clip:${n}`, groupId: 'g1', number: n, name: `Clip ${n}`, streamId: 'cam-1', inT: ns(a), outT: ns(b), at: 0, durationMs: (b - a) * 1000, tags: [], ...extra })
+const CAMERAS = [
+  { streamId: 'cam-1', label: 'Camera 1' },
+  { streamId: 'cam-2', label: 'Camera 2' },
+]
 const setStored = (c: Clip[]) => {
   stored = c
   listeners.forEach((l) => l())
@@ -53,7 +59,7 @@ function setup(speed = 1, mode: ViewMode = 'both', onPrv: Clip | null = null) {
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
-        <SidePanel client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId="g1" cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : undefined)} card={card} prv={prv} mode={mode} />
+        <SidePanel client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId="g1" cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id === 'cam-2' ? 'Camera 2' : undefined)} cameras={CAMERAS} card={card} prv={prv} mode={mode} />
         <OverlayHost />
       </>
     )
@@ -72,6 +78,8 @@ beforeEach(() => {
   resetOverlays()
   renameClip.mockReset().mockResolvedValue(undefined)
   deleteClip.mockReset()
+  setClipCamera.mockReset()
+  addClipAngle.mockReset()
 })
 afterEach(cleanup)
 
@@ -80,6 +88,17 @@ describe('logic', () => {
     const a = mk(1, 10, 20)
     const b = { ...mk(2, 10, 20), inT: (BigInt(a.inT) + 1n).toString() } // differs only past 2^53
     expect(sortClips([a, b, mk(3, 5, 6)]).map((c) => c.id)).toEqual(['clip:2', 'clip:1', 'clip:3'])
+  })
+  it('puts clips with the same In in the order they were made, oldest first, whatever the load order', () => {
+    const at = (n: number, createdAt?: string) => ({ ...mk(n, 10, 20), ...(createdAt ? { createdAt } : {}) })
+    const first = at(1, '2026-12-01T10:00:00.000Z')
+    const second = at(2, '2026-12-01T10:00:05.000Z')
+    const third = at(3, '2026-12-01T10:00:09.000Z')
+    const later = mk(4, 50, 60) // a later In is above all of them
+    expect(sortClips([third, later, first, second]).map((c) => c.id)).toEqual(['clip:4', 'clip:1', 'clip:2', 'clip:3'])
+    expect(sortClips([second, first, later, third]).map((c) => c.id)).toEqual(['clip:4', 'clip:1', 'clip:2', 'clip:3'])
+    // a clip with no createdAt counts as the newest of its In; then the number decides
+    expect(sortClips([at(5), second, first]).map((c) => c.id)).toEqual(['clip:1', 'clip:2', 'clip:5'])
   })
   it('builds the badge names and the play speed', () => {
     expect(playlistNamesOf('c', [{ name: 'A', items: [{ clipId: 'c', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }] }, { name: 'B', items: [] }, { name: 'C', items: [{ clipId: 'x', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }, { clipId: 'c', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }] }])).toEqual(['A', 'C'])
@@ -122,25 +141,85 @@ describe('clip rows', () => {
     setup()
     openClips()
     expect(names()).toEqual(['Clip 2', 'Clip 3', 'Clip 1'])
-    expect(row('Clip 1').querySelector('.c')!.textContent).toContain('Camera 1 · Goal, Save')
+    expect(row('Clip 1').querySelector('.c')!.textContent).toContain('Camera 1▾ · Goal, Save')
     expect(row('Clip 1').querySelector('.inpl')!.textContent).toContain('Best')
     expect(row('Clip 2').querySelector('.inpl')).toBeNull()
     expect(row('Clip 1').querySelector('.mono')!.textContent).toBe('00:05')
     expect(row('Clip 2').querySelector('.mono')!.textContent).toBe('1:00:00'.padStart(8, '0'))
     expect(row('Clip 1').querySelector('.thumb')).toBeTruthy()
-    expect([...row('Clip 1').querySelectorAll('button')].map((b) => b.title)).toEqual(['Play', 'Add to a playlist, set tags', 'Delete'])
+    expect([...row('Clip 1').querySelectorAll('.btns button')].map((b) => (b as HTMLElement).title)).toEqual(['Play', 'Add to a playlist, set tags', 'Delete'])
     expect(document.body.textContent).not.toMatch(/%/)
   })
   it('shows Unknown camera, with the stream ID in the title, for a camera not in the group', () => {
     stored = [mk(1, 0, 5, { streamId: 'cam-gone', tags: ['Goal'] }), mk(2, 10, 20)]
     setup()
     openClips()
-    const cam = row('Clip 1').querySelector<HTMLElement>('.c .cam')!
+    const cam = row('Clip 1').querySelector<HTMLElement>('.c .nm')!
     expect(cam.textContent).toBe('Unknown camera')
     expect(cam.title).toBe('cam-gone')
     expect(row('Clip 1').textContent).not.toContain('cam-gone')
-    expect(row('Clip 1').querySelector('.c')!.textContent).toContain('Unknown camera · Goal')
-    expect(row('Clip 2').querySelector<HTMLElement>('.c .cam')!.title).toBe('Camera 1')
+    expect(row('Clip 1').querySelector('.c')!.textContent).toContain('Unknown camera▾ · Goal')
+    expect(row('Clip 2').querySelector<HTMLElement>('.c .nm')!.title).toBe('Camera 1')
+  })
+  describe('the angle menu (#57)', () => {
+    const cam = (name: string) => row(name).querySelector<HTMLElement>('.angbtn')!
+    const items = () => [...screen.getByRole('menu').querySelectorAll<HTMLElement>('[role^="menuitem"]')]
+    it('opens under the camera button and lists the cameras with the current one ticked', () => {
+      stored = [mk(1, 0, 5), mk(2, 10, 15)]
+      setup()
+      openClips()
+      expect(cam('Clip 1').title).toBe('Camera 1: pick the angle')
+      fireEvent.click(cam('Clip 1'))
+      expect(items().map((i) => [i.getAttribute('role'), i.textContent, i.getAttribute('aria-checked')])).toEqual([
+        ['menuitemradio', '✓Camera 1', 'true'],
+        ['menuitemradio', 'Camera 2', 'false'],
+        ['menuitem', '+ Add another angle', null],
+      ])
+    })
+    it('picking a camera changes the clip\'s own camera and does not select, load or play the row', async () => {
+      stored = [mk(1, 0, 5), mk(2, 10, 15)]
+      const { send, prv } = setup()
+      openClips()
+      fireEvent.click(cam('Clip 1'))
+      fireEvent.doubleClick(screen.getByRole('menu'))
+      await act(async () => void fireEvent.click(items()[1]!))
+      expect(setClipCamera).toHaveBeenCalledWith('clip:1', 'cam-2')
+      expect(row('Clip 1').className).not.toContain('sel') // Clip 2 stays the selected one
+      expect(prv.load).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+    })
+    it('picking the clip\'s camera again changes nothing', () => {
+      stored = [mk(1, 0, 5)]
+      setup()
+      openClips()
+      fireEvent.click(cam('Clip 1'))
+      fireEvent.click(items()[0]!)
+      expect(setClipCamera).not.toHaveBeenCalled()
+    })
+    it('+ Add another angle asks the store for a clip from the next camera and selects it', async () => {
+      stored = [mk(1, 0, 5), mk(2, 10, 15)]
+      const made = mk(9, 0, 5, { streamId: 'cam-2' })
+      addClipAngle.mockImplementation(() => {
+        setStored([...stored, made])
+        return { clip: made, saved: Promise.resolve({ ...made, name: 'Clip 9' }) }
+      })
+      setup()
+      openClips()
+      fireEvent.click(cam('Clip 1'))
+      await act(async () => void fireEvent.click(items()[2]!))
+      expect(addClipAngle).toHaveBeenCalledWith('clip:1', 'cam-2')
+      expect(row('Clip 9').className).toContain('sel')
+      expect(getOverlayState().toast.text).toBe('Saved Clip 9 from Camera 2')
+    })
+    it('says why when the server refused the new clip', async () => {
+      stored = [mk(1, 0, 5)]
+      addClipAngle.mockReturnValue({ clip: mk(9, 0, 5), saved: Promise.reject(new Error('boom')) })
+      setup()
+      openClips()
+      fireEvent.click(cam('Clip 1'))
+      await act(async () => void fireEvent.click(items()[2]!))
+      expect(getOverlayState().toast.text).toBe('Could not add the angle: boom')
+    })
   })
   it('selects the row of the Last clip card clip and follows a click', async () => {
     stored = [mk(1, 0, 5), mk(2, 10, 15)]

@@ -23,7 +23,8 @@ import { OnAirPill } from './OnAirPill'
 import { OutputPanel } from './OutputPanel'
 import type { SideTab } from './clipsTabLogic'
 import type { PlaylistCtl } from './usePlaylistCtl'
-import { useData } from '../state/store'
+import { actions, useData } from '../state/store'
+import { stickyFor } from './stickyLogic'
 import { cueClip, stopReplay, type ReplayStatus } from '../lib/replayApi'
 import { playSpeed } from './clipsTabLogic'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
@@ -116,7 +117,7 @@ export function ReplayPage({
   /** A popped-out window (#47): only this panel, under a small header with its panel name and a PRV / PGM switch. No rail, no zoom, nothing saved. */
   panel?: PanelId
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
-  const { tally } = useData()
+  const { tally, clips: allClips } = useData()
   const app = useRef<HTMLDivElement>(null)
   // Which panels show (#46): kept in this browser; the header's strip changes it.
   const stored = usePanels()
@@ -130,6 +131,9 @@ export function ReplayPage({
   // Each screen has its own player; the transport, timeline, fader and keys follow the active one.
   // The clip on PRV (#42): put on clip player B by a double-click in the Clips tab. Clip player A and PGM are not touched.
   const [prvClipId, setPrvClipId] = useState<string | null>(null)
+  // The clip put on PGM's clip player (Cue or Play with PGM selected) while that player is on program (#57): a camera click saves its camera and
+  // leaves the picture alone, since a player on program is never cued again (ADR-0002).
+  const [pgmClipId, setPgmClipId] = useState<string | null>(null)
   // A clip loaded in PRV by a double-click makes clip player B PRV's player at once, before the status says B is in preview.
   const prvPlayer = prvClipId !== null ? clientB : prvClient !== undefined ? prvClient : prvClip || prvCamera ? clientB : null
   const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active })
@@ -175,6 +179,7 @@ export function ReplayPage({
       } catch (e) {
         return void toast(`Could not cue the clip: ${e instanceof Error ? e.message : String(e)}`)
       }
+      setPgmClipId(clip.id)
       return void toast(`Cued ${clip.name} on PGM. Space rolls it.`)
     }
     await viewer.clipping?.openClip(clip)
@@ -195,10 +200,22 @@ export function ReplayPage({
     try {
       await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: true, speed, program: true })
     } catch (e) {
-      toast(`Could not play the clip: ${e instanceof Error ? e.message : String(e)}`)
+      return toast(`Could not play the clip: ${e instanceof Error ? e.message : String(e)}`), true
     }
+    setPgmClipId(clip.id)
     return true
   }
+  // The clip on PGM's player stops being PGM's when the program leaves that player (a Take, a camera cut) or a playlist takes the player over.
+  const programPlayer = programClient !== undefined && programClient !== client ? programClient : null
+  const lastProgramPlayer = useRef(programPlayer)
+  useEffect(() => {
+    if (lastProgramPlayer.current !== null && lastProgramPlayer.current !== programPlayer) setPgmClipId(null)
+    lastProgramPlayer.current = programPlayer
+  }, [programPlayer])
+  const playlistNow = output?.playlist?.now ?? null
+  useEffect(() => {
+    if (playlistNow !== null) setPgmClipId(null)
+  }, [playlistNow])
   const prvMarks = useMarks(prv?.groupId ?? '', players.prv.client, players.prv.view)
   const onPrv = drive.screen === 'prv'
   const [call, setCall] = useState<'stopping' | 'restarting' | null>(null)
@@ -279,7 +296,23 @@ export function ReplayPage({
       {quick && <QuickPanel {...quick} cue={cueHere} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
     </section>
   )
-  const camerasPanel = <section className="rp-panel a-ang">{angles && <Angles {...angles} screen={drive.screen} />}</section>
+  // What a camera tile or key also changes (#57): the playlist entry playing on PGM, or the clip loaded on the active screen.
+  const sticky =
+    angles?.streamIdOf && angles.indexOfStream
+      ? stickyFor({
+          screen: drive.screen,
+          indexOf: angles.indexOfStream,
+          streamIdOf: angles.streamIdOf,
+          playlist: output?.playlist ?? null,
+          clips: allClips,
+          prvClip: prvClipping.open,
+          pgmClip: pgmClipId ? (allClips.find((c) => c.id === pgmClipId) ?? null) : null,
+          editClip: viewer.clipping?.open ?? null,
+          save: { clip: actions.setClipCamera, item: actions.setItemCamera },
+          recuePrv: (clip, streamId) => cueClip(clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false }),
+        })
+      : undefined
+  const camerasPanel = <section className="rp-panel a-ang">{angles && <Angles {...angles} sticky={sticky} screen={drive.screen} />}</section>
   const libraryPanel = (
     <section className="rp-panel a-pl">
       {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} marks={activeMarks} marksTab={marksOn} {...side} />}

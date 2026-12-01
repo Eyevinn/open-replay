@@ -57,6 +57,8 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   const prvPlayer = prvPlayerFor(feeders, status.clipPlayers)
   const prvInput = prvPlayer ? (status.clipPlayers.find((p) => p.player === prvPlayer)?.index ?? null) : null
   const prvStreamId = () => (previewCamera !== null ? (cameras[previewCamera]?.flowId ?? null) : mixer.preview === null ? null : (cameras[mixer.preview]?.flowId ?? null))
+  // The angle menu's cameras: the running replay's own, in key order (ADR-0006), the ones with a flow.
+  const cameraChoices = useMemo(() => cameras.flatMap((c) => (c.flowId ? [{ streamId: c.flowId, label: c.label || `Camera ${c.index + 1}` }] : [])), [cameras])
   const stopRun = useRef<() => void>(() => undefined)
   const clipping = useClipping(groupId, client, streamId, {
     view,
@@ -109,8 +111,8 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       prvCanLoad={prvPlayer !== null}
       programUrl={status.programUrl}
       previewUrl={status.previewUrl}
-      quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || undefined }}
-      side={{ groupId, card, tagStore, hooks, playlist, onTab: setTab, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || undefined }}
+      quick={{ groupId, streamId, cameras: cameraChoices, card, clipping, tagStore, hooks, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || undefined }}
+      side={{ groupId, cameras: cameraChoices, card, tagStore, hooks, playlist, onTab: setTab, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || undefined }}
       angle={programLabel(status, mixer)}
       prv={{
         groupId,
@@ -119,7 +121,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
         onSaved: (c) => cardRef.current?.saved(c),
       }}
       take={{ groupId, program: mixer.program, preview: mixer.preview, onMixer: (m) => setMixer({ ...m, previewCamera: null }) }}
-      angles={{ groupId, sources: status.sources, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }), preview: previewCamera ?? mixer.preview, prvOnClipPlayer: prvPlayer !== null, onPreview: (index, player) => { const input = status.clipPlayers.find((p) => p.player === player)?.index ?? prvInput; setMixer(prvPlayer !== null && input !== null ? { ...mixer, preview: input, previewCamera: index } : { ...mixer, preview: index }) } }}
+      angles={{ groupId, sources: status.sources, streamIdOf: (i) => cameras[i]?.flowId ?? null, indexOfStream: (id) => { const i = cameras.findIndex((c) => c.flowId === id); return i < 0 ? null : i }, program: mixer.program, onProgram: (program) => setMixer({ ...mixer, program }), preview: previewCamera ?? mixer.preview, prvOnClipPlayer: prvPlayer !== null, onPreview: (index, player) => { const input = status.clipPlayers.find((p) => p.player === player)?.index ?? prvInput; setMixer(prvPlayer !== null && input !== null ? { ...mixer, preview: input, previewCamera: index } : { ...mixer, preview: index }) } }}
     />
   )
 }

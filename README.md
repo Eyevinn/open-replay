@@ -25,10 +25,10 @@ pnpm dev                  # http://localhost:3000, OpenAPI UI at /docs
 - `/api/v1/strom/*`: Strom for the browser (REST, the replay WebSocket, WHEP video), with the Strom key added here.
 - `/api/v1/replays`: `GET` list, `POST`, `GET|PATCH|DELETE /:id`. Auth with `X-API-Key` or `Authorization: Bearer`. The earlier single-angle form; `clips` below replaces it.
 - The library, each with `GET` list (filter by `groupId`; clips also by `streamId`), `POST`, `GET|PATCH|DELETE /:id`:
-  - `/api/v1/marks`: a moment on a group's axis (`t`, nanoseconds as a decimal string).
+  - `/api/v1/marks`: a moment on a group's axis (`t`, nanoseconds as a decimal string), with an optional `name` (trimmed, at most 80 characters; an empty string in a PATCH clears it).
   - `/api/v1/clips`: a range on the group's axis (`inT`, `outT`) with a default camera (`streamId`), a `number` the server gives (per group, never reused) and a list of `tags`. A clip has no speed: a single clip is played at the `speed` the caller sends (default 1), and a playlist entry keeps its own. Strom applies each camera's sync offset itself, so a clip carries none.
   - `GET|POST /api/v1/groups/:groupId/tags`, `PATCH|DELETE .../tags/:name`: a group's tag list with the number of clips for each (a tag can have none). Rename and delete act on every clip of the group; renaming to a name that exists is `409`.
-  - Records saved in the first shape (clip `speed`, `starred`, `tag`; mark `name`, `tag`) are migrated at start.
+  - Records saved in the first shape (clip `speed`, `starred`, `tag`; mark `tag`, and a mark `name` that is not valid) are migrated at start.
   - `/api/v1/playlists`: belongs to a group (`groupId`, required, fixed), has `autoPlay` (default false) and an ordered `items` list of entries `{ clipId, streamId?, speed, audioTracks }`: `streamId` is the camera to play from (the clip's own when left out), `speed` is the entry's own (`0 < speed <= 1`, default 1), `audioTracks` is four on/off switches (default `[true, true, false, false]`; stored only, the replay flow has no audio yet). Every clip must exist. `POST /api/v1/playlists/:id/copy` with `{ name }` saves a copy in the same group. Deleting a clip removes it from the playlists that held it.
   - A playlist also has an `endAction`: `freeze` (default, hold the last frame), `loop` or `live`.
   - A `PATCH` may carry the `rev` it was read at; if the document has changed since, the answer is `409` instead of a silent overwrite.

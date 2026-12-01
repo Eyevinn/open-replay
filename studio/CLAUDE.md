@@ -1,8 +1,8 @@
 # Open Replay Studio
 
 The browser UI for Open Replay: a replay page for a running group (live, scrub, jog, speed, marks, clips,
-playlists), plus the screens around it. A separate repo from the backend (`Eyevinn/open-replay`), as Open Live
-Studio is for Open Live. Public repo.
+playlists), plus the screens around it. It lives in `studio/` of the Open Replay repository (`Eyevinn/open-replay`),
+next to the API it calls, and ships in the same image (ADR-0011). Public repo.
 
 ## Stack
 
@@ -12,10 +12,11 @@ Replay API (`OPEN_REPLAY_API_URL`, `http://localhost:3100` by default), which ta
 
 ## The gate
 
-A change is done when this passes, locally and in CI on the pull request:
+A change is done when this passes, locally and in CI on the pull request (the `studio` job):
 
 ```bash
-pnpm typecheck && pnpm build && pnpm test
+pnpm studio:typecheck && pnpm studio:build && pnpm studio:test   # from the repository root
+# or, from this folder: pnpm typecheck && pnpm build && pnpm test
 ```
 
 `pnpm test` runs Vitest in jsdom with Testing Library (`@testing-library/react`). Tests sit next to the code

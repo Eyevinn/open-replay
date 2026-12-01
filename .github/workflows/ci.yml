@@ -1,6 +1,6 @@
 name: CI
 
-# The gate for every change: typecheck and test. Nothing here needs a secret, a service or a database.
+# The gate for every change (ADR-0011), one job for each part. Nothing here needs a secret, a service or a database.
 on:
   pull_request:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  gate:
+  api:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,3 +22,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+
+  studio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm studio:typecheck
+      - run: pnpm studio:build
+      - run: pnpm studio:test

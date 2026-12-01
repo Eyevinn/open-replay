@@ -1,18 +1,29 @@
 # Open Replay
 
-Backend API for Open Replay: live replay and slow-motion production. See the architecture
-draft in the cockpit repo (`docs/open-replay-architecture.md`).
+Live replay and slow-motion production. This repository holds the whole product (ADR-0011): the **API** (the repository root) and the **Studio**,
+the browser UI (`studio/`, [its README](studio/README.md)). They are built, tested and released together, as one service.
 
-Stack: Node 22, TypeScript, Fastify 5, zod, CouchDB (via `nano`), pnpm. It follows `open-live`.
+Stack: Node 22, TypeScript, pnpm (a workspace of the two). The API is Fastify 5, zod and CouchDB (via `nano`) and follows `open-live`; the Studio is React and Vite.
+
+| Where | What |
+|---|---|
+| `src/` | The API: routes, the Strom and TAMS clients, the replay flow, the library |
+| `studio/` | The Studio: the replay page and the screens around it |
+| `Dockerfile` | One image holding both (below) |
+| `.github/workflows/ci.yml` | The gate, one job for each part |
 
 ## Run
 
 ```bash
 cp .env.example .env      # set COUCHDB_PASSWORD, and STROM_URL, TAMS_GATEWAY_URL, OSC_ACCESS_TOKEN for replays
 docker compose up -d couchdb
-pnpm install
-pnpm dev                  # http://localhost:3000, OpenAPI UI at /docs
+pnpm install              # both packages
+pnpm dev                  # the API: http://localhost:3000, OpenAPI UI at /docs
+pnpm studio:dev           # the Studio: http://localhost:5174 (talks to the API on port 3100: see studio/.env.example)
 ```
+
+**The gate** is `pnpm gate`: the API's `pnpm typecheck && pnpm test`, then the Studio's `pnpm studio:typecheck && pnpm studio:build && pnpm studio:test`.
+CI runs the two parts as separate jobs on every pull request.
 
 `docker compose up --build` runs CouchDB and the API together, with the Studio built into the image (below). Set `COUCHDB_PORT` if 5984 is taken.
 
@@ -47,16 +58,15 @@ used without the Studio.
 ## One service (ADR-0010)
 
 The image holds the API and the Studio and serves both from one address: the Studio at `/`, the API at `/api/v1`. The [Dockerfile](Dockerfile)
-builds the Studio from `Eyevinn/open-replay-studio` while the image is built (`--build-arg STUDIO_REF=<branch or tag>` picks the version, `main` by
-default, and `STUDIO_REPO` another repository) and puts it in `public/`; the API serves that folder when it exists. The Studio calls its own origin, so it
-needs no address and no CORS.
+builds the Studio from `studio/` in this repository and puts it in `public/`; the API serves that folder when it exists. The Studio calls its own origin, so it
+needs no address and no CORS. To try the same locally without Docker, `pnpm build:studio` builds the Studio and copies it to `public/`, then `pnpm dev`.
 
 ```bash
 docker build -t open-replay .
 docker run -p 8080:8080 -e COUCHDB_URL=... -e COUCHDB_USER=... -e COUCHDB_PASSWORD=... -e STROM_URL=... open-replay
 ```
 
-Because the Studio comes from its GitHub branch, a Studio change has to be merged there before an image built from `main` contains it.
+The image always holds the Studio that belongs to the API in the same commit.
 
 ## Deploy on OSC
 
@@ -66,12 +76,11 @@ There are two routes:
 1. **A catalog service, like Open Live (the route to aim for).** The repository is submitted to OSC's public catalog together with its environment
    variables (a name and whether each is mandatory), reviewed, and then anyone in a workspace can create an instance from it, filling in the
    variables. Open Live runs this way: its instance runs the image `ghcr.io/eyevinn-osaas/open-live`. For us the variables are the table above: mark `COUCHDB_URL` and
-   `STROM_URL` mandatory, and the rest optional. Both repositories are public. How the image gets built and published for the catalog is not in the tool
+   `STROM_URL` mandatory, and the rest optional. The repository is public. How the image gets built and published for the catalog is not in the tool
    documentation I read, so ask OSC before relying on the Dockerfile here.
 2. **A private "My App".** OSC clones the repository, runs `npm install`, `npm run build` and `npm start` from the repository root, as `NODE_ENV=production`,
-   and expects the app on `PORT` (8080). Secrets go in a parameter store that the app is bound to. This route does **not** use our Dockerfile, so the
-   Studio is not built into the app: `npm run build` would have to fetch and build it into `public/` first, which is not set up. It suits a single
-   person's test instance, not the service.
+   and expects the app on `PORT` (8080). Secrets go in a parameter store that the app is bound to. This route does **not** use our Dockerfile, and `npm run build` builds only the API: the Studio is not in the app unless the build also runs
+   `build:studio` (which needs pnpm, and is not wired in). It suits a single person's test instance, not the service.
 
 Either way, create the first instance with: a CouchDB (OSC has one as a service), `STROM_URL` (the shared Strom), `OSC_ACCESS_TOKEN` (a secret), and
 `TAMS_GATEWAY_URL` for the first store. Then add other stores in the Studio. Leave `API_KEY` unset.

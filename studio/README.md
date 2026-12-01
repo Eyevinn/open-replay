@@ -1,6 +1,6 @@
-# open-replay-studio
+# Open Replay Studio
 
-Browser production controller for [Open Replay](https://github.com/Eyevinn/open-replay): multiview, cue, mark, clip bin and playlists for live replay and slow-motion.
+The browser production controller of [Open Replay](https://github.com/Eyevinn/open-replay), in `studio/` of that repository (ADR-0011): multiview, cue, mark, clip bin and playlists for live replay and slow-motion.
 
 ## Status
 
@@ -19,14 +19,14 @@ Early. The Studio reads the **real TAMS store** and runs the replay page for a r
 The old Library, Playlists and Desk screens are gone: clips and playlists are on the replay page. `#/library` and `#/playlists` still open, and go to the replay page when there is exactly one replay, else to Replays.
 
 - The data layer is `src/state/`: outputs and settings, and the chosen store, are kept in the browser (`localStorage`); replay sets (`src/lib/replaySetsApi.ts`), marks, clips and playlists are kept by the API (`src/lib/libraryApi.ts`) and shown at once, sent in order, and put back to what the API holds if a change is refused. `src/state/tams.ts` reads the chosen store every 5 s.
-- The Studio holds no keys. It calls the Open Replay API (`Eyevinn/open-replay`), which reads the stores, starts and stops each replay on Strom, and proxies the replay page's WebSocket and video. The OSC token and the Strom key are set on that API.
+- The Studio holds no keys. It calls the Open Replay API (the repository root), which reads the stores, starts and stops each replay on Strom, and proxies the replay page's WebSocket and video. The OSC token and the Strom key are set on that API.
 - There is no router library: `src/app/router.ts` is a small hash router.
 
 ## Configuration and deployment
 
 **The Studio needs no configuration.** In production it is served by the Open Replay API, from the same address, and calls that address (ADR-0010). The
 environment variables, and how to deploy the API and the Studio together as one service on OSC, are in the
-[open-replay README](https://github.com/Eyevinn/open-replay#configuration), which is where they live.
+[root README](../README.md#configuration), which is where they live.
 
 The one setting here is for development: `pnpm dev` talks to the API on `http://localhost:3100`, and `OPEN_REPLAY_API_URL` overrides that
 (see `.env.example`). It is read when the Studio is built or started, so a built Studio cannot be pointed elsewhere afterwards. To check the production
@@ -34,18 +34,22 @@ behaviour locally, build with the address empty (`OPEN_REPLAY_API_URL= pnpm buil
 
 ## Develop
 
+From the repository root (one `pnpm install` covers the API and the Studio):
+
 ```bash
 pnpm install
-cp .env.example .env   # optional
-pnpm dev               # http://localhost:5174
-pnpm typecheck
-pnpm build
-pnpm test              # Vitest, jsdom and Testing Library
+cp studio/.env.example studio/.env   # optional
+pnpm studio:dev                      # http://localhost:5174, calls the API on port 3100 (start it with pnpm dev)
+pnpm studio:typecheck
+pnpm studio:build
+pnpm studio:test                     # Vitest, jsdom and Testing Library
 ```
 
-The gate for a change is `pnpm typecheck && pnpm build && pnpm test`, which CI runs on every pull request
-(`.github/workflows/ci.yml`). Tests sit next to the code. Layout and pixel criteria are checked by a person, not by
-the pull request (`CLAUDE.md`).
+The same scripts run from this folder without the `studio:` prefix (`pnpm dev`, `pnpm test`, and so on).
+
+The gate for a change here is `pnpm studio:typecheck && pnpm studio:build && pnpm studio:test`, which the `studio` job in
+`.github/workflows/ci.yml` runs on every pull request. Tests sit next to the code. Layout and pixel criteria are checked by a
+person, not by the pull request (`CLAUDE.md`).
 
 ## Latency
 

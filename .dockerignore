@@ -3,3 +3,6 @@ dist
 public
 .env
 .git
+studio/node_modules
+studio/dist
+studio/.env

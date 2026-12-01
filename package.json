@@ -11,7 +11,13 @@
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/main.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "studio:dev": "pnpm --filter open-replay-studio dev",
+    "studio:typecheck": "pnpm --filter open-replay-studio typecheck",
+    "studio:test": "pnpm --filter open-replay-studio test",
+    "studio:build": "pnpm --filter open-replay-studio build",
+    "build:studio": "OPEN_REPLAY_API_URL= pnpm --filter open-replay-studio build && rm -rf public && cp -R studio/dist public",
+    "gate": "pnpm typecheck && pnpm test && pnpm studio:typecheck && pnpm studio:build && pnpm studio:test"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.2",

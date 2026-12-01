@@ -1,0 +1,3 @@
+# One repository, two packages (ADR-0011): the API at the root and the Studio in studio/.
+packages:
+  - studio

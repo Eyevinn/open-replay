@@ -44,10 +44,13 @@ export const replaySetInput = z.object({
   selector: selectorSchema,
   /** Edits by camera key (the `angle` tag, else `openlive-source`, else the flow id). */
   cameras: z.record(z.string().min(1).max(100), cameraEdit).default({}),
+  /** Kept on the Replays list. False for a replay made only to be run now: it still has its id, marks and clips, but is not listed. */
+  saved: z.boolean().default(true),
 });
 export const replaySetPatch = z.object({
   name: name.optional(),
   cameras: z.record(z.string().min(1).max(100), cameraEdit).optional(),
+  saved: z.boolean().optional(),
   rev: z.string().optional(),
 });
 
@@ -65,6 +68,7 @@ export const replaySetSchema = z.object({
   gateway: z.string(),
   selector: selectorSchema,
   cameras: z.record(z.string(), cameraEdit),
+  saved: z.boolean(),
   running: runningSchema.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -79,6 +83,8 @@ export interface ReplaySetDoc {
   gateway: string;
   selector: Selector;
   cameras: Record<string, CameraEdit>;
+  /** Absent on a set from before this existed: it counts as saved. */
+  saved?: boolean;
   running?: z.infer<typeof runningSchema>;
   createdAt: string;
   updatedAt: string;

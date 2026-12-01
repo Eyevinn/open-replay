@@ -15,7 +15,7 @@ const notReady = 'Set TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to read a TAMS store
 
 function toApi(doc: ReplaySetDoc) {
   const { _id, _rev, type: _type, ...rest } = doc;
-  return { ...rest, selector: readSelector(rest.selector), id: _id, rev: _rev ?? '' };
+  return { ...rest, selector: readSelector(rest.selector), saved: rest.saved !== false, id: _id, rev: _rev ?? '' };
 }
 
 /**
@@ -50,7 +50,7 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   }, async (req, reply) => {
     if (!tams) return reply.code(503).send({ error: notReady });
     const now = new Date().toISOString();
-    const doc: ReplaySetDoc = { _id: `rs-${randomUUID().slice(0, 8)}`, type: 'replay-set', name: req.body.name, gateway: tams.host, selector: req.body.selector, cameras: req.body.cameras, createdAt: now, updatedAt: now };
+    const doc: ReplaySetDoc = { _id: `rs-${randomUUID().slice(0, 8)}`, type: 'replay-set', name: req.body.name, gateway: tams.host, selector: req.body.selector, cameras: req.body.cameras, ...(req.body.saved ? {} : { saved: false }), createdAt: now, updatedAt: now };
     const saved = await docs.insert(doc);
     return reply.code(201).send(toApi({ ...doc, _rev: saved.rev }));
   });
@@ -63,13 +63,13 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   });
 
   r.patch('/replay-sets/:id', {
-    schema: { tags: ['replay-sets'], description: 'Rename a set or edit its cameras (a label and an offset each). The selector does not change: make a new set.', params: idParams, body: replaySetPatch, response: { 200: replaySetSchema, 404: error, 409: error } },
+    schema: { tags: ['replay-sets'], description: 'Rename a set, edit its cameras (a label and an offset each) or keep it (`saved`). The selector does not change: make a new set.', params: idParams, body: replaySetPatch, response: { 200: replaySetSchema, 404: error, 409: error } },
   }, async (req, reply) => {
     const { rev, ...patch } = req.body;
     const cur = await load(req.params.id);
     if (!cur) return reply.code(404).send({ error: 'not found' });
     if (rev !== undefined && rev !== cur._rev) return reply.code(409).send({ error: 'changed since it was read, reload and retry' });
-    const next: ReplaySetDoc = { ...cur, ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.cameras !== undefined ? { cameras: patch.cameras } : {}), updatedAt: new Date().toISOString() };
+    const next: ReplaySetDoc = { ...cur, ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.cameras !== undefined ? { cameras: patch.cameras } : {}), ...(patch.saved !== undefined ? { saved: patch.saved } : {}), updatedAt: new Date().toISOString() };
     try {
       const saved = await docs.insert(next);
       return toApi({ ...next, _rev: saved.rev });

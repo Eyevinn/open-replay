@@ -328,6 +328,19 @@ describe('replay set routes', () => {
   });
 });
 
+describe('a replay that is not kept', () => {
+  it('is saved by default, can be made without being kept, and can be kept later', async () => {
+    const app = await buildServer(base, fakeDb(), services(twoCameras()));
+    const kept = (await create(app)).json();
+    expect(kept.saved).toBe(true);
+    const temp = (await app.inject({ method: 'POST', url: '/api/v1/replay-sets', payload: { name: 'Run now', selector: { kind: 'tags', tags: [`production=${PRODUCTION}`] }, saved: false } })).json();
+    expect(temp.saved).toBe(false);
+    expect((await app.inject(`/api/v1/replay-sets/${temp.id}`)).json().saved).toBe(false);
+    const patched = await app.inject({ method: 'PATCH', url: `/api/v1/replay-sets/${temp.id}`, payload: { saved: true } });
+    expect(patched.json().saved).toBe(true);
+  });
+});
+
 describe('starting a replay from a set', () => {
   const ready = { oscAccessToken: 'tok', prvRetryMs: 0 };
 

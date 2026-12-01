@@ -57,10 +57,10 @@ describe('the count and the page actions', () => {
     expect(screen.getByLabelText('Streams in the store').textContent).toBe('2 of 4 streams in the store')
   })
 
-  it('has no New replay button; a replay starts from the streams picked', () => {
+  it('has no New replay button; a replay starts from the panel, which waits for streams', () => {
     render(<Streams />)
     expect(screen.queryByRole('link', { name: 'New replay' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Start replay/ })).toBeNull()
+    expect((screen.getByRole('button', { name: 'Start replay' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })
 
@@ -69,9 +69,10 @@ describe('the replay panel', () => {
   const panel = () => screen.getByRole('complementary', { name: 'Replay' })
   const pasteSrt = (v = 'srt://host:5030?mode=caller') => fireEvent.change(screen.getByLabelText('Or an SRT address'), { target: { value: v } })
 
-  it('appears once a stream is ticked, with the name, the cameras and the output as separate sections', () => {
+  it('is always there, with the name, the cameras and the output as separate sections', () => {
     render(<Streams />)
-    expect(screen.queryByRole('complementary', { name: 'Replay' })).toBeNull()
+    expect(panel().textContent).toContain('Tick streams in the list to add them as cameras.')
+    expect((screen.getByRole('button', { name: 'Start replay' }) as HTMLButtonElement).disabled).toBe(true)
     tick('Label c')
     tick('Label d')
     expect(screen.getByRole('heading', { name: 'Replay' })).toBeTruthy()
@@ -97,7 +98,8 @@ describe('the replay panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Label c' }))
     expect(panel().textContent).not.toContain('Label c')
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
-    expect(screen.queryByRole('complementary', { name: 'Replay' })).toBeNull()
+    expect(panel().textContent).toContain('Tick streams in the list')
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
   })
 
   it('needs an output before it starts: a saved one or a pasted SRT address', () => {

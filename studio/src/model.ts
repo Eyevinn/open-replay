@@ -124,7 +124,6 @@ export interface Output {
 export interface Settings {
   /** The tags offered on marks and clips. */
   markTags: string[]
-  openLive: { enabled: boolean; url: string }
   /** What a single clip does when it ends (#11); kept in this browser. Hold the last frame when absent. */
   clipEndAction?: EndAction
   /** Seconds after Out (#11), kept in whole frames at the group's frame rate. Absent until set: one second then. */

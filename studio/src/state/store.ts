@@ -17,7 +17,7 @@ export const DEFAULT_OUTPUTS: Output[] = [
 ]
 
 function emptyUserData(): UserData {
-  return { marks: [], clips: [], playlists: [], outputs: DEFAULT_OUTPUTS, settings: { markTags: DEFAULT_MARK_TAGS, openLive: { enabled: false, url: '' } } }
+  return { marks: [], clips: [], playlists: [], outputs: DEFAULT_OUTPUTS, settings: { markTags: DEFAULT_MARK_TAGS } }
 }
 
 function load(): UserData {
@@ -30,6 +30,8 @@ function load(): UserData {
       delete saved.channels
       // Groups used to be kept here, with stream ids that went stale (ADR-0006). Replay sets live on the API now, and the old groups are dropped.
       delete saved.groups
+      // The Open Live link setting is gone from Settings; drop what an earlier version saved.
+      if (saved.settings) delete (saved.settings as { openLive?: unknown }).openLive
       // Marks, clips and playlists used to live here; they live on the API now, and the old ones are dropped.
       return { ...saved, marks: [], clips: [], playlists: [] }
     }

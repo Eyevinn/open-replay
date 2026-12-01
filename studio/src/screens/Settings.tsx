@@ -62,20 +62,6 @@ export function SettingsScreen() {
       </section>
 
       <section className="panel">
-        <h2>Integrations</h2>
-        <label className="check">
-          <input type="checkbox" checked={settings.openLive.enabled} onChange={(e) => actions.updateSettings({ openLive: { ...settings.openLive, enabled: e.target.checked } })} /> Link Open Live
-        </label>
-        <p className="muted small">Optional. Open Replay works on any TAMS store. Linking Open Live lets an output take the replay on air and read its tally.</p>
-        {settings.openLive.enabled && (
-          <label className="field">
-            <span>Open Live address</span>
-            <input type="text" value={settings.openLive.url} placeholder="https://openlive.example.com" onChange={(e) => actions.updateSettings({ openLive: { ...settings.openLive, url: e.target.value } })} />
-          </label>
-        )}
-      </section>
-
-      <section className="panel">
         <h2>Studio data</h2>
         <p className="muted">Groups and outputs are kept in this browser. Marks, clips and playlists are kept by the Open Replay API. The recordings are not touched.</p>
         {confirmReset ? (

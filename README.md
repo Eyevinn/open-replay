@@ -51,6 +51,10 @@ store, never in the repo, a ticket or a chat.
 
 On OSC's private "My Apps" route, OSC sets `PORT` and `APP_URL` itself; do not set them there.
 
+**The Studio adds nothing to this list.** In production it is served by the API and calls its own address. Its one setting, `OPEN_REPLAY_API_URL`, is for
+local development only (`studio/.env.example`): `pnpm studio:dev` talks to the API on port 3100 without it. It is read when the Studio is built or started, so
+it does not belong in a deployment's environment.
+
 **Auth.** Behind OSC's proxy the instance is closed to anyone without a token, so `API_KEY` is optional, and the API warns at start when it is unset.
 The Studio sends no key: with `API_KEY` set, the Studio gets 401 on every call. Use `API_KEY` only for a service that is not behind such a proxy and is
 used without the Studio.
@@ -71,7 +75,8 @@ The image always holds the Studio that belongs to the API in the same commit.
 ## Deploy on OSC
 
 **Status: nothing is deployed or submitted yet.** What follows is what OSC's own tool documentation says (read 2026-12-01), plus what we have to do for it.
-There are two routes:
+The API and the Studio are one repository and one image (ADR-0011), so there is **one thing to deploy and one repository to submit**; the earlier
+separate Studio repository is not part of it. There are two routes:
 
 1. **A catalog service, like Open Live (the route to aim for).** The repository is submitted to OSC's public catalog together with its environment
    variables (a name and whether each is mandatory), reviewed, and then anyone in a workspace can create an instance from it, filling in the
@@ -79,7 +84,9 @@ There are two routes:
    `STROM_URL` mandatory, and the rest optional. The repository is public. How the image gets built and published for the catalog is not in the tool
    documentation I read, so ask OSC before relying on the Dockerfile here.
 2. **A private "My App".** OSC clones the repository, runs `npm install`, `npm run build` and `npm start` from the repository root, as `NODE_ENV=production`,
-   and expects the app on `PORT` (8080). Secrets go in a parameter store that the app is bound to. This route does **not** use our Dockerfile, and `npm run build` builds only the API: the Studio is not in the app unless the build also runs
+   and expects the app on `PORT` (8080). This is why the API stays at the repository root and the Studio sits in `studio/` (OSC builds from one root `package.json`;
+   a subfolder app needs `subPath`, which has a known problem loading a parameter store). Whether `npm install` copes with this repository's pnpm workspace
+   is not tested. Secrets go in a parameter store that the app is bound to. This route does **not** use our Dockerfile, and `npm run build` builds only the API: the Studio is not in the app unless the build also runs
    `build:studio` (which needs pnpm, and is not wired in). It suits a single person's test instance, not the service.
 
 Either way, create the first instance with: a CouchDB (OSC has one as a service), `STROM_URL` (the shared Strom), `OSC_ACCESS_TOKEN` (a secret), and

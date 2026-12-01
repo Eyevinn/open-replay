@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Db } from '../db/index.js';
-import { checkCameras, resolveCameras, STALE_AFTER_MS, type StoreReader } from '../lib/replay-set.js';
+import { checkCameras, checkSet, resolveCameras, STALE_AFTER_MS, type StoreReader } from '../lib/replay-set.js';
 import type { StromClient } from '../lib/strom.js';
 import type { TamsClient } from '../lib/tams.js';
 import { buildServer } from '../server.js';
@@ -107,6 +107,46 @@ describe('resolveCameras', () => {
     const flows = Array.from({ length: 15 }, (_, i) => multi(`f${i}`, i, `Cam ${i}`));
     const { problems } = await resolveCameras(store({ [`/flows?tag.production=${PRODUCTION}`]: flows }), productionSet);
     expect(problems[0]).toMatch(/at most 14 cameras; this set has 15/);
+  });
+});
+
+/** A camera whose footage runs from `fromAgoMs` to `toAgoMs` before NOW, at 1280x720. */
+const spanned = (id: string, fromAgoMs: number, toAgoMs: number, tags: Record<string, string> = {}) => ({
+  [`/flows/${id}`]: { id, format: 'urn:x-nmos:format:video', label: id, tags, essence_parameters: { frame_width: 1280, frame_height: 720 } },
+  [`/flows/${id}/segments?limit=1`]: [{ timerange: `[${Math.floor((NOW - fromAgoMs) / 1000)}:0_${Math.floor((NOW - fromAgoMs) / 1000) + 1}:0)` }],
+  [`/flows/${id}/segments?limit=1&reverse_order=true`]: seg(toAgoMs),
+});
+
+describe('streams named one by one', () => {
+  it('gives a second stream with the same camera key a key of its own', async () => {
+    const s = store({ ...spanned('aaaaaaaa-1', 60_000, 1000, { angle: 'video_in_0' }), ...spanned('bbbbbbbb-2', 60_000, 1000, { angle: 'video_in_0' }) });
+    const { cameras } = await resolveCameras(s, { selector: { kind: 'endpoints', flowIds: ['aaaaaaaa-1', 'bbbbbbbb-2'] }, cameras: {} });
+    expect(cameras.map((c) => c.key)).toEqual(['video_in_0', 'video_in_0~bbbbbbbb']);
+  });
+});
+
+describe('the overlap of the cameras', () => {
+  const sets = (...ids: string[]) => ({ selector: { kind: 'endpoints' as const, flowIds: ids }, cameras: {} });
+
+  it('reports how long every camera has footage for', async () => {
+    const s = store({ ...spanned('a', 600_000, 1000), ...spanned('b', 300_000, 60_000) });
+    const { report } = await checkSet(s, sets('a', 'b'), NOW);
+    expect(report.overlapMs).toBe(240_000);
+    expect(report.problems).toEqual([]);
+  });
+
+  it('refuses streams recorded at different times', async () => {
+    const s = store({ ...spanned('a', 7_200_000, 3_600_000), ...spanned('b', 600_000, 1000) });
+    const { report } = await checkSet(s, sets('a', 'b'), NOW);
+    expect(report.ok).toBe(false);
+    expect(report.overlapMs).toBe(0);
+    expect(report.problems[0]).toMatch(/not recorded at the same time/);
+  });
+
+  it('says nothing about overlap for one camera, or when the store does not give the first segment', async () => {
+    expect((await checkSet(store(spanned('a', 600_000, 1000)), sets('a'), NOW)).report.overlapMs).toBeUndefined();
+    const { report } = await checkSet(twoCameras(), productionSet, NOW);
+    expect(report.overlapMs).toBeUndefined();
   });
 });
 

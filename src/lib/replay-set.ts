@@ -65,6 +65,23 @@ const tagFilter = (tag: string) => {
   return `tag.${enc(tag.slice(0, at).replaceAll('.', '\\.'))}=${enc(tag.slice(at + 1))}`;
 };
 
+/**
+ * Flows named one by one can share a key: two recordings of `video_in_0` from different productions. A key names one camera slot
+ * (edits are kept under it), so the later ones get the start of their flow id added, which stays the same on every look.
+ */
+function distinctKeys(cameras: Camera[], edits: Record<string, CameraEdit>): Camera[] {
+  const seen = new Set<string>();
+  return cameras.map((c) => {
+    if (c.missing || !seen.has(c.key)) {
+      seen.add(c.key);
+      return c;
+    }
+    const key = `${c.key}~${c.flowId.slice(0, 8)}`;
+    seen.add(key);
+    return { ...c, key, label: edits[key]?.label ?? c.label };
+  });
+}
+
 /** The newest segment's end, epoch ms, or null when the flow holds none. */
 async function newestEnd(store: StoreReader, flowId: string): Promise<number | null> {
   const last = await store.get<Segment[]>(`/flows/${flowId}/segments?limit=1&reverse_order=true`);
@@ -107,6 +124,7 @@ export async function resolveCameras(store: StoreReader, set: { selector: Select
     }
   }
 
+  if (selector.kind === 'endpoints') found = distinctKeys(found, set.cameras);
   const allPads = found.length > 0 && found.every((c) => c.pad !== null);
   const allInputs = found.length > 0 && found.every((c) => c.input !== null);
   found.sort((a, b) => (allPads ? (a.pad ?? 0) - (b.pad ?? 0) : allInputs ? (a.input ?? 0) - (b.input ?? 0) : 0) || a.label.localeCompare(b.label) || a.flowId.localeCompare(b.flowId));
@@ -119,7 +137,20 @@ interface Probe {
   width?: number;
   height?: number;
   hasVideo: boolean;
+  /** When its first and its newest segment end, epoch ms. `start` is null when it could not be read. */
+  start?: number | null;
   end: number | null;
+}
+
+/** The oldest segment's start, or null when the flow holds none or the store cannot say. */
+async function oldestStart(store: StoreReader, flowId: string): Promise<number | null> {
+  try {
+    const first = await store.get<Segment[]>(`/flows/${flowId}/segments?limit=1`);
+    const tr = first[0] && parseTimerange(first[0].timerange);
+    return tr ? tr.start : null;
+  } catch {
+    return null;
+  }
 }
 
 /** What one camera holds: whether it has video, its size, and when its newest segment ends. */
@@ -133,7 +164,8 @@ async function probe(store: StoreReader, flowId: string): Promise<Probe> {
     if (member) video = await store.get<TamsFlow>(`/flows/${enc(member.id)}`);
   }
   if (!video) return { hasVideo: false, end: null };
-  return { hasVideo: true, width: video.essence_parameters?.frame_width, height: video.essence_parameters?.frame_height, end: await newestEnd(store, flowId) };
+  const [start, end] = await Promise.all([oldestStart(store, flowId), newestEnd(store, flowId)]);
+  return { hasVideo: true, width: video.essence_parameters?.frame_width, height: video.essence_parameters?.frame_height, start, end };
 }
 
 /**
@@ -169,7 +201,18 @@ export async function checkCameras(store: StoreReader, resolved: { cameras: Came
     }
     return { ...base, ...size, ok: true, ...(live && newest - p.end > STALE_AFTER_MS ? { stale: true } : {}) };
   });
-  return { ok: cameras.length > 0 && resolved.problems.length === 0 && cameras.every((c) => c.ok), cameras, problems: resolved.problems };
+  // The time every camera has footage for: from the latest start to the earliest end.
+  const spans = probes.flatMap((p) => (!('error' in p) && p.hasVideo && p.start != null && p.end !== null ? [{ start: p.start, end: p.end }] : []));
+  const problems = [...resolved.problems];
+  let overlapMs: number | undefined;
+  if (spans.length > 1) {
+    overlapMs = Math.min(...spans.map((x) => x.end)) - Math.max(...spans.map((x) => x.start));
+    if (overlapMs <= 0) {
+      problems.push('These streams were not recorded at the same time, so there is no moment all cameras have footage for.');
+      overlapMs = 0;
+    }
+  }
+  return { ok: cameras.length > 0 && problems.length === 0 && cameras.every((c) => c.ok), cameras, problems, ...(overlapMs !== undefined ? { overlapMs } : {}) };
 }
 
 /** Resolve a set and check what it found. */

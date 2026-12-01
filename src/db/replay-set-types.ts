@@ -105,5 +105,7 @@ export const setReport = z.object({
   cameras: z.array(cameraReport),
   /** Problems with the set itself (no camera found, too many), shown above the cameras. */
   problems: z.array(z.string()),
+  /** How long all cameras have footage for together, in ms: 0 when they do not overlap. Absent for a single camera or when it could not be read. */
+  overlapMs: z.number().optional(),
 });
 export type SetReport = z.infer<typeof setReport>;

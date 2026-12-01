@@ -18,7 +18,7 @@ Early. The studio has a shell and the screens around the replay screen, **readin
 
 The old Library, Playlists and Desk screens are gone: clips and playlists are on the replay page. `#/library` and `#/playlists` still open, and go to the replay page when there is exactly one replay, else to Replays. Clips and playlists the old screens kept in the browser are not carried over (they were demo data).
 
-- The data layer is `src/state/`: the user's outputs and settings are kept in the browser (`localStorage`); replay sets (`src/lib/replaySetsApi.ts`), marks, clips and playlists are kept by the API (`src/lib/libraryApi.ts`) and shown at once, sent in order, and put back to what the API holds if a change is refused. `src/state/tams.ts` reads the TAMS store every 5 s. The studio holds no keys: it calls the Open Replay API (`repos/open-replay`, address in `OPEN_REPLAY_API_URL`, `http://localhost:3100` by default), which reads the store, starts and stops each group's replay on Strom, and proxies the operator screen's WebSocket and video. The OSC access token and the Strom key are set on that API. Starting a replay (the Replay screen of a group) sends its program to the chosen output, for example an Open Live replay slot (`srt://127.0.0.1:5031?mode=caller` for a listener on 5031).
+- The data layer is `src/state/`: the user's outputs and settings are kept in the browser (`localStorage`); replay sets (`src/lib/replaySetsApi.ts`), marks, clips and playlists are kept by the API (`src/lib/libraryApi.ts`) and shown at once, sent in order, and put back to what the API holds if a change is refused. `src/state/tams.ts` reads the TAMS store every 5 s. The studio holds no keys: it calls the Open Replay API (`repos/open-replay`). Served by that API, as in its image (ADR-0010), the Studio calls its own origin and needs no setting; `pnpm dev` talks to `http://localhost:3100`, and `OPEN_REPLAY_API_URL` overrides both (it is read when the Studio is built or started), which reads the store, starts and stops each group's replay on Strom, and proxies the operator screen's WebSocket and video. The OSC access token and the Strom key are set on that API. Starting a replay (the Replay screen of a group) sends its program to the chosen output, for example an Open Live replay slot (`srt://127.0.0.1:5031?mode=caller` for a listener on 5031).
 - There is no router library: `src/app/router.ts` is a small hash router.
 - The video comes from a WHEP multiview stream when `OPEN_REPLAY_MULTIVIEW_WHEP_URL` is set (untested against Strom so far). Without it the Studio draws a demo source whose clocks run behind real time by the current offset.
 
@@ -39,19 +39,10 @@ the pull request (`CLAUDE.md`).
 
 ## Latency
 
-The Studio can show how long a frame takes from the input of an Open Live production to the screen, on the Open
-Live path and on the Open Replay path (through TAMS). Open Live burns the time into each input's picture, as UTC
-text and a machine-readable code row, and the Studio decodes it on each program output (`src/lib/burnin.ts`).
-
-1. In Open Live, set `latency_burn_in: true` in the production's values (the Demo Production has it) and activate
-   the production. Each input then gets a Reference Timestamp block with burn-in, ahead of the mixers, the ISO
-   recorder and the TAMS tap, so the program output and the TAMS segments both carry the time. It draws on the
-   picture, so it is a test mode and off by default.
-2. Set `OPEN_REPLAY_LATENCY_LIVE_WHEP_URL` to that production's program output and
-   `OPEN_REPLAY_LATENCY_REPLAY_WHEP_URL` to the Open Replay flow's (see `.env.example`).
-
-The delay counts from the input of the production: the camera, the network and the SRT buffer before it are not in
-it. The Open Replay figure includes the replay offset, so it grows when you jump back.
+The latency panel (decoding Open Live's burnt-in time on two program outputs) was removed: nothing mounted it, and it needed two
+build-time addresses. Open Live still burns the time into each input when `latency_burn_in: true` is set in the production's values, and
+`scripts/synthetic-chain.mjs` still builds a stand-in chain; reading the burnt-in time is by eye, or from the last commit that had
+`src/lib/burnin.ts` (`git log --diff-filter=D -- src/lib/burnin.ts`).
 
 ### Replay API v3
 

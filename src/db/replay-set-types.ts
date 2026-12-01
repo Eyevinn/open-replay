@@ -14,20 +14,21 @@ const name = z.string().min(1).max(200);
 const tagPair = z.string().regex(/^[^=\s,]+=[^,\n]+$/, 'key=value, without commas');
 
 export const selectorSchema = z.discriminatedUnion('kind', [
-  /** Every flow carrying one tag, for example `replay_group=Final`, or `production=<id>` for what a production recorded. */
-  z.object({ kind: z.literal('tag'), tag: tagPair }),
+  /** Every flow carrying all of one to four tags (ADR-0008), for example `openlive-production=<id>` and `openlive-role=iso`. */
+  z.object({ kind: z.literal('tags'), tags: z.array(tagPair).min(1).max(4) }),
   /** TAMS flows named one by one. */
   z.object({ kind: z.literal('endpoints'), flowIds: z.array(z.string().min(1).max(100)).min(1).max(14) }),
 ]);
 export type Selector = z.infer<typeof selectorSchema>;
 
 /**
- * A set saved before ADR-0006 was amended named an Open Live production. That selected the flows tagged `production=<id>`, which is
- * exactly a tag selector, so it is read as one. Anything else is returned as it is.
+ * Older sets are read as the current shape: one saved as `{ kind: 'tag', tag }` is a list of one tag (ADR-0008), and one that named an
+ * Open Live production (before ADR-0006 was amended) selected the flows tagged `production=<id>`. Anything else is returned as it is.
  */
 export function readSelector(raw: unknown): Selector {
-  const s = raw as { kind?: string; productionId?: string } & Record<string, unknown>;
-  if (s?.kind === 'production' && typeof s.productionId === 'string') return { kind: 'tag', tag: `production=${s.productionId}` };
+  const s = raw as { kind?: string; productionId?: string; tag?: string } & Record<string, unknown>;
+  if (s?.kind === 'production' && typeof s.productionId === 'string') return { kind: 'tags', tags: [`production=${s.productionId}`] };
+  if (s?.kind === 'tag' && typeof s.tag === 'string') return { kind: 'tags', tags: [s.tag] };
   return raw as Selector;
 }
 
@@ -41,7 +42,7 @@ export type CameraEdit = z.infer<typeof cameraEdit>;
 export const replaySetInput = z.object({
   name,
   selector: selectorSchema,
-  /** Edits by camera key (the `angle` tag, `video_in_N` for what Open Live recorded, else the flow id). */
+  /** Edits by camera key (the `angle` tag, else `openlive-source`, else the flow id). */
   cameras: z.record(z.string().min(1).max(100), cameraEdit).default({}),
 });
 export const replaySetPatch = z.object({

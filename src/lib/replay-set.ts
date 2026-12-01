@@ -22,12 +22,14 @@ interface Segment {
 
 /** A camera found for a set: one TAMS flow (a multi-flow with its video and audio, or a single video flow). */
 export interface Camera {
-  /** Stable name of the camera slot: the pad name (`video_in_N`) Open Live tags a recording with, else the flow id. */
+  /** Stable name of the camera slot: the `angle` tag, else Open Live's `openlive-source`, else the flow id. */
   key: string;
   label: string;
   flowId: string;
-  /** The pad number of `video_in_N`, for ordering. */
+  /** For ordering: the pad number of an `angle` of `video_in_N`, else Open Live's `openlive-input`. Pads rank before inputs. */
   pad: number | null;
+  /** Open Live's `openlive-input`, for ordering when not every camera has a pad. */
+  input: number | null;
   /** An endpoint that could not be read, so the check can say why. */
   missing?: 'not_found' | 'gateway_unreachable';
 }
@@ -45,11 +47,23 @@ const padOf = (tags: Record<string, string> | undefined) => {
   const m = /^video_in_(\d+)$/.exec(tags?.['angle'] ?? '');
   return m ? Number(m[1]) : null;
 };
+const inputOf = (tags: Record<string, string> | undefined) => {
+  const v = tags?.['openlive-input'];
+  return v !== undefined && /^\d+$/.test(v) ? Number(v) : null;
+};
+/** The camera key (ADR-0008): the `angle` tag, else `openlive-source`, else the flow id. */
+const keyOf = (f: TamsFlow) => f.tags?.['angle'] || f.tags?.['openlive-source'] || f.id;
 
 function cameraOf(f: TamsFlow, edits: Record<string, CameraEdit>): Camera {
-  const key = f.tags?.['angle'] || f.id;
-  return { key, label: edits[key]?.label ?? f.tags?.['source_name'] ?? f.label ?? f.id.slice(0, 8), flowId: f.id, pad: padOf(f.tags) };
+  const key = keyOf(f);
+  return { key, label: edits[key]?.label ?? f.tags?.['source_name'] ?? f.label ?? f.id.slice(0, 8), flowId: f.id, pad: padOf(f.tags), input: inputOf(f.tags) };
 }
+
+/** A tag filter for the gateway: it reads a dot in the name as a path separator, so each dot is escaped (ADR-0008). */
+const tagFilter = (tag: string) => {
+  const at = tag.indexOf('=');
+  return `tag.${enc(tag.slice(0, at).replaceAll('.', '\\.'))}=${enc(tag.slice(at + 1))}`;
+};
 
 /** The newest segment's end, epoch ms, or null when the flow holds none. */
 async function newestEnd(store: StoreReader, flowId: string): Promise<number | null> {
@@ -59,9 +73,9 @@ async function newestEnd(store: StoreReader, flowId: string): Promise<number | n
 }
 
 /**
- * Finds the cameras of a set in the store: the flows with the set's tag, or the flows
+ * Finds the cameras of a set in the store: the flows with all of the set's tags, or the flows
  * it names. Only a camera counts: a multi-flow, or a single video flow; audio and the members of a multi-flow do not.
- * Cameras are in pad order when they all have a pad, else by label. Throws when the store cannot be listed.
+ * Cameras are in pad order when they all have a pad, else in `openlive-input` order when they all have one, else by label. Throws when the store cannot be listed.
  */
 export async function resolveCameras(store: StoreReader, set: { selector: Selector; cameras: Record<string, CameraEdit> }): Promise<{ cameras: Camera[]; problems: string[] }> {
   const { selector } = set;
@@ -73,17 +87,16 @@ export async function resolveCameras(store: StoreReader, set: { selector: Select
       try {
         return cameraOf(await store.get<TamsFlow>(`/flows/${enc(id)}`), set.cameras);
       } catch (err) {
-        return { key: id, label: set.cameras[id]?.label ?? id.slice(0, 8), flowId: id, pad: null, missing: statusOf(err) === '404' ? 'not_found' : 'gateway_unreachable' };
+        return { key: id, label: set.cameras[id]?.label ?? id.slice(0, 8), flowId: id, pad: null, input: null, missing: statusOf(err) === '404' ? 'not_found' : 'gateway_unreachable' };
       }
     }));
   } else {
-    const query = `tag.${enc(selector.tag.slice(0, selector.tag.indexOf('=')))}=${enc(selector.tag.slice(selector.tag.indexOf('=') + 1))}`;
-    const flows = await store.get<TamsFlow[]>(`/flows?${query}`);
+    const flows = await store.get<TamsFlow[]>(`/flows?${selector.tags.map(tagFilter).join('&')}`);
     const memberIds = new Set(flows.flatMap((f) => (f.flow_collection ?? []).map((m) => m.id)));
     const cameraFlows = flows.filter((f) => (isMulti(f) || isVideo(f)) && !memberIds.has(f.id));
     // One camera per key: when a key has several flows (an old and a new recording), the one with the newest footage.
     const byKey = new Map<string, TamsFlow[]>();
-    for (const f of cameraFlows) byKey.set(f.tags?.['angle'] || f.id, [...(byKey.get(f.tags?.['angle'] || f.id) ?? []), f]);
+    for (const f of cameraFlows) byKey.set(keyOf(f), [...(byKey.get(keyOf(f)) ?? []), f]);
     for (const same of byKey.values()) {
       let pick = same[0]!;
       if (same.length > 1) {
@@ -95,8 +108,9 @@ export async function resolveCameras(store: StoreReader, set: { selector: Select
   }
 
   const allPads = found.length > 0 && found.every((c) => c.pad !== null);
-  found.sort((a, b) => (allPads ? (a.pad ?? 0) - (b.pad ?? 0) : 0) || a.label.localeCompare(b.label) || a.flowId.localeCompare(b.flowId));
-  if (found.length === 0) problems.push(selector.kind === 'tag' ? 'No stream in the store carries this tag.' : 'No stream was named.');
+  const allInputs = found.length > 0 && found.every((c) => c.input !== null);
+  found.sort((a, b) => (allPads ? (a.pad ?? 0) - (b.pad ?? 0) : allInputs ? (a.input ?? 0) - (b.input ?? 0) : 0) || a.label.localeCompare(b.label) || a.flowId.localeCompare(b.flowId));
+  if (found.length === 0) problems.push(selector.kind === 'tags' ? (selector.tags.length > 1 ? 'No stream in the store carries all of these tags.' : 'No stream in the store carries this tag.') : 'No stream was named.');
   if (found.length > MAX_CAMERAS) problems.push(`A replay has at most ${MAX_CAMERAS} cameras; this set has ${found.length}.`);
   return { cameras: found, problems };
 }

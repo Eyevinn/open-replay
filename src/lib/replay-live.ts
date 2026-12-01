@@ -7,8 +7,8 @@ export interface GoLiveOptions {
   timeoutMs?: number;
   /** Pause between looks at the group's state, in ms. */
   everyMs?: number;
-  /** How far behind the live edge `live` parks the cursor, in ms. */
-  marginMs: number;
+  /** How far behind the live edge `live` parks the cursor, in ms. Unset: Strom keeps or computes its own margin (ADR-0008). */
+  marginMs?: number | null;
   log?: (message: string) => void;
 }
 
@@ -51,9 +51,9 @@ export async function goLiveWhenReady(strom: StromClient, flowId: string, group:
       log?.(`replay ${flowId}: already playing, no live command needed`);
       return 'already-moving';
     }
-    const sent = await strom.request(`${base}/command`, { method: 'POST', json: { cmd: 'live', margin_ms: marginMs } }).catch(() => null);
+    const sent = await strom.request(`${base}/command`, { method: 'POST', json: marginMs == null ? { cmd: 'live' } : { cmd: 'live', margin_ms: marginMs } }).catch(() => null);
     if (sent?.ok) {
-      log?.(`replay ${flowId}: sent live (margin ${marginMs} ms)`);
+      log?.(`replay ${flowId}: sent live (${marginMs == null ? "Strom's own margin" : `margin ${marginMs} ms`})`);
       return 'sent';
     }
   }

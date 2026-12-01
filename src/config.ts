@@ -22,8 +22,8 @@ function retention(v: string | undefined): number | undefined {
   return n;
 }
 
-function liveMargin(v: string | undefined): number {
-  if (v === undefined) return 1500;
+function liveMargin(v: string | undefined): number | undefined {
+  if (v === undefined) return undefined;
   const n = Number(v);
   if (!Number.isInteger(n) || n < 0 || n > 10_000) throw new Error(`REPLAY_LIVE_MARGIN_MS must be a whole number of ms from 0 to 10000, got "${v}"`);
   return n;
@@ -51,7 +51,7 @@ export interface Config {
   /** Which encoders replay flows ask Strom for: `auto` (hardware first, then software), `hardware` or `software`. */
   encoderPreference: 'auto' | 'hardware' | 'software';
   /** How far behind the live edge a replay starts playing, in ms (Strom's `live` command). */
-  liveMarginMs: number;
+  liveMarginMs?: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

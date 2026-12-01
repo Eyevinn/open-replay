@@ -106,7 +106,7 @@ describe('a replay started before sources had their own video', () => {
       const app = await buildServer(base, db, { strom: new StromClient({ url: 'http://strom.test', key: undefined }) });
       const body = (await app.inject('/api/v1/groups/g-1/playback')).json();
       expect(body.outdated).toBe(true);
-      expect(body.liveMarginMs).toBe(1500);
+      expect(body.liveMarginMs).toBeNull();
       expect(body.sources).toEqual([]);
       expect(body.srtUri).toBe('srt://127.0.0.1:5030?mode=caller');
     } finally {
@@ -210,6 +210,11 @@ describe('goLiveWhenReady', () => {
     ]);
     expect(await goLiveWhenReady(strom, 'f1', 'studio-g-1', opts)).toBe('sent');
     expect(commands).toEqual([{ cmd: 'live', margin_ms: 800 }]);
+  });
+  it('sends live without a margin when none is set (Strom keeps its own)', async () => {
+    const { strom, commands } = fakeStrom([{ ok: true, body: { speed: 0, live_edge: { frame: 1 } } }]);
+    expect(await goLiveWhenReady(strom, 'f1', 'studio-g-1', { everyMs: 0, timeoutMs: 1000 })).toBe('sent');
+    expect(commands).toEqual([{ cmd: 'live' }]);
   });
   it('reads the live edge and speed from the typed state of the deployed Strom', async () => {
     const { strom, commands } = fakeStrom([

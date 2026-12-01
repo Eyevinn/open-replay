@@ -56,7 +56,8 @@ const playbackSchema = z.discriminatedUnion('running', [
     /** The clip players this replay has, and the mixer input each is on, so a program or preview index past the cameras can be named. */
     clipPlayers: z.array(z.object({ player: z.enum(['a', 'b']), index: z.number().int(), label: z.string() })),
     /** How far behind the live edge `live` parks the cursor, in ms. The studio uses the same value for its own live commands. */
-    liveMarginMs: z.number().int(),
+    /** Null when none is set: Strom's own margin applies and a caller sends `live` without one. */
+    liveMarginMs: z.number().int().nullable(),
     /** The SRT address the program goes to. */
     srtUri: z.string().nullable(),
     /** True for a replay started before it had source, preview and program video: it has to be started again to be driven here. */
@@ -188,7 +189,7 @@ async function runningKeys(db: Db | undefined, groupId: string, flow: StromFlow 
   }
 }
 
-async function describe(strom: StromClient, flow: StromFlow | undefined, groupId: string, liveMarginMs: number, keys: Map<string, string> = new Map()): Promise<Playback> {
+async function describe(strom: StromClient, flow: StromFlow | undefined, groupId: string, liveMarginMs: number | undefined, keys: Map<string, string> = new Map()): Promise<Playback> {
   if (!flow) return { running: false };
   const mixer = await mixerState(strom, flow);
   const blocks = flow.blocks ?? [];
@@ -212,7 +213,7 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, groupId
     cameras: players.map((b, i) => ({ index: i, label: b.name ?? `Source ${i + 1}`, flowId: flowIdOf(b), key: keys.get(flowIdOf(b) ?? '') ?? null })),
     mixer,
     clipPlayers,
-    liveMarginMs,
+    liveMarginMs: liveMarginMs ?? null,
     srtUri: typeof srt === 'string' ? srt : null,
     outdated: players.length > 0 && (sources.length === 0 || !hasPreview || !hasProgram),
   };
@@ -228,7 +229,7 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
   const r = app.withTypeProvider<ZodTypeProvider>();
   const params = z.object({ groupId: z.string().min(1) });
   const error = z.object({ error: z.string() });
-  const { strom, tams, oscAccessToken, encoderPreference, liveMarginMs = 1500 } = opts.services;
+  const { strom, tams, oscAccessToken, encoderPreference, liveMarginMs } = opts.services;
   const notReady = 'Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to run replays.';
   const failed = (err: unknown) => `Strom could not be reached: ${err instanceof Error ? err.message : String(err)}`;
 
@@ -345,7 +346,7 @@ export interface StartRequest {
  * ready. Throws when Strom cannot be reached or refuses; answers the flow id and the status.
  */
 export async function startReplayFlow(services: Services, req: StartRequest, log: (msg: string) => void = () => undefined): Promise<{ flowId: string; status: Playback }> {
-  const { strom, tams, oscAccessToken, encoderPreference, liveMarginMs = 1500 } = services;
+  const { strom, tams, oscAccessToken, encoderPreference, liveMarginMs } = services;
   if (!strom || !tams || !oscAccessToken) throw new Error('Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to run replays.');
   const old = flowOf(await listFlows(strom), req.groupId);
   if (old) await removeFlow(strom, old.id);

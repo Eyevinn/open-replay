@@ -37,13 +37,13 @@ export function Groups() {
           {error}
         </p>
       )}
-      {sets.length === 0 && setsState.status === 'ok' ? (
+      {sets.every((g) => g.saved === false) && setsState.status === 'ok' ? (
         <Empty title="Make your first replay" action={<a className="btn primary" href={href('groups/new')}>New replay</a>}>
           Pick an Open Live production, a tag or some streams. The replay keeps working when the production is restarted.
         </Empty>
       ) : (
         <div className="cards">
-          {sets.map((g) => (
+          {sets.filter((g) => g.saved !== false).map((g) => (
             <article key={g.id} className="card">
               <div className="card-head">
                 <h2>{g.name}</h2>

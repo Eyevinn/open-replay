@@ -55,3 +55,18 @@ describe('selectorSummary', () => {
     expect(selectorSummary({ kind: 'endpoints', flowIds: ['a', 'b'] })).toBe('2 named streams')
   })
 })
+
+describe('replays that are not kept', () => {
+  it('leaves a replay made only to be run now off the list', () => {
+    h.sets = [set('rs-1', 'Cup final', { kind: 'tags', tags: ['a=b'] }), { ...set('rs-2', 'Run now', { kind: 'tags', tags: ['c=d'] }), saved: false }]
+    render(<Groups />)
+    expect(screen.getByText('Cup final')).toBeTruthy()
+    expect(screen.queryByText('Run now')).toBeNull()
+  })
+
+  it('shows the empty page when every replay is a throwaway', () => {
+    h.sets = [{ ...set('rs-2', 'Run now', { kind: 'tags', tags: ['c=d'] }), saved: false }]
+    render(<Groups />)
+    expect(screen.getByText('Make your first replay')).toBeTruthy()
+  })
+})

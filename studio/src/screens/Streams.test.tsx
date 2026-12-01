@@ -1,14 +1,24 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mk = (id: string, tags: Record<string, string>, startedAt = 0, endedAt = 1) => ({ id, label: id === 'a' || id === 'b' ? `Cup final – ${id}` : `Label ${id}`, tags, format: '720p25', hasAudio: true, startedAt, endedAt, lagMs: 0 })
 const streams = vi.hoisted(() => [] as unknown[])
-vi.mock('../state/store', () => ({ useData: () => ({ store: { status: 'ok', streams } }), isLive: () => false }))
+const createSet = vi.hoisted(() => vi.fn())
+const start = vi.hoisted(() => vi.fn())
+const outputs = [
+  { id: 'o1', name: 'Open Replay PGM', uri: 'srt://127.0.0.1:5030?mode=caller' },
+  { id: 'o2', name: 'Empty', uri: '' },
+]
+vi.mock('../state/store', () => ({ useData: () => ({ store: { status: 'ok', streams }, outputs }), isLive: () => false, actions: { createSet } }))
+vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: start }))
 
-import { takeReplayFlowIds, takeReplayPrefill } from '../lib/productionTags'
+import { takeReplayPrefill } from '../lib/productionTags'
+import { StartRefused } from '../lib/replaySetsApi'
 import { Streams } from './Streams'
 
 beforeEach(() => {
+  createSet.mockReset().mockResolvedValue('rs-1')
+  start.mockReset().mockResolvedValue({})
   streams.length = 0
   streams.push(mk('a', { 'openlive-production': 'p1', 'openlive-role': 'iso' }), mk('b', { 'openlive-production': 'p1', 'openlive-role': 'pgm' }), mk('c', { production: 'old' }, 0, 600_000), mk('d', {}, 300_000, 900_000))
   window.location.hash = '#/streams'
@@ -54,32 +64,98 @@ describe('the count and the page actions', () => {
   })
 })
 
-describe('picking streams one by one', () => {
+describe('the replay panel', () => {
   const tick = (label: string) => fireEvent.click(screen.getByRole('checkbox', { name: `Select ${label}` }))
+  const panel = () => screen.getByRole('complementary', { name: 'Replay' })
+  const pasteSrt = (v = 'srt://host:5030?mode=caller') => fireEvent.change(screen.getByLabelText('Or an SRT address'), { target: { value: v } })
 
-  it('shows the button only with a stream ticked, and hands the ids to New replay', () => {
+  it('appears once a stream is ticked, with the name, the cameras and the output as separate sections', () => {
     render(<Streams />)
-    expect(screen.queryByRole('button', { name: /Start replay/ })).toBeNull()
+    expect(screen.queryByRole('complementary', { name: 'Replay' })).toBeNull()
     tick('Label c')
     tick('Label d')
-    fireEvent.click(screen.getByRole('button', { name: 'Start replay (2)' }))
-    expect(window.location.hash).toBe('#/groups/new')
-    expect(takeReplayFlowIds()).toEqual(['c', 'd'])
+    expect(screen.getByRole('heading', { name: 'Replay' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /^Cameras \(2\)/ })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Output' })).toBeTruthy()
+    expect(panel().textContent).toContain('Label c')
+    expect(panel().textContent).toContain('Footage for all of them together: 5 min')
   })
 
-  it('says how long the picked streams overlap, or that they do not', () => {
+  it('says when the picked streams were not recorded at the same time, and refuses to start them', () => {
     render(<Streams />)
-    tick('Label c')
     tick('Label d')
-    expect(screen.getByRole('status').textContent).toBe('Footage for all of them together: 5 min')
     tick('Cup final – a')
-    expect(screen.getByRole('status').textContent).toBe('These were not recorded at the same time.')
+    expect(panel().textContent).toContain('These were not recorded at the same time.')
+    pasteSrt()
+    expect((screen.getByRole('button', { name: 'Start replay' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('clears the picks', () => {
+  it('removes a camera, and clears them all', () => {
     render(<Streams />)
     tick('Label c')
+    tick('Label d')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Label c' }))
+    expect(panel().textContent).not.toContain('Label c')
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
-    expect(screen.queryByRole('button', { name: /Start replay/ })).toBeNull()
+    expect(screen.queryByRole('complementary', { name: 'Replay' })).toBeNull()
+  })
+
+  it('needs an output before it starts: a saved one or a pasted SRT address', () => {
+    render(<Streams />)
+    tick('Label c')
+    const startBtn = screen.getByRole('button', { name: 'Start replay' }) as HTMLButtonElement
+    expect(startBtn.disabled).toBe(true)
+    expect(screen.queryByRole('option', { name: 'Empty' })).toBeNull()
+    fireEvent.change(screen.getByLabelText('Send the program to'), { target: { value: 'o1' } })
+    expect(startBtn.disabled).toBe(false)
+    fireEvent.change(screen.getByLabelText('Send the program to'), { target: { value: '' } })
+    pasteSrt('http://nope')
+    expect(startBtn.disabled).toBe(true)
+    expect(screen.getByText('An SRT address starts with srt://')).toBeTruthy()
+    pasteSrt()
+    expect(startBtn.disabled).toBe(false)
+  })
+
+  it('makes the replay with a name it makes up, starts it on the output, and opens the replay page', async () => {
+    render(<Streams />)
+    tick('Label c')
+    tick('Label d')
+    fireEvent.change(screen.getByLabelText('Send the program to'), { target: { value: 'o1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start replay' }))
+    await waitFor(() => expect(window.location.hash).toBe('#/replay/rs-1'))
+    expect(createSet).toHaveBeenCalledWith(expect.stringMatching(/^Replay \d\d:\d\d$/), { kind: 'endpoints', flowIds: ['c', 'd'] }, true)
+    expect(start).toHaveBeenCalledWith('rs-1', 'srt://127.0.0.1:5030?mode=caller')
+  })
+
+  it('uses the name typed, and does not list the replay when Save replay is off', async () => {
+    render(<Streams />)
+    tick('Label c')
+    fireEvent.change(screen.getByLabelText('Name (optional)'), { target: { value: 'Cup final' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Save replay' }))
+    expect(screen.queryByRole('button', { name: 'Save without starting' })).toBeNull()
+    pasteSrt()
+    fireEvent.click(screen.getByRole('button', { name: 'Start replay' }))
+    await waitFor(() => expect(start).toHaveBeenCalled())
+    expect(createSet).toHaveBeenCalledWith('Cup final', { kind: 'endpoints', flowIds: ['c'] }, false)
+  })
+
+  it('saves without starting, and opens the replay under Replays', async () => {
+    render(<Streams />)
+    tick('Label c')
+    fireEvent.click(screen.getByRole('button', { name: 'Save without starting' }))
+    await waitFor(() => expect(window.location.hash).toBe('#/groups/rs-1'))
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('shows why a start was refused, and tries again on the replay it already made', async () => {
+    start.mockRejectedValueOnce(new StartRefused('refused', { ok: false, problems: [], cameras: [{ key: 'k', label: 'Label c', flowId: 'c', ok: false, reason: 'no_footage', message: 'The stream has no recording yet.' }] }))
+    render(<Streams />)
+    tick('Label c')
+    pasteSrt()
+    fireEvent.click(screen.getByRole('button', { name: 'Start replay' }))
+    expect(await screen.findByText('Label c: The stream has no recording yet.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Start replay' }))
+    await waitFor(() => expect(window.location.hash).toBe('#/replay/rs-1'))
+    expect(createSet).toHaveBeenCalledTimes(1)
   })
 })

@@ -45,6 +45,8 @@ export interface ReplaySet {
   selector: Selector
   /** Edits by camera key (`video_in_N` for a production, else the flow id). */
   cameras: Record<string, CameraEdit>
+  /** Listed under Replays. `false` for a replay made only to be run now. Absent counts as saved. */
+  saved?: boolean
   createdAt: string
 }
 

@@ -279,8 +279,8 @@ export const actions = {
    * Make a replay set on the API (ADR-0006) and answer its id, which is the replay's group id. A new set gets a playlist
    * (#10) and the Settings' mark tags, as a new group did. Rejects when the API refused.
    */
-  async createSet(name: string, selector: Selector): Promise<string> {
-    const created = await replaySetsApi.create(name, selector)
+  async createSet(name: string, selector: Selector, saved = true): Promise<string> {
+    const created = await replaySetsApi.create(name, selector, saved)
     sets = [created, ...sets.filter((x) => x.id !== created.id)]
     publish()
     actions.createPlaylist('New playlist', created.id, { autoPlay: true }) // a replay always has at least one playlist (#10)

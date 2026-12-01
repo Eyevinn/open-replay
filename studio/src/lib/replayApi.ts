@@ -1,5 +1,8 @@
 import { api, API_URL } from './api'
 
+/** An address on the API, whole: the replay screen opens WebSockets and video from it, and those need an absolute address even when the API is this page's own origin. */
+const onApi = (path: string) => new URL(`${API_URL}${path}`, window.location.href).href
+
 /** A source of the running replay, with its own video. */
 export interface ReplaySource {
   index: number
@@ -48,10 +51,10 @@ const resolve = (p: Playback): ReplayStatus =>
         flowId: p.flowId,
         state: p.state,
         group: p.group,
-        stromUrl: `${API_URL}${p.stromPath}`,
-        previewUrl: `${API_URL}${p.previewPath}`,
-        programUrl: p.programPath ? `${API_URL}${p.programPath}` : null, // absent on a backend from before the program video
-        sources: p.sources.map((s) => ({ index: s.index, label: s.label, url: `${API_URL}${s.path}` })),
+        stromUrl: onApi(p.stromPath),
+        previewUrl: onApi(p.previewPath),
+        programUrl: p.programPath ? onApi(p.programPath) : null, // absent on a backend from before the program video
+        sources: p.sources.map((s) => ({ index: s.index, label: s.label, url: onApi(s.path) })),
         cameras: p.cameras ?? [],
         previewCamera: p.previewCamera ?? null,
         mixer: p.mixer,
@@ -67,6 +70,9 @@ const path = (groupId: string) => `/groups/${encodeURIComponent(groupId)}/playba
 export const replayStatus = async (groupId: string) => resolve(await api<Playback>(path(groupId)))
 
 // A replay is started from its replay set: `startReplay` in `replaySetsApi.ts`.
+
+/** The ids of the replays running on Strom now, in one call. */
+export const runningReplays = async (): Promise<string[]> => (await api<{ groups: string[] }>('/playback/running')).groups
 
 export const stopReplay = async (groupId: string) => resolve(await api<Playback>(path(groupId), { method: 'DELETE' }))
 

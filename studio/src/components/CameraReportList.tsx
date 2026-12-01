@@ -1,4 +1,5 @@
 import { Pill } from './Bits'
+import { formatSpan } from '../lib/productionTags'
 import type { SetReport } from '../lib/replaySetsApi'
 
 /** What the backend found for a replay set, one line per camera: its key, its name, its size, and whether it passed the check. */
@@ -10,6 +11,7 @@ export function CameraReportList({ report }: { report: SetReport }) {
           {p}
         </p>
       ))}
+      {report.overlapMs !== undefined && report.overlapMs > 0 && <p className="muted small">All cameras have footage for {formatSpan(report.overlapMs)} together.</p>}
       {report.cameras.length > 0 && (
         <table className="table">
           <thead>

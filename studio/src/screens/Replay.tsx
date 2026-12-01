@@ -93,7 +93,7 @@ export function Replay({ groupId, panel }: { groupId?: string; panel?: PanelId }
     }
   }
   const start = () => {
-    if (!output) return setError('Choose an output first.')
+    if (!output) return void run(() => startReplay(id)) // no output: the replay is only on the replay page
     if (!output.uri.trim()) return setError(`${output.name} has no SRT address yet. Set one under Outputs.`)
     void run(() => startReplay(id, output.uri.trim()))
   }
@@ -131,7 +131,7 @@ export function Replay({ groupId, panel }: { groupId?: string; panel?: PanelId }
           <label className="field">
             <span>Send the program to</span>
             <select value={output?.id ?? ''} disabled={busy} onChange={(e) => setOutputId(e.target.value)}>
-              <option value="">{outputs.length === 0 ? 'No outputs yet' : 'Choose an output…'}</option>
+              <option value="">No output</option>
               {outputs.map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.name}

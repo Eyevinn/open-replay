@@ -21,8 +21,8 @@ export interface Stream {
 
 /** How a replay finds its cameras (ADR-0006): the backend resolves it in the TAMS store each time a replay starts. */
 export type Selector =
-  /** Every stream carrying one tag, as `key=value`. */
-  | { kind: 'tag'; tag: string }
+  /** Every stream carrying all of one to four tags, each `key=value` (ADR-0008). The backend reads an older one-tag set as a list of one. */
+  | { kind: 'tags'; tags: string[] }
   /** TAMS flows named one by one. */
   | { kind: 'endpoints'; flowIds: string[] }
 
@@ -45,6 +45,10 @@ export interface ReplaySet {
   selector: Selector
   /** Edits by camera key (`video_in_N` for a production, else the flow id). */
   cameras: Record<string, CameraEdit>
+  /** Listed under Replays. `false` for a replay made only to be run now. Absent counts as saved. */
+  saved?: boolean
+  /** The TAMS connection the replay reads (ADR-0009); absent: the Default one. */
+  connectionId?: string
   createdAt: string
 }
 
@@ -122,7 +126,6 @@ export interface Output {
 export interface Settings {
   /** The tags offered on marks and clips. */
   markTags: string[]
-  openLive: { enabled: boolean; url: string }
   /** What a single clip does when it ends (#11); kept in this browser. Hold the last frame when absent. */
   clipEndAction?: EndAction
   /** Seconds after Out (#11), kept in whole frames at the group's frame rate. Absent until set: one second then. */

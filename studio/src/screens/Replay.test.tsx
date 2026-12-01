@@ -36,7 +36,7 @@ vi.mock('../lib/replayV3/useReplayV3', () => ({
 }))
 vi.mock('../state/store', () => ({
   actions: { setCameras: () => {} },
-  useData: () => ({ settings: {}, marks: [], clips: [], playlists: [], library: { status: 'loading' }, sets: [{ id: 'g1', name: 'Semi-final', gateway: 'tams.test', selector: { kind: 'tag', tag: 'a=b' }, cameras: {}, createdAt: '' }], setsState: { status: 'ok', error: '' }, outputs: [{ id: 'o1', name: 'Slot 1', uri: 'srt://127.0.0.1:5031?mode=caller' }] }),
+  useData: () => ({ settings: {}, marks: [], clips: [], playlists: [], library: { status: 'loading' }, sets: [{ id: 'g1', name: 'Semi-final', gateway: 'tams.test', selector: { kind: 'tags', tags: ['a=b'] }, cameras: {}, createdAt: '' }], setsState: { status: 'ok', error: '' }, outputs: [{ id: 'o1', name: 'Slot 1', uri: 'srt://127.0.0.1:5031?mode=caller' }] }),
 }))
 
 import { resetOverlays } from '../replayPage/overlays/overlayStore'
@@ -175,6 +175,15 @@ describe('starting a stopped replay', () => {
     await chooseAndStart()
     await waitFor(() => expect(startReplay).toHaveBeenCalledWith('g1', 'srt://127.0.0.1:5031?mode=caller'))
     expect(await screen.findByText('Connected')).toBeTruthy()
+  })
+
+  it('starts without an output when none is chosen', async () => {
+    vi.mocked(startReplay).mockResolvedValue({ ...running, srtUri: null })
+    vi.mocked(replayStatus).mockResolvedValue({ running: false })
+    render(<Replay groupId="g1" />)
+    await screen.findByLabelText('Send the program to')
+    fireEvent.click(screen.getByRole('button', { name: 'Start replay' }))
+    await waitFor(() => expect(startReplay).toHaveBeenCalledWith('g1'))
   })
 
   it('names each camera that failed the check when the backend refuses the start, and stays on the start screen', async () => {

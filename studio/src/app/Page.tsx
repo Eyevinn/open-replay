@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 
-/** The frame every screen sits in: a title row with optional actions, then the content. */
-export function Page({ title, subtitle, actions, children }: { title: string; subtitle?: string; actions?: ReactNode; children: ReactNode }) {
+/** The frame every screen sits in: a title row with optional actions, then the content. `wide` lets it use the full width of the window. */
+export function Page({ title, subtitle, actions, wide, children }: { title: string; subtitle?: string; actions?: ReactNode; wide?: boolean; children: ReactNode }) {
   return (
-    <section className="page">
+    <section className={wide ? 'page wide' : 'page'}>
       <div className="page-head">
         <div>
           <h1>{title}</h1>

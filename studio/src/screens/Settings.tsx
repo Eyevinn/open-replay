@@ -5,7 +5,49 @@ import { Pill } from '../components/Bits'
 import { actions, useData } from '../state/store'
 
 export function SettingsScreen() {
-  const { settings, store } = useData()
+  const { settings, store, connections, connectionId } = useData()
+  const [newName, setNewName] = useState('')
+  const [newUrl, setNewUrl] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [connError, setConnError] = useState('')
+  const [testing, setTesting] = useState<string | null>(null)
+  const [tested, setTested] = useState<Record<string, { ok: boolean; latencyMs?: number; error?: string }>>({})
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
+
+  const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+  const add = async () => {
+    setAdding(true)
+    setConnError('')
+    try {
+      await actions.addConnection(newName.trim(), newUrl.trim())
+      setNewName('')
+      setNewUrl('')
+    } catch (e) {
+      setConnError(message(e))
+    } finally {
+      setAdding(false)
+    }
+  }
+  const test = async (id: string) => {
+    setTesting(id)
+    try {
+      const result = await actions.testConnection(id)
+      setTested((t) => ({ ...t, [id]: result }))
+    } catch (e) {
+      setTested((t) => ({ ...t, [id]: { ok: false, error: message(e) } }))
+    } finally {
+      setTesting(null)
+    }
+  }
+  const remove = async (id: string) => {
+    setConfirmRemove(null)
+    setConnError('')
+    try {
+      await actions.removeConnection(id)
+    } catch (e) {
+      setConnError(message(e))
+    }
+  }
   const [tag, setTag] = useState('')
   const [tagError, setTagError] = useState('')
   const [confirmReset, setConfirmReset] = useState(false)
@@ -22,16 +64,62 @@ export function SettingsScreen() {
   return (
     <Page title="Settings">
       <section className="panel">
-        <h2>Store</h2>
-        <p className="muted">The TAMS store that holds the recordings. Its address and access are set where the studio runs, not here.</p>
-        <p>
-          {store.status === 'ok' && <Pill tone="ok">Connected</Pill>}
-          {store.status === 'loading' && <Pill>Connecting</Pill>}
-          {store.status === 'error' && <Pill tone="bad">Not reachable</Pill>}{' '}
-          <span className="muted small">
-            {store.status === 'error' ? store.error : `${store.streams.length} stream${store.streams.length === 1 ? '' : 's'} with recordings`}
-          </span>
+        <h2>TAMS stores</h2>
+        <p className="muted">
+          The stores that hold the recordings. The Default one is set where the backend runs. A store you add is read with the backend's own OSC access token, so only OSC TAMS gateways are accepted, and nothing secret is kept here.
         </p>
+        <ul className="rp-list">
+          {connections.map((c) => (
+            <li key={c.id} className="conn-row">
+              <span className="strong">{c.name}</span>
+              {c.readOnly && <Pill>Default</Pill>}
+              {c.id === connectionId && store.status === 'ok' && <Pill tone="ok">Showing · {store.streams.length} stream{store.streams.length === 1 ? '' : 's'}</Pill>}
+              {c.id === connectionId && store.status === 'error' && <Pill tone="bad">Not reachable</Pill>}
+              <span className="muted small conn-url">{c.gatewayUrl}</span>
+              <button className="ghost" onClick={() => void test(c.id)} disabled={testing === c.id}>
+                {testing === c.id ? 'Testing…' : 'Test'}
+              </button>
+              {tested[c.id] && (
+                <span className={tested[c.id]!.ok ? 'muted small' : 'error small'} role="status">
+                  {tested[c.id]!.ok ? `Works (${tested[c.id]!.latencyMs} ms)` : tested[c.id]!.error}
+                </span>
+              )}
+              {!c.readOnly &&
+                (confirmRemove === c.id ? (
+                  <span className="confirm">
+                    Delete this store?
+                    <button className="danger" onClick={() => void remove(c.id)}>
+                      Delete store
+                    </button>
+                    <button onClick={() => setConfirmRemove(null)}>Keep</button>
+                  </span>
+                ) : (
+                  <button className="ghost" aria-label={`Delete ${c.name}`} onClick={() => setConfirmRemove(c.id)}>
+                    <Icon name="trash" size={16} />
+                  </button>
+                ))}
+            </li>
+          ))}
+          {connections.length === 0 && <li className="muted">No store is set. Set TAMS_GATEWAY_URL where the backend runs, or add one below.</li>}
+        </ul>
+        {connError && (
+          <p className="error" role="alert">
+            {connError}
+          </p>
+        )}
+        <div className="form-row">
+          <label className="field">
+            <span>Name</span>
+            <input type="text" value={newName} placeholder="Dev store" onChange={(e) => setNewName(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>Gateway address</span>
+            <input type="text" value={newUrl} placeholder="https://tenant-name.eyevinn-tams-gateway.auto.prod.osaas.io" onChange={(e) => setNewUrl(e.target.value)} />
+          </label>
+          <button className="primary" disabled={adding || !newName.trim() || !newUrl.trim()} onClick={() => void add()}>
+            {adding ? 'Adding…' : 'Add store'}
+          </button>
+        </div>
       </section>
 
       <section className="panel">
@@ -58,20 +146,6 @@ export function SettingsScreen() {
           <p className="error" role="alert">
             {tagError}
           </p>
-        )}
-      </section>
-
-      <section className="panel">
-        <h2>Integrations</h2>
-        <label className="check">
-          <input type="checkbox" checked={settings.openLive.enabled} onChange={(e) => actions.updateSettings({ openLive: { ...settings.openLive, enabled: e.target.checked } })} /> Link Open Live
-        </label>
-        <p className="muted small">Optional. Open Replay works on any TAMS store. Linking Open Live lets an output take the replay on air and read its tally.</p>
-        {settings.openLive.enabled && (
-          <label className="field">
-            <span>Open Live address</span>
-            <input type="text" value={settings.openLive.url} placeholder="https://openlive.example.com" onChange={(e) => actions.updateSettings({ openLive: { ...settings.openLive, url: e.target.value } })} />
-          </label>
         )}
       </section>
 

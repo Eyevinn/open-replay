@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { DEFAULT_AUDIO_TRACKS, type CameraEdit, type Clip, type Mark, type Output, type Playlist, type ReplaySet, type Selector, type Settings, type Stream, type UserData } from '../model'
-import { fetchStreams } from './tams'
+import { createConnection, deleteConnection, fetchConnections, fetchStreams, renameConnection, testConnection, type Connection } from './tams'
 import { libraryApi, libraryId } from '../lib/libraryApi'
 import { replaySetsApi } from '../lib/replaySetsApi'
 import { addMs } from '../lib/replayV3/ns'
@@ -17,7 +17,7 @@ export const DEFAULT_OUTPUTS: Output[] = [
 ]
 
 function emptyUserData(): UserData {
-  return { marks: [], clips: [], playlists: [], outputs: DEFAULT_OUTPUTS, settings: { markTags: DEFAULT_MARK_TAGS, openLive: { enabled: false, url: '' } } }
+  return { marks: [], clips: [], playlists: [], outputs: DEFAULT_OUTPUTS, settings: { markTags: DEFAULT_MARK_TAGS } }
 }
 
 function load(): UserData {
@@ -30,6 +30,8 @@ function load(): UserData {
       delete saved.channels
       // Groups used to be kept here, with stream ids that went stale (ADR-0006). Replay sets live on the API now, and the old groups are dropped.
       delete saved.groups
+      // The Open Live link setting is gone from Settings; drop what an earlier version saved.
+      if (saved.settings) delete (saved.settings as { openLive?: unknown }).openLive
       // Marks, clips and playlists used to live here; they live on the API now, and the old ones are dropped.
       return { ...saved, marks: [], clips: [], playlists: [] }
     }
@@ -45,6 +47,19 @@ const listeners = new Set<() => void>()
 /** What the store (TAMS) holds, as last read. */
 export type StoreState = { status: 'loading' | 'ok' | 'error'; streams: Stream[]; error: string; updatedAt: number | null }
 let store: StoreState = { status: 'loading', streams: [], error: '', updatedAt: null }
+
+// ---- TAMS connections (ADR-0009): which store the Streams page shows, and the replays made from it use ----
+const CONNECTION_KEY = 'open-replay-studio.connection'
+let connections: Connection[] = []
+let connectionId = (() => {
+  try {
+    return localStorage.getItem(CONNECTION_KEY) ?? ''
+  } catch {
+    return ''
+  }
+})()
+/** Counts the changes of the chosen store, so a read that began before a change is ignored when it ends. */
+let streamsGen = 0
 
 /** Whether marks, clips and playlists have been read from the API, and what went wrong if not. */
 export type LibraryState = { status: 'loading' | 'ok' | 'error'; error: string }
@@ -62,10 +77,10 @@ let setsState: SetsState = { status: 'loading', error: '' }
  */
 let tally = false
 
-type Snapshot = UserData & { store: StoreState; library: LibraryState; tally: boolean; sets: ReplaySet[]; setsState: SetsState }
-let snapshot: Snapshot = { ...data, store, library, tally, sets, setsState }
+type Snapshot = UserData & { store: StoreState; library: LibraryState; tally: boolean; sets: ReplaySet[]; setsState: SetsState; connections: Connection[]; connectionId: string }
+let snapshot: Snapshot = { ...data, store, library, tally, sets, setsState, connections, connectionId }
 const publish = () => {
-  snapshot = { ...data, store, library, tally, sets, setsState }
+  snapshot = { ...data, store, library, tally, sets, setsState, connections, connectionId }
   listeners.forEach((l) => l())
 }
 
@@ -169,13 +184,32 @@ const LIBRARY_REFRESH_MS = 10_000
 export async function refreshStreams() {
   if (reading) return
   reading = true
+  const gen = streamsGen
   try {
-    const streams = await fetchStreams()
-    store = { status: 'ok', streams, error: '', updatedAt: Date.now() }
+    const streams = await fetchStreams(connectionId)
+    if (gen === streamsGen) store = { status: 'ok', streams, error: '', updatedAt: Date.now() }
   } catch (err) {
-    store = { ...store, status: 'error', error: err instanceof Error ? err.message : String(err) }
+    if (gen === streamsGen) store = { ...store, status: 'error', error: err instanceof Error ? err.message : String(err) }
   } finally {
     reading = false
+  }
+  publish()
+  // The store was changed while this one was being read: read the chosen one now.
+  if (gen !== streamsGen) void refreshStreams()
+}
+
+/** Read the list of stores. A chosen store that is gone (deleted elsewhere) is dropped for the first one. */
+export async function loadConnections() {
+  try {
+    connections = await fetchConnections()
+  } catch {
+    return // the list stays as it was; the stream read says what is wrong
+  }
+  if (connections.length > 0 && !connections.some((c) => c.id === connectionId)) {
+    connectionId = connections[0]!.id
+    streamsGen++
+    store = { status: 'loading', streams: [], error: '', updatedAt: null }
+    void refreshStreams()
   }
   publish()
 }
@@ -183,6 +217,7 @@ export async function refreshStreams() {
 const subscribe = (l: () => void) => {
   listeners.add(l)
   if (listeners.size === 1) {
+    void loadConnections()
     void refreshStreams()
     timer = setInterval(() => void refreshStreams(), REFRESH_MS)
     void loadLibrary()
@@ -271,6 +306,34 @@ function insertClip(clip: Pick<Clip, 'groupId' | 'streamId' | 'inT' | 'outT' | '
 }
 
 export const actions = {
+  /** Show another TAMS store: the Streams page and the replays made from it use it from now on. */
+  selectConnection(id: string) {
+    if (id === connectionId) return
+    connectionId = id
+    try {
+      localStorage.setItem(CONNECTION_KEY, id)
+    } catch {
+      // The choice just does not survive a reload.
+    }
+    streamsGen++
+    store = { status: 'loading', streams: [], error: '', updatedAt: null }
+    publish()
+    void refreshStreams()
+  },
+  async addConnection(name: string, gatewayUrl: string): Promise<Connection> {
+    const made = await createConnection(name, gatewayUrl)
+    await loadConnections()
+    return made
+  },
+  async renameConnection(id: string, name: string) {
+    await renameConnection(id, name)
+    await loadConnections()
+  },
+  async removeConnection(id: string) {
+    await deleteConnection(id)
+    await loadConnections()
+  },
+  testConnection,
   /** The running replay's cameras: set by the replay page, read when a clip is saved. */
   setCameras(groupId: string, cameras: { flowId: string | null; key: string | null }[]) {
     cameraKeys.set(groupId, new Map(cameras.flatMap((c) => (c.flowId && c.key ? [[c.flowId, c.key] as const] : []))))
@@ -279,8 +342,8 @@ export const actions = {
    * Make a replay set on the API (ADR-0006) and answer its id, which is the replay's group id. A new set gets a playlist
    * (#10) and the Settings' mark tags, as a new group did. Rejects when the API refused.
    */
-  async createSet(name: string, selector: Selector): Promise<string> {
-    const created = await replaySetsApi.create(name, selector)
+  async createSet(name: string, selector: Selector, saved = true, onConnection?: string): Promise<string> {
+    const created = await replaySetsApi.create(name, selector, saved, onConnection)
     sets = [created, ...sets.filter((x) => x.id !== created.id)]
     publish()
     actions.createPlaylist('New playlist', created.id, { autoPlay: true }) // a replay always has at least one playlist (#10)

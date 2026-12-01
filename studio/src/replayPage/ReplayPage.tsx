@@ -272,7 +272,7 @@ export function ReplayPage({
     session &&
     ask(
       { title: 'Restart the replay?', text: 'The program output stops for about 10 seconds.', ok: 'Restart replay' },
-      () => void run('restarting', () => startReplay(session.groupId, session.srtUri ?? '')),
+      () => void run('restarting', () => startReplay(session.groupId, session.srtUri ?? undefined)),
     )
 
   // The active screen's marks: what `[` `]` use, and what the Marks tab (#64) lists and goes by.
@@ -367,8 +367,7 @@ export function ReplayPage({
               <button
                 type="button"
                 className="rp-hbtn"
-                disabled={call !== null || !session.srtUri}
-                title={session.srtUri ? undefined : 'This replay has no output address, so it cannot be restarted from here.'}
+                disabled={call !== null}
                 onClick={restart}
               >
                 {call === 'restarting' ? 'Restarting…' : 'Restart replay'}

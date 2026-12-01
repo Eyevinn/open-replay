@@ -5,14 +5,14 @@ import { actions } from './store'
 
 afterEach(() => vi.restoreAllMocks())
 
-const made = (id: string) => ({ id, name: 'Match', gateway: 'tams.test', selector: { kind: 'tag' as const, tag: 'a=b' }, cameras: {}, createdAt: '' })
+const made = (id: string) => ({ id, name: 'Match', gateway: 'tams.test', selector: { kind: 'tags' as const, tags: ['a=b'] }, cameras: {}, createdAt: '' })
 
 describe('a new replay starts with the tags in Settings', () => {
   it('createSet adds each markTag to the replay on the server, in order', async () => {
     const created: unknown[][] = []
     vi.spyOn(replaySetsApi, 'create').mockResolvedValue(made('rs-1'))
     vi.spyOn(libraryApi, 'createTag').mockImplementation(async (g, n) => (created.push([g, n]), { name: n, count: 0 }))
-    const id = await actions.createSet('Match', { kind: 'tag', tag: 'a=b' })
+    const id = await actions.createSet('Match', { kind: 'tags', tags: ['a=b'] })
     expect(id).toBe('rs-1')
     await vi.waitFor(() => expect(created).toHaveLength(4))
     expect(created).toEqual([[id, 'Goal'], [id, 'Foul'], [id, 'Offside'], [id, 'Save']])
@@ -26,7 +26,7 @@ describe('a new replay starts with the tags in Settings', () => {
       created.push(n)
       return { name: n, count: 0 }
     })
-    const id = await actions.createSet('Match 2', { kind: 'tag', tag: 'a=b' })
+    const id = await actions.createSet('Match 2', { kind: 'tags', tags: ['a=b'] })
     expect(id).toBe('rs-2')
     await vi.waitFor(() => expect(created).toEqual(['Goal', 'Offside', 'Save']))
     expect(warn).toHaveBeenCalled()
@@ -34,7 +34,7 @@ describe('a new replay starts with the tags in Settings', () => {
   it('a set the API refuses is not made, and nothing is seeded', async () => {
     vi.spyOn(replaySetsApi, 'create').mockRejectedValue(new Error('503'))
     const seed = vi.spyOn(libraryApi, 'createTag')
-    await expect(actions.createSet('Match 3', { kind: 'tag', tag: 'a=b' })).rejects.toThrow('503')
+    await expect(actions.createSet('Match 3', { kind: 'tags', tags: ['a=b'] })).rejects.toThrow('503')
     expect(seed).not.toHaveBeenCalled()
   })
 })

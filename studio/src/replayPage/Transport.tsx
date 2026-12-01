@@ -52,7 +52,7 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, cl
     if (isLive) return
     clipping?.leave() // Back to live, N, Shift+Space and a jump into live end the clip edit
     setResumeSpeed(1)
-    send({ cmd: 'live', margin_ms: pos.marginMs })
+    send({ cmd: 'live' }) // no margin: Strom keeps the group's own (ADR-0008)
   }
   /** Move the playhead by `ms`: the buttons' and Shift+arrows' rule. */
   const jump = (ms: number) => {

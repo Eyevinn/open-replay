@@ -24,6 +24,8 @@ export interface SetReport {
   cameras: CameraReport[]
   /** Problems with the set itself: no camera found, too many. */
   problems: string[]
+  /** How long all cameras have footage for together, in ms; 0 when they do not overlap. Absent for one camera. */
+  overlapMs?: number
 }
 
 /** A start the backend refused because a camera failed the check. `report` says which, and why. */
@@ -40,12 +42,13 @@ export function problemLines(report: SetReport): string[] {
 
 type SetDoc = Omit<ReplaySet, 'createdAt'> & { createdAt: string; rev?: string }
 
-const toSet = (d: SetDoc): ReplaySet => ({ id: d.id, name: d.name, gateway: d.gateway, selector: d.selector, cameras: d.cameras ?? {}, createdAt: d.createdAt })
+const toSet = (d: SetDoc): ReplaySet => ({ id: d.id, name: d.name, gateway: d.gateway, selector: d.selector, cameras: d.cameras ?? {}, saved: d.saved !== false, ...(d.connectionId ? { connectionId: d.connectionId } : {}), createdAt: d.createdAt })
 
 export const replaySetsApi = {
   list: async (): Promise<ReplaySet[]> => (await api<SetDoc[]>('/replay-sets')).map(toSet),
-  create: async (name: string, selector: Selector): Promise<ReplaySet> => toSet(await api<SetDoc>('/replay-sets', { method: 'POST', json: { name, selector } })),
-  patch: async (id: string, patch: { name?: string; cameras?: Record<string, CameraEdit> }): Promise<ReplaySet> =>
+  create: async (name: string, selector: Selector, saved = true, connectionId?: string): Promise<ReplaySet> =>
+    toSet(await api<SetDoc>('/replay-sets', { method: 'POST', json: { name, selector, ...(saved ? {} : { saved }), ...(connectionId && connectionId !== 'default' ? { connectionId } : {}) } })),
+  patch: async (id: string, patch: { name?: string; cameras?: Record<string, CameraEdit>; saved?: boolean }): Promise<ReplaySet> =>
     toSet(await api<SetDoc>(`/replay-sets/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch })),
   remove: (id: string) => api<void>(`/replay-sets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Find and check the cameras of a selector, without saving it. */
@@ -58,9 +61,9 @@ export const replaySetsApi = {
  * Start (or restart) the replay of a set, the program going out over SRT to `srtUri`. The backend finds the cameras again
  * and checks them first; when one fails nothing starts and this throws a `StartRefused` with the report.
  */
-export async function startReplay(setId: string, srtUri: string): Promise<ReplayStatus> {
+export async function startReplay(setId: string, srtUri?: string): Promise<ReplayStatus> {
   try {
-    await api(`/replay-sets/${encodeURIComponent(setId)}/playback`, { method: 'PUT', json: { srtUri } })
+    await api(`/replay-sets/${encodeURIComponent(setId)}/playback`, { method: 'PUT', json: srtUri ? { srtUri } : {} })
   } catch (e) {
     if (e instanceof ApiError && e.status === 409 && e.body && typeof e.body === 'object' && 'report' in e.body) throw new StartRefused(e.message, (e.body as { report: SetReport }).report)
     throw e

@@ -6,7 +6,7 @@ const valid = (uri: string) => uri.trim() === '' || /^srt:\/\/\S+$/.test(uri.tri
 
 /** The places a replay's program can go. Pick one when you start a group. */
 export function Outputs() {
-  const { outputs, settings } = useData()
+  const { outputs } = useData()
 
   return (
     <Page
@@ -43,9 +43,7 @@ export function Outputs() {
         ))}
       </div>
       <p className="hint">
-        {settings.openLive.enabled
-          ? 'Open Live is linked. Point an output at an SRT source in your Open Live production to take the replay on air.'
-          : 'To take a replay on air from Open Live, link it under Settings. Open Replay works without it.'}
+        To take a replay on air from Open Live, point an output at an SRT source in your Open Live production. Open Replay works without it.
       </p>
     </Page>
   )

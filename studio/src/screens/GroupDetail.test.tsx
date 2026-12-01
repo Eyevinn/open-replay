@@ -8,7 +8,7 @@ vi.mock('../lib/replayApi', () => ({ replayStatus: (...a: unknown[]) => replaySt
 vi.mock('../lib/replaySetsApi', () => ({ replaySetsApi: { check: (...a: unknown[]) => check(...a) } }))
 vi.mock('../state/store', () => ({
   useData: () => ({
-    sets: [{ id: 'g1', name: 'Semi-final', gateway: 'tams.test', selector: { kind: 'tag', tag: 'a=b' }, cameras: { video_in_0: { offsetMs: 40 } }, createdAt: '' }],
+    sets: [{ id: 'g1', name: 'Semi-final', gateway: 'tams.test', selector: { kind: 'tags', tags: ['a=b'] }, cameras: { video_in_0: { offsetMs: 40 } }, createdAt: '' }],
     setsState: { status: 'ok', error: '' },
     outputs: [{ id: 'o1', name: 'Open Live slot 1', uri: 'srt://127.0.0.1:5031?mode=caller' }],
   }),

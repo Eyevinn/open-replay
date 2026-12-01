@@ -76,11 +76,11 @@ describe('buttons', () => {
     cleanup()
     const b = setup(PAUSED(3590.04))
     fireEvent.click(screen.getByText('+10 s'))
-    expect(b.send.mock.calls).toEqual([[{ cmd: 'live', margin_ms: 1500 }]])
+    expect(b.send.mock.calls).toEqual([[{ cmd: 'live' }]])
     cleanup()
     const c = setup(PAUSED(3599.96))
     fireEvent.click(screen.getByText('+1 s'))
-    expect(c.send.mock.calls).toEqual([[{ cmd: 'live', margin_ms: 1500 }]])
+    expect(c.send.mock.calls).toEqual([[{ cmd: 'live' }]])
   })
   it('+1 s and +10 s at live do nothing', () => {
     const { send } = setup(LIVE())
@@ -94,7 +94,7 @@ describe('buttons', () => {
     cleanup()
     const b = setup(PAUSED())
     fireEvent.click(screen.getByText('Back to live'))
-    expect(b.send).toHaveBeenCalledWith({ cmd: 'live', margin_ms: 1500 })
+    expect(b.send).toHaveBeenCalledWith({ cmd: 'live' })
     expect(a.send).not.toHaveBeenCalled()
   })
   it('play shows the pause icon while playing or live, the play icon while paused', () => {
@@ -143,7 +143,7 @@ describe('keys', () => {
     const { send } = setup(PAUSED())
     down(' ', { shiftKey: true })
     down('n')
-    expect(send.mock.calls).toEqual([[{ cmd: 'live', margin_ms: 1500 }], [{ cmd: 'live', margin_ms: 1500 }]])
+    expect(send.mock.calls).toEqual([[{ cmd: 'live' }], [{ cmd: 'live' }]])
   })
   it('L plays forward at 1x, and a second tap at 2x', () => {
     const { send, again } = setup(PAUSED())

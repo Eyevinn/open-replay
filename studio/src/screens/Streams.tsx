@@ -42,14 +42,6 @@ export function Streams() {
     <Page
       title="Streams"
       subtitle="Recorded streams in the store. To replay some of them, make a replay from a production, a tag or their ids."
-      actions={
-        <>
-          <span className="muted">{store.status === 'ok' ? `${all.length} in the store` : store.status === 'loading' ? 'Reading the store' : 'Store not reachable'}</span>
-          <a className="btn" href={href('groups/new')}>
-            New replay
-          </a>
-        </>
-      }
     >
       {store.status === 'error' && (
         <p className="notice" role="alert">
@@ -104,7 +96,7 @@ export function Streams() {
                 go('groups/new')
               }}
             >
-              Make replay from selected ({picked.size})
+              Start replay ({picked.size})
             </button>
             <button className="link" onClick={() => setPicked(new Set())}>
               Clear
@@ -124,6 +116,15 @@ export function Streams() {
           <input type="checkbox" checked={liveOnly} onChange={(e) => setLiveOnly(e.target.checked)} /> Live only
         </label>
       </div>
+      <p className="muted" aria-label="Streams in the store">
+        {store.status === 'ok'
+          ? shown.length === all.length
+            ? `${all.length} stream${all.length === 1 ? '' : 's'} in the store`
+            : `${shown.length} of ${all.length} streams in the store`
+          : store.status === 'loading'
+            ? 'Reading the store'
+            : 'Store not reachable'}
+      </p>
       <table className="table">
         <thead>
           <tr>

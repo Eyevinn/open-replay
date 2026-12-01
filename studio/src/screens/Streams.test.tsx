@@ -39,15 +39,30 @@ describe('the production filter', () => {
   })
 })
 
+describe('the count and the page actions', () => {
+  it('says how many streams the store holds above the list, and how many the filters leave', () => {
+    render(<Streams />)
+    expect(screen.getByLabelText('Streams in the store').textContent).toBe('4 streams in the store')
+    pick('openlive-production=p1')
+    expect(screen.getByLabelText('Streams in the store').textContent).toBe('2 of 4 streams in the store')
+  })
+
+  it('has no New replay button; a replay starts from the streams picked', () => {
+    render(<Streams />)
+    expect(screen.queryByRole('link', { name: 'New replay' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Start replay/ })).toBeNull()
+  })
+})
+
 describe('picking streams one by one', () => {
   const tick = (label: string) => fireEvent.click(screen.getByRole('checkbox', { name: `Select ${label}` }))
 
   it('shows the button only with a stream ticked, and hands the ids to New replay', () => {
     render(<Streams />)
-    expect(screen.queryByRole('button', { name: /Make replay from selected/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Start replay/ })).toBeNull()
     tick('Label c')
     tick('Label d')
-    fireEvent.click(screen.getByRole('button', { name: 'Make replay from selected (2)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start replay (2)' }))
     expect(window.location.hash).toBe('#/groups/new')
     expect(takeReplayFlowIds()).toEqual(['c', 'd'])
   })
@@ -65,6 +80,6 @@ describe('picking streams one by one', () => {
     render(<Streams />)
     tick('Label c')
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
-    expect(screen.queryByRole('button', { name: /Make replay from selected/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Start replay/ })).toBeNull()
   })
 })

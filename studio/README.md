@@ -4,23 +4,33 @@ Browser production controller for [Open Replay](https://github.com/Eyevinn/open-
 
 ## Status
 
-Early. The studio has a shell and the screens around the replay screen, **reading the real TAMS store** (streams, their tags and extents) and the replay page for a running group. Outputs and settings are the studio's own data, kept in the browser. Replay sets (how a replay finds its cameras), marks, clips and playlists are kept by the Open Replay API. The object model follows ADR-0001 in the dev team repo (`Eyevinn/agent-team-open-replay-dev`, `docs/decisions/`): the core concept is the **group**, a named, ordered set of recorded streams that share one timeline; ADR-0006 makes it a **replay set** that the backend resolves in the store each time a replay starts, so the studio keeps no stream ids. Open Replay works without Open Live.
+Early. The Studio reads the **real TAMS store** and runs the replay page for a running replay. Outputs and settings are the Studio's own data, kept in the browser. Replay sets (how a replay finds its cameras), marks, clips and playlists are kept by the Open Replay API. The object model follows ADR-0001 in the dev team repo (`Eyevinn/agent-team-open-replay-dev`, `docs/decisions/`): the core concept is the **group**, a set of recorded streams that share one timeline. ADR-0006 makes it a **replay set** that the backend resolves in the store each time a replay starts, so the Studio keeps no stream ids. ADR-0009 lets the store be chosen in the Studio. Open Replay works without Open Live.
 
 | Screen | Route | What it does |
 |---|---|---|
-| Replays (home) | `#/groups` | The replays you can open, and where each one's cameras come from |
-| New replay | `#/groups/new` | Make a replay from an Open Live production, a tag or stream ids, and see the cameras the store holds for it |
+| Replays (home) | `#/groups` | The replays you can open, with a Running marker, Stop replay on each, and Stop all running. New replay goes to Streams |
+| Streams | `#/streams` | Browse what the store holds: a store picker (with more than one store), search, production and tag filters, and a time bar per stream. Tick streams and use the **Replay panel** on the right: an optional name, Save replay, the cameras with how long they overlap, an optional output, and Start replay or Save without starting |
 | Replay (detail) | `#/groups/<id>` | A replay's name, the check of each camera (exists, has footage, same size), each camera's label and offset, and Stop replay |
-| Streams | `#/streams` | Browse what the store holds: tags, format, extent and id |
 | Outputs | `#/outputs` | Named SRT destinations to choose from when starting a replay (two Open Live replay slots to begin with) |
-| Replay | `#/replay/<replay id>` | Choose an output and start the replay (the backend finds and checks the cameras first, and refuses the start naming any that fail). Once it runs (Strom serving replay API v3), the replay page: live, scrub, jog, speed, marks, clips and playlists. Stop replay is on the replay's screen, `#/groups/<id>`, behind a confirmation |
-| Settings | `#/settings` | Store status, mark tags, optional Open Live link, clear studio data |
+| Replay | `#/replay/<replay id>` | Start the replay of a saved replay, with or without an output (the backend finds and checks the cameras first, and refuses the start naming any that fail). Once it runs: live, scrub, jog, speed, marks, clips and playlists |
+| Settings | `#/settings` | **TAMS stores** (add, test and delete; Default comes from the backend), mark tags, clear studio data |
+| New replay (old) | `#/groups/new` | The earlier way: a replay from tags or stream ids. Nothing links to it any more; Streams replaced it |
 
-The old Library, Playlists and Desk screens are gone: clips and playlists are on the replay page. `#/library` and `#/playlists` still open, and go to the replay page when there is exactly one replay, else to Replays. Clips and playlists the old screens kept in the browser are not carried over (they were demo data).
+The old Library, Playlists and Desk screens are gone: clips and playlists are on the replay page. `#/library` and `#/playlists` still open, and go to the replay page when there is exactly one replay, else to Replays.
 
-- The data layer is `src/state/`: the user's outputs and settings are kept in the browser (`localStorage`); replay sets (`src/lib/replaySetsApi.ts`), marks, clips and playlists are kept by the API (`src/lib/libraryApi.ts`) and shown at once, sent in order, and put back to what the API holds if a change is refused. `src/state/tams.ts` reads the TAMS store every 5 s. The studio holds no keys: it calls the Open Replay API (`repos/open-replay`). Served by that API, as in its image (ADR-0010), the Studio calls its own origin and needs no setting; `pnpm dev` talks to `http://localhost:3100`, and `OPEN_REPLAY_API_URL` overrides both (it is read when the Studio is built or started), which reads the store, starts and stops each group's replay on Strom, and proxies the operator screen's WebSocket and video. The OSC access token and the Strom key are set on that API. Starting a replay (the Replay screen of a group) sends its program to the chosen output, for example an Open Live replay slot (`srt://127.0.0.1:5031?mode=caller` for a listener on 5031).
+- The data layer is `src/state/`: outputs and settings, and the chosen store, are kept in the browser (`localStorage`); replay sets (`src/lib/replaySetsApi.ts`), marks, clips and playlists are kept by the API (`src/lib/libraryApi.ts`) and shown at once, sent in order, and put back to what the API holds if a change is refused. `src/state/tams.ts` reads the chosen store every 5 s.
+- The Studio holds no keys. It calls the Open Replay API (`Eyevinn/open-replay`), which reads the stores, starts and stops each replay on Strom, and proxies the replay page's WebSocket and video. The OSC token and the Strom key are set on that API.
 - There is no router library: `src/app/router.ts` is a small hash router.
-- The video comes from a WHEP multiview stream when `OPEN_REPLAY_MULTIVIEW_WHEP_URL` is set (untested against Strom so far). Without it the Studio draws a demo source whose clocks run behind real time by the current offset.
+
+## Configuration and deployment
+
+**The Studio needs no configuration.** In production it is served by the Open Replay API, from the same address, and calls that address (ADR-0010). The
+environment variables, and how to deploy the API and the Studio together as one service on OSC, are in the
+[open-replay README](https://github.com/Eyevinn/open-replay#configuration), which is where they live.
+
+The one setting here is for development: `pnpm dev` talks to the API on `http://localhost:3100`, and `OPEN_REPLAY_API_URL` overrides that
+(see `.env.example`). It is read when the Studio is built or started, so a built Studio cannot be pointed elsewhere afterwards. To check the production
+behaviour locally, build with the address empty (`OPEN_REPLAY_API_URL= pnpm build`) and copy `dist/` to the API's `public/` folder.
 
 ## Develop
 

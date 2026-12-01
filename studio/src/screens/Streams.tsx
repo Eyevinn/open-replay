@@ -59,7 +59,7 @@ export function Streams() {
             <option value="">Any production</option>
             {productions.map((p) => (
               <option key={p.tag} value={p.tag}>
-                {p.tag} ({p.cameras})
+                {p.name ? `${p.name} · ${p.tag}` : p.tag} ({p.cameras})
               </option>
             ))}
           </select>

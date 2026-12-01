@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mk = (id: string, tags: Record<string, string>) => ({ id, label: `Label ${id}`, tags, format: '720p25', hasAudio: true, startedAt: 0, endedAt: 1, lagMs: 0 })
+const mk = (id: string, tags: Record<string, string>) => ({ id, label: id === 'a' || id === 'b' ? `Cup final – ${id}` : `Label ${id}`, tags, format: '720p25', hasAudio: true, startedAt: 0, endedAt: 1, lagMs: 0 })
 const streams = vi.hoisted(() => [] as unknown[])
 vi.mock('../state/store', () => ({ useData: () => ({ store: { status: 'ok', streams } }), isLive: () => false }))
 
@@ -20,11 +20,11 @@ const pick = (value: string) => fireEvent.change(screen.getByLabelText('Filter b
 describe('the production filter', () => {
   it('offers both tag families and narrows the table to one production', () => {
     render(<Streams />)
-    expect(screen.getByRole('option', { name: 'openlive-production=p1 (1)' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Cup final · openlive-production=p1 (1)' })).toBeTruthy()
     expect(screen.getByRole('option', { name: 'production=old (1)' })).toBeTruthy()
     pick('openlive-production=p1')
-    expect(screen.getByText('Label a')).toBeTruthy()
-    expect(screen.getByText('Label b')).toBeTruthy()
+    expect(screen.getByText('Cup final – a')).toBeTruthy()
+    expect(screen.getByText('Cup final – b')).toBeTruthy()
     expect(screen.queryByText('Label c')).toBeNull()
     expect(screen.queryByText('Label d')).toBeNull()
   })

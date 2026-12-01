@@ -1,0 +1,399 @@
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { Icon } from '../app/icons'
+import { href } from '../app/router'
+import type { ReplayV3Client } from '../lib/replayV3/client'
+import { clippingFor, marksFor, useScreenPlayers } from './screens'
+import { useClipping } from './useClipping'
+import { useMarks } from './useMarks'
+import type { Clip } from '../model'
+import { diffMs } from '../lib/replayV3/ns'
+import { startFit, startSoloFit } from './layout'
+import { gridFor, gridVars, onlyShown, PANELS, phoneAreas, popupName, POPUP_SIZE, segmentOf, speedColumnFor, type PanelId } from './panelsLogic'
+import { usePanels } from './usePanels'
+import { OverlayHost } from './overlays'
+import { SpeedFader } from './SpeedFader'
+import { Angles, type AnglesProps } from './Angles'
+import { TakeButton, type TakeProps } from './TakeButton'
+import { useViewScreens, type ViewScreens } from './viewScreens'
+import { ViewSwitch } from './ViewSwitch'
+import { Viewer, type ViewerProps } from './Viewer'
+import { QuickPanel, type QuickProps } from './QuickPanel'
+import { SidePanel, type ClipsTabProps, type PrvLoad } from './ClipsTab'
+import { OnAirPill } from './OnAirPill'
+import { OutputPanel } from './OutputPanel'
+import type { SideTab } from './clipsTabLogic'
+import type { PlaylistCtl } from './usePlaylistCtl'
+import { actions, useData } from '../state/store'
+import { stickyFor } from './stickyLogic'
+import { cueClip, stopReplay, type ReplayStatus } from '../lib/replayApi'
+import { playSpeed } from './clipsTabLogic'
+import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
+import { ask, toast } from './overlays/overlayStore'
+import './replayPage.css'
+import { PANEL_LABEL, PanelStrip } from './PanelStrip'
+import { ScreenPick } from './ScreenPick'
+
+/** What the header's Stop replay and Restart replay need (#38). `onStatus` hands the new status to the route. */
+export interface ReplaySession {
+  groupId: string
+  /** The running replay's SRT address; null when the status has none (Restart is then disabled). */
+  srtUri: string | null
+  /** The name of the output the program goes to, for the Stop dialog. */
+  outputName: string
+  onStatus: (status: ReplayStatus) => void
+}
+
+/**
+ * The replay page of a running group: the header and five empty panels, filling the window (#1).
+ * Later issues fill the panels. Every style is under `.rp`, so Studio's global rules stay out and the page's stay in.
+ */
+export function ReplayPage({
+  title,
+  client,
+  programUrl = null,
+  previewUrl = null,
+  angle = null,
+  angles,
+  take,
+  quick,
+  side,
+  output,
+  session,
+  clientB = null,
+  prvPlayerId = 'b',
+  pgmPlayerId = null,
+  programClient,
+  prvClient,
+  prvClip = false,
+  prvCamera = false,
+  prvCanLoad = true,
+  screens: screensProp,
+  prv,
+  panel,
+  ...viewer
+}: {
+  title: string
+  client: ReplayV3Client
+  /** WHEP address of the program video (`programUrl` of the replay status), and the name of the camera on air. */
+  programUrl?: string | null
+  /** WHEP address of the preview video (`previewUrl` of the replay status). */
+  previewUrl?: string | null
+  angle?: string | null
+  /** The Angles row's cameras and the camera on program; without it the panel stays empty. */
+  angles?: AnglesProps
+  /** Take (preview to program) in the header; without it there is no button. */
+  take?: TakeProps
+  /** The Quick replay / clip panel and the Last clip card (#8); without it the panel stays empty. */
+  quick?: QuickProps
+  /** The right-hand panel's tabs and the Clips tab (#9); without it the panel stays empty. */
+  side?: ClipsTabProps
+  /** The Output panel's playlist (the open one and its run) and the right-hand tab showing (#11). */
+  output?: { playlist: PlaylistCtl | null; tab: SideTab }
+  /** The running replay, for the header's Stop replay and Restart replay (#38); without it the header has neither. */
+  session?: ReplaySession
+  /** The replay client of PRV's clip player, when it has one (#41): clip player B normally, clip player A while B is on program (ADR-0007). Named for B, its usual owner. */
+  clientB?: ReplayV3Client | null
+  /** Which clip player `clientB` is: the one a clip is cued on for PRV. Default B. */
+  prvPlayerId?: 'a' | 'b'
+  /** The clip player PGM cues and plays clips on (the one on program, else A). Null on a replay without clip players: PGM then cues on the cameras. */
+  pgmPlayerId?: 'a' | 'b' | null
+  /** The player that feeds PGM now, when that is not the cameras' (`client`): clip player A or B on program (ADR-0007). */
+  programClient?: ReplayV3Client
+  /** The player that feeds PRV: null when PRV shows the same group as PGM (it then mirrors PGM). Left out: clip player B when `prvClip` or `prvCamera` says so. */
+  prvClient?: ReplayV3Client | null
+  /** A clip is on PRV (clip player B) from the start. A double-click on a clip in the Clips tab puts one there (#42). */
+  prvClip?: boolean
+  /** PRV shows a camera at a time of its own on clip player B (ADR-0007): its controls drive B, but the whole-recording cue it holds is not a clip. */
+  prvCamera?: boolean
+  /** PRV can be given a clip: false when it has no clip player free, because loading one on the player that is on program would cue the program. */
+  prvCanLoad?: boolean
+  /** The view mode and the selected screen, when the parent needs them too (the playlist's run follows the selected screen). Left out: the page holds them. */
+  screens?: ViewScreens
+  /**
+   * PRV's own part of the page (#41): the group, the camera in preview (its stream id and its name for the picture),
+   * and what happens when PRV saves a clip. Without it PRV has no Mark In / Out, no M and no camera name of its own.
+   */
+  prv?: { groupId: string; streamId: () => string | null; angle: string | null; onSaved?: (clip: Clip) => void }
+  /** A popped-out window (#47): only this panel, under a small header with its panel name and a PRV / PGM switch. No rail, no zoom, nothing saved. */
+  panel?: PanelId
+} & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
+  const { tally, clips: allClips } = useData()
+  const app = useRef<HTMLDivElement>(null)
+  // Which panels show (#46): kept in this browser; the header's strip changes it.
+  const stored = usePanels()
+  const { toggle, marksOn, toggleMarks } = stored
+  // A popped-out window shows its one panel, whatever the browser has saved for the main page.
+  const shown = panel ? onlyShown(panel) : stored.shown
+  const shownKey = PANELS.filter((p) => shown[p]).join()
+  // Which screens show and which is active live here, so that the controls can follow the active screen (#41).
+  const ownScreens = useViewScreens({ popped: panel !== undefined })
+  const screens = screensProp ?? ownScreens
+  // Each screen has its own player; the transport, timeline, fader and keys follow the active one.
+  // The clip on PRV (#42): put on clip player B by a double-click in the Clips tab. Clip player A and PGM are not touched.
+  const [prvClipId, setPrvClipId] = useState<string | null>(null)
+  // The clip put on PGM's clip player (Cue or Play with PGM selected) while that player is on program (#57): a camera click saves its camera and
+  // leaves the picture alone, since a player on program is never cued again (ADR-0002).
+  const [pgmClipId, setPgmClipId] = useState<string | null>(null)
+  // A clip loaded in PRV by a double-click makes clip player B PRV's player at once, before the status says B is in preview.
+  const prvPlayer = prvClipId !== null ? clientB : prvClient !== undefined ? prvClient : prvClip || prvCamera ? clientB : null
+  const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active })
+  const { view, speed, setSpeed } = players.pgm
+  const drive = players.active
+  const { connected } = view
+  // PRV's own Mark In / Out and marks go through PRV's client: on a camera that sends nothing, so nothing moves PGM.
+  const prvStream = prv?.streamId ?? (() => null)
+  const prvClipping = useClipping(prv?.groupId ?? '', players.prv.client, prvStream, { view: players.prv.view, onSaved: prv?.onSaved })
+  // The clip is PRV's while PRV's own edit holds it. When it ends (×, Esc, leaving, deleted) PRV is back on its camera.
+  useEffect(() => {
+    if (prvClipId !== null && prvClipping.open === null) setPrvClipId(null)
+  }, [prvClipId, prvClipping.open])
+  const loadInPrv = async (clip: Clip, o: { play?: boolean; speed?: number } = {}) => {
+    if (!prv) return void toast('PRV is not available here')
+    if (!prvCanLoad) return void toast('PRV has no free clip player to load a clip on.')
+    try {
+      await cueClip(clip.groupId, clip.id, { player: prvPlayerId, play: o.play ?? false, speed: o.speed }) // PRV's clip player, held on its first frame (or playing), in preview
+    } catch (e) {
+      return void toast(`Could not load the clip in PRV: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    prvClipping.adopt?.(clip)
+    setPrvClipId(clip.id)
+    // A hidden PRV stays hidden, and the active screen stays; otherwise PRV takes the controls.
+    if (screens.mode === 'pgm') toast('Loaded in PRV (hidden: pick Both or PRV to see it)')
+    else screens.activate('prv')
+  }
+  const prvLoad: PrvLoad = { load: loadInPrv, open: prvClipping.open, leave: prvClipping.leave }
+  // Cue goes where the operator is working, and always on a clip player, never on the cameras' group (that froze the tiles and showed
+  // through in PRV). With PRV selected the clip is held on its first frame on PRV's player, and Take puts it on air. With PGM selected
+  // it is held on its first frame on PGM's player, which is cut to program; PRV is not touched. A replay without clip players has
+  // no player to cue on, so it is cued on the cameras as before.
+  const cueHere = async (clip: Clip) => {
+    if (screens.active === 'prv' && prv && clientB) {
+      // PRV has no free clip player: cueing on the cameras instead would cut the program away from what is on air.
+      if (!prvCanLoad) return void toast('PRV has no free clip player to cue on.')
+      await loadInPrv(clip)
+      return void toast(`Cued ${clip.name} in PRV. Space rolls it, Take puts it on air.`)
+    }
+    if (pgmPlayerId) {
+      try {
+        await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: false, program: true })
+      } catch (e) {
+        return void toast(`Could not cue the clip: ${e instanceof Error ? e.message : String(e)}`)
+      }
+      setPgmClipId(clip.id)
+      return void toast(`Cued ${clip.name} on PGM. Space rolls it.`)
+    }
+    await viewer.clipping?.openClip(clip)
+    toast(`Cued ${clip.name}. Space rolls it.`)
+  }
+  // A clip's Play button plays where the operator is working, on a clip player and never through the cameras' group (that made every tile
+  // play its angle of the clip): with PRV selected the clip plays in PRV's player, with PGM selected on PGM's player, which is cut to
+  // program. Returns false on a replay without clip players, where the Clips tab plays through the cameras as before.
+  const playHere = async (clip: Clip): Promise<boolean> => {
+    const on = screens.active === 'prv' ? players.prv : players.pgm
+    const speed = Math.min(1, playSpeed(on.speed))
+    if (screens.active === 'prv' && prv && clientB) {
+      if (!prvCanLoad) return void toast('PRV has no free clip player to play on.'), true
+      await loadInPrv(clip, { play: true, speed })
+      return true
+    }
+    if (!pgmPlayerId) return false
+    try {
+      await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: true, speed, program: true })
+    } catch (e) {
+      return toast(`Could not play the clip: ${e instanceof Error ? e.message : String(e)}`), true
+    }
+    setPgmClipId(clip.id)
+    return true
+  }
+  // The clip on PGM's player stops being PGM's when the program leaves that player (a Take, a camera cut) or a playlist takes the player over.
+  const programPlayer = programClient !== undefined && programClient !== client ? programClient : null
+  const lastProgramPlayer = useRef(programPlayer)
+  useEffect(() => {
+    if (lastProgramPlayer.current !== null && lastProgramPlayer.current !== programPlayer) setPgmClipId(null)
+    lastProgramPlayer.current = programPlayer
+  }, [programPlayer])
+  const playlistNow = output?.playlist?.now ?? null
+  useEffect(() => {
+    if (playlistNow !== null) setPgmClipId(null)
+  }, [playlistNow])
+  const prvMarks = useMarks(prv?.groupId ?? '', players.prv.client, players.prv.view)
+  const onPrv = drive.screen === 'prv'
+  const [call, setCall] = useState<'stopping' | 'restarting' | null>(null)
+  useEffect(() => {
+    document.body.classList.add('rp-lock')
+    return () => document.body.classList.remove('rp-lock')
+  }, [])
+  // Fit again when a panel appears or goes: the fit looks for its panels when it starts.
+  // A popped-out window is not zoomed to the design (#47): only its Screens panel is fitted, to the window.
+  useLayoutEffect(() => (panel ? (panel === 'screens' ? startSoloFit(app.current!) : undefined) : startFit(app.current!)), [shownKey, panel])
+  // The title of a popped-out window: `<panel name> · <group name>`.
+  const panelName = panel ? PANEL_LABEL[panel].name : ''
+  useEffect(() => {
+    if (!panel) return
+    const before = document.title
+    document.title = `${panelName} · ${title}`
+    return () => {
+      document.title = before
+    }
+  }, [panel, panelName, title])
+  // The arrow in the strip (#47): the panel opens in a window of its own and goes from this page. A blocked window leaves it here.
+  const popGroup = session?.groupId ?? prv?.groupId
+  const popOut = popGroup
+    ? (id: PanelId) => {
+        const { width, height } = POPUP_SIZE[id]
+        const url = new URL(href(`replay/${encodeURIComponent(popGroup)}/${segmentOf(id)}`), window.location.href).href
+        const win = window.open(url, popupName(popGroup, id), `popup,width=${width},height=${height}`)
+        if (!win) return void toast('The browser blocked the new window. Allow popups for this page.')
+        win.focus?.()
+        if (shown[id]) toggle(id)
+      }
+    : undefined
+
+  // Both calls go to the Open Replay API, not to Strom, so they work while the page says Offline.
+  const run = async (kind: 'stopping' | 'restarting', job: () => Promise<ReplayStatus>) => {
+    if (!session) return
+    setCall(kind)
+    try {
+      session.onStatus(await job())
+    } catch (e) {
+      // A refused start names the cameras that failed the check.
+      toast(e instanceof StartRefused ? [e.message, ...problemLines(e.report)].join(' ') : e instanceof Error ? e.message : String(e))
+    } finally {
+      setCall(null)
+    }
+  }
+  const stop = () =>
+    session &&
+    ask(
+      { title: 'Stop the replay?', text: `The program output to ${session.outputName} stops.`, ok: 'Stop replay', danger: true },
+      () => void run('stopping', () => stopReplay(session.groupId)),
+    )
+  const restart = () =>
+    session &&
+    ask(
+      { title: 'Restart the replay?', text: 'The program output stops for about 10 seconds.', ok: 'Restart replay' },
+      () => void run('restarting', () => startReplay(session.groupId, session.srtUri ?? undefined)),
+    )
+
+  // The active screen's marks: what `[` `]` use, and what the Marks tab (#64) lists and goes by.
+  const activeMarks = marksFor(drive, viewer.marks, prv ? prvMarks : undefined)
+
+  // Beside the screens, or (screens hidden) a column of its own at the page's full height (#46).
+  const speedPanel = (
+    <section className={`rp-panel speed ${shown.screens ? 'a-speed' : 'a-spd'}`}>
+      <span className="lbl">Speed</span>
+      <SpeedFader key={drive.screen} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} />
+    </section>
+  )
+
+  const progPanel = (
+    <section className="rp-panel" id="prog">
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
+    </section>
+  )
+  const clipPanel = (
+    <section className="rp-panel a-snab">
+      {quick && <QuickPanel {...quick} cue={cueHere} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
+    </section>
+  )
+  // What a camera tile or key also changes (#57): the playlist entry playing on PGM, or the clip loaded on the active screen.
+  const sticky =
+    angles?.streamIdOf && angles.indexOfStream
+      ? stickyFor({
+          screen: drive.screen,
+          indexOf: angles.indexOfStream,
+          streamIdOf: angles.streamIdOf,
+          playlist: output?.playlist ?? null,
+          clips: allClips,
+          prvClip: prvClipping.open,
+          pgmClip: pgmClipId ? (allClips.find((c) => c.id === pgmClipId) ?? null) : null,
+          editClip: viewer.clipping?.open ?? null,
+          save: { clip: actions.setClipCamera, item: actions.setItemCamera },
+          recuePrv: (clip, streamId) => cueClip(clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false }),
+        })
+      : undefined
+  const camerasPanel = <section className="rp-panel a-ang">{angles && <Angles {...angles} sticky={sticky} screen={drive.screen} />}</section>
+  const libraryPanel = (
+    <section className="rp-panel a-pl">
+      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} marks={activeMarks} marksTab={marksOn} {...side} />}
+    </section>
+  )
+  const outputPanel = (
+    <section className="rp-panel a-ut">
+      <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} tally={tally} />
+    </section>
+  )
+
+  // A popped-out window (#47): the one panel under a small header, filling the window. Its own PRV / PGM switch picks the screen its controls and keys drive.
+  if (panel) {
+    const solo = { screens: progPanel, speed: speedPanel, clip: clipPanel, cameras: camerasPanel, library: libraryPanel, output: outputPanel }[panel]
+    return (
+      <>
+        <div className="rp solo" ref={app}>
+          <header className="rp-head">
+            <h1>{PANEL_LABEL[panel].name}</h1>
+            {panel === 'screens' ? <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} /> : <ScreenPick active={screens.active} onPick={screens.setMode} />}
+          </header>
+          <main>{solo}</main>
+        </div>
+        <OverlayHost />
+      </>
+    )
+  }
+
+  return (
+    <>
+      <div className="rp" ref={app}>
+        <header className="rp-head">
+          <h1>{title}</h1>
+          <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} />
+          <PanelStrip shown={shown} toggle={toggle} marksOn={marksOn} toggleMarks={toggleMarks} popOut={popOut} />
+          <span className="sp" />
+          {take && <TakeButton {...take} />}
+          {connected ? (
+            <span className="rp-pill ok">
+              <i />
+              Connected
+            </span>
+          ) : (
+            <span className="rp-pill">
+              <i />
+              Offline
+            </span>
+          )}
+          <OnAirPill on={tally} id="tally" />
+          {session && (
+            <>
+              <button
+                type="button"
+                className="rp-hbtn"
+                disabled={call !== null}
+                onClick={restart}
+              >
+                {call === 'restarting' ? 'Restarting…' : 'Restart replay'}
+              </button>
+              <button type="button" className="rp-hbtn" disabled={call !== null} onClick={stop}>
+                {call === 'stopping' ? 'Stopping…' : 'Stop replay'}
+              </button>
+            </>
+          )}
+          <a className="gear" href={href('settings')} title="Settings" aria-label="Settings">
+            <Icon name="gear" size={17} />
+          </a>
+        </header>
+        <main style={{ ...gridVars(gridFor(shown, speedColumnFor(shown))), '--rp-phone-areas': phoneAreas(shown) } as CSSProperties}>
+          <div className={`a-top${shown.screens && shown.speed ? '' : ' no-speed'}`}>
+            {progPanel}
+            {shown.screens && shown.speed && speedPanel}
+          </div>
+          {speedColumnFor(shown) && speedPanel}
+          {shown.clip && clipPanel}
+          {shown.cameras && camerasPanel}
+          {shown.library && libraryPanel}
+          {shown.output && outputPanel}
+        </main>
+      </div>
+      <OverlayHost />
+    </>
+  )
+}

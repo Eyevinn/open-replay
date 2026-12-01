@@ -1,0 +1,57 @@
+/* The Playlist tab (#10 parts A and B). From the mockup's .plbar, .pltabs, .thead, .prow, .times, .nextl, .foot, .mlist. */
+.rp .a-pl .plbar{display:flex;align-items:flex-start;gap:12px;flex:none;margin-bottom:8px}
+.rp .a-pl .plbar .pltabs{flex:1;min-width:0}
+.rp .a-pl .plauto{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);white-space:nowrap;padding-top:1px;cursor:default}
+.rp .a-pl .thead,.rp .a-pl .prow{display:grid;align-items:center;grid-template-columns:12px 20px 72px minmax(0,1fr) 64px 108px 26px;column-gap:8px}
+.rp .a-pl .thead{font:600 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:0 8px 6px;border-bottom:1px solid var(--line);margin-bottom:2px;flex:none}
+.rp .a-pl .thead .len{text-align:right}
+.rp .a-pl .thead .trk{text-align:center;white-space:nowrap}
+.rp .a-pl .thead .num,.rp .a-pl .prow .num{text-align:center}
+.rp .a-pl .prow{padding:6px 8px;border-radius:9px;border:1px solid transparent;border-bottom-color:#ffffff0a}
+.rp .a-pl .prow:hover{background:#ffffff07}
+.rp .a-pl .prow .num{font:500 14px var(--mono);color:var(--dim)}
+.rp .a-pl .prow .num.playing{color:var(--teal)}
+.rp .a-pl .prow .num .ic{width:14px;height:14px}
+.rp .a-pl .prow.now{border-color:var(--teal);background:#1ec8c816;box-shadow:inset 3px 0 0 var(--teal)}
+.rp .a-pl .prow.drop{border-top:2px solid var(--teal)}
+.rp .a-pl .prow.sel{border-color:#1ec8c866;background:#1ec8c80f}
+.rp .a-pl .prow .thumb{width:72px;height:40px;border-radius:5px;background:#000;outline:1px solid #ffffff14}
+.rp .a-pl .prow .mid{min-width:0;display:flex;flex-direction:column;gap:3px}
+.rp .a-pl .prow .n{font-weight:500;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.rp .a-pl .prow .c{font:500 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rp .a-pl .prow .mono{font:500 15px var(--mono);text-align:right;color:var(--text)}
+.rp .a-pl .prow .trks{justify-self:center;display:inline-flex;border:1px solid var(--line2);border-radius:6px;overflow:hidden;background:#151515}
+.rp .a-pl .prow .trks .ck{width:26px;height:26px;padding:0;border:none;border-radius:0;background:none;color:var(--faint);font:600 12px var(--mono);display:grid;place-items:center}
+.rp .a-pl .prow .trks .ck+.ck{border-left:1px solid var(--line2)}
+.rp .a-pl .prow .trks .ck.on{background:var(--teal);color:var(--tealText)}
+.rp .a-pl .prow .trks .ck:hover:not(.on){color:var(--text)}
+.rp .a-pl .grip{cursor:grab;color:var(--faint);user-select:none}
+.rp .a-pl .grip .ic{width:16px;height:16px}
+.rp .a-pl .prow .more{background:none;border:none;color:var(--dim);border-radius:6px;padding:4px 6px;transition:background .12s,color .12s}
+.rp .a-pl .prow .more:hover{background:#ffffff14;color:var(--text)}
+
+.rp .a-pl .times{display:flex;justify-content:space-around;border:1px solid var(--line);border-radius:9px;padding:8px 14px;margin:10px 0;font-size:16px;flex:none}
+.rp .a-pl .times b{font-weight:500;font-variant-numeric:tabular-nums;margin-left:10px;font-size:17px}
+.rp .a-pl .times .sep{width:1px;background:var(--line2)}
+.rp .a-pl .nextl{display:flex;gap:10px;align-items:center;margin-top:8px;flex:none}
+.rp .a-pl .nextl .box{flex:1;display:flex;gap:12px;align-items:center;border:1px solid #1ec8c866;border-radius:9px;padding:9px 16px;background:#1ec8c80d;font-size:16px}
+.rp .a-pl .nextl .box .ic{width:15px;height:15px}
+.rp .a-pl .nextl button.icon{width:42px;height:40px;padding:0;display:grid;place-items:center}
+.rp .a-pl .foot{display:flex;gap:8px;align-items:center;margin-top:14px;min-width:0;flex:none}
+.rp .a-pl .foot button{font-size:15px;padding:9px 13px;min-height:42px;white-space:nowrap;flex-shrink:0}
+.rp .a-pl .foot .sp{flex:1}
+.rp .a-pl .foot .ic{margin-right:6px}
+.rp .a-pl .foot button.teal{font-size:16px;padding:10px 18px;flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.rp .a-pl #cuePl .ic{width:14px;height:14px}
+.rp .a-pl #cuePl.on{background:var(--amber);border-color:var(--amber);color:#2a2000}
+
+/* The Playlists box renders in the overlay portal. */
+.rp-ov .dlg .mbox .mlist{display:flex;flex-direction:column;gap:2px;max-height:240px;overflow:auto}
+.rp-ov .dlg .mbox .mrow{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;cursor:pointer;font-size:14px}
+.rp-ov .dlg .mbox .mrow:hover{background:var(--panel2)}
+.rp-ov .dlg .mbox .mrow .mn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp-ov .dlg .mbox .mrow .dim{color:var(--dim)}
+.rp-ov .dlg .mbox .mrow.cur{background:var(--panel2);box-shadow:inset 3px 0 0 var(--teal)}
+.rp-ov .dlg .mbox .mrow .mdel{padding:2px 6px;color:var(--dim)}
+.rp-ov .dlg .mbox .mrow.sure .mdel{color:var(--red);font-weight:600}
+.rp .a-pl .failnote{margin-top:8px;padding:8px 10px;border-radius:6px;border:1px solid var(--red,#c0392b);color:var(--red,#e5604f);font-size:14px;line-height:1.35;overflow-wrap:anywhere}

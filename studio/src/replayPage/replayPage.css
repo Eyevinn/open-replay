@@ -1,0 +1,84 @@
+/* The replay page (#1). Everything is under .rp (or body.rp-lock), and the page's own tokens are set on .rp, so
+   Studio's global header, button, .panel, .pill and .tag rules do not reach it and these do not reach the setup screens.
+   Class names that Studio also uses globally carry an rp- prefix instead of being reset one property at a time. */
+.rp,.rp-ov{
+  --bg:#141414; --panel:#1e1e1e; --panel2:#262626; --line:#333; --line2:#444;
+  --text:#ececec; --dim:#a0a0a0; --faint:#6b6b6b;
+  --teal:#1ec8c8; --tealText:#062a2a; --red:#ef4b4b; --green:#2bd46b; --amber:#ffc531; --lime:#b6e34a;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+.rp{
+  display:grid; grid-template-rows:auto 1fr; height:100vh;
+  background:var(--bg); color:var(--text); font:14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+.rp *{box-sizing:border-box}
+body.rp-lock{overflow:hidden}
+
+.rp button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap;display:inline-block}
+.rp button:disabled{opacity:.35;cursor:default}
+.rp button:hover:not(:disabled){border-color:#666}
+.rp input,.rp select{font:inherit;color:var(--text);background:#151515;border:1px solid var(--line2);border-radius:8px;padding:6px 9px}
+.rp .mono{font-family:var(--mono)}
+.rp .dim{color:var(--dim)}
+.rp a{color:inherit}
+
+.rp .rp-head{display:flex;justify-content:flex-start;align-items:center;gap:12px;margin:0;padding:14px 39px 12px}
+.rp .rp-head h1{margin:0;font-size:19px;font-weight:700}
+.rp .rp-head .sp{flex:1}
+.rp .rp-head h1,.rp .rp-head .rp-pill,.rp .rp-head .rp-hbtn,.rp .rp-head .gear,.rp .rp-head .rp-vseg{flex-shrink:0;white-space:nowrap}
+.rp .rp-head .rp-pill{font-size:13px;padding:4px 11px;gap:7px;border-radius:7px}
+.rp .rp-head .rp-pill i{width:7px;height:7px}
+.rp .rp-head .gear{width:32px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line2);border-radius:7px;background:#202020;color:var(--dim);text-decoration:none}
+.rp .rp-head .rp-hbtn{height:32px;padding:0 12px;font-size:13px;font-weight:600;border:1px solid var(--line2);border-radius:7px;background:transparent;color:var(--dim);cursor:pointer}
+.rp .rp-head .rp-hbtn:hover:not(:disabled){color:var(--text);border-color:#666}
+.rp .rp-head .rp-hbtn:disabled{opacity:.5;cursor:default}
+.rp .rp-head .rp-take{height:32px;padding:0 18px;font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border:1px solid var(--red);border-radius:7px;background:var(--red);color:#fff;cursor:pointer}
+.rp .rp-head .rp-take:hover:not(:disabled){filter:brightness(1.12)}
+.rp .rp-head .rp-take:disabled{background:transparent;border-color:var(--line2);color:var(--faint);cursor:default}
+.rp .rp-vseg{display:inline-flex;border:1px solid var(--line2);border-radius:7px;overflow:hidden;background:#202020}
+.rp .rp-vseg button{background:none;border:none;border-radius:0;color:var(--dim);font-size:13px;font-weight:600;padding:5px 11px}
+.rp .rp-vseg button+button{border-left:1px solid var(--line2)}
+.rp .rp-vseg button.on{background:var(--teal);color:var(--tealText)}
+@keyframes rp-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+.rp .rp-vseg button.shake{animation:rp-shake .3s ease}
+.rp .rp-vseg button:not(.on){color:var(--faint)}
+.rp .rp-head .gear:hover{color:var(--text);border-color:#666}
+
+.rp .rp-pill{display:inline-flex;align-items:center;gap:9px;border:1px solid var(--line2);border-radius:9px;padding:7px 16px;font-size:16px;font-weight:600;background:#202020;color:var(--text)}
+.rp .rp-pill i{width:8px;height:8px;border-radius:50%;background:#fff}
+.rp .rp-pill.ok{background:#14301f;border-color:#1f5a35;color:var(--green)}
+.rp .rp-pill.ok i{background:var(--green)}
+
+.rp main{display:grid;grid-template-columns:var(--rp-cols,minmax(0,1.58fr) minmax(0,1fr));grid-template-rows:var(--rp-rows,auto auto 1fr);
+  grid-template-areas:var(--rp-areas,"top pl" "snab pl" "ang ut");gap:12px;padding:0 22px 16px;min-height:0}
+.rp .a-top{grid-area:top;display:grid;grid-template-columns:minmax(0,1fr) 60px;gap:10px;min-width:0}
+.rp .a-top.no-speed{grid-template-columns:minmax(0,1fr)}
+.rp .a-spd{grid-area:spd}
+.rp .a-snab{grid-area:snab}
+.rp .a-ang{grid-area:ang}
+.rp .a-pl{grid-area:pl;min-height:0;contain:size}
+.rp .a-ut{grid-area:ut}
+.rp .rp-panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}
+.rp .rp-panel h2{margin:0;font-size:18px;font-weight:600}
+.rp .phead{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.rp .phead .sp{flex:1}
+/* the program picture: 16:9; until the fit (layout.ts) sets an inline width, and on a phone, it is the viewer minus the meter box; the rest of its style is in viewer.css */
+.rp #vid,.rp #vid2{aspect-ratio:16/9;width:calc(100% - 96px);background:#000}
+
+/* A popped-out window (#47): no zoom and no grid; the header, then the one panel filling the rest with 10 px around it. */
+.rp.solo{display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.rp.solo .rp-head{padding:10px 10px 0}
+.rp.solo .rp-head h1{font-size:15px}
+.rp.solo main{display:flex;flex-direction:column;flex:1;min-height:0;padding:10px}
+.rp.solo main>.rp-panel{flex:1;min-height:0;contain:none;overflow:auto}
+.rp.solo #prog{display:flex;flex-direction:column;overflow:hidden}
+.rp.solo #prog .rp-viewer{flex:0 0 auto}
+
+/* phone width: one column, the page scrolls */
+@media (max-width:700px){
+  body.rp-lock{overflow:auto}
+  .rp{height:auto}
+  .rp main{grid-template-columns:1fr;grid-template-rows:auto;grid-template-areas:var(--rp-phone-areas,"top" "snab" "ang" "pl" "ut")}
+  .rp .a-spd{grid-area:auto;min-height:260px}
+  .rp .a-pl{contain:none}
+}

@@ -1,0 +1,301 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getOverlayState, resetOverlays } from './overlays/overlayStore'
+import { setScrubbing } from './position'
+import { SLOW_HOLD_MS, Transport } from './Transport'
+import { fakeReplayClient, makeView } from './testView'
+import type { ReplayView } from '../lib/replayV3/types'
+
+const SEC = 1_000_000_000n
+const T0 = 1_000_000_000_000n
+const ns = (s: number) => (T0 + BigInt(Math.round(s * 1000)) * (SEC / 1000n)).toString()
+const inst = (s: number) => ({ t: ns(s), utc: null })
+
+/** An hour recorded: the live point is at 3600 s (the edge is 1.5 s further), frames are 40 ms. */
+function viewAt(playheadS: number, live: boolean | null, speed: number | null): ReplayView {
+  const v = makeView({ motion: { live, speed, cursor: { at: inst(playheadS), frame: null } } })
+  return {
+    ...v,
+    range: { start: inst(0), liveEdge: inst(3601.5), liveEdgeEstimate: null, end: null },
+    liveMargin: { ms: 1500, source: 'set' },
+    grid: { outputFrameNs: 40_000_000, sourceFrameNs: null },
+  }
+}
+const LIVE = () => viewAt(3600, true, 1)
+const PAUSED = (s = 1000) => viewAt(s, false, 0)
+const PLAYING = (s = 1000, sp = 1) => viewAt(s, false, sp)
+
+function setup(v: ReplayView, resumeSpeed = 1) {
+  const { client, send } = fakeReplayClient(v)
+  let current = v
+  const Host = () => {
+    const [sp, setSp] = useState(resumeSpeed)
+    return <Transport client={client} view={current} resumeSpeed={sp} setResumeSpeed={setSp} />
+  }
+  const out = render(<Host />)
+  const again = (next: ReplayView) => {
+    current = next
+    out.rerender(<Host />)
+  }
+  return { send, again }
+}
+const down = (key: string, init: KeyboardEventInit = {}, target: Element = document.body) => fireEvent.keyDown(target, { key, ...init })
+const up = (key: string, target: Element = document.body) => fireEvent.keyUp(target, { key })
+const toastText = () => getOverlayState().toast.text
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => {
+  cleanup()
+  act(() => resetOverlays())
+  setScrubbing(false)
+  vi.useRealTimers()
+})
+
+describe('buttons', () => {
+  it('jumps back with seek rel_ms and does not change play or pause', () => {
+    const { send } = setup(PLAYING())
+    fireEvent.click(screen.getByText('-10 s'))
+    fireEvent.click(screen.getByText('-1 s'))
+    expect(send.mock.calls).toEqual([[{ cmd: 'seek', to: { rel_ms: -10000 } }], [{ cmd: 'seek', to: { rel_ms: -1000 } }]])
+  })
+  it('stops at the start of the recording', () => {
+    const { send } = setup(PAUSED(4))
+    fireEvent.click(screen.getByText('-10 s'))
+    expect(send).toHaveBeenCalledWith({ cmd: 'seek', to: { rel_ms: -4000 } })
+  })
+  it('from live, backwards pauses first', () => {
+    const { send } = setup(LIVE())
+    fireEvent.click(screen.getByText('-10 s'))
+    expect(send.mock.calls).toEqual([[{ cmd: 'pause' }], [{ cmd: 'seek', to: { rel_ms: -10000 } }]])
+  })
+  it('forward seeks rel_ms, and goes live within 0.05 s of the live point', () => {
+    const a = setup(PAUSED(1000))
+    fireEvent.click(screen.getByText('+10 s'))
+    expect(a.send).toHaveBeenCalledWith({ cmd: 'seek', to: { rel_ms: 10000 } })
+    cleanup()
+    const b = setup(PAUSED(3590.04))
+    fireEvent.click(screen.getByText('+10 s'))
+    expect(b.send.mock.calls).toEqual([[{ cmd: 'live' }]])
+    cleanup()
+    const c = setup(PAUSED(3599.96))
+    fireEvent.click(screen.getByText('+1 s'))
+    expect(c.send.mock.calls).toEqual([[{ cmd: 'live' }]])
+  })
+  it('+1 s and +10 s at live do nothing', () => {
+    const { send } = setup(LIVE())
+    fireEvent.click(screen.getByText('+1 s'))
+    fireEvent.click(screen.getByText('+10 s'))
+    expect(send).not.toHaveBeenCalled()
+  })
+  it('Back to live is disabled at live and sends live with the margin otherwise', () => {
+    const a = setup(LIVE())
+    expect((screen.getByText('Back to live') as HTMLButtonElement).disabled).toBe(true)
+    cleanup()
+    const b = setup(PAUSED())
+    fireEvent.click(screen.getByText('Back to live'))
+    expect(b.send).toHaveBeenCalledWith({ cmd: 'live' })
+    expect(a.send).not.toHaveBeenCalled()
+  })
+  it('play shows the pause icon while playing or live, the play icon while paused', () => {
+    setup(LIVE())
+    expect(document.querySelector('#playBtn [data-icon]')!.getAttribute('data-icon')).toBe('pause')
+    cleanup()
+    setup(PLAYING())
+    expect(document.querySelector('#playBtn [data-icon]')!.getAttribute('data-icon')).toBe('pause')
+    cleanup()
+    setup(PAUSED())
+    expect(document.querySelector('#playBtn [data-icon]')!.getAttribute('data-icon')).toBe('play')
+  })
+  it('play pauses at live or while playing, and plays at the resume speed while paused', () => {
+    const a = setup(LIVE())
+    fireEvent.click(screen.getByTitle('Play / pause (Space)'))
+    expect(a.send.mock.calls).toEqual([[{ cmd: 'pause' }]])
+    cleanup()
+    const b = setup(PAUSED(), 1)
+    fireEvent.click(screen.getByTitle('Play / pause (Space)'))
+    expect(b.send.mock.calls).toEqual([[{ cmd: 'play', speed: 1 }]])
+    cleanup()
+    const c = setup(PAUSED(), 0) // a fader at 0 plays at 100 %
+    fireEvent.click(screen.getByTitle('Play / pause (Space)'))
+    expect(c.send.mock.calls).toEqual([[{ cmd: 'play', speed: 1 }]])
+  })
+  it('sends no transport command while a timeline drag is in progress', () => {
+    const { send } = setup(PAUSED())
+    setScrubbing(true)
+    fireEvent.click(screen.getByText('-1 s'))
+    down('ArrowLeft')
+    expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe('keys', () => {
+  it('Space toggles play and pause, and cancels the default; it does not ignore auto-repeat', () => {
+    const { send, again } = setup(PAUSED())
+    const ev = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    document.body.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+    again(PLAYING())
+    down(' ', { repeat: true })
+    expect(send.mock.calls).toEqual([[{ cmd: 'play', speed: 1 }], [{ cmd: 'pause' }]])
+  })
+  it('Shift+Space and N go back to live', () => {
+    const { send } = setup(PAUSED())
+    down(' ', { shiftKey: true })
+    down('n')
+    expect(send.mock.calls).toEqual([[{ cmd: 'live' }], [{ cmd: 'live' }]])
+  })
+  it('L plays forward at 1x, and a second tap at 2x', () => {
+    const { send, again } = setup(PAUSED())
+    down('l')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: 1 })
+    expect(toastText()).toBe('▶ 1x')
+    up('l')
+    again(PLAYING(1000, 1))
+    down('l')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: 2 })
+    expect(toastText()).toBe('▶ 2x')
+    again(PLAYING(1000, 2))
+    up('l')
+    down('l')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: 2 })
+    expect(toastText()).toBe('▶ 2x')
+  })
+  it('L at live says Already live and sends nothing', () => {
+    const { send } = setup(LIVE())
+    down('l')
+    expect(toastText()).toBe('Already live')
+    expect(send).not.toHaveBeenCalled()
+  })
+  it('J plays backwards at 1x then 2x, also from live', () => {
+    const { send, again } = setup(LIVE())
+    down('j')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: -1 })
+    expect(toastText()).toBe('◀ 1x')
+    up('j')
+    again(PLAYING(1000, -1))
+    down('j')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: -2 })
+    expect(toastText()).toBe('◀ 2x')
+  })
+  it('after J, Play resumes backwards at that speed', () => {
+    const { send, again } = setup(PAUSED())
+    down('j')
+    up('j')
+    again(PAUSED())
+    fireEvent.click(screen.getByTitle('Play / pause (Space)'))
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: -1 })
+  })
+  it('K pauses, also from live', () => {
+    const { send } = setup(LIVE())
+    down('k')
+    expect(send.mock.calls).toEqual([[{ cmd: 'pause' }]])
+  })
+  it('ignores auto-repeat for J, K and L', () => {
+    const { send } = setup(PAUSED())
+    down('j')
+    down('j', { repeat: true })
+    down('l', { repeat: true })
+    expect(send.mock.calls).toEqual([[{ cmd: 'speed', speed: -1 }]])
+    send.mockClear()
+    up('j')
+    down('k')
+    down('k', { repeat: true })
+    expect(send.mock.calls).toEqual([[{ cmd: 'pause' }]])
+  })
+  it('K and a tap of L or J steps one frame, paused, and pauses on release', () => {
+    const { send } = setup(PAUSED())
+    down('k')
+    send.mockClear()
+    down('l')
+    up('l')
+    down('j')
+    up('j')
+    expect(send.mock.calls).toEqual([[{ cmd: 'jog', frames: 1 }], [{ cmd: 'pause' }], [{ cmd: 'jog', frames: -1 }], [{ cmd: 'pause' }]])
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(send).toHaveBeenCalledTimes(4) // the tap cancelled the slow-motion timer
+  })
+  it('K and a held L plays at 25 % after 0.3 s, J backwards, and pauses on release', () => {
+    const { send } = setup(PAUSED())
+    down('k')
+    send.mockClear()
+    down('l')
+    act(() => void vi.advanceTimersByTime(SLOW_HOLD_MS - 1))
+    expect(send.mock.calls).toEqual([[{ cmd: 'jog', frames: 1 }]])
+    act(() => void vi.advanceTimersByTime(1))
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: 0.25 })
+    up('l')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'pause' })
+    up('k')
+    send.mockClear()
+    down('k')
+    down('j')
+    act(() => void vi.advanceTimersByTime(SLOW_HOLD_MS))
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: -0.25 })
+  })
+  it('letting go of K cancels the 0.3 s wait', () => {
+    const { send } = setup(PAUSED())
+    down('k')
+    down('l')
+    up('k')
+    send.mockClear()
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(send).not.toHaveBeenCalled()
+  })
+  it('a blur counts as a release of every held key', () => {
+    const { send } = setup(PAUSED())
+    down('k')
+    down('l')
+    send.mockClear()
+    fireEvent.blur(window)
+    expect(send.mock.calls).toEqual([[{ cmd: 'pause' }]])
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(send).toHaveBeenCalledTimes(1)
+    down('l') // K is no longer held: a plain L
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: 1 })
+  })
+  it('arrows jog one frame when paused or live, and seek one frame while playing', () => {
+    const a = setup(PAUSED())
+    down('ArrowLeft')
+    down('ArrowRight')
+    expect(a.send.mock.calls).toEqual([[{ cmd: 'jog', frames: -1 }], [{ cmd: 'jog', frames: 1 }]])
+    cleanup()
+    const b = setup(PLAYING())
+    down('ArrowLeft')
+    down('ArrowRight')
+    expect(b.send.mock.calls).toEqual([[{ cmd: 'seek', to: { rel_ms: -40 } }], [{ cmd: 'seek', to: { rel_ms: 40 } }]])
+    cleanup()
+    const c = setup(LIVE())
+    down('ArrowLeft')
+    down('ArrowRight')
+    expect(c.send.mock.calls).toEqual([[{ cmd: 'jog', frames: -1 }]])
+  })
+  it('Shift+arrows jump 10 s like the buttons', () => {
+    const { send } = setup(PAUSED())
+    down('ArrowLeft', { shiftKey: true })
+    down('ArrowRight', { shiftKey: true })
+    expect(send.mock.calls).toEqual([[{ cmd: 'seek', to: { rel_ms: -10000 } }], [{ cmd: 'seek', to: { rel_ms: 10000 } }]])
+  })
+  it('leaves the arrows to a focused range slider', () => {
+    const { send } = setup(PAUSED())
+    const slider = document.createElement('input')
+    slider.type = 'range'
+    document.body.append(slider)
+    const ev = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })
+    slider.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+    slider.remove()
+  })
+  it('does nothing while typing in a text field, or with Ctrl, Meta or Alt held', () => {
+    const { send } = setup(PAUSED())
+    const input = document.createElement('input')
+    document.body.append(input)
+    for (const key of [' ', 'j', 'k', 'l', 'n', 'ArrowLeft']) down(key, {}, input)
+    down(' ', { ctrlKey: true })
+    down('j', { metaKey: true })
+    down('l', { altKey: true })
+    expect(send).not.toHaveBeenCalled()
+    input.remove()
+  })
+})

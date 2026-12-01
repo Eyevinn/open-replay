@@ -6,6 +6,7 @@ const store = vi.hoisted(() => ({ createSet: vi.fn() }))
 vi.mock('../lib/replaySetsApi', () => ({ replaySetsApi: { tryOut: api.tryOut } }))
 vi.mock('../state/store', () => ({ useData: () => ({ store: { streams: [{ id: 's1', label: 'A', tags: { replay_group: 'Final' } }] } }), actions: { createSet: store.createSet } }))
 
+import { setReplayPrefill } from '../lib/productionTags'
 import { NewReplay } from './NewReplay'
 
 const ok = { ok: true, problems: [], cameras: [{ key: 'video_in_0', label: 'Cam A', flowId: 'f-a', ok: true, width: 1280, height: 720 }] }
@@ -67,6 +68,15 @@ describe('a replay from a tag or from stream ids, the tag field and the ids fiel
     fireEvent.change(screen.getByLabelText('TAMS flow ids, one per line'), { target: { value: 'f-a\nf-b\n' } })
     fireEvent.click(screen.getByRole('button', { name: 'Find cameras' }))
     await waitFor(() => expect(api.tryOut).toHaveBeenCalledWith({ kind: 'endpoints', flowIds: ['f-a', 'f-b'] }))
+  })
+})
+
+describe('a replay made from the Streams page', () => {
+  it('starts with the tags it was handed', () => {
+    setReplayPrefill(['openlive-production=p1', 'openlive-role=iso'])
+    render(<NewReplay />)
+    expect((screen.getByLabelText(/^Tags, one per line/) as HTMLTextAreaElement).value).toBe('openlive-production=p1\nopenlive-role=iso')
+    expect((screen.getByRole('button', { name: 'Find cameras' }) as HTMLButtonElement).disabled).toBe(false)
   })
 })
 

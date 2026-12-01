@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Page } from '../app/Page'
 import { go, href } from '../app/router'
 import { CameraReportList } from '../components/CameraReportList'
+import { takeReplayPrefill } from '../lib/productionTags'
 import { replaySetsApi, type SetReport } from '../lib/replaySetsApi'
 import { actions, useData } from '../state/store'
 import type { Selector } from '../model'
@@ -18,7 +19,7 @@ export function NewReplay() {
   const { store } = useData()
   const [kind, setKind] = useState<Kind>('tags')
   const [name, setName] = useState('')
-  const [tagText, setTagText] = useState('')
+  const [tagText, setTagText] = useState(() => takeReplayPrefill()?.join('\n') ?? '')
   const [flowIds, setFlowIds] = useState('')
   const [report, setReport] = useState<SetReport | null>(null)
   const [checking, setChecking] = useState(false)

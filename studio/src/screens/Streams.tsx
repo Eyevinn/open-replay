@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Page } from '../app/Page'
-import { href } from '../app/router'
+import { go, href } from '../app/router'
 import { Icon } from '../app/icons'
 import { RecordedState, TagList } from '../components/Bits'
 import { useNow } from '../lib/useNow'
+import { productionOptions, replayTagsFor, setReplayPrefill } from '../lib/productionTags'
 import { isLive, useData } from '../state/store'
 
 /** Browse what the store holds: every recorded stream with its tags, format and extent. Replays are made under Replays. */
@@ -13,13 +14,17 @@ export function Streams() {
   const all = store.streams
   const [query, setQuery] = useState('')
   const [tagFilter, setTagFilter] = useState('')
+  const [production, setProduction] = useState('')
   const [liveOnly, setLiveOnly] = useState(false)
 
   const tagOptions = useMemo(() => [...new Set(all.flatMap((s) => Object.entries(s.tags).map(([k, v]) => `${k}=${v}`)))].sort(), [all])
+  const productions = useMemo(() => productionOptions(all), [all])
+  const hasTag = (s: (typeof all)[number], tag: string) => Object.entries(s.tags).some(([k, v]) => `${k}=${v}` === tag)
   const shown = all.filter(
     (s) =>
       s.label.toLowerCase().includes(query.trim().toLowerCase()) &&
       (!tagFilter || Object.entries(s.tags).some(([k, v]) => `${k}=${v}` === tagFilter)) &&
+      (!production || hasTag(s, production)) &&
       (!liveOnly || isLive(s)),
   )
 
@@ -48,6 +53,27 @@ export function Streams() {
           <Icon name="search" size={16} />
           <input type="search" placeholder="Search label" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
+        <label className="field-inline">
+          <span className="sr-only">Filter by production</span>
+          <select value={production} onChange={(e) => setProduction(e.target.value)}>
+            <option value="">Any production</option>
+            {productions.map((p) => (
+              <option key={p.tag} value={p.tag}>
+                {p.tag} ({p.cameras})
+              </option>
+            ))}
+          </select>
+        </label>
+        {production && (
+          <button
+            onClick={() => {
+              setReplayPrefill(replayTagsFor(production))
+              go('groups/new')
+            }}
+          >
+            Make replay from this
+          </button>
+        )}
         <label className="field-inline">
           <span className="sr-only">Filter by tag</span>
           <select value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}>

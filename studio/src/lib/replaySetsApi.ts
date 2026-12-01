@@ -24,6 +24,8 @@ export interface SetReport {
   cameras: CameraReport[]
   /** Problems with the set itself: no camera found, too many. */
   problems: string[]
+  /** How long all cameras have footage for together, in ms; 0 when they do not overlap. Absent for one camera. */
+  overlapMs?: number
 }
 
 /** A start the backend refused because a camera failed the check. `report` says which, and why. */

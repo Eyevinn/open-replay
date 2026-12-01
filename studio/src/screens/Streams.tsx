@@ -4,7 +4,7 @@ import { go, href } from '../app/router'
 import { Icon } from '../app/icons'
 import { RecordedState, TagList } from '../components/Bits'
 import { useNow } from '../lib/useNow'
-import { productionOptions, replayTagsFor, setReplayPrefill } from '../lib/productionTags'
+import { formatSpan, MAX_NAMED_STREAMS, overlapMs, productionOptions, replayTagsFor, setReplayFlowIds, setReplayPrefill } from '../lib/productionTags'
 import { isLive, useData } from '../state/store'
 
 /** Browse what the store holds: every recorded stream with its tags, format and extent. Replays are made under Replays. */
@@ -15,6 +15,7 @@ export function Streams() {
   const [query, setQuery] = useState('')
   const [tagFilter, setTagFilter] = useState('')
   const [production, setProduction] = useState('')
+  const [picked, setPicked] = useState<Set<string>>(new Set())
   const [liveOnly, setLiveOnly] = useState(false)
 
   const tagOptions = useMemo(() => [...new Set(all.flatMap((s) => Object.entries(s.tags).map(([k, v]) => `${k}=${v}`)))].sort(), [all])
@@ -27,6 +28,15 @@ export function Streams() {
       (!production || hasTag(s, production)) &&
       (!liveOnly || isLive(s)),
   )
+
+  const pickedStreams = all.filter((s) => picked.has(s.id))
+  const together = overlapMs(pickedStreams, now)
+  const toggle = (id: string) =>
+    setPicked((p) => {
+      const next = new Set(p)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
 
   return (
     <Page
@@ -85,6 +95,31 @@ export function Streams() {
             ))}
           </select>
         </label>
+        {picked.size > 0 && (
+          <>
+            <button
+              disabled={picked.size > MAX_NAMED_STREAMS}
+              onClick={() => {
+                setReplayFlowIds(pickedStreams.map((s) => s.id))
+                go('groups/new')
+              }}
+            >
+              Make replay from selected ({picked.size})
+            </button>
+            <button className="link" onClick={() => setPicked(new Set())}>
+              Clear
+            </button>
+            <span className={together > 0 || picked.size < 2 ? 'muted small' : 'error small'} role="status">
+              {picked.size > MAX_NAMED_STREAMS
+                ? `A replay has at most ${MAX_NAMED_STREAMS} cameras.`
+                : picked.size < 2
+                  ? ''
+                  : together > 0
+                    ? `Footage for all of them together: ${formatSpan(together)}`
+                    : 'These were not recorded at the same time.'}
+            </span>
+          </>
+        )}
         <label className="check">
           <input type="checkbox" checked={liveOnly} onChange={(e) => setLiveOnly(e.target.checked)} /> Live only
         </label>
@@ -92,6 +127,9 @@ export function Streams() {
       <table className="table">
         <thead>
           <tr>
+            <th>
+              <span className="sr-only">Select</span>
+            </th>
             <th>Label</th>
             <th>Tags</th>
             <th>Format</th>
@@ -102,6 +140,9 @@ export function Streams() {
         <tbody>
           {shown.map((s) => (
             <tr key={s.id}>
+              <td>
+                <input type="checkbox" aria-label={`Select ${s.label}`} checked={picked.has(s.id)} onChange={() => toggle(s.id)} />
+              </td>
               <td className="strong">{s.label}</td>
               <td>
                 <TagList tags={s.tags} />
@@ -115,7 +156,7 @@ export function Streams() {
           ))}
           {shown.length === 0 && (
             <tr>
-              <td colSpan={5} className="muted center">
+              <td colSpan={6} className="muted center">
                 No stream matches. Clear a filter to see more.
               </td>
             </tr>

@@ -1,16 +1,16 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mk = (id: string, tags: Record<string, string>) => ({ id, label: id === 'a' || id === 'b' ? `Cup final – ${id}` : `Label ${id}`, tags, format: '720p25', hasAudio: true, startedAt: 0, endedAt: 1, lagMs: 0 })
+const mk = (id: string, tags: Record<string, string>, startedAt = 0, endedAt = 1) => ({ id, label: id === 'a' || id === 'b' ? `Cup final – ${id}` : `Label ${id}`, tags, format: '720p25', hasAudio: true, startedAt, endedAt, lagMs: 0 })
 const streams = vi.hoisted(() => [] as unknown[])
 vi.mock('../state/store', () => ({ useData: () => ({ store: { status: 'ok', streams } }), isLive: () => false }))
 
-import { takeReplayPrefill } from '../lib/productionTags'
+import { takeReplayFlowIds, takeReplayPrefill } from '../lib/productionTags'
 import { Streams } from './Streams'
 
 beforeEach(() => {
   streams.length = 0
-  streams.push(mk('a', { 'openlive-production': 'p1', 'openlive-role': 'iso' }), mk('b', { 'openlive-production': 'p1', 'openlive-role': 'pgm' }), mk('c', { production: 'old' }), mk('d', {}))
+  streams.push(mk('a', { 'openlive-production': 'p1', 'openlive-role': 'iso' }), mk('b', { 'openlive-production': 'p1', 'openlive-role': 'pgm' }), mk('c', { production: 'old' }, 0, 600_000), mk('d', {}, 300_000, 900_000))
   window.location.hash = '#/streams'
 })
 afterEach(cleanup)
@@ -36,5 +36,35 @@ describe('the production filter', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Make replay from this' }))
     expect(window.location.hash).toBe('#/groups/new')
     expect(takeReplayPrefill()).toEqual(['openlive-production=p1', 'openlive-role=iso'])
+  })
+})
+
+describe('picking streams one by one', () => {
+  const tick = (label: string) => fireEvent.click(screen.getByRole('checkbox', { name: `Select ${label}` }))
+
+  it('shows the button only with a stream ticked, and hands the ids to New replay', () => {
+    render(<Streams />)
+    expect(screen.queryByRole('button', { name: /Make replay from selected/ })).toBeNull()
+    tick('Label c')
+    tick('Label d')
+    fireEvent.click(screen.getByRole('button', { name: 'Make replay from selected (2)' }))
+    expect(window.location.hash).toBe('#/groups/new')
+    expect(takeReplayFlowIds()).toEqual(['c', 'd'])
+  })
+
+  it('says how long the picked streams overlap, or that they do not', () => {
+    render(<Streams />)
+    tick('Label c')
+    tick('Label d')
+    expect(screen.getByRole('status').textContent).toBe('Footage for all of them together: 5 min')
+    tick('Cup final – a')
+    expect(screen.getByRole('status').textContent).toBe('These were not recorded at the same time.')
+  })
+
+  it('clears the picks', () => {
+    render(<Streams />)
+    tick('Label c')
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(screen.queryByRole('button', { name: /Make replay from selected/ })).toBeNull()
   })
 })

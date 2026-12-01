@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Page } from '../app/Page'
 import { go, href } from '../app/router'
 import { CameraReportList } from '../components/CameraReportList'
-import { productionOptions, replayTagsFor, takeReplayPrefill } from '../lib/productionTags'
+import { productionOptions, replayTagsFor, takeReplayFlowIds, takeReplayPrefill } from '../lib/productionTags'
 import { replaySetsApi, type SetReport } from '../lib/replaySetsApi'
 import { actions, useData } from '../state/store'
 import type { Selector } from '../model'
@@ -17,11 +17,13 @@ const KINDS: { kind: Kind; label: string; hint: string }[] = [
 /** Make a replay: say where its cameras come from, see what the store holds for it, and save it (ADR-0006). */
 export function NewReplay() {
   const { store } = useData()
-  const [kind, setKind] = useState<Kind>('tags')
+  // What the Streams page handed over, read once: tags from a production, or ids from streams picked one by one.
+  const [handed] = useState(() => ({ tags: takeReplayPrefill(), ids: takeReplayFlowIds() }))
+  const [kind, setKind] = useState<Kind>(handed.ids ? 'endpoints' : 'tags')
   const [name, setName] = useState('')
-  const [tagText, setTagText] = useState(() => takeReplayPrefill()?.join('\n') ?? '')
+  const [tagText, setTagText] = useState(handed.tags?.join('\n') ?? '')
   const [showTags, setShowTags] = useState(false)
-  const [flowIds, setFlowIds] = useState('')
+  const [flowIds, setFlowIds] = useState(handed.ids?.join('\n') ?? '')
   const [report, setReport] = useState<SetReport | null>(null)
   const [checking, setChecking] = useState(false)
   const [saving, setSaving] = useState(false)

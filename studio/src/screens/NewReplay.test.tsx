@@ -6,7 +6,7 @@ const store = vi.hoisted(() => ({ createSet: vi.fn() }))
 vi.mock('../lib/replaySetsApi', () => ({ replaySetsApi: { tryOut: api.tryOut } }))
 vi.mock('../state/store', () => ({ useData: () => ({ store: { streams: [{ id: 's1', label: 'A', tags: { replay_group: 'Final' } }, { id: 's2', label: 'Cup final – Cam 1', tags: { 'openlive-production': 'p1', 'openlive-role': 'iso' } }, { id: 's3', label: 'Cup final – PGM', tags: { 'openlive-production': 'p1', 'openlive-role': 'pgm' } }, { id: 's4', label: 'Old', tags: { production: 'old' } }] } }), actions: { createSet: store.createSet } }))
 
-import { setReplayPrefill } from '../lib/productionTags'
+import { setReplayFlowIds, setReplayPrefill } from '../lib/productionTags'
 import { NewReplay } from './NewReplay'
 
 const ok = { ok: true, problems: [], cameras: [{ key: 'video_in_0', label: 'Cam A', flowId: 'f-a', ok: true, width: 1280, height: 720 }] }
@@ -77,6 +77,25 @@ describe('a replay made from the Streams page', () => {
     render(<NewReplay />)
     expect((screen.getByLabelText(/^Tags, one per line/) as HTMLTextAreaElement).value).toBe('openlive-production=p1\nopenlive-role=iso')
     expect((screen.getByRole('button', { name: 'Find cameras' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+})
+
+describe('streams handed over by id', () => {
+  it('starts on streams by id with the ids listed, and looks them up as named flows', async () => {
+    setReplayFlowIds(['f-a', 'f-b'])
+    render(<NewReplay />)
+    expect((screen.getByLabelText(/^Cameras come from/) as HTMLSelectElement).value).toBe('endpoints')
+    expect((screen.getByLabelText('TAMS flow ids, one per line') as HTMLTextAreaElement).value).toBe('f-a\nf-b')
+    fireEvent.click(screen.getByRole('button', { name: 'Find cameras' }))
+    await waitFor(() => expect(api.tryOut).toHaveBeenCalledWith({ kind: 'endpoints', flowIds: ['f-a', 'f-b'] }))
+  })
+
+  it('says how long the cameras have footage together', async () => {
+    api.tryOut.mockResolvedValue({ ...ok, overlapMs: 750_000 })
+    render(<NewReplay />)
+    fireEvent.change(screen.getByLabelText(/^Tags, one per line/), { target: { value: 'replay_group=Final' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Find cameras' }))
+    expect(await screen.findByText('All cameras have footage for 12 min 30 s together.')).toBeTruthy()
   })
 })
 

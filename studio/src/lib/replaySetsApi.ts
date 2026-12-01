@@ -42,11 +42,12 @@ export function problemLines(report: SetReport): string[] {
 
 type SetDoc = Omit<ReplaySet, 'createdAt'> & { createdAt: string; rev?: string }
 
-const toSet = (d: SetDoc): ReplaySet => ({ id: d.id, name: d.name, gateway: d.gateway, selector: d.selector, cameras: d.cameras ?? {}, saved: d.saved !== false, createdAt: d.createdAt })
+const toSet = (d: SetDoc): ReplaySet => ({ id: d.id, name: d.name, gateway: d.gateway, selector: d.selector, cameras: d.cameras ?? {}, saved: d.saved !== false, ...(d.connectionId ? { connectionId: d.connectionId } : {}), createdAt: d.createdAt })
 
 export const replaySetsApi = {
   list: async (): Promise<ReplaySet[]> => (await api<SetDoc[]>('/replay-sets')).map(toSet),
-  create: async (name: string, selector: Selector, saved = true): Promise<ReplaySet> => toSet(await api<SetDoc>('/replay-sets', { method: 'POST', json: { name, selector, ...(saved ? {} : { saved } ) } })),
+  create: async (name: string, selector: Selector, saved = true, connectionId?: string): Promise<ReplaySet> =>
+    toSet(await api<SetDoc>('/replay-sets', { method: 'POST', json: { name, selector, ...(saved ? {} : { saved }), ...(connectionId && connectionId !== 'default' ? { connectionId } : {}) } })),
   patch: async (id: string, patch: { name?: string; cameras?: Record<string, CameraEdit>; saved?: boolean }): Promise<ReplaySet> =>
     toSet(await api<SetDoc>(`/replay-sets/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch })),
   remove: (id: string) => api<void>(`/replay-sets/${encodeURIComponent(id)}`, { method: 'DELETE' }),

@@ -47,6 +47,8 @@ export interface ReplaySet {
   cameras: Record<string, CameraEdit>
   /** Listed under Replays. `false` for a replay made only to be run now. Absent counts as saved. */
   saved?: boolean
+  /** The TAMS connection the replay reads (ADR-0009); absent: the Default one. */
+  connectionId?: string
   createdAt: string
 }
 

@@ -14,7 +14,7 @@ const isSrt = (v: string) => /^srt:\/\/\S+$/i.test(v)
  * kept, which cameras it has, and where it goes out. Start replay makes the replay (listed only when Save replay is ticked) and starts it.
  */
 export function ReplayPanel({ streams, onRemove, onClear }: { streams: Stream[]; onRemove: (id: string) => void; onClear: () => void }) {
-  const { outputs } = useData()
+  const { outputs, connectionId } = useData()
   const now = useNow()
   const usable = outputs.filter((o) => isSrt(o.uri.trim()))
   const [name, setName] = useState('')
@@ -38,7 +38,7 @@ export function ReplayPanel({ streams, onRemove, onClear }: { streams: Stream[];
   const ensureSet = async (): Promise<string> => {
     const key = `${ids.join(',')}|${keep}`
     if (made?.key === key) return made.id
-    const id = await actions.createSet(name.trim() || `Replay ${clock(new Date(now))}`, { kind: 'endpoints', flowIds: ids }, keep)
+    const id = await actions.createSet(name.trim() || `Replay ${clock(new Date(now))}`, { kind: 'endpoints', flowIds: ids }, keep, connectionId)
     setMade({ key, id })
     return id
   }

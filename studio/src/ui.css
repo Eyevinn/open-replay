@@ -189,3 +189,8 @@ button.primary.on { box-shadow:0 0 0 2px rgba(45, 212, 191, .35); }
 .rp-list .icon-btn { margin-left:auto; }
 .rbar { display:block; position:relative; width:120px; height:8px; background:var(--panel-2); border-radius:4px; }
 .rbar > span { position:absolute; top:0; bottom:0; background:var(--accent); border-radius:4px; }
+
+/* Settings: the list of TAMS stores */
+.conn-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:6px 0; border-top:1px solid var(--line); }
+.conn-row:first-child { border-top:0; }
+.conn-url { flex:1; min-width:200px; overflow-wrap:anywhere; }

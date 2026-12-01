@@ -5,12 +5,12 @@ import { RecordedState, TagList } from '../components/Bits'
 import { ReplayPanel } from '../components/ReplayPanel'
 import { useNow } from '../lib/useNow'
 import { productionOptions } from '../lib/productionTags'
-import { isLive, useData } from '../state/store'
+import { actions, isLive, useData } from '../state/store'
 
 /** Browse what the store holds: every recorded stream with its tags, format and extent. Replays are made under Replays. */
 export function Streams() {
   const now = useNow()
-  const { store } = useData()
+  const { store, connections, connectionId } = useData()
   const all = store.streams
   const [query, setQuery] = useState('')
   const [tagFilter, setTagFilter] = useState('')
@@ -62,6 +62,26 @@ export function Streams() {
       )}
       {store.status === 'ok' && all.length === 0 && <p className="muted">The store holds no recordings yet. Streams appear here once something is written to it.</p>}
       <div className="filters">
+        {connections.length > 1 && (
+          <label className="field-inline">
+            <span className="sr-only">Store</span>
+            <select
+              value={connectionId}
+              onChange={(e) => {
+                actions.selectConnection(e.target.value)
+                setPicked(new Set())
+                setProduction('')
+                setTagFilter('')
+              }}
+            >
+              {connections.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="field-inline">
           <span className="sr-only">Search label</span>
           <Icon name="search" size={16} />

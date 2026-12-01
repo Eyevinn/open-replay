@@ -9,13 +9,21 @@ const outputs = [
   { id: 'o1', name: 'Open Replay PGM', uri: 'srt://127.0.0.1:5030?mode=caller' },
   { id: 'o2', name: 'Empty', uri: '' },
 ]
-vi.mock('../state/store', () => ({ useData: () => ({ store: { status: 'ok', streams }, outputs }), isLive: () => false, actions: { createSet } }))
+const conns = vi.hoisted(() => ({ list: [{ id: 'default', name: 'Default' }] as { id: string; name: string }[], id: 'default', select: vi.fn() }))
+vi.mock('../state/store', () => ({
+  useData: () => ({ store: { status: 'ok', streams }, outputs, connections: conns.list, connectionId: conns.id }),
+  isLive: () => false,
+  actions: { createSet, selectConnection: conns.select },
+}))
 vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: start }))
 
 import { StartRefused } from '../lib/replaySetsApi'
 import { Streams } from './Streams'
 
 beforeEach(() => {
+  conns.list = [{ id: 'default', name: 'Default' }]
+  conns.id = 'default'
+  conns.select.mockReset()
   createSet.mockReset().mockResolvedValue('rs-1')
   start.mockReset().mockResolvedValue({})
   streams.length = 0
@@ -159,7 +167,7 @@ describe('the replay panel', () => {
     fireEvent.change(screen.getByLabelText('Send the program to'), { target: { value: 'o1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Start replay' }))
     await waitFor(() => expect(window.location.hash).toBe('#/replay/rs-1'))
-    expect(createSet).toHaveBeenCalledWith(expect.stringMatching(/^Replay \d\d:\d\d$/), { kind: 'endpoints', flowIds: ['c', 'd'] }, true)
+    expect(createSet).toHaveBeenCalledWith(expect.stringMatching(/^Replay \d\d:\d\d$/), { kind: 'endpoints', flowIds: ['c', 'd'] }, true, 'default')
     expect(start).toHaveBeenCalledWith('rs-1', 'srt://127.0.0.1:5030?mode=caller')
   })
 
@@ -172,7 +180,7 @@ describe('the replay panel', () => {
     pasteSrt()
     fireEvent.click(screen.getByRole('button', { name: 'Start replay' }))
     await waitFor(() => expect(start).toHaveBeenCalled())
-    expect(createSet).toHaveBeenCalledWith('Cup final', { kind: 'endpoints', flowIds: ['c'] }, false)
+    expect(createSet).toHaveBeenCalledWith('Cup final', { kind: 'endpoints', flowIds: ['c'] }, false, 'default')
   })
 
   it('saves without starting, and opens the replay under Replays', async () => {
@@ -193,5 +201,35 @@ describe('the replay panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start replay' }))
     await waitFor(() => expect(window.location.hash).toBe('#/replay/rs-1'))
     expect(createSet).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the store picker', () => {
+  it('is not there with one store, and lists the stores with more', () => {
+    render(<Streams />)
+    expect(screen.queryByLabelText('Store')).toBeNull()
+    cleanup()
+    conns.list = [{ id: 'default', name: 'Default' }, { id: 'tamsconn-1', name: 'Dev store' }]
+    render(<Streams />)
+    expect(screen.getByRole('option', { name: 'Dev store' })).toBeTruthy()
+  })
+
+  it('switches the store, and forgets the streams ticked on the other one', () => {
+    conns.list = [{ id: 'default', name: 'Default' }, { id: 'tamsconn-1', name: 'Dev store' }]
+    render(<Streams />)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Label c' }))
+    expect(screen.getByRole('complementary', { name: 'Replay' }).textContent).toContain('Cameras (1)')
+    fireEvent.change(screen.getByLabelText('Store'), { target: { value: 'tamsconn-1' } })
+    expect(conns.select).toHaveBeenCalledWith('tamsconn-1')
+    expect(screen.getByRole('complementary', { name: 'Replay' }).textContent).toContain('Cameras (0)')
+  })
+
+  it('makes the replay on the store that is shown', async () => {
+    conns.list = [{ id: 'default', name: 'Default' }, { id: 'tamsconn-1', name: 'Dev store' }]
+    conns.id = 'tamsconn-1'
+    render(<Streams />)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Label c' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save without starting' }))
+    await waitFor(() => expect(createSet).toHaveBeenCalledWith(expect.any(String), { kind: 'endpoints', flowIds: ['c'] }, true, 'tamsconn-1'))
   })
 })

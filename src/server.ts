@@ -16,8 +16,11 @@ import { playbackRoutes, STROM_PROXY_PREFIX } from './routes/playback.js';
 import { replayRoutes } from './routes/replays.js';
 import { replaySetRoutes } from './routes/replay-sets.js';
 import { streamRoutes } from './routes/streams.js';
+import { tamsConnectionRoutes } from './routes/tams-connections.js';
+import { Connections } from './lib/tams-connections.js';
 import type { Services } from './services.js';
 import httpProxy from '@fastify/http-proxy';
+import fastifyStatic from '@fastify/static';
 
 function keyMatches(given: string | undefined, expected: string): boolean {
   if (!given) return false;
@@ -26,7 +29,7 @@ function keyMatches(given: string | undefined, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' | 'logLevel'>, db: Db, services: Services = {}): Promise<FastifyInstance> {
+export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' | 'logLevel'> & { studioDir?: string }, db: Db, services: Services = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: config.logLevel } });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
@@ -54,10 +57,12 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     }
     await v1.register(replayRoutes, { db });
     await v1.register(libraryRoutes, { db });
-    await v1.register(streamRoutes, { services });
-    await v1.register(replaySetRoutes, { db, services });
+    const connections = new Connections(db, services);
+    await v1.register(tamsConnectionRoutes, { connections });
+    await v1.register(streamRoutes, { services, connections });
+    await v1.register(replaySetRoutes, { db, services, connections });
     await v1.register(playbackRoutes, { services, db });
-    await v1.register(playlistPlayRoutes, { db, services });
+    await v1.register(playlistPlayRoutes, { db, services, connections });
     // Strom for the browser: the operator screen's WebSocket and WHEP video go through here, so the key stays on this side.
     if (services.strom) {
       await v1.register(httpProxy, {
@@ -73,6 +78,10 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
       });
     }
   }, { prefix: '/api/v1' });
+
+  // The Studio, when this service ships with it (ADR-0010): one origin for the page and the API, so the browser needs no address and no CORS.
+  // Its routes are hash routes, so the files are all there is to serve. Registered last: the API's own paths win.
+  if (config.studioDir) await app.register(fastifyStatic, { root: config.studioDir, wildcard: false });
 
   return app;
 }

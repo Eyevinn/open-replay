@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { isConflict, isNotFound, type Db } from '../db/index.js';
 import { readSelector, replaySetInput, replaySetPatch, replaySetSchema, selectorSchema, setReport, type ReplaySetDoc } from '../db/replay-set-types.js';
 import { checkSet } from '../lib/replay-set.js';
+import type { Connections } from '../lib/tams-connections.js';
 import type { Services } from '../services.js';
 import { startReplayFlow } from './playback.js';
 
@@ -15,17 +16,20 @@ const notReady = 'Set TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to read a TAMS store
 
 function toApi(doc: ReplaySetDoc) {
   const { _id, _rev, type: _type, ...rest } = doc;
-  return { ...rest, selector: readSelector(rest.selector), id: _id, rev: _rev ?? '' };
+  return { ...rest, selector: readSelector(rest.selector), saved: rest.saved !== false, id: _id, rev: _rev ?? '' };
 }
 
 /**
  * Replay sets (ADR-0006): how a replay finds its cameras. A set stores a selector (a tag, or named TAMS flows); its cameras are found in the store each time and checked before a replay starts. The set's id is the
  * replay's group id, so marks, clips and playlists keep using `groupId`.
  */
-export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; services: Services }) {
+export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<ReplaySetDoc>;
-  const { tams, strom, oscAccessToken } = opts.services;
+  const { strom, oscAccessToken } = opts.services;
+  const { connections } = opts;
+  /** The store a set reads: the connection it was made on, else the Default. */
+  const storeOf = (set: Pick<ReplaySetDoc, 'connectionId'>) => connections.clientFor(set.connectionId);
   const storeFailed = (err: unknown) => `The store could not be read: ${err instanceof Error ? err.message : String(err)}`;
 
   const load = async (id: string): Promise<ReplaySetDoc | null> => {
@@ -46,11 +50,12 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   });
 
   r.post('/replay-sets', {
-    schema: { tags: ['replay-sets'], body: replaySetInput, response: { 201: replaySetSchema, 503: error } },
+    schema: { tags: ['replay-sets'], body: replaySetInput, response: { 201: replaySetSchema, 400: error, 503: error } },
   }, async (req, reply) => {
-    if (!tams) return reply.code(503).send({ error: notReady });
+    const tams = await connections.clientFor(req.body.connectionId);
+    if (!tams) return reply.code(req.body.connectionId ? 400 : 503).send({ error: req.body.connectionId ? 'That TAMS connection does not exist, or no OSC access token is set.' : notReady });
     const now = new Date().toISOString();
-    const doc: ReplaySetDoc = { _id: `rs-${randomUUID().slice(0, 8)}`, type: 'replay-set', name: req.body.name, gateway: tams.host, selector: req.body.selector, cameras: req.body.cameras, createdAt: now, updatedAt: now };
+    const doc: ReplaySetDoc = { _id: `rs-${randomUUID().slice(0, 8)}`, type: 'replay-set', name: req.body.name, gateway: tams.host, selector: req.body.selector, cameras: req.body.cameras, ...(req.body.connectionId && req.body.connectionId !== 'default' ? { connectionId: req.body.connectionId } : {}), ...(req.body.saved ? {} : { saved: false }), createdAt: now, updatedAt: now };
     const saved = await docs.insert(doc);
     return reply.code(201).send(toApi({ ...doc, _rev: saved.rev }));
   });
@@ -63,13 +68,13 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   });
 
   r.patch('/replay-sets/:id', {
-    schema: { tags: ['replay-sets'], description: 'Rename a set or edit its cameras (a label and an offset each). The selector does not change: make a new set.', params: idParams, body: replaySetPatch, response: { 200: replaySetSchema, 404: error, 409: error } },
+    schema: { tags: ['replay-sets'], description: 'Rename a set, edit its cameras (a label and an offset each) or keep it (`saved`). The selector does not change: make a new set.', params: idParams, body: replaySetPatch, response: { 200: replaySetSchema, 404: error, 409: error } },
   }, async (req, reply) => {
     const { rev, ...patch } = req.body;
     const cur = await load(req.params.id);
     if (!cur) return reply.code(404).send({ error: 'not found' });
     if (rev !== undefined && rev !== cur._rev) return reply.code(409).send({ error: 'changed since it was read, reload and retry' });
-    const next: ReplaySetDoc = { ...cur, ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.cameras !== undefined ? { cameras: patch.cameras } : {}), updatedAt: new Date().toISOString() };
+    const next: ReplaySetDoc = { ...cur, ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.cameras !== undefined ? { cameras: patch.cameras } : {}), ...(patch.saved !== undefined ? { saved: patch.saved } : {}), updatedAt: new Date().toISOString() };
     try {
       const saved = await docs.insert(next);
       return toApi({ ...next, _rev: saved.rev });
@@ -90,8 +95,9 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
 
   // A selector can be tried before it is saved: the New replay screen shows what it finds.
   r.post('/replay-sets/resolve', {
-    schema: { tags: ['replay-sets'], description: 'Find the cameras of a selector and check them, without saving anything.', body: z.object({ selector: selectorSchema }), response: { 200: setReport, 502: error, 503: error } },
+    schema: { tags: ['replay-sets'], description: 'Find the cameras of a selector and check them, without saving anything.', body: z.object({ selector: selectorSchema, connectionId: z.string().min(1).optional() }), response: { 200: setReport, 502: error, 503: error } },
   }, async (req, reply) => {
+    const tams = await connections.clientFor(req.body.connectionId);
     if (!tams) return reply.code(503).send({ error: notReady });
     try {
       return (await checkSet(tams, { selector: req.body.selector, cameras: {} })).report;
@@ -103,9 +109,10 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   r.post('/replay-sets/:id/resolve', {
     schema: { tags: ['replay-sets'], description: 'Find the cameras of a set and check them, without starting anything.', params: idParams, response: { 200: setReport, 404: error, 502: error, 503: error } },
   }, async (req, reply) => {
-    if (!tams) return reply.code(503).send({ error: notReady });
     const set = await load(req.params.id);
     if (!set) return reply.code(404).send({ error: 'not found' });
+    const tams = await storeOf(set);
+    if (!tams) return reply.code(503).send({ error: notReady });
     try {
       return (await checkSet(tams, set)).report;
     } catch (err) {
@@ -116,15 +123,17 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   r.put('/replay-sets/:id/playback', {
     schema: {
       tags: ['replay-sets'],
-      description: 'Start the replay of a set, replacing one that is running. The cameras are found and checked first; when any camera fails, nothing is started and the answer is 409 with the report. Takes about 10 seconds to come up.',
+      description: 'Start the replay of a set, replacing one that is running. Without `srtUri` the flow has no SRT output: the program is only on the replay page. The cameras are found and checked first; when any camera fails, nothing is started and the answer is 409 with the report. Takes about 10 seconds to come up.',
       params: idParams,
-      body: z.object({ srtUri: z.string().regex(/^srt:\/\/\S+$/, 'An SRT address, such as srt://127.0.0.1:5031?mode=caller') }),
+      body: z.object({ srtUri: z.string().regex(/^srt:\/\/\S+$/, 'An SRT address, such as srt://127.0.0.1:5031?mode=caller').optional() }),
       response: { 200: z.object({ flowId: z.string(), cameras: z.array(z.object({ key: z.string(), label: z.string(), flowId: z.string() })) }), 404: error, 409: z.object({ error: z.string(), report: setReport }), 502: error, 503: error },
     },
   }, async (req, reply) => {
-    if (!tams || !strom || !oscAccessToken) return reply.code(503).send({ error: 'Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to run replays.' });
+    if (!strom || !oscAccessToken) return reply.code(503).send({ error: 'Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to run replays.' });
     const set = await load(req.params.id);
     if (!set) return reply.code(404).send({ error: 'not found' });
+    const tams = await storeOf(set);
+    if (!tams) return reply.code(503).send({ error: 'Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to run replays.' });
     let checked;
     try {
       checked = await checkSet(tams, set);
@@ -135,7 +144,7 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
 
     const cameras = checked.resolved.cameras.map((c) => ({ key: c.key, label: c.label, flowId: c.flowId }));
     try {
-      const { flowId } = await startReplayFlow(opts.services, { groupId: set._id, name: set.name, srtUri: req.body.srtUri, members: cameras.map((c) => ({ streamId: c.flowId, label: c.label, key: c.key })) }, (m) => req.log.info(m));
+      const { flowId } = await startReplayFlow(opts.services, { groupId: set._id, name: set.name, tams, srtUri: req.body.srtUri, members: cameras.map((c) => ({ streamId: c.flowId, label: c.label, key: c.key })) }, (m) => req.log.info(m));
       // Remember which camera key each running camera has, so the status can say it. A set edited meanwhile is read again.
       for (let attempt = 0; attempt < 2; attempt++) {
         const cur = (await load(set._id)) ?? set;

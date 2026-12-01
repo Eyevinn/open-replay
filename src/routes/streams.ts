@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { listStreams } from '../lib/streams.js';
+import type { Connections } from '../lib/tams-connections.js';
 import type { Services } from '../services.js';
 
 const streamSchema = z.object({
@@ -15,19 +16,20 @@ const streamSchema = z.object({
   lagMs: z.number(),
 });
 
-export async function streamRoutes(app: FastifyInstance, opts: { services: Services }) {
+export async function streamRoutes(app: FastifyInstance, opts: { services: Services; connections: Connections }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const error = z.object({ error: z.string() });
 
   r.get('/streams', {
     schema: {
       tags: ['store'],
-      description: 'The recorded streams in the TAMS store: every flow that has segments, with its tags and extent.',
+      description: 'The recorded streams in a TAMS store: every flow that has segments, with its tags and extent. `connection` names the store (ADR-0009); without it, the Default one.',
+      querystring: z.object({ connection: z.string().min(1).optional() }),
       response: { 200: z.array(streamSchema), 502: error, 503: error },
     },
-  }, async (_req, reply) => {
-    const { tams } = opts.services;
-    if (!tams) return reply.code(503).send({ error: 'Set TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to read a TAMS store.' });
+  }, async (req, reply) => {
+    const tams = await opts.connections.clientFor(req.query.connection);
+    if (!tams) return reply.code(503).send({ error: req.query.connection ? 'That TAMS connection does not exist, or no OSC access token is set.' : 'Set TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to read a TAMS store.' });
     try {
       return await listStreams(tams);
     } catch (err) {

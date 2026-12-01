@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Db } from '../db/index.js';
-import { checkCameras, resolveCameras, STALE_AFTER_MS, type StoreReader } from '../lib/replay-set.js';
+import { checkCameras, checkSet, resolveCameras, STALE_AFTER_MS, type StoreReader } from '../lib/replay-set.js';
 import type { StromClient } from '../lib/strom.js';
 import type { TamsClient } from '../lib/tams.js';
 import { buildServer } from '../server.js';
@@ -42,7 +42,7 @@ const twoCameras = () => store({
   '/flows/f-a/segments?limit=1&reverse_order=true': seg(2000), '/flows/f-b/segments?limit=1&reverse_order=true': seg(2000),
 });
 
-const productionSet = { selector: { kind: 'tag' as const, tag: `production=${PRODUCTION}` }, cameras: {} };
+const productionSet = { selector: { kind: 'tags' as const, tags: [`production=${PRODUCTION}`] }, cameras: {} };
 
 describe('resolveCameras', () => {
   it('finds a production by its tag, in pad order, named by the source, and leaves the members out', async () => {
@@ -61,9 +61,30 @@ describe('resolveCameras', () => {
 
   it('asks the gateway for a tag as key and value', async () => {
     const s = store({ '/flows?tag.replay_group=Cup%20final': [{ id: 'x', format: 'urn:x-nmos:format:video', label: 'Wide' }] });
-    const { cameras } = await resolveCameras(s, { selector: { kind: 'tag', tag: 'replay_group=Cup final' }, cameras: {} });
+    const { cameras } = await resolveCameras(s, { selector: { kind: 'tags', tags: ['replay_group=Cup final'] }, cameras: {} });
     expect(s.calls).toEqual(['/flows?tag.replay_group=Cup%20final']);
     expect(cameras.map((c) => [c.key, c.label])).toEqual([['x', 'Wide']]);
+  });
+
+  it('sends every tag to the gateway, and escapes the dots in a tag name (ADR-0008)', async () => {
+    const s = store({ '/flows?tag.openlive-production=p1&tag.a%5C.b=iso': [{ id: 'x', format: 'urn:x-nmos:format:video', label: 'Wide' }] });
+    const { cameras } = await resolveCameras(s, { selector: { kind: 'tags', tags: ['openlive-production=p1', 'a.b=iso'] }, cameras: {} });
+    expect(s.calls).toEqual(['/flows?tag.openlive-production=p1&tag.a%5C.b=iso']);
+    expect(cameras).toHaveLength(1);
+  });
+
+  it('keys Open Live captured sources by openlive-source and orders them by openlive-input', async () => {
+    const iso = (id: string, source: string, input: string, name: string) => ({ id, format: 'urn:x-nmos:format:multi', label: name, tags: { 'openlive-source': source, 'openlive-input': input, 'openlive-role': 'iso' } });
+    const s = store({ '/flows?tag.openlive-production=p1&tag.openlive-role=iso': [iso('f3', 'src-c', '10', 'Zed'), iso('f1', 'src-a', '2', 'Mid'), iso('f2', 'src-b', '1', 'Alpha')] });
+    const { cameras } = await resolveCameras(s, { selector: { kind: 'tags', tags: ['openlive-production=p1', 'openlive-role=iso'] }, cameras: {} });
+    expect(cameras.map((c) => [c.key, c.label])).toEqual([['src-b', 'Alpha'], ['src-a', 'Mid'], ['src-c', 'Zed']]);
+  });
+
+  it('falls back to label order when one camera has no openlive-input', async () => {
+    const f = (id: string, label: string, input?: string) => ({ id, format: 'urn:x-nmos:format:video', label, tags: input ? { 'openlive-input': input } : {} });
+    const s = store({ '/flows?tag.g=1': [f('a', 'B', '1'), f('b', 'A')] });
+    const { cameras } = await resolveCameras(s, { selector: { kind: 'tags', tags: ['g=1'] }, cameras: {} });
+    expect(cameras.map((c) => c.label)).toEqual(['A', 'B']);
   });
 
   it('takes the flow with the newest footage when two recordings have one key', async () => {
@@ -86,6 +107,46 @@ describe('resolveCameras', () => {
     const flows = Array.from({ length: 15 }, (_, i) => multi(`f${i}`, i, `Cam ${i}`));
     const { problems } = await resolveCameras(store({ [`/flows?tag.production=${PRODUCTION}`]: flows }), productionSet);
     expect(problems[0]).toMatch(/at most 14 cameras; this set has 15/);
+  });
+});
+
+/** A camera whose footage runs from `fromAgoMs` to `toAgoMs` before NOW, at 1280x720. */
+const spanned = (id: string, fromAgoMs: number, toAgoMs: number, tags: Record<string, string> = {}) => ({
+  [`/flows/${id}`]: { id, format: 'urn:x-nmos:format:video', label: id, tags, essence_parameters: { frame_width: 1280, frame_height: 720 } },
+  [`/flows/${id}/segments?limit=1`]: [{ timerange: `[${Math.floor((NOW - fromAgoMs) / 1000)}:0_${Math.floor((NOW - fromAgoMs) / 1000) + 1}:0)` }],
+  [`/flows/${id}/segments?limit=1&reverse_order=true`]: seg(toAgoMs),
+});
+
+describe('streams named one by one', () => {
+  it('gives a second stream with the same camera key a key of its own', async () => {
+    const s = store({ ...spanned('aaaaaaaa-1', 60_000, 1000, { angle: 'video_in_0' }), ...spanned('bbbbbbbb-2', 60_000, 1000, { angle: 'video_in_0' }) });
+    const { cameras } = await resolveCameras(s, { selector: { kind: 'endpoints', flowIds: ['aaaaaaaa-1', 'bbbbbbbb-2'] }, cameras: {} });
+    expect(cameras.map((c) => c.key)).toEqual(['video_in_0', 'video_in_0~bbbbbbbb']);
+  });
+});
+
+describe('the overlap of the cameras', () => {
+  const sets = (...ids: string[]) => ({ selector: { kind: 'endpoints' as const, flowIds: ids }, cameras: {} });
+
+  it('reports how long every camera has footage for', async () => {
+    const s = store({ ...spanned('a', 600_000, 1000), ...spanned('b', 300_000, 60_000) });
+    const { report } = await checkSet(s, sets('a', 'b'), NOW);
+    expect(report.overlapMs).toBe(240_000);
+    expect(report.problems).toEqual([]);
+  });
+
+  it('refuses streams recorded at different times', async () => {
+    const s = store({ ...spanned('a', 7_200_000, 3_600_000), ...spanned('b', 600_000, 1000) });
+    const { report } = await checkSet(s, sets('a', 'b'), NOW);
+    expect(report.ok).toBe(false);
+    expect(report.overlapMs).toBe(0);
+    expect(report.problems[0]).toMatch(/not recorded at the same time/);
+  });
+
+  it('says nothing about overlap for one camera, or when the store does not give the first segment', async () => {
+    expect((await checkSet(store(spanned('a', 600_000, 1000)), sets('a'), NOW)).report.overlapMs).toBeUndefined();
+    const { report } = await checkSet(twoCameras(), productionSet, NOW);
+    expect(report.overlapMs).toBeUndefined();
   });
 });
 
@@ -205,14 +266,14 @@ function fakeStrom() {
 }
 
 const services = (tams: StoreReader & { host: string }, extra: object = {}) => ({ tams: tams as unknown as TamsClient, ...extra });
-const create = (app: Awaited<ReturnType<typeof buildServer>>, selector: object = { kind: 'tag', tag: `production=${PRODUCTION}` }) =>
+const create = (app: Awaited<ReturnType<typeof buildServer>>, selector: object = { kind: 'tags', tags: [`production=${PRODUCTION}`] }) =>
   app.inject({ method: 'POST', url: '/api/v1/replay-sets', payload: { name: 'Cup final', selector } });
 
 describe('replay set routes', () => {
   it('answers 503 without a store', async () => {
     const app = await buildServer(base, fakeDb(), {});
     expect((await create(app)).statusCode).toBe(503);
-    expect((await app.inject({ method: 'POST', url: '/api/v1/replay-sets/resolve', payload: { selector: { kind: 'tag', tag: 'a=b' } } })).statusCode).toBe(503);
+    expect((await app.inject({ method: 'POST', url: '/api/v1/replay-sets/resolve', payload: { selector: { kind: 'tags', tags: ['a=b'] } } })).statusCode).toBe(503);
   });
 
   it('stores a set under an rs- id with the gateway, and edits, lists and deletes it', async () => {
@@ -220,10 +281,10 @@ describe('replay set routes', () => {
     const res = await create(app);
     expect(res.statusCode).toBe(201);
     const set = res.json();
-    expect(set).toMatchObject({ name: 'Cup final', gateway: 'tams.test', selector: { kind: 'tag', tag: `production=${PRODUCTION}` }, cameras: {} });
+    expect(set).toMatchObject({ name: 'Cup final', gateway: 'tams.test', selector: { kind: 'tags', tags: [`production=${PRODUCTION}`] }, cameras: {} });
     expect(set.id).toMatch(/^rs-[0-9a-f]{8}$/);
-    const patched = await app.inject({ method: 'PATCH', url: `/api/v1/replay-sets/${set.id}`, payload: { name: 'Final', cameras: { video_in_0: { label: 'Wide', offsetMs: 120 } }, selector: { kind: 'tag', tag: 'x=y' } } });
-    expect(patched.json()).toMatchObject({ name: 'Final', selector: { kind: 'tag', tag: `production=${PRODUCTION}` }, cameras: { video_in_0: { label: 'Wide', offsetMs: 120 } } });
+    const patched = await app.inject({ method: 'PATCH', url: `/api/v1/replay-sets/${set.id}`, payload: { name: 'Final', cameras: { video_in_0: { label: 'Wide', offsetMs: 120 } }, selector: { kind: 'tags', tags: ['x=y'] } } });
+    expect(patched.json()).toMatchObject({ name: 'Final', selector: { kind: 'tags', tags: [`production=${PRODUCTION}`] }, cameras: { video_in_0: { label: 'Wide', offsetMs: 120 } } });
     expect((await app.inject('/api/v1/replay-sets')).json()).toHaveLength(1);
     expect((await app.inject({ method: 'PATCH', url: `/api/v1/replay-sets/${set.id}`, payload: { name: 'x', rev: 'stale' } })).statusCode).toBe(409);
     expect((await app.inject({ method: 'DELETE', url: `/api/v1/replay-sets/${set.id}` })).statusCode).toBe(204);
@@ -232,14 +293,14 @@ describe('replay set routes', () => {
 
   it('rejects a selector with a malformed tag, no endpoints, or more than 14 endpoints', async () => {
     const app = await buildServer(base, fakeDb(), services(twoCameras()));
-    expect((await create(app, { kind: 'tag', tag: 'no equals sign' })).statusCode).toBe(400);
+    expect((await create(app, { kind: 'tags', tags: ['no equals sign'] })).statusCode).toBe(400);
     expect((await create(app, { kind: 'endpoints', flowIds: [] })).statusCode).toBe(400);
     expect((await create(app, { kind: 'endpoints', flowIds: Array.from({ length: 15 }, (_, i) => `f${i}`) })).statusCode).toBe(400);
   });
 
   it('resolves a selector or a stored set without starting anything', async () => {
     const app = await buildServer(base, fakeDb(), services(twoCameras()));
-    const tried = await app.inject({ method: 'POST', url: '/api/v1/replay-sets/resolve', payload: { selector: { kind: 'tag', tag: `production=${PRODUCTION}` } } });
+    const tried = await app.inject({ method: 'POST', url: '/api/v1/replay-sets/resolve', payload: { selector: { kind: 'tags', tags: [`production=${PRODUCTION}`] } } });
     expect(tried.json()).toMatchObject({ ok: true, cameras: [{ key: 'video_in_0' }, { key: 'video_in_1' }] });
     const set = (await create(app)).json();
     const checked = await app.inject({ method: 'POST', url: `/api/v1/replay-sets/${set.id}/resolve` });
@@ -249,7 +310,7 @@ describe('replay set routes', () => {
 
   it('answers 502 when the store cannot list the flows', async () => {
     const app = await buildServer(base, fakeDb(), services(store({ [`/flows?tag.production=${PRODUCTION}`]: new Error('the store answered 500 for x') })));
-    const res = await app.inject({ method: 'POST', url: '/api/v1/replay-sets/resolve', payload: { selector: { kind: 'tag', tag: `production=${PRODUCTION}` } } });
+    const res = await app.inject({ method: 'POST', url: '/api/v1/replay-sets/resolve', payload: { selector: { kind: 'tags', tags: [`production=${PRODUCTION}`] } } });
     expect(res.statusCode).toBe(502);
     expect(res.json().error).toMatch(/store could not be read/);
   });
@@ -258,12 +319,25 @@ describe('replay set routes', () => {
     const db = fakeDb();
     await (db.docs as unknown as { insert: (d: object) => Promise<unknown> }).insert({ _id: 'rs-old', type: 'replay-set', name: 'Old', gateway: 'tams.test', selector: { kind: 'production', productionId: PRODUCTION }, cameras: {}, createdAt: 'x', updatedAt: 'x' });
     const app = await buildServer(base, db, services(twoCameras()));
-    expect((await app.inject('/api/v1/replay-sets/rs-old')).json().selector).toEqual({ kind: 'tag', tag: `production=${PRODUCTION}` });
-    expect((await app.inject('/api/v1/replay-sets')).json()[0].selector).toEqual({ kind: 'tag', tag: `production=${PRODUCTION}` });
+    expect((await app.inject('/api/v1/replay-sets/rs-old')).json().selector).toEqual({ kind: 'tags', tags: [`production=${PRODUCTION}`] });
+    expect((await app.inject('/api/v1/replay-sets')).json()[0].selector).toEqual({ kind: 'tags', tags: [`production=${PRODUCTION}`] });
     // It resolves the same cameras the production selector did.
     expect((await app.inject({ method: 'POST', url: '/api/v1/replay-sets/rs-old/resolve' })).json()).toMatchObject({ ok: true, cameras: [{ key: 'video_in_0' }, { key: 'video_in_1' }] });
     expect((await create(app, { kind: 'production', productionId: PRODUCTION })).statusCode).toBe(400);
     expect((await app.inject('/api/v1/productions')).statusCode).toBe(404);
+  });
+});
+
+describe('a replay that is not kept', () => {
+  it('is saved by default, can be made without being kept, and can be kept later', async () => {
+    const app = await buildServer(base, fakeDb(), services(twoCameras()));
+    const kept = (await create(app)).json();
+    expect(kept.saved).toBe(true);
+    const temp = (await app.inject({ method: 'POST', url: '/api/v1/replay-sets', payload: { name: 'Run now', selector: { kind: 'tags', tags: [`production=${PRODUCTION}`] }, saved: false } })).json();
+    expect(temp.saved).toBe(false);
+    expect((await app.inject(`/api/v1/replay-sets/${temp.id}`)).json().saved).toBe(false);
+    const patched = await app.inject({ method: 'PATCH', url: `/api/v1/replay-sets/${temp.id}`, payload: { saved: true } });
+    expect(patched.json().saved).toBe(true);
   });
 });
 
@@ -305,6 +379,45 @@ describe('starting a replay from a set', () => {
 
     const status = (await app.inject(`/api/v1/groups/${set.id}/playback`)).json();
     expect(status.cameras).toEqual([{ index: 0, label: 'Cam A', flowId: 'f-a', key: 'video_in_0' }, { index: 1, label: 'Cam B', flowId: 'f-b', key: 'video_in_1' }]);
+  });
+
+  it('starts without an output when none is given: the flow has no SRT output, and the status says so', async () => {
+    const { strom, calls } = fakeStrom();
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
+    const set = (await create(app)).json();
+    const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: {} });
+    expect(res.statusCode).toBe(200);
+    const built = calls.find((c) => c.path === '/api/flows' && c.method === 'POST')!.json as { blocks: { id: string }[] };
+    expect(built.blocks.map((b) => b.id)).not.toContain('srt_air');
+    expect(built.blocks.map((b) => b.id)).toContain('whep_pgm');
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: 'not an address' } })).statusCode).toBe(400);
+  });
+
+  it('reads the cameras from the connection of the set, and builds the flow on that host, not on the Default', async () => {
+    const OTHER = 'https://olivedev-store.eyevinn-tams-gateway.auto.prod-se.osaas.io';
+    const answers = twoCameras();
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      if (String(url).includes('token.svc')) return new Response(JSON.stringify({ token: 't', expiry: Math.floor(Date.now() / 1000) + 600 }), { status: 200 });
+      try {
+        return new Response(JSON.stringify(await answers.get(String(url).slice(OTHER.length))), { status: 200 });
+      } catch {
+        return new Response('{}', { status: 404 });
+      }
+    }) as unknown as typeof fetch;
+    try {
+      const { strom, calls } = fakeStrom();
+      // The Default store holds nothing: a replay that reads it would find no cameras.
+      const app = await buildServer(base, fakeDb(), services(store({ [`/flows?tag.production=${PRODUCTION}`]: [] }), { strom, ...ready }));
+      const conn = (await app.inject({ method: 'POST', url: '/api/v1/tams-connections', payload: { name: 'Dev store', gatewayUrl: OTHER } })).json();
+      const made = (await app.inject({ method: 'POST', url: '/api/v1/replay-sets', payload: { name: 'Cup', selector: { kind: 'tags', tags: [`production=${PRODUCTION}`] }, connectionId: conn.id } })).json();
+      const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${made.id}/playback`, payload: {} });
+      expect(res.statusCode).toBe(200);
+      const built = calls.find((c) => c.path === '/api/flows' && c.method === 'POST')!.json as { blocks: { id: string; properties: Record<string, unknown> }[] };
+      expect(built.blocks.find((b) => b.id === 'cam1')!.properties['source']).toBe(`tams+https://${new URL(OTHER).host}/flows/f-a`);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 
   it('puts the second camera in PRV on clip player B once the replay can play, so PRV has a time of its own from the start', async () => {

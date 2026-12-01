@@ -14,20 +14,21 @@ const name = z.string().min(1).max(200);
 const tagPair = z.string().regex(/^[^=\s,]+=[^,\n]+$/, 'key=value, without commas');
 
 export const selectorSchema = z.discriminatedUnion('kind', [
-  /** Every flow carrying one tag, for example `replay_group=Final`, or `production=<id>` for what a production recorded. */
-  z.object({ kind: z.literal('tag'), tag: tagPair }),
+  /** Every flow carrying all of one to four tags (ADR-0008), for example `openlive-production=<id>` and `openlive-role=iso`. */
+  z.object({ kind: z.literal('tags'), tags: z.array(tagPair).min(1).max(4) }),
   /** TAMS flows named one by one. */
   z.object({ kind: z.literal('endpoints'), flowIds: z.array(z.string().min(1).max(100)).min(1).max(14) }),
 ]);
 export type Selector = z.infer<typeof selectorSchema>;
 
 /**
- * A set saved before ADR-0006 was amended named an Open Live production. That selected the flows tagged `production=<id>`, which is
- * exactly a tag selector, so it is read as one. Anything else is returned as it is.
+ * Older sets are read as the current shape: one saved as `{ kind: 'tag', tag }` is a list of one tag (ADR-0008), and one that named an
+ * Open Live production (before ADR-0006 was amended) selected the flows tagged `production=<id>`. Anything else is returned as it is.
  */
 export function readSelector(raw: unknown): Selector {
-  const s = raw as { kind?: string; productionId?: string } & Record<string, unknown>;
-  if (s?.kind === 'production' && typeof s.productionId === 'string') return { kind: 'tag', tag: `production=${s.productionId}` };
+  const s = raw as { kind?: string; productionId?: string; tag?: string } & Record<string, unknown>;
+  if (s?.kind === 'production' && typeof s.productionId === 'string') return { kind: 'tags', tags: [`production=${s.productionId}`] };
+  if (s?.kind === 'tag' && typeof s.tag === 'string') return { kind: 'tags', tags: [s.tag] };
   return raw as Selector;
 }
 
@@ -41,12 +42,17 @@ export type CameraEdit = z.infer<typeof cameraEdit>;
 export const replaySetInput = z.object({
   name,
   selector: selectorSchema,
-  /** Edits by camera key (the `angle` tag, `video_in_N` for what Open Live recorded, else the flow id). */
+  /** Edits by camera key (the `angle` tag, else `openlive-source`, else the flow id). */
   cameras: z.record(z.string().min(1).max(100), cameraEdit).default({}),
+  /** The TAMS connection the set reads (ADR-0009); absent: the Default one. */
+  connectionId: z.string().min(1).max(100).optional(),
+  /** Kept on the Replays list. False for a replay made only to be run now: it still has its id, marks and clips, but is not listed. */
+  saved: z.boolean().default(true),
 });
 export const replaySetPatch = z.object({
   name: name.optional(),
   cameras: z.record(z.string().min(1).max(100), cameraEdit).optional(),
+  saved: z.boolean().optional(),
   rev: z.string().optional(),
 });
 
@@ -64,6 +70,9 @@ export const replaySetSchema = z.object({
   gateway: z.string(),
   selector: selectorSchema,
   cameras: z.record(z.string(), cameraEdit),
+  /** The connection the set reads; absent: the Default one. */
+  connectionId: z.string().optional(),
+  saved: z.boolean(),
   running: runningSchema.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -78,6 +87,10 @@ export interface ReplaySetDoc {
   gateway: string;
   selector: Selector;
   cameras: Record<string, CameraEdit>;
+  /** Absent on a set from before this existed: it counts as saved. */
+  saved?: boolean;
+  /** Absent: the Default connection. */
+  connectionId?: string;
   running?: z.infer<typeof runningSchema>;
   createdAt: string;
   updatedAt: string;
@@ -104,5 +117,7 @@ export const setReport = z.object({
   cameras: z.array(cameraReport),
   /** Problems with the set itself (no camera found, too many), shown above the cameras. */
   problems: z.array(z.string()),
+  /** How long all cameras have footage for together, in ms: 0 when they do not overlap. Absent for a single camera or when it could not be read. */
+  overlapMs: z.number().optional(),
 });
 export type SetReport = z.infer<typeof setReport>;

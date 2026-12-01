@@ -17,14 +17,15 @@ services:
   api:
     build: .
     ports:
-      - "3000:3000"
+      - "3000:8080"
     environment:
-      PORT: "3000"
-      COUCHDB_URL: http://${COUCHDB_USER:-admin}:${COUCHDB_PASSWORD}@couchdb:5984
+      PORT: "8080"
+      COUCHDB_URL: http://couchdb:5984
+      COUCHDB_USER: ${COUCHDB_USER:-admin}
+      COUCHDB_PASSWORD: ${COUCHDB_PASSWORD}
       COUCHDB_NAME: open-replay
-      CORS_ORIGIN: http://localhost:5173
       LOG_LEVEL: info
-      API_KEY: ${API_KEY:?Set API_KEY in .env (see .env.example)}
+      API_KEY: ${API_KEY:-}
       TAMS_GATEWAY_URL: ${TAMS_GATEWAY_URL:-}
       OSC_ACCESS_TOKEN: ${OSC_ACCESS_TOKEN:-}
       STROM_URL: ${STROM_URL:-}

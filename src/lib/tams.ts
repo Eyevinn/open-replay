@@ -25,6 +25,14 @@ export class TamsClient {
     return new URL(this.opts.url).host;
   }
 
+  get url(): string {
+    return this.opts.url;
+  }
+
+  get serviceId(): string {
+    return this.opts.serviceId;
+  }
+
   private async token(): Promise<string> {
     if (this.cached && this.cached.until > Date.now()) return this.cached.token;
     for (let attempt = 0; ; attempt++) {

@@ -76,6 +76,16 @@ describe('buildReplayFlow', () => {
     const out = flow.blocks.find((b) => b['id'] === 'srt_air')!;
     expect((out['properties'] as Record<string, unknown>)['srt_uri']).toBe(req.srtUri);
   });
+  it('has no SRT output, no encoder for it and no queue when no output is given, and keeps the browser videos', () => {
+    const bare = buildReplayFlow({ ...req, srtUri: undefined }, 'tams.test', 'auto');
+    const ids = bare.blocks.map((b) => b['id']);
+    expect(ids).not.toContain('srt_air');
+    expect(ids).not.toContain('enc_air');
+    expect(bare.elements).toEqual([]);
+    expect(bare.links.some((l) => l.from.startsWith('q_air') || l.to.startsWith('q_air') || l.to.startsWith('srt_air'))).toBe(false);
+    expect(ids).toEqual(expect.arrayContaining(['whep_pgm', 'whep_pvw', 'enc_pgm', 'enc_pvw']));
+    expect(bare.links).toEqual(expect.arrayContaining([{ from: 'vm:pgm_out', to: 'enc_pgm:video_in' }]));
+  });
   it('gives two groups different groups and endpoints', () => {
     expect(replayGroupOf('a')).not.toBe(replayGroupOf('b'));
     expect(endpointOf('g-aaaaaaaa', 'pvw')).not.toBe(endpointOf('g-bbbbbbbb', 'pvw'));
@@ -106,7 +116,7 @@ describe('a replay started before sources had their own video', () => {
       const app = await buildServer(base, db, { strom: new StromClient({ url: 'http://strom.test', key: undefined }) });
       const body = (await app.inject('/api/v1/groups/g-1/playback')).json();
       expect(body.outdated).toBe(true);
-      expect(body.liveMarginMs).toBe(1500);
+      expect(body.liveMarginMs).toBeNull();
       expect(body.sources).toEqual([]);
       expect(body.srtUri).toBe('srt://127.0.0.1:5030?mode=caller');
     } finally {
@@ -164,6 +174,30 @@ describe('the program WHEP video in the status', () => {
   });
 });
 
+describe('the groups that are running', () => {
+  const cam = (id: string, group: string) => ({ id, block_definition_id: 'builtin.media_player', properties: { group } });
+  it('lists the group of every flow with camera players in one call, and leaves clip players and other flows out', async () => {
+    const strom = new StromClient({ url: 'http://strom.test', key: undefined });
+    const real = globalThis.fetch;
+    const flows = [
+      { id: 'f1', blocks: [cam('cam1', 'studio-rs-1'), cam('cam2', 'studio-rs-1'), cam('clipA', 'studio-rs-1-a')] },
+      { id: 'f2', blocks: [cam('cam1', 'studio-rs-2')] },
+      { id: 'f3', blocks: [{ id: 'mixer', block_definition_id: 'builtin.vision_mixer', properties: {} }] },
+    ];
+    globalThis.fetch = (async () => new Response(JSON.stringify({ flows }), { status: 200 })) as unknown as typeof fetch;
+    try {
+      const app = await buildServer(base, db, { strom });
+      expect((await app.inject('/api/v1/playback/running')).json()).toEqual({ groups: ['rs-1', 'rs-2'] });
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+  it('answers 503 without a Strom', async () => {
+    const app = await buildServer(base, db, {});
+    expect((await app.inject('/api/v1/playback/running')).statusCode).toBe(503);
+  });
+});
+
 describe('playback with a Strom', () => {
   it('reports a group with no flow as stopped, and sends the Strom key', async () => {
     const seen: (Record<string, string> | undefined)[] = [];
@@ -210,6 +244,11 @@ describe('goLiveWhenReady', () => {
     ]);
     expect(await goLiveWhenReady(strom, 'f1', 'studio-g-1', opts)).toBe('sent');
     expect(commands).toEqual([{ cmd: 'live', margin_ms: 800 }]);
+  });
+  it('sends live without a margin when none is set (Strom keeps its own)', async () => {
+    const { strom, commands } = fakeStrom([{ ok: true, body: { speed: 0, live_edge: { frame: 1 } } }]);
+    expect(await goLiveWhenReady(strom, 'f1', 'studio-g-1', { everyMs: 0, timeoutMs: 1000 })).toBe('sent');
+    expect(commands).toEqual([{ cmd: 'live' }]);
   });
   it('reads the live edge and speed from the typed state of the deployed Strom', async () => {
     const { strom, commands } = fakeStrom([

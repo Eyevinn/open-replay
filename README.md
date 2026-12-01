@@ -8,13 +8,28 @@ Stack: Node 22, TypeScript, Fastify 5, zod, CouchDB (via `nano`), pnpm. It follo
 ## Run
 
 ```bash
-cp .env.example .env      # set COUCHDB_PASSWORD and API_KEY
+cp .env.example .env      # set COUCHDB_PASSWORD, and STROM_URL, TAMS_GATEWAY_URL, OSC_ACCESS_TOKEN for replays
 docker compose up -d couchdb
 pnpm install
 pnpm dev                  # http://localhost:3000, OpenAPI UI at /docs
 ```
 
-`docker compose up --build` runs CouchDB and the API together. Set `COUCHDB_PORT` if 5984 is taken.
+`docker compose up --build` runs CouchDB and the API together, with the Studio built into the image (below). Set `COUCHDB_PORT` if 5984 is taken.
+
+## One service (ADR-0010)
+
+The image holds the API and the Studio, and serves both from one address: the Studio at `/`, the API at `/api/v1`. The Studio is built from
+`Eyevinn/open-replay-studio` while the image is built (`--build-arg STUDIO_REF=<branch or tag>` picks the version; `main` by default). It calls
+the API on its own origin, so it needs no address and no CORS. The service listens on `PORT`, 8080 in the image, which is what OSC expects.
+
+**The environment is the list in [`.env.example`](.env.example), and nothing else.** Required: `COUCHDB_URL` (with `COUCHDB_USER` and
+`COUCHDB_PASSWORD` as secrets, kept out of the address) and `STROM_URL`. The store: `TAMS_GATEWAY_URL` is the Default store and `OSC_ACCESS_TOKEN`
+reads it; more stores are added in the Studio. Secrets: `COUCHDB_PASSWORD`, `STROM_AUTH_TOKEN`, `OSC_ACCESS_TOKEN`, `API_KEY`. Optional: `PORT`,
+`LOG_LEVEL`, `CORS_ORIGIN`, `API_KEY`, `ENCODER_PREFERENCE`, `REPLAY_LIVE_MARGIN_MS`, and `TAMS_RETENTION_MINUTES` (development stores only).
+
+**Auth.** Behind OSC's proxy the instance is closed to anyone without a token, so `API_KEY` is optional (the API warns at start when it is unset).
+The Studio sends no key: with `API_KEY` set, the Studio gets 401 on every call. Use `API_KEY` only for a service that is not behind such a proxy and is
+used without the Studio.
 
 ## API
 

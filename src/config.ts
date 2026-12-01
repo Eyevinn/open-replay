@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 function optional(name: string): string | undefined {
   const v = process.env[name]?.trim();
   return v ? v : undefined;
@@ -29,6 +32,25 @@ function liveMargin(v: string | undefined): number | undefined {
   return n;
 }
 
+/**
+ * The CouchDB address with its credentials. They are best kept apart from the address (`COUCHDB_USER`, `COUCHDB_PASSWORD`, as secrets);
+ * an address that already has them (`http://user:pw@host:5984`) still works, and is not overridden.
+ */
+export function couchdbUrl(url: string, user: string | undefined, password: string | undefined): string {
+  if (!user && !password) return url;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error('COUCHDB_URL is not a web address.');
+  }
+  if (u.username || u.password) return url;
+  if (!user || !password) throw new Error('COUCHDB_USER and COUCHDB_PASSWORD must be set together.');
+  u.username = user;
+  u.password = password;
+  return u.toString().replace(/\/$/, '');
+}
+
 export interface Config {
   port: number;
   logLevel: string;
@@ -38,8 +60,6 @@ export interface Config {
   couchdbName: string;
   /** The TAMS gateway recordings are read from. Optional: without it the store routes answer 503. */
   tamsUrl: string | undefined;
-  /** The OSC service the gateway is registered as, for the token exchange. */
-  tamsServiceId: string;
   /** OSC access token. Exchanged for the short-lived tokens TAMS and Strom (when it sits behind OSC) want. */
   oscAccessToken: string | undefined;
   /** The Strom that runs replays. Optional: without it the playback routes answer 503. */
@@ -52,7 +72,11 @@ export interface Config {
   encoderPreference: 'auto' | 'hardware' | 'software';
   /** How far behind the live edge a replay starts playing, in ms (Strom's `live` command). */
   liveMarginMs?: number;
+  /** The built Studio this service serves at `/` (ADR-0010): the `public` folder next to `dist`, when it exists. Not a setting: the image puts the Studio there. */
+  studioDir?: string;
 }
+
+const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const prev = process.env;
@@ -62,25 +86,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new Error(`PORT must be an integer from 1 to 65535, got "${env['PORT']}"`);
     }
+    // Optional (ADR-0010): behind OSC's proxy the instance is already closed to anyone without a token, and the Studio sends no key. main.ts warns when it is unset.
     const apiKey = optional('API_KEY');
-    if (!apiKey && env['NODE_ENV'] === 'production') {
-      throw new Error('API_KEY must be set in production: without it all /api/v1 routes are unauthenticated.');
-    }
     return {
       port,
       logLevel: optional('LOG_LEVEL') ?? 'info',
       corsOrigin: optional('CORS_ORIGIN'),
       apiKey,
-      couchdbUrl: required('COUCHDB_URL'),
+      couchdbUrl: couchdbUrl(required('COUCHDB_URL'), optional('COUCHDB_USER'), optional('COUCHDB_PASSWORD')),
       couchdbName: optional('COUCHDB_NAME') ?? 'open-replay',
       tamsUrl: optional('TAMS_GATEWAY_URL')?.replace(/\/+$/, ''),
-      tamsServiceId: optional('TAMS_SERVICE_ID') ?? 'eyevinn-tams-gateway',
       oscAccessToken: optional('OSC_ACCESS_TOKEN'),
       stromUrl: optional('STROM_URL')?.replace(/\/+$/, ''),
       stromAuthToken: optional('STROM_AUTH_TOKEN'),
       tamsRetentionMinutes: retention(optional('TAMS_RETENTION_MINUTES')),
       encoderPreference: encoderPreference(optional('ENCODER_PREFERENCE')),
       liveMarginMs: liveMargin(optional('REPLAY_LIVE_MARGIN_MS')),
+      ...(existsSync(PUBLIC_DIR) ? { studioDir: PUBLIC_DIR } : {}),
     };
   } finally {
     process.env = prev;

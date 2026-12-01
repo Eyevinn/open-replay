@@ -232,6 +232,13 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db }) {
     return reply.code(201).send(toApi({ ...doc, _rev: saved.rev }) as never);
   });
 
+  /** A mark's empty name means no name: the key is left out of the saved document, not stored as an empty string. */
+  const noEmptyName = <T extends Record<string, unknown>>(kind: string, doc: T): T => {
+    if (kind !== 'mark' || doc['name'] !== '') return doc;
+    const { name: _name, ...rest } = doc;
+    return rest as T;
+  };
+
   const bad = (reply: FastifyReply, message: string) => reply.code(400).send({ error: message });
 
   for (const res of resources) {
@@ -262,7 +269,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db }) {
       const problem = await res.check?.(body);
       if (problem) return bad(reply, problem);
       const now = new Date().toISOString();
-      const full = (await res.beforeInsert?.(body)) ?? body;
+      const full = noEmptyName(res.kind, (await res.beforeInsert?.(body)) ?? body);
       const doc = { ...full, _id: id ?? `${res.kind}:${randomUUID()}`, type: res.kind, createdAt: now, updatedAt: now } as Doc;
       try {
         const saved = await docs.insert(doc);
@@ -294,7 +301,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db }) {
         const cur = await docs.get(req.params.id);
         if (cur.type !== res.kind) return reply.code(404).send({ error: 'not found' });
         if (rev !== undefined && rev !== cur._rev) return reply.code(409).send({ error: 'changed since it was read, reload and retry' });
-        const next = { ...cur, ...patch, updatedAt: new Date().toISOString() } as Doc;
+        const next = noEmptyName(res.kind, { ...cur, ...patch, updatedAt: new Date().toISOString() }) as Doc;
         const problem = await res.check?.(next);
         if (problem) return bad(reply, problem);
         const saved = await docs.insert(next);

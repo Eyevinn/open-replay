@@ -44,15 +44,40 @@ describe('marks', () => {
   it('keeps the exact time as a string and filters by group', async () => {
     const app = await make();
     const t = '1800000000123456789';
-    const res = await app.inject({ method: 'POST', url: '/api/v1/marks', payload: { groupId: 'g1', t, name: 'ignored', tag: 'ignored' } });
+    const res = await app.inject({ method: 'POST', url: '/api/v1/marks', payload: { groupId: 'g1', t, name: ' Offside ', tag: 'ignored' } });
     expect(res.statusCode).toBe(201);
     expect(res.json().t).toBe(t);
     await app.inject({ method: 'POST', url: '/api/v1/marks', payload: { groupId: 'g2', t } });
     const list = await app.inject('/api/v1/marks?groupId=g1');
     expect(list.json()).toHaveLength(1);
-    expect(list.json()[0]).toEqual({ id: res.json().id, rev: res.json().rev, groupId: 'g1', t, createdAt: res.json().createdAt, updatedAt: res.json().updatedAt });
-    expect(res.json()).not.toHaveProperty('name');
+    expect(list.json()[0]).toEqual({ id: res.json().id, rev: res.json().rev, groupId: 'g1', t, name: 'Offside', createdAt: res.json().createdAt, updatedAt: res.json().updatedAt });
     expect(res.json()).not.toHaveProperty('tag');
+  });
+
+  it('has no name unless given, and an empty name on create is no name', async () => {
+    const app = await make();
+    const t = '1800000000123456789';
+    const a = await app.inject({ method: 'POST', url: '/api/v1/marks', payload: { groupId: 'g1', t } });
+    const b = await app.inject({ method: 'POST', url: '/api/v1/marks', payload: { groupId: 'g1', t, name: '  ' } });
+    expect(a.json()).not.toHaveProperty('name');
+    expect(b.statusCode).toBe(201);
+    expect(b.json()).not.toHaveProperty('name');
+    expect((await app.inject({ method: 'POST', url: '/api/v1/marks', payload: { groupId: 'g1', t, name: 'x'.repeat(81) } })).statusCode).toBe(400);
+  });
+
+  it('is renamed and cleared by PATCH; 81 characters is a 400', async () => {
+    const app = await make();
+    const mark = (await app.inject({ method: 'POST', url: '/api/v1/marks', payload: { groupId: 'g1', t: '5' } })).json();
+    const url = `/api/v1/marks/${mark.id}`;
+    const renamed = await app.inject({ method: 'PATCH', url, payload: { name: 'Goal' } });
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json().name).toBe('Goal');
+    expect((await app.inject({ method: 'PATCH', url, payload: { name: 'x'.repeat(81) } })).statusCode).toBe(400);
+    expect((await app.inject(url)).json().name).toBe('Goal');
+    const cleared = await app.inject({ method: 'PATCH', url, payload: { name: '' } });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json()).not.toHaveProperty('name');
+    expect((await app.inject(url)).json()).not.toHaveProperty('name');
   });
 
   it('rejects a time that is not a decimal string', async () => {
@@ -178,8 +203,27 @@ describe('records saved in the first shape', () => {
     const b = (await app.inject('/api/v1/clips/clip:b')).json();
     expect([a.number, a.tags, b.number, b.tags]).toEqual([1, [], 2, ['goal']]);
     expect(b).not.toHaveProperty('speed');
-    expect((await app.inject('/api/v1/marks/mark:m')).json()).not.toHaveProperty('name');
+    const m = (await app.inject('/api/v1/marks/mark:m')).json();
+    expect(m.name).toBe('Offside');
+    expect(m).not.toHaveProperty('tag');
     expect((await app.inject({ method: 'POST', url: '/api/v1/clips', payload: clipBody })).json().number).toBe(3);
+    expect(await migrateLibrary(db.docs)).toEqual({ marks: 0, clips: 0, playlists: 0 });
+  });
+});
+
+describe('mark names across a restart', () => {
+  it('a valid name with no tag is left alone; an invalid stored name is dropped', async () => {
+    const db = fakeDb();
+    const put = (d: Record<string, unknown>) => db.docs.insert(d as never);
+    const base = { type: 'mark', groupId: 'g1', t: '5', createdAt: '2026-01-01T00:00:00Z', updatedAt: 'x' };
+    await put({ ...base, _id: 'mark:ok', name: 'Goal' });
+    await put({ ...base, _id: 'mark:empty', name: '  ' });
+    await put({ ...base, _id: 'mark:long', name: 'x'.repeat(81) });
+    await put({ ...base, _id: 'mark:num', name: 7 });
+    expect(await migrateLibrary(db.docs)).toEqual({ marks: 3, clips: 0, playlists: 0 });
+    const app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db);
+    expect((await app.inject('/api/v1/marks/mark:ok')).json().name).toBe('Goal');
+    for (const id of ['empty', 'long', 'num']) expect((await app.inject(`/api/v1/marks/mark:${id}`)).json()).not.toHaveProperty('name');
     expect(await migrateLibrary(db.docs)).toEqual({ marks: 0, clips: 0, playlists: 0 });
   });
 });

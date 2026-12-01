@@ -1,11 +1,13 @@
 import type { DocumentScope } from 'nano';
-import { counterId, defaultAudioTracks } from './library-types.js';
+import { counterId, defaultAudioTracks, markNameMax } from './library-types.js';
 
 type Doc = Record<string, unknown> & { _id: string; _rev?: string };
 
+const validMarkName = (v: unknown): boolean => typeof v === 'string' && v.trim().length >= 1 && v.trim().length <= markNameMax;
+
 /**
  * Brings records saved in the first library shape to the current one (ADR-0004 in the dev team repo):
- * a mark loses `name` and `tag`; a clip loses `speed`, `starred` and the single `tag`, gets `tags` (the old
+ * a mark loses `tag`, and its `name` only if that is not a valid name (a string of 1 to 80 characters once trimmed); a clip loses `speed`, `starred` and the single `tag`, gets `tags` (the old
  * tag, if any) and a per-group `number` (in order of creation), and the group's counter is set past the highest.
  * A playlist gets `groupId` (the group of its first clip that still exists; a playlist with none is dropped, as
  * it is empty or names only deleted clips), `autoPlay` false, and its entries get the default audio tracks.
@@ -17,8 +19,11 @@ export async function migrateLibrary(docs: DocumentScope<any>): Promise<{ marks:
   const done = { marks: 0, clips: 0, playlists: 0 };
 
   for (const m of await find('mark')) {
-    if (!('name' in m) && !('tag' in m)) continue;
-    const { name: _name, tag: _tag, ...rest } = m;
+    const badName = 'name' in m && !validMarkName(m['name']);
+    if (!badName && !('tag' in m)) continue;
+    const { tag: _tag, ...noTag } = m;
+    const { name: _name, ...noName } = noTag;
+    const rest = badName ? noName : noTag;
     await docs.insert(rest);
     done.marks++;
   }

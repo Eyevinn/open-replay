@@ -28,11 +28,16 @@ const utcMs = z.number().finite().nonnegative().optional();
 /** A caller may choose the id (`<kind>:<letters, digits, dashes>`) so it can show the item before the server answers. A taken id is a conflict. */
 const idFor = (kind: string) => z.string().regex(new RegExp(`^${kind}:[A-Za-z0-9-]{1,80}$`), `${kind}:<letters, digits, dashes>`).optional();
 
+/** A mark's optional name: trimmed, at most 80 characters. An empty string means no name (the server stores no key). */
+export const markNameMax = 80;
+const markName = z.string().trim().max(markNameMax).optional().describe(`Optional name of the mark, at most ${markNameMax} characters. An empty string clears it.`);
+
 export const markInput = z.object({
   id: idFor('mark'),
   groupId,
   t: taiNs,
   utcMs,
+  name: markName,
 });
 
 export const clipInput = z.object({

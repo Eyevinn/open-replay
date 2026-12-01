@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { Page } from '../app/Page'
 import { go, href } from '../app/router'
 import { Icon } from '../app/icons'
 import { RecordedState, TagList } from '../components/Bits'
@@ -46,11 +45,16 @@ export function Streams() {
     })
 
   return (
-    <Page
-      wide
-      title="Streams"
-      subtitle="Recorded streams in the store. To replay some of them, make a replay from a production, a tag or their ids."
-    >
+    <section className="page wide">
+      <div className="streams-layout">
+        <div className="streams-main">
+          <div className="page-head">
+            <div>
+              <h1>Streams</h1>
+              <p className="page-sub">Recorded streams in the store. Tick the ones to replay and start the replay from the panel.</p>
+            </div>
+          </div>
+          <div className="page-body">
       {store.status === 'error' && (
         <p className="notice" role="alert">
           The store could not be read: {store.error}
@@ -108,8 +112,6 @@ export function Streams() {
           </>
         )}
       </p>
-      <div className="streams-layout">
-        <div className="streams-main">
       <table className="table">
         <thead>
           <tr>
@@ -155,10 +157,11 @@ export function Streams() {
           )}
         </tbody>
       </table>
+      <p className="hint">Everything here comes from the store: labels, tags, format and the first and last segment.</p>
+          </div>
         </div>
         <ReplayPanel streams={pickedStreams} onRemove={toggle} onClear={() => setPicked(new Set())} />
       </div>
-      <p className="hint">Everything here comes from the store: labels, tags, format and the first and last segment.</p>
-    </Page>
+    </section>
   )
 }

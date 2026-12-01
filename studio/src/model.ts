@@ -57,8 +57,10 @@ export interface Mark {
   t: string
   id: string
   groupId: string
-  /** Wall-clock time in epoch ms, for showing. The page numbers marks in time order; a mark has no name and no tag (ADR-0004). */
+  /** Wall-clock time in epoch ms, for showing. The page numbers marks in time order. */
   at: number
+  /** Optional, at most 80 characters (ADR-0004). Absent shows as `Mark <n>`. */
+  name?: string
 }
 
 /** A range on one stream with tags and no speed (a single clip plays at the fader's). It points into the recording and is never a copy. */

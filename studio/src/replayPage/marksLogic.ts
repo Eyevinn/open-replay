@@ -16,13 +16,21 @@ export interface NumberedMark {
   t: Ns
   /** Wall-clock time in epoch ms, when the mark carries it (the Marks tab shows it). */
   at?: number
+  /** The mark's own name, when it has one; the tab shows `Mark <n>` otherwise. */
+  name?: string
 }
 
 const byT = (a: { t: Ns }, b: { t: Ns }) => (BigInt(a.t) < BigInt(b.t) ? -1 : BigInt(a.t) > BigInt(b.t) ? 1 : 0)
 
+/** What a mark's row shows: its name, else `Mark <n>`. */
+export const markLabel = (m: { n: number; name?: string }) => m.name || `Mark ${m.n}`
+
+/** The longest mark name (ADR-0004). */
+export const MARK_NAME_MAX = 80
+
 /** The group's marks in time order, numbered from 1. */
-export function numberMarks(marks: { id: string; t: Ns; at?: number }[]): NumberedMark[] {
-  return [...marks].sort(byT).map((m, i) => ({ id: m.id, n: i + 1, t: m.t, at: m.at }))
+export function numberMarks(marks: { id: string; t: Ns; at?: number; name?: string }[]): NumberedMark[] {
+  return [...marks].sort(byT).map((m, i) => ({ id: m.id, n: i + 1, t: m.t, at: m.at, ...(m.name ? { name: m.name } : {}) }))
 }
 
 /** True when a mark lies within `SAME_MARK_MS` of `t`. */

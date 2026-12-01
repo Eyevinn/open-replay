@@ -8,7 +8,7 @@ import { api } from './api'
  * offset itself, so nothing here converts them.
  */
 
-interface MarkDoc { id: string; groupId: string; t: string; utcMs?: number }
+interface MarkDoc { id: string; groupId: string; t: string; utcMs?: number; name?: string }
 interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; cameraKey?: string; inT: string; outT: string; utcMs?: number; tags?: string[] }
 interface PlaylistDoc { id: string; name: string; groupId: string; items: { clipId: string; streamId?: string; speed?: number; audioTracks?: AudioTracks }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
 
@@ -18,8 +18,8 @@ const approxUtcMs = (t: string) => Number(BigInt(t) / 1_000_000n) - TAI_AHEAD_OF
 
 export const libraryId = (kind: 'mark' | 'clip' | 'playlist') => `${kind}:${crypto.randomUUID()}`
 
-const markToApi = (m: Mark): MarkDoc => ({ id: m.id, groupId: m.groupId, t: m.t, utcMs: m.at })
-const markFromApi = (d: MarkDoc): Mark => ({ id: d.id, groupId: d.groupId, t: d.t, at: d.utcMs ?? approxUtcMs(d.t) })
+const markToApi = (m: Mark): MarkDoc => ({ id: m.id, groupId: m.groupId, t: m.t, utcMs: m.at, ...(m.name ? { name: m.name } : {}) })
+const markFromApi = (d: MarkDoc): Mark => ({ id: d.id, groupId: d.groupId, t: d.t, at: d.utcMs ?? approxUtcMs(d.t), ...(d.name ? { name: d.name } : {}) })
 
 /** The server gives a new clip its number, so none is sent. */
 const clipToApi = (c: Clip): Omit<ClipDoc, 'number'> => ({
@@ -69,6 +69,8 @@ export const libraryApi = {
   },
 
   createMark: (m: Mark) => api<MarkDoc>('/marks', { method: 'POST', json: markToApi(m) }),
+  /** An empty `name` clears the name on the server. */
+  renameMark: (id: string, name: string) => api<MarkDoc>(`/marks/${encodeURIComponent(id)}`, { method: 'PATCH', json: { name } }),
   deleteMark: (id: string) => del(`/marks/${encodeURIComponent(id)}`),
 
   /** Answers with the clip as the server holds it, which has the clip's `number`. */

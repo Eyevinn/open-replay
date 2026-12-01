@@ -360,6 +360,31 @@ export const actions = {
       })
     })
   },
+  /**
+   * Rename a mark (#71): shows at once; an empty name clears it (the row reads `Mark <n>` again) and is sent as `name: ""`.
+   * Resolves when the API has stored it, rejects when it refused (the library is read again then).
+   */
+  renameMark(markId: string, name: string): Promise<void> {
+    update((d) => ({
+      ...d,
+      marks: d.marks.map((m) => {
+        if (m.id !== markId) return m
+        const { name: _old, ...rest } = m
+        return name ? { ...rest, name } : rest
+      }),
+    }))
+    return new Promise<void>((resolve, reject) => {
+      write(async () => {
+        try {
+          await libraryApi.renameMark(markId, name)
+          resolve()
+        } catch (e) {
+          reject(e)
+          throw e
+        }
+      })
+    })
+  },
   /** Set a clip's tags (#8 Tags row): shows at once; resolves when the API has stored it, rejects when it refused. */
   setClipTags(clipId: string, tags: string[]): Promise<void> {
     update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, tags } : c)) }))

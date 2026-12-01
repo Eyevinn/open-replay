@@ -89,6 +89,19 @@ describe('the library on the API', () => {
     expect(sent[1]?.body).toMatchObject({ id: 'playlist:9', groupId: 'g1', items: [{ clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }], endAction: 'live' })
   })
 
+  it('carries a mark name both ways, and renames with PATCH (empty clears)', async () => {
+    const sent = stubFetch({ '/marks': [{ id: 'mark:1', groupId: 'g1', t: '5', utcMs: 1, name: 'Goal' }, { id: 'mark:2', groupId: 'g1', t: '6', utcMs: 2 }], '/clips': [], '/playlists': [] })
+    const { marks } = await libraryApi.load()
+    expect(marks[0]).toEqual({ id: 'mark:1', groupId: 'g1', t: '5', at: 1, name: 'Goal' })
+    expect(marks[1]).not.toHaveProperty('name')
+    await libraryApi.createMark({ id: 'mark:3', groupId: 'g1', t: '7', at: 3, name: 'X' })
+    await libraryApi.renameMark('mark:3', '')
+    const patch = sent.at(-1)!
+    expect(patch.method).toBe('PATCH')
+    expect(patch.url).toContain('/marks/mark%3A3')
+    expect(patch.body).toEqual({ name: '' })
+  })
+
   it('reads entries with their camera and Track choices, and fills what an older entry lacks', async () => {
     stubFetch({
       '/marks': [],

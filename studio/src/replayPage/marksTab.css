@@ -6,6 +6,7 @@
 .rp .a-pl .mrow:hover{background:#ffffff08}
 .rp .a-pl .mrow .num{font-variant-numeric:tabular-nums;font-size:15px}
 .rp .a-pl .mrow .dia{color:var(--amber,#f5a524);font-size:12px;line-height:1}
+.rp .a-pl .mrow .nedit{width:100%;font-size:15px;font-weight:500;padding:2px 6px;border-color:var(--teal)}
 .rp .a-pl .mrow .nm{color:var(--dim);font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rp .a-pl .mrow .tm{font:500 13px var(--mono);font-variant-numeric:tabular-nums;color:var(--dim)}
 .rp .a-pl .mrow .more{background:none;border:none;color:var(--dim);width:30px;height:28px;border-radius:6px;padding:4px 6px}

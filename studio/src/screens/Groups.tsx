@@ -86,7 +86,7 @@ export function Groups() {
                 {stopping === 'all' ? 'Stopping…' : `Stop all running (${runningIds.length})`}
               </button>
             ))}
-          <a className="btn primary" href={href('groups/new')}>
+          <a className="btn primary" href={href('streams')}>
             <Icon name="plus" size={16} /> New replay
           </a>
         </>
@@ -103,8 +103,8 @@ export function Groups() {
         </p>
       )}
       {listed.length === 0 && setsState.status === 'ok' ? (
-        <Empty title="Make your first replay" action={<a className="btn primary" href={href('groups/new')}>New replay</a>}>
-          Pick an Open Live production, a tag or some streams. The replay keeps working when the production is restarted.
+        <Empty title="Make your first replay" action={<a className="btn primary" href={href('streams')}>New replay</a>}>
+          Pick the streams to replay on the Streams page, then start the replay from the panel there.
         </Empty>
       ) : (
         <div className="cards">

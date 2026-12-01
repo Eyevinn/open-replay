@@ -31,11 +31,11 @@ describe('the replays list', () => {
     expect(window.location.hash).toBe('#/replay/rs-1')
   })
 
-  it('offers New replay, also when there are none', () => {
+  it('sends New replay to the Streams page, also when there are none', () => {
     h.sets = []
     render(<Groups />)
     expect(screen.getByText('Make your first replay')).toBeTruthy()
-    expect(screen.getAllByRole('link', { name: /New replay/ })[0]!.getAttribute('href')).toBe('#/groups/new')
+    expect(screen.getAllByRole('link', { name: /New replay/ })[0]!.getAttribute('href')).toBe('#/streams')
   })
 
   it('asks before deleting, then deletes through the store', async () => {

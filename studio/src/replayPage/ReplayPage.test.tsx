@@ -148,11 +148,13 @@ describe('Stop replay and Restart replay in the header (#38)', () => {
     expect(startReplay).toHaveBeenCalledWith('g1', srt)
   })
 
-  it('Restart is disabled with a reason when there is no srtUri', () => {
+  it('Restart works for a replay without an output: it starts again without an address', async () => {
+    startReplay.mockResolvedValue({ running: true, flowId: 'f2' })
     setup(true, { srtUri: null })
-    expect(button('Restart replay').disabled).toBe(true)
-    expect(button('Restart replay').title).not.toBe('')
-    expect(button('Stop replay').disabled).toBe(false)
+    expect(button('Restart replay').disabled).toBe(false)
+    fireEvent.click(button('Restart replay'))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Restart replay' }))
+    await waitFor(() => expect(startReplay).toHaveBeenCalledWith('g1', undefined))
   })
 
   it('disables and relabels both buttons while a call runs, then shows the error in a toast and re-enables them', async () => {

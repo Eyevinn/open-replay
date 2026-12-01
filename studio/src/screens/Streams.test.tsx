@@ -77,7 +77,7 @@ describe('the replay panel', () => {
     tick('Label d')
     expect(screen.getByRole('heading', { name: 'Replay' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: /^Cameras \(2\)/ })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Output' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /^Output/ })).toBeTruthy()
     expect(panel().textContent).toContain('Label c')
     expect(panel().textContent).toContain('Footage for all of them together: 5 min')
   })
@@ -102,20 +102,35 @@ describe('the replay panel', () => {
     expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
   })
 
-  it('needs an output before it starts: a saved one or a pasted SRT address', () => {
+  it('does not need an output: with none it says the replay only runs on the replay page', () => {
+    render(<Streams />)
+    tick('Label c')
+    expect((screen.getByRole('button', { name: 'Start replay' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(panel().textContent).toContain('Without an output the replay only runs on the replay page.')
+    expect(screen.queryByRole('option', { name: 'Empty' })).toBeNull()
+    fireEvent.change(screen.getByLabelText('Send the program to'), { target: { value: 'o1' } })
+    expect(panel().textContent).not.toContain('Without an output')
+  })
+
+  it('refuses a pasted address that is not SRT, until it is fixed or cleared', () => {
     render(<Streams />)
     tick('Label c')
     const startBtn = screen.getByRole('button', { name: 'Start replay' }) as HTMLButtonElement
-    expect(startBtn.disabled).toBe(true)
-    expect(screen.queryByRole('option', { name: 'Empty' })).toBeNull()
-    fireEvent.change(screen.getByLabelText('Send the program to'), { target: { value: 'o1' } })
-    expect(startBtn.disabled).toBe(false)
-    fireEvent.change(screen.getByLabelText('Send the program to'), { target: { value: '' } })
     pasteSrt('http://nope')
     expect(startBtn.disabled).toBe(true)
     expect(screen.getByText('An SRT address starts with srt://')).toBeTruthy()
     pasteSrt()
     expect(startBtn.disabled).toBe(false)
+    pasteSrt('')
+    expect(startBtn.disabled).toBe(false)
+  })
+
+  it('starts a replay without an output', async () => {
+    render(<Streams />)
+    tick('Label c')
+    fireEvent.click(screen.getByRole('button', { name: 'Start replay' }))
+    await waitFor(() => expect(window.location.hash).toBe('#/replay/rs-1'))
+    expect(start).toHaveBeenCalledWith('rs-1', undefined)
   })
 
   it('makes the replay with a name it makes up, starts it on the output, and opens the replay page', async () => {

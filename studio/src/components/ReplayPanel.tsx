@@ -29,6 +29,7 @@ export function ReplayPanel({ streams, onRemove, onClear }: { streams: Stream[];
   const together = overlapMs(streams, now)
   const uri = pasted.trim() || outputs.find((o) => o.id === outputId)?.uri.trim() || ''
   const uriOk = isSrt(uri)
+  const badUri = pasted.trim() !== '' && !isSrt(pasted.trim())
   const tooMany = streams.length > MAX_NAMED_STREAMS
   const none = streams.length === 0
   const noOverlap = streams.length > 1 && together === 0
@@ -47,7 +48,7 @@ export function ReplayPanel({ streams, onRemove, onClear }: { streams: Stream[];
     try {
       const id = await ensureSet()
       if (!start) return go(`groups/${id}`)
-      await startReplay(id, uri)
+      await startReplay(id, uriOk ? uri : undefined)
       go(`replay/${id}`)
     } catch (e) {
       setProblems(e instanceof StartRefused ? problemLines(e.report) : [e instanceof Error ? e.message : String(e)])
@@ -100,11 +101,11 @@ export function ReplayPanel({ streams, onRemove, onClear }: { streams: Stream[];
       </section>
 
       <section className="rp-sec">
-        <h2>Output</h2>
+        <h2>Output (optional)</h2>
         <label className="field">
           <span>Send the program to</span>
           <select value={outputId} onChange={(e) => setOutputId(e.target.value)} disabled={usable.length === 0}>
-            <option value="">{usable.length === 0 ? 'No saved outputs' : 'Choose an output'}</option>
+            <option value="">{usable.length === 0 ? 'No saved outputs' : 'No output'}</option>
             {usable.map((o) => (
               <option key={o.id} value={o.id}>
                 {o.name}
@@ -116,7 +117,8 @@ export function ReplayPanel({ streams, onRemove, onClear }: { streams: Stream[];
           <span>Or an SRT address</span>
           <input type="text" value={pasted} placeholder="srt://host:5030?mode=caller" onChange={(e) => setPasted(e.target.value)} />
         </label>
-        {pasted.trim() !== '' && !uriOk && <p className="error small">An SRT address starts with srt://</p>}
+        {badUri && <p className="error small">An SRT address starts with srt://</p>}
+        {!uri && <p className="muted small">Without an output the replay only runs on the replay page.</p>}
       </section>
 
       {problems.length > 0 && (
@@ -127,7 +129,7 @@ export function ReplayPanel({ streams, onRemove, onClear }: { streams: Stream[];
         </div>
       )}
       <div className="btn-row">
-        <button className="primary" disabled={busy || none || tooMany || noOverlap || !uriOk} onClick={() => void run(true)}>
+        <button className="primary" disabled={busy || none || tooMany || noOverlap || badUri} onClick={() => void run(true)}>
           {busy ? 'Working…' : 'Start replay'}
         </button>
         {keep && (

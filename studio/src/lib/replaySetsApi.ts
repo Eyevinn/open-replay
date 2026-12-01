@@ -60,9 +60,9 @@ export const replaySetsApi = {
  * Start (or restart) the replay of a set, the program going out over SRT to `srtUri`. The backend finds the cameras again
  * and checks them first; when one fails nothing starts and this throws a `StartRefused` with the report.
  */
-export async function startReplay(setId: string, srtUri: string): Promise<ReplayStatus> {
+export async function startReplay(setId: string, srtUri?: string): Promise<ReplayStatus> {
   try {
-    await api(`/replay-sets/${encodeURIComponent(setId)}/playback`, { method: 'PUT', json: { srtUri } })
+    await api(`/replay-sets/${encodeURIComponent(setId)}/playback`, { method: 'PUT', json: srtUri ? { srtUri } : {} })
   } catch (e) {
     if (e instanceof ApiError && e.status === 409 && e.body && typeof e.body === 'object' && 'report' in e.body) throw new StartRefused(e.message, (e.body as { report: SetReport }).report)
     throw e

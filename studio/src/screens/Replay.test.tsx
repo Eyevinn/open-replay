@@ -177,6 +177,15 @@ describe('starting a stopped replay', () => {
     expect(await screen.findByText('Connected')).toBeTruthy()
   })
 
+  it('starts without an output when none is chosen', async () => {
+    vi.mocked(startReplay).mockResolvedValue({ ...running, srtUri: null })
+    vi.mocked(replayStatus).mockResolvedValue({ running: false })
+    render(<Replay groupId="g1" />)
+    await screen.findByLabelText('Send the program to')
+    fireEvent.click(screen.getByRole('button', { name: 'Start replay' }))
+    await waitFor(() => expect(startReplay).toHaveBeenCalledWith('g1'))
+  })
+
   it('names each camera that failed the check when the backend refuses the start, and stays on the start screen', async () => {
     vi.mocked(startReplay).mockRejectedValue(
       new StartRefused('The replay was not started: a camera failed the check.', {

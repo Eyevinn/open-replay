@@ -31,6 +31,7 @@ button.link { background:none; border:0; padding:0; color:var(--accent); text-de
 .content { min-width:0; }
 
 .page { max-width:1280px; margin:0 auto; padding:20px 24px 40px; }
+.page.wide { max-width:none; }
 .page-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:16px; flex-wrap:wrap; }
 .page-head h1 { font-size:22px; }
 .page-sub { margin:4px 0 0; color:var(--muted); }

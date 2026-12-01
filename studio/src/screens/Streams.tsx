@@ -47,6 +47,7 @@ export function Streams() {
 
   return (
     <Page
+      wide
       title="Streams"
       subtitle="Recorded streams in the store. To replay some of them, make a replay from a production, a tag or their ids."
     >

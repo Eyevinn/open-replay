@@ -336,7 +336,8 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
 export interface StartRequest {
   groupId: string;
   name: string;
-  srtUri: string;
+  /** Where the program goes out; none: the flow has no SRT output. */
+  srtUri?: string;
   /** The cameras in mixer order: the TAMS flow, the name shown, and the camera key a clip keeps. */
   members: { streamId: string; label: string; key?: string }[];
 }

@@ -8,8 +8,8 @@ export interface PlaybackMember {
 export interface PlaybackRequest {
   groupId: string;
   name: string;
-  /** Where the program goes, an SRT address such as srt://127.0.0.1:5031?mode=caller. */
-  srtUri: string;
+  /** Where the program goes, an SRT address such as srt://127.0.0.1:5031?mode=caller. Without one the flow has no SRT output and no encoder for it. */
+  srtUri?: string;
   members: PlaybackMember[];
 }
 
@@ -97,20 +97,26 @@ export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderP
     { id: 'whep_pvw', block_definition_id: 'builtin.whep_output', name: 'Preview WHEP', properties: { num_audio_tracks: 0, endpoint_id: endpointOf(req.groupId, 'pvw') }, position: { x: 950, y: 340 } },
     { id: 'enc_pgm', block_definition_id: 'builtin.videoenc', name: 'Enc program', properties: { encoder_preference: encoderPreference, bitrate: 3000 }, position: { x: 700, y: 500 } },
     { id: 'whep_pgm', block_definition_id: 'builtin.whep_output', name: 'Program WHEP', properties: { num_audio_tracks: 0, endpoint_id: endpointOf(req.groupId, 'pgm') }, position: { x: 950, y: 500 } },
-    { id: 'enc_air', block_definition_id: 'builtin.videoenc', name: 'Enc air', properties: { bitrate: 10000, encoder_preference: encoderPreference, keyframe_interval: 50, quality_preset: 'medium', rate_control: 'cbr' }, position: { x: 700, y: 420 } },
-    { id: 'srt_air', block_definition_id: 'builtin.mpegtssrt_output', name: 'SRT out', properties: { latency: 200, num_audio_tracks: 0, num_video_tracks: 1, srt_uri: req.srtUri }, position: { x: 950, y: 420 } },
   );
+  if (req.srtUri) {
+    blocks.push(
+      { id: 'enc_air', block_definition_id: 'builtin.videoenc', name: 'Enc air', properties: { bitrate: 10000, encoder_preference: encoderPreference, keyframe_interval: 50, quality_preset: 'medium', rate_control: 'cbr' }, position: { x: 700, y: 420 } },
+      { id: 'srt_air', block_definition_id: 'builtin.mpegtssrt_output', name: 'SRT out', properties: { latency: 200, num_audio_tracks: 0, num_video_tracks: 1, srt_uri: req.srtUri }, position: { x: 950, y: 420 } },
+    );
+    links.push(
+      { from: `${MIXER_BLOCK}:pgm_out`, to: 'q_air:sink' },
+      { from: 'q_air:src', to: 'enc_air:video_in' },
+      { from: 'enc_air:encoded_out', to: 'srt_air:video_in' },
+    );
+  }
   links.push(
     { from: `${PREVIEW_BLOCK}:pgm_out`, to: 'enc_pvw:video_in' },
     { from: 'enc_pvw:encoded_out', to: 'whep_pvw:video_in' },
-    { from: `${MIXER_BLOCK}:pgm_out`, to: 'q_air:sink' },
-    { from: 'q_air:src', to: 'enc_air:video_in' },
-    { from: 'enc_air:encoded_out', to: 'srt_air:video_in' },
     // The same program picture for the browser, from its own lower-bitrate encoder: the SRT encoder is untouched.
     { from: `${MIXER_BLOCK}:pgm_out`, to: 'enc_pgm:video_in' },
     { from: 'enc_pgm:encoded_out', to: 'whep_pgm:video_in' },
   );
-  const elements = [{ id: 'q_air', element_type: 'queue', properties: { leaky: 'downstream', 'max-size-buffers': 0, 'max-size-bytes': 0, 'max-size-time': 1_000_000_000 }, position: [560, 420] }];
+  const elements = !req.srtUri ? [] : [{ id: 'q_air', element_type: 'queue', properties: { leaky: 'downstream', 'max-size-buffers': 0, 'max-size-bytes': 0, 'max-size-time': 1_000_000_000 }, position: [560, 420] }];
   return {
     id: randomUUID(),
     name: `Open Replay: ${req.name}`,

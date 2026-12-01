@@ -381,6 +381,18 @@ describe('starting a replay from a set', () => {
     expect(status.cameras).toEqual([{ index: 0, label: 'Cam A', flowId: 'f-a', key: 'video_in_0' }, { index: 1, label: 'Cam B', flowId: 'f-b', key: 'video_in_1' }]);
   });
 
+  it('starts without an output when none is given: the flow has no SRT output, and the status says so', async () => {
+    const { strom, calls } = fakeStrom();
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
+    const set = (await create(app)).json();
+    const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: {} });
+    expect(res.statusCode).toBe(200);
+    const built = calls.find((c) => c.path === '/api/flows' && c.method === 'POST')!.json as { blocks: { id: string }[] };
+    expect(built.blocks.map((b) => b.id)).not.toContain('srt_air');
+    expect(built.blocks.map((b) => b.id)).toContain('whep_pgm');
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: 'not an address' } })).statusCode).toBe(400);
+  });
+
   it('puts the second camera in PRV on clip player B once the replay can play, so PRV has a time of its own from the start', async () => {
     const { strom, calls } = fakeStrom();
     const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));

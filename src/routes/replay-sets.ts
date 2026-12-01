@@ -116,9 +116,9 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   r.put('/replay-sets/:id/playback', {
     schema: {
       tags: ['replay-sets'],
-      description: 'Start the replay of a set, replacing one that is running. The cameras are found and checked first; when any camera fails, nothing is started and the answer is 409 with the report. Takes about 10 seconds to come up.',
+      description: 'Start the replay of a set, replacing one that is running. Without `srtUri` the flow has no SRT output: the program is only on the replay page. The cameras are found and checked first; when any camera fails, nothing is started and the answer is 409 with the report. Takes about 10 seconds to come up.',
       params: idParams,
-      body: z.object({ srtUri: z.string().regex(/^srt:\/\/\S+$/, 'An SRT address, such as srt://127.0.0.1:5031?mode=caller') }),
+      body: z.object({ srtUri: z.string().regex(/^srt:\/\/\S+$/, 'An SRT address, such as srt://127.0.0.1:5031?mode=caller').optional() }),
       response: { 200: z.object({ flowId: z.string(), cameras: z.array(z.object({ key: z.string(), label: z.string(), flowId: z.string() })) }), 404: error, 409: z.object({ error: z.string(), report: setReport }), 502: error, 503: error },
     },
   }, async (req, reply) => {

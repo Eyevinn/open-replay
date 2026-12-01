@@ -76,6 +76,16 @@ describe('buildReplayFlow', () => {
     const out = flow.blocks.find((b) => b['id'] === 'srt_air')!;
     expect((out['properties'] as Record<string, unknown>)['srt_uri']).toBe(req.srtUri);
   });
+  it('has no SRT output, no encoder for it and no queue when no output is given, and keeps the browser videos', () => {
+    const bare = buildReplayFlow({ ...req, srtUri: undefined }, 'tams.test', 'auto');
+    const ids = bare.blocks.map((b) => b['id']);
+    expect(ids).not.toContain('srt_air');
+    expect(ids).not.toContain('enc_air');
+    expect(bare.elements).toEqual([]);
+    expect(bare.links.some((l) => l.from.startsWith('q_air') || l.to.startsWith('q_air') || l.to.startsWith('srt_air'))).toBe(false);
+    expect(ids).toEqual(expect.arrayContaining(['whep_pgm', 'whep_pvw', 'enc_pgm', 'enc_pvw']));
+    expect(bare.links).toEqual(expect.arrayContaining([{ from: 'vm:pgm_out', to: 'enc_pgm:video_in' }]));
+  });
   it('gives two groups different groups and endpoints', () => {
     expect(replayGroupOf('a')).not.toBe(replayGroupOf('b'));
     expect(endpointOf('g-aaaaaaaa', 'pvw')).not.toBe(endpointOf('g-bbbbbbbb', 'pvw'));

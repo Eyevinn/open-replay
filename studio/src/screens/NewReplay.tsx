@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Page } from '../app/Page'
 import { go, href } from '../app/router'
 import { CameraReportList } from '../components/CameraReportList'
-import { takeReplayPrefill } from '../lib/productionTags'
+import { productionOptions, replayTagsFor, takeReplayPrefill } from '../lib/productionTags'
 import { replaySetsApi, type SetReport } from '../lib/replaySetsApi'
 import { actions, useData } from '../state/store'
 import type { Selector } from '../model'
@@ -10,7 +10,7 @@ import type { Selector } from '../model'
 type Kind = Selector['kind']
 
 const KINDS: { kind: Kind; label: string; hint: string }[] = [
-  { kind: 'tags', label: 'Tags', hint: 'Every stream in the store that carries all of the tags, one key=value per line, at most four. For an Open Live production, copy the two tags from its Replay capture panel: openlive-production=<id> and openlive-role=iso. A restarted production does not break the replay as long as its streams keep the tags.' },
+  { kind: 'tags', label: 'Tags', hint: 'Every stream in the store that carries all of the tags, one key=value per line, at most four. For an Open Live production, choose it above: that fills in openlive-production=<id> and openlive-role=iso. A restarted production does not break the replay as long as its streams keep the tags.' },
   { kind: 'endpoints', label: 'Streams by id', hint: 'TAMS flows named one by one, one id per line.' },
 ]
 
@@ -20,6 +20,7 @@ export function NewReplay() {
   const [kind, setKind] = useState<Kind>('tags')
   const [name, setName] = useState('')
   const [tagText, setTagText] = useState(() => takeReplayPrefill()?.join('\n') ?? '')
+  const [showTags, setShowTags] = useState(false)
   const [flowIds, setFlowIds] = useState('')
   const [report, setReport] = useState<SetReport | null>(null)
   const [checking, setChecking] = useState(false)
@@ -27,6 +28,10 @@ export function NewReplay() {
   const [error, setError] = useState('')
 
   const tagOptions = useMemo(() => [...new Set(store.streams.flatMap((s) => Object.entries(s.tags).map(([k, v]) => `${k}=${v}`)))].sort(), [store.streams])
+
+  const productions = useMemo(() => productionOptions(store.streams), [store.streams])
+  // The chosen production is whichever one the tags box spells out: picking fills the box, and editing it by hand clears the choice.
+  const production = productions.find((p) => replayTagsFor(p.tag).join('\n') === tagText.trim())?.tag ?? ''
 
   const selector = useMemo((): Selector | null => {
     if (kind === 'tags') {
@@ -91,20 +96,43 @@ export function NewReplay() {
           </label>
         </div>
         {kind === 'tags' && (
-          <label className="field">
-            <span>Tags, one per line</span>
-            <textarea rows={3} value={tagText} placeholder={'openlive-production=<id>\nopenlive-role=iso'} onChange={(e) => setTagText(e.target.value)} />
+          <>
+            <label className="field">
+              <span>Production</span>
+              <select value={production} onChange={(e) => setTagText(e.target.value ? replayTagsFor(e.target.value).join('\n') : '')}>
+                <option value="">Choose a production, or type tags below</option>
+                {productions.map((p) => {
+                  const id = p.tag.slice(p.tag.indexOf('=') + 1)
+                  return (
+                    <option key={p.tag} value={p.tag}>
+                      {p.name ? `${p.name} · ${id}` : id} ({p.cameras})
+                    </option>
+                  )
+                })}
+              </select>
+            </label>
+            <label className="field">
+              <span>Tags, one per line</span>
+              <textarea rows={3} value={tagText} placeholder={'replay_group=Cup final'} onChange={(e) => setTagText(e.target.value)} />
+            </label>
             {tagOptions.length > 0 && (
-              <span className="muted small">
-                In the store:{' '}
-                {tagOptions.slice(0, 12).map((t) => (
-                  <button key={t} type="button" className="tag" onClick={() => setTagText((x) => (x.trim() ? `${x.trim()}\n${t}` : t))}>
-                    {t}
-                  </button>
-                ))}
-              </span>
+              <p className="muted small">
+                <button type="button" className="link" onClick={() => setShowTags((v) => !v)}>
+                  {showTags ? 'Hide the tags in the store' : 'Show the tags in the store'}
+                </button>
+                {showTags && (
+                  <>
+                    {' '}
+                    {tagOptions.map((t) => (
+                      <button key={t} type="button" className="tag" onClick={() => setTagText((x) => (x.trim() ? `${x.trim()}\n${t}` : t))}>
+                        {t}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </p>
             )}
-          </label>
+          </>
         )}
         {kind === 'endpoints' && (
           <label className="field">

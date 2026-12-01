@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const api = vi.hoisted(() => ({ tryOut: vi.fn() }))
 const store = vi.hoisted(() => ({ createSet: vi.fn() }))
 vi.mock('../lib/replaySetsApi', () => ({ replaySetsApi: { tryOut: api.tryOut } }))
-vi.mock('../state/store', () => ({ useData: () => ({ store: { streams: [{ id: 's1', label: 'A', tags: { replay_group: 'Final' } }] } }), actions: { createSet: store.createSet } }))
+vi.mock('../state/store', () => ({ useData: () => ({ store: { streams: [{ id: 's1', label: 'A', tags: { replay_group: 'Final' } }, { id: 's2', label: 'Cup final – Cam 1', tags: { 'openlive-production': 'p1', 'openlive-role': 'iso' } }, { id: 's3', label: 'Cup final – PGM', tags: { 'openlive-production': 'p1', 'openlive-role': 'pgm' } }, { id: 's4', label: 'Old', tags: { production: 'old' } }] } }), actions: { createSet: store.createSet } }))
 
 import { setReplayPrefill } from '../lib/productionTags'
 import { NewReplay } from './NewReplay'
@@ -77,6 +77,39 @@ describe('a replay made from the Streams page', () => {
     render(<NewReplay />)
     expect((screen.getByLabelText(/^Tags, one per line/) as HTMLTextAreaElement).value).toBe('openlive-production=p1\nopenlive-role=iso')
     expect((screen.getByRole('button', { name: 'Find cameras' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+})
+
+describe('choosing a production', () => {
+  const box = () => screen.getByLabelText(/^Tags, one per line/) as HTMLTextAreaElement
+  const pick = (v: string) => fireEvent.change(screen.getByLabelText('Production'), { target: { value: v } })
+
+  it('lists the productions by name and id, and fills the tags box with the capture tags', () => {
+    render(<NewReplay />)
+    expect(screen.getByRole('option', { name: 'Cup final · p1 (1)' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'old (1)' })).toBeTruthy()
+    pick('openlive-production=p1')
+    expect(box().value).toBe('openlive-production=p1\nopenlive-role=iso')
+    pick('production=old')
+    expect(box().value).toBe('production=old')
+    pick('')
+    expect(box().value).toBe('')
+  })
+
+  it('shows the production a handed-over replay was made from, and drops the choice when the tags are edited', () => {
+    setReplayPrefill(['openlive-production=p1', 'openlive-role=iso'])
+    render(<NewReplay />)
+    expect((screen.getByLabelText('Production') as HTMLSelectElement).value).toBe('openlive-production=p1')
+    fireEvent.change(box(), { target: { value: 'openlive-production=p1' } })
+    expect((screen.getByLabelText('Production') as HTMLSelectElement).value).toBe('')
+  })
+
+  it('keeps the tags in the store behind a link', () => {
+    render(<NewReplay />)
+    expect(screen.queryByRole('button', { name: 'replay_group=Final' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show the tags in the store' }))
+    fireEvent.click(screen.getByRole('button', { name: 'replay_group=Final' }))
+    expect(box().value).toBe('replay_group=Final')
   })
 })
 

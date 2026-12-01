@@ -20,8 +20,8 @@ const pick = (value: string) => fireEvent.change(screen.getByLabelText('Filter b
 describe('the production filter', () => {
   it('offers both tag families and narrows the table to one production', () => {
     render(<Streams />)
-    expect(screen.getByRole('option', { name: 'Cup final · openlive-production=p1 (1)' })).toBeTruthy()
-    expect(screen.getByRole('option', { name: 'production=old (1)' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Cup final · p1 (1)' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'old (1)' })).toBeTruthy()
     pick('openlive-production=p1')
     expect(screen.getByText('Cup final – a')).toBeTruthy()
     expect(screen.getByText('Cup final – b')).toBeTruthy()

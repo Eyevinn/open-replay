@@ -9,16 +9,16 @@ import type { Selector } from '../model'
 type Kind = Selector['kind']
 
 const KINDS: { kind: Kind; label: string; hint: string }[] = [
-  { kind: 'tag', label: 'A tag', hint: 'Every stream in the store that carries one tag, for example replay_group=Cup final. A restarted production does not break the replay as long as its streams keep the tag.' },
+  { kind: 'tags', label: 'Tags', hint: 'Every stream in the store that carries all of the tags, one key=value per line, at most four. For an Open Live production, copy the two tags from its Replay capture panel: openlive-production=<id> and openlive-role=iso. A restarted production does not break the replay as long as its streams keep the tags.' },
   { kind: 'endpoints', label: 'Streams by id', hint: 'TAMS flows named one by one, one id per line.' },
 ]
 
 /** Make a replay: say where its cameras come from, see what the store holds for it, and save it (ADR-0006). */
 export function NewReplay() {
   const { store } = useData()
-  const [kind, setKind] = useState<Kind>('tag')
+  const [kind, setKind] = useState<Kind>('tags')
   const [name, setName] = useState('')
-  const [tag, setTag] = useState('')
+  const [tagText, setTagText] = useState('')
   const [flowIds, setFlowIds] = useState('')
   const [report, setReport] = useState<SetReport | null>(null)
   const [checking, setChecking] = useState(false)
@@ -28,10 +28,13 @@ export function NewReplay() {
   const tagOptions = useMemo(() => [...new Set(store.streams.flatMap((s) => Object.entries(s.tags).map(([k, v]) => `${k}=${v}`)))].sort(), [store.streams])
 
   const selector = useMemo((): Selector | null => {
-    if (kind === 'tag') return /^[^=\s,]+=[^,]+$/.test(tag.trim()) ? { kind, tag: tag.trim() } : null
+    if (kind === 'tags') {
+      const tags = tagText.split('\n').map((t) => t.trim()).filter(Boolean)
+      return tags.length >= 1 && tags.length <= 4 && tags.every((t) => /^[^=\s,]+=[^,]+$/.test(t)) ? { kind, tags } : null
+    }
     const ids = flowIds.split(/[\s,]+/).filter(Boolean)
     return ids.length > 0 ? { kind, flowIds: ids } : null
-  }, [kind, tag, flowIds])
+  }, [kind, tagText, flowIds])
 
   // What was found belongs to the selector that found it: a new selector starts over.
   useEffect(() => {
@@ -85,18 +88,23 @@ export function NewReplay() {
               ))}
             </select>
           </label>
-          {kind === 'tag' && (
-            <label className="field">
-              <span>Tag</span>
-              <input type="text" list="tag-options" value={tag} placeholder="replay_group=Cup final" onChange={(e) => setTag(e.target.value)} />
-              <datalist id="tag-options">
-                {tagOptions.map((t) => (
-                  <option key={t} value={t} />
-                ))}
-              </datalist>
-            </label>
-          )}
         </div>
+        {kind === 'tags' && (
+          <label className="field">
+            <span>Tags, one per line</span>
+            <textarea rows={3} value={tagText} placeholder={'openlive-production=<id>\nopenlive-role=iso'} onChange={(e) => setTagText(e.target.value)} />
+            {tagOptions.length > 0 && (
+              <span className="muted small">
+                In the store:{' '}
+                {tagOptions.slice(0, 12).map((t) => (
+                  <button key={t} type="button" className="tag" onClick={() => setTagText((x) => (x.trim() ? `${x.trim()}\n${t}` : t))}>
+                    {t}
+                  </button>
+                ))}
+              </span>
+            )}
+          </label>
+        )}
         {kind === 'endpoints' && (
           <label className="field">
             <span>TAMS flow ids, one per line</span>

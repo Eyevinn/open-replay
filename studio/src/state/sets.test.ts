@@ -6,7 +6,7 @@ import { actions, loadSets, useData } from './store'
 
 afterEach(() => vi.restoreAllMocks())
 
-const doc = (over: object = {}) => ({ id: 'rs-1', name: 'Final', gateway: 'tams.test', selector: { kind: 'tag' as const, tag: 'a=b' }, cameras: {}, createdAt: '', ...over })
+const doc = (over: object = {}) => ({ id: 'rs-1', name: 'Final', gateway: 'tams.test', selector: { kind: 'tags' as const, tags: ['a=b'] }, cameras: {}, createdAt: '', ...over })
 
 describe('the replay sets in the store', () => {
   it('reads them from the API, and says when it could not', async () => {

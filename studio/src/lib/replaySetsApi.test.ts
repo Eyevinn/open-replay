@@ -63,7 +63,7 @@ describe('problemLines', () => {
 
 describe('the replay set calls', () => {
   it('lists, creates and patches sets', async () => {
-    const doc = { id: 'rs-1', rev: '1-x', name: 'Final', gateway: 'tams.test', selector: { kind: 'tag', tag: 'production=p1' }, cameras: {}, createdAt: '2026-11-30T00:00:00Z' }
+    const doc = { id: 'rs-1', rev: '1-x', name: 'Final', gateway: 'tams.test', selector: { kind: 'tags', tags: ['production=p1'] }, cameras: {}, createdAt: '2026-11-30T00:00:00Z' }
     const calls = fakeFetch({
       'GET /replay-sets': { body: [doc] },
       'POST /replay-sets': { body: doc },
@@ -71,12 +71,12 @@ describe('the replay set calls', () => {
       'POST /replay-sets/resolve': { body: failing },
       'POST /replay-sets/rs-1/resolve': { body: failing },
     })
-    expect((await replaySetsApi.list())[0]).toMatchObject({ id: 'rs-1', selector: { kind: 'tag' } })
-    await replaySetsApi.create('Final', { kind: 'tag', tag: 'production=p1' })
+    expect((await replaySetsApi.list())[0]).toMatchObject({ id: 'rs-1', selector: { kind: 'tags' } })
+    await replaySetsApi.create('Final', { kind: 'tags', tags: ['production=p1'] })
     expect((await replaySetsApi.patch('rs-1', { name: 'Cup final' })).name).toBe('Cup final')
-    expect((await replaySetsApi.tryOut({ kind: 'tag', tag: 'a=b' })).ok).toBe(false)
+    expect((await replaySetsApi.tryOut({ kind: 'tags', tags: ['a=b'] })).ok).toBe(false)
     expect((await replaySetsApi.check('rs-1')).cameras).toHaveLength(2)
-    expect(calls.find((c) => c.method === 'POST' && c.path === '/replay-sets')!.json).toEqual({ name: 'Final', selector: { kind: 'tag', tag: 'production=p1' } })
-    expect(calls.find((c) => c.path === '/replay-sets/resolve')!.json).toEqual({ selector: { kind: 'tag', tag: 'a=b' } })
+    expect(calls.find((c) => c.method === 'POST' && c.path === '/replay-sets')!.json).toEqual({ name: 'Final', selector: { kind: 'tags', tags: ['production=p1'] } })
+    expect(calls.find((c) => c.path === '/replay-sets/resolve')!.json).toEqual({ selector: { kind: 'tags', tags: ['a=b'] } })
   })
 })

@@ -7,7 +7,7 @@ import type { Selector } from '../model'
 
 /** One line saying where a replay's cameras come from. */
 export function selectorSummary(s: Selector): string {
-  if (s.kind === 'tag') return `Streams tagged ${s.tag}`
+  if (s.kind === 'tags') return `Streams tagged ${s.tags.join(' and ')}`
   return `${s.flowIds.length} named stream${s.flowIds.length === 1 ? '' : 's'}`
 }
 

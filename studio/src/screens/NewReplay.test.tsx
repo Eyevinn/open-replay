@@ -24,15 +24,15 @@ describe('a replay from a tag', () => {
     render(<NewReplay />)
     expect((screen.getByRole('button', { name: 'Find cameras' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByRole('option', { name: /Open Live/ })).toBeNull()
-    fireEvent.change(screen.getByLabelText('Tag'), { target: { value: 'production=prod-1' } })
+    fireEvent.change(screen.getByLabelText(/^Tags, one per line/), { target: { value: 'production=prod-1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Find cameras' }))
     expect(await screen.findByText('Cam A')).toBeTruthy()
-    expect(api.tryOut).toHaveBeenCalledWith({ kind: 'tag', tag: 'production=prod-1' })
+    expect(api.tryOut).toHaveBeenCalledWith({ kind: 'tags', tags: ['production=prod-1'] })
     fireEvent.click(screen.getByRole('button', { name: 'Create replay' }))
     expect(await screen.findByText('Give the replay a name.')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Cup final' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create replay' }))
-    await waitFor(() => expect(store.createSet).toHaveBeenCalledWith('Cup final', { kind: 'tag', tag: 'production=prod-1' }))
+    await waitFor(() => expect(store.createSet).toHaveBeenCalledWith('Cup final', { kind: 'tags', tags: ['production=prod-1'] }))
     await waitFor(() => expect(window.location.hash).toBe('#/groups/rs-7'))
   })
 })
@@ -41,10 +41,24 @@ describe('a replay from a tag or from stream ids, the tag field and the ids fiel
   it('needs a key=value tag before it can look', () => {
     render(<NewReplay />)
     const find = screen.getByRole('button', { name: 'Find cameras' }) as HTMLButtonElement
-    fireEvent.change(screen.getByLabelText('Tag'), { target: { value: 'no equals sign' } })
+    fireEvent.change(screen.getByLabelText(/^Tags, one per line/), { target: { value: 'no equals sign' } })
     expect(find.disabled).toBe(true)
-    fireEvent.change(screen.getByLabelText('Tag'), { target: { value: 'replay_group=Final' } })
+    fireEvent.change(screen.getByLabelText(/^Tags, one per line/), { target: { value: 'replay_group=Final' } })
     expect(find.disabled).toBe(false)
+  })
+
+  it('sends several tags, one per line, and takes at most four', async () => {
+    render(<NewReplay />)
+    const find = screen.getByRole('button', { name: 'Find cameras' }) as HTMLButtonElement
+    const box = screen.getByLabelText(/^Tags, one per line/)
+    fireEvent.change(box, { target: { value: 'openlive-production=p1\nopenlive-role=iso\n' } })
+    expect(find.disabled).toBe(false)
+    fireEvent.click(find)
+    await waitFor(() => expect(api.tryOut).toHaveBeenCalledWith({ kind: 'tags', tags: ['openlive-production=p1', 'openlive-role=iso'] }))
+    fireEvent.change(box, { target: { value: 'a=1\nb=2\nc=3\nd=4\ne=5' } })
+    expect(find.disabled).toBe(true)
+    fireEvent.change(box, { target: { value: 'a=1\nnot a tag' } })
+    expect(find.disabled).toBe(true)
   })
 
   it('reads one flow id per line', async () => {
@@ -60,8 +74,8 @@ describe('what was found', () => {
   it('shows a failing camera, still lets the replay be saved, and says it will not start', async () => {
     api.tryOut.mockResolvedValue({ ok: false, problems: [], cameras: [{ key: 'video_in_0', label: 'Cam A', flowId: 'f-a', ok: false, reason: 'no_footage', message: 'The stream has no recording yet.' }] })
     render(<NewReplay />)
-    choose(/^Cameras come from/, 'tag')
-    fireEvent.change(screen.getByLabelText('Tag'), { target: { value: 'replay_group=Final' } })
+    choose(/^Cameras come from/, 'tags')
+    fireEvent.change(screen.getByLabelText(/^Tags, one per line/), { target: { value: 'replay_group=Final' } })
     fireEvent.click(screen.getByRole('button', { name: 'Find cameras' }))
     expect(await screen.findByText('The stream has no recording yet.')).toBeTruthy()
     expect(screen.getByText(/will not start until every camera above passes/)).toBeTruthy()
@@ -70,18 +84,18 @@ describe('what was found', () => {
 
   it('forgets what it found when the selector changes', async () => {
     render(<NewReplay />)
-    choose(/^Cameras come from/, 'tag')
-    fireEvent.change(screen.getByLabelText('Tag'), { target: { value: 'replay_group=Final' } })
+    choose(/^Cameras come from/, 'tags')
+    fireEvent.change(screen.getByLabelText(/^Tags, one per line/), { target: { value: 'replay_group=Final' } })
     fireEvent.click(screen.getByRole('button', { name: 'Find cameras' }))
     await screen.findByText('Cam A')
-    fireEvent.change(screen.getByLabelText('Tag'), { target: { value: 'replay_group=Other' } })
+    fireEvent.change(screen.getByLabelText(/^Tags, one per line/), { target: { value: 'replay_group=Other' } })
     expect(screen.queryByText('Cam A')).toBeNull()
   })
 
   it('asks for a name when a tag replay has none, and shows an API refusal', async () => {
     render(<NewReplay />)
-    choose(/^Cameras come from/, 'tag')
-    fireEvent.change(screen.getByLabelText('Tag'), { target: { value: 'replay_group=Final' } })
+    choose(/^Cameras come from/, 'tags')
+    fireEvent.change(screen.getByLabelText(/^Tags, one per line/), { target: { value: 'replay_group=Final' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create replay' }))
     expect(await screen.findByText('Give the replay a name.')).toBeTruthy()
     expect(store.createSet).not.toHaveBeenCalled()

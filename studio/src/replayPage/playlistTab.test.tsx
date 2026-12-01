@@ -549,8 +549,8 @@ describe('chips', () => {
     expect(screen.getByText('The playlist is empty. Add clips from Clips.')).toBeTruthy()
   })
   it('a new replay starts with one empty playlist called "New playlist"', async () => {
-    vi.spyOn(replaySetsApi, 'create').mockResolvedValue({ id: 'rs-9', name: 'Match', gateway: 'tams.test', selector: { kind: 'tag', tag: 'a=b' }, cameras: {}, createdAt: '' })
-    const id = await actions.createSet('Match', { kind: 'tag', tag: 'a=b' })
+    vi.spyOn(replaySetsApi, 'create').mockResolvedValue({ id: 'rs-9', name: 'Match', gateway: 'tams.test', selector: { kind: 'tags', tags: ['a=b'] }, cameras: {}, createdAt: '' })
+    const id = await actions.createSet('Match', { kind: 'tags', tags: ['a=b'] })
     await vi.waitFor(() => expect(calls('POST').some((c) => c.path === '/playlists')).toBe(true))
     expect(calls('POST').find((c) => c.path === '/playlists')!.json).toMatchObject({ name: 'New playlist', groupId: id, autoPlay: true })
   })

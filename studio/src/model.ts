@@ -21,8 +21,8 @@ export interface Stream {
 
 /** How a replay finds its cameras (ADR-0006): the backend resolves it in the TAMS store each time a replay starts. */
 export type Selector =
-  /** Every stream carrying one tag, as `key=value`. */
-  | { kind: 'tag'; tag: string }
+  /** Every stream carrying all of one to four tags, each `key=value` (ADR-0008). The backend reads an older one-tag set as a list of one. */
+  | { kind: 'tags'; tags: string[] }
   /** TAMS flows named one by one. */
   | { kind: 'endpoints'; flowIds: string[] }
 

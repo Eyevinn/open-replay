@@ -68,6 +68,9 @@ export const replayStatus = async (groupId: string) => resolve(await api<Playbac
 
 // A replay is started from its replay set: `startReplay` in `replaySetsApi.ts`.
 
+/** The ids of the replays running on Strom now, in one call. */
+export const runningReplays = async (): Promise<string[]> => (await api<{ groups: string[] }>('/playback/running')).groups
+
 export const stopReplay = async (groupId: string) => resolve(await api<Playback>(path(groupId), { method: 'DELETE' }))
 
 /** Put a source in preview. It stays off air until it is taken. */

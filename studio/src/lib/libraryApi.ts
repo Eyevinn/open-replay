@@ -1,0 +1,104 @@
+import { DEFAULT_AUDIO_TRACKS, type AudioTracks, type Clip, type Mark, type Playlist, type PlaylistItem } from '../model'
+import { api } from './api'
+
+/**
+ * The library on the Open Replay API: marks, clips and playlists.
+ *
+ * Times are on the group's axis, the same as Strom's replay API. Strom applies each camera's sync
+ * offset itself, so nothing here converts them.
+ */
+
+interface MarkDoc { id: string; groupId: string; t: string; utcMs?: number; name?: string }
+interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; cameraKey?: string; inT: string; outT: string; utcMs?: number; tags?: string[]; createdAt?: string }
+interface PlaylistDoc { id: string; name: string; groupId: string; items: { clipId: string; streamId?: string; speed?: number; audioTracks?: AudioTracks }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
+
+/** TAI runs ahead of UTC by this much (leap seconds). Only used to show a time for an item the API holds no wall clock for. */
+const TAI_AHEAD_OF_UTC_MS = 37_000
+const approxUtcMs = (t: string) => Number(BigInt(t) / 1_000_000n) - TAI_AHEAD_OF_UTC_MS
+
+export const libraryId = (kind: 'mark' | 'clip' | 'playlist') => `${kind}:${crypto.randomUUID()}`
+
+const markToApi = (m: Mark): MarkDoc => ({ id: m.id, groupId: m.groupId, t: m.t, utcMs: m.at, ...(m.name ? { name: m.name } : {}) })
+const markFromApi = (d: MarkDoc): Mark => ({ id: d.id, groupId: d.groupId, t: d.t, at: d.utcMs ?? approxUtcMs(d.t), ...(d.name ? { name: d.name } : {}) })
+
+/** The server gives a new clip its number, so none is sent. */
+const clipToApi = (c: Clip): Omit<ClipDoc, 'number'> => ({
+  id: c.id, groupId: c.groupId, name: c.name, streamId: c.streamId, ...(c.cameraKey ? { cameraKey: c.cameraKey } : {}),
+  inT: c.inT, outT: c.outT,
+  utcMs: c.at, tags: c.tags,
+})
+const clipFromApi = (d: ClipDoc): Clip => {
+  const { inT, outT } = d
+  return {
+    id: d.id, groupId: d.groupId, number: d.number, name: d.name, streamId: d.streamId, ...(d.cameraKey ? { cameraKey: d.cameraKey } : {}),
+    inT, outT, at: d.utcMs ?? approxUtcMs(inT),
+    durationMs: Number((BigInt(outT) - BigInt(inT)) / 1_000_000n),
+    tags: d.tags ?? [],
+    ...(d.createdAt ? { createdAt: d.createdAt } : {}),
+  }
+}
+
+const itemFromApi = (i: NonNullable<PlaylistDoc['items']>[number]): PlaylistItem => ({
+  clipId: i.clipId,
+  ...(i.streamId ? { streamId: i.streamId } : {}),
+  speed: i.speed ?? 1,
+  audioTracks: i.audioTracks ?? [...DEFAULT_AUDIO_TRACKS],
+})
+const playlistToApi = (p: Playlist): Omit<PlaylistDoc, never> => ({ id: p.id, name: p.name, groupId: p.groupId, items: p.items, ...(p.autoPlay !== undefined ? { autoPlay: p.autoPlay } : {}), ...(p.endAction ? { endAction: p.endAction } : {}) })
+const playlistFromApi = (d: PlaylistDoc): Playlist => ({ id: d.id, name: d.name, groupId: d.groupId, items: d.items.map(itemFromApi), autoPlay: d.autoPlay ?? false, endAction: d.endAction ?? 'freeze' })
+
+export interface TagDoc { name: string; count: number }
+export interface ClipTags { id: string; rev?: string; tags: string[] }
+const tagsPath = (groupId: string) => `/groups/${encodeURIComponent(groupId)}/tags`
+const tagPath = (groupId: string, name: string) => `${tagsPath(groupId)}/${encodeURIComponent(name)}`
+
+const del = (path: string) => api<null>(path, { method: 'DELETE' })
+
+export const libraryApi = {
+  /** Everything the library holds, in the Studio's shapes. */
+  async load(): Promise<{ marks: Mark[]; clips: Clip[]; playlists: Playlist[] }> {
+    const [marks, clips, playlists] = await Promise.all([
+      api<MarkDoc[]>('/marks?limit=1000'),
+      api<ClipDoc[]>('/clips?limit=1000'),
+      api<PlaylistDoc[]>('/playlists?limit=1000'),
+    ])
+    return {
+      marks: marks.map(markFromApi),
+      clips: clips.map(clipFromApi),
+      playlists: playlists.map(playlistFromApi),
+    }
+  },
+
+  createMark: (m: Mark) => api<MarkDoc>('/marks', { method: 'POST', json: markToApi(m) }),
+  /** An empty `name` clears the name on the server. */
+  renameMark: (id: string, name: string) => api<MarkDoc>(`/marks/${encodeURIComponent(id)}`, { method: 'PATCH', json: { name } }),
+  deleteMark: (id: string) => del(`/marks/${encodeURIComponent(id)}`),
+
+  /** Answers with the clip as the server holds it, which has the clip's `number`. */
+  createClip: (c: Clip) => api<ClipDoc>('/clips', { method: 'POST', json: clipToApi(c) }),
+  patchClip: (id: string, patch: { name?: string; tags?: string[]; inT?: string; outT?: string; streamId?: string; cameraKey?: string }) =>
+    api<ClipDoc>(`/clips/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
+  deleteClip: (id: string) => del(`/clips/${encodeURIComponent(id)}`),
+
+  createPlaylist: (p: Playlist) => api<PlaylistDoc>('/playlists', { method: 'POST', json: playlistToApi(p) }),
+  patchPlaylist: (id: string, patch: { name?: string; items?: Playlist['items']; autoPlay?: boolean; endAction?: Playlist['endAction'] }) =>
+    api<PlaylistDoc>(`/playlists/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
+  deletePlaylist: (id: string) => del(`/playlists/${encodeURIComponent(id)}`),
+  /** "Save as": the server makes a new playlist in the same group with the same entries (cameras and Track choices too). */
+  async copyPlaylist(id: string, name: string): Promise<Playlist> {
+    return playlistFromApi(await api<PlaylistDoc>(`/playlists/${encodeURIComponent(id)}/copy`, { method: 'POST', json: { name } }))
+  },
+
+  // Tags of a group (the server holds the list, and `tags[]` on each clip). Renaming to a name that exists is a 409 here.
+  listTags: (groupId: string) => api<TagDoc[]>(`${tagsPath(groupId)}`),
+  createTag: (groupId: string, name: string) => api<TagDoc>(tagsPath(groupId), { method: 'POST', json: { name } }),
+  renameTag: (groupId: string, from: string, to: string) => api<TagDoc>(tagPath(groupId, from), { method: 'PATCH', json: { name: to } }),
+  deleteTag: (groupId: string, name: string) => del(tagPath(groupId, name)),
+  /** The clips of a group with the tags the server holds on them (the tag merge needs each clip's revision, so it reads the raw docs). */
+  async listClipTags(groupId: string): Promise<ClipTags[]> {
+    const docs = await api<{ id: string; rev?: string; tags?: string[] }[]>(`/clips?groupId=${encodeURIComponent(groupId)}&limit=1000`)
+    return docs.map((d) => ({ id: d.id, rev: d.rev, tags: d.tags ?? [] }))
+  },
+  setClipTags: (id: string, tags: string[], rev?: string) =>
+    api<unknown>(`/clips/${encodeURIComponent(id)}`, { method: 'PATCH', json: { tags, ...(rev ? { rev } : {}) } }),
+}

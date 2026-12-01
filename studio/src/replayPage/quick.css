@@ -1,0 +1,38 @@
+/* Quick replay / clip panel and the Last clip card (#8). From the mockup's .phead, .qline, .lastc. */
+.rp .a-snab .qline{display:flex;align-items:center;gap:10px}
+.rp .a-snab .qbtns{display:flex;gap:12px;align-items:center}
+.rp .a-snab .qbtns button{font-size:15px;padding:6px 14px;min-height:36px}
+.rp button.teal{background:var(--teal);border-color:var(--teal);color:var(--tealText);font-weight:600}
+.rp button.teal:hover:not(:disabled){border-color:var(--teal);filter:brightness(1.08)}
+.rp #qlen{min-width:84px;min-height:36px;font-size:15px;appearance:none;padding-right:26px;
+  background:#151515 url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23a0a0a0' stroke-width='1.5'/></svg>") no-repeat right 9px center}
+.rp .ic{width:18px;height:18px;vertical-align:-3px;display:inline-block;flex:0 0 auto}
+
+.rp .lastc{margin-top:0;min-width:0;display:flex;flex-direction:column;gap:7px;padding:8px 12px;border:1px solid var(--line2);border-radius:10px;background:#181818;min-height:40px}
+.rp .lastc.flash{animation:lcflash .9s ease-out}
+@keyframes lcflash{0%{border-color:var(--teal);box-shadow:0 0 0 3px #1ec8c855}100%{}}
+.rp .lastc .lcn{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--dim);cursor:default;min-width:0}
+.rp .lastc .lcn .lcl{font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint,#777)}
+.rp .lastc .lcn .lcm{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:6px;background:#ffffff0d;color:#bbb;font-size:12px;white-space:nowrap;min-width:0;max-width:100%}
+.rp .lastc .lcn .lcm .lcc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rp .lastc .lcn .lcm i{width:1px;height:10px;background:#ffffff26}
+.rp .lastc .lcn b{font-size:15px;min-width:0;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp .lastc .lcn input{font-size:14px;padding:2px 6px}
+.rp .lastc .lcsaved{margin-left:auto;color:var(--teal);font-weight:600;opacity:0;transition:opacity .4s}
+.rp .lastc .lcsaved.show{opacity:1;transition:none}
+.rp .lastc .lccue{margin-left:10px;display:inline-flex;align-items:center;gap:6px;padding:4px 12px;font-size:13px;font-weight:600;border-radius:6px;border:1px solid var(--line2);background:var(--panel2);color:var(--text)}
+.rp .lccue .ic{width:14px;height:14px}
+.rp .lastc .lccue:hover{border-color:#666}
+.rp .lastc .lccue.on{background:var(--amber);border-color:var(--amber);color:#2a2000}
+.rp .lastc .none{align-self:center;color:var(--dim);font-size:13px}
+
+/* Tags row and Playlist row (#8 part B). */
+.rp .lastc .pv{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.rp .lastc .pv .pvl{width:52px;flex:0 0 52px;font-size:12px;color:var(--dim)}
+.rp .lastc .pchip{font-size:13px;padding:3px 11px;border-radius:999px;border:1px solid var(--line2);background:var(--panel2);color:var(--text);white-space:nowrap}
+.rp .lastc .pchip:hover{border-color:#666}
+.rp .lastc .pchip.on{background:var(--teal);border-color:var(--teal);color:var(--tealText);font-weight:600}
+.rp .lastc .pchip.pl{border-radius:7px}
+.rp .lastc .pchip.pl.on{background:#1ec8c833;border-color:var(--teal);color:var(--text);font-weight:400}
+.rp .lastc .pchip.add{border-style:dashed;background:none;color:var(--dim)}
+.rp .lastc .padd{width:150px;font-size:13px;padding:3px 9px;border-radius:999px;border-color:var(--teal)}

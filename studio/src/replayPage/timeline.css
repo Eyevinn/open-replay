@@ -1,0 +1,29 @@
+/* The timeline row (#4), from docs/design/openreplaymock.html. Under .rp, with rp- prefixes where Studio also has a global rule. */
+.rp .rp-scrub{display:grid;grid-template-columns:auto 1fr auto auto;gap:18px;align-items:center;margin:14px 0 22px;font-size:15px}
+.rp .rp-bar{position:relative;height:18px;cursor:pointer;touch-action:none}
+.rp .rp-bar::before{content:"";position:absolute;inset:-14px -12px}
+.rp .rp-bar .track{position:absolute;left:0;right:0;top:5px;height:8px;border-radius:3px;background:#3a3a3a}
+.rp .rp-bar .fill{position:absolute;left:0;top:5px;height:8px;border-radius:3px;background:var(--teal)}
+.rp .rp-bar .head{position:absolute;top:0;width:18px;height:18px;margin-left:-9px;box-shadow:0 1px 3px #000;border-radius:50%;background:#eee;transition:transform .1s}
+.rp .rp-bar:hover .head,.rp .rp-bar:active .head{transform:scale(1.2)}
+.rp .rp-bar.off .fill{background:var(--amber);opacity:.8}
+.rp .rp-scrub select{font-size:15px;padding:6px 9px}
+/* Marks on the bar (#7): a numbered amber flag with a stem, above the knob. */
+.rp .rp-bar .mk{position:absolute;top:-12px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;cursor:pointer;z-index:2}
+.rp .rp-bar .mk b{font:700 10px/13px var(--mono);min-width:15px;padding:0 3px;text-align:center;border-radius:3px;background:var(--amber);color:#2a2000}
+.rp .rp-bar .mk i{width:2px;height:22px;background:var(--amber)}
+.rp .rp-bar .mk:hover b{background:#fff}
+/* Clip bars, the In / Out range and flags (#7): between the fill and the marks. */
+.rp .rp-bar .cb{position:absolute;top:-4px;height:6px;min-width:5px;border-radius:2px;background:#ff8a3d;opacity:.9;cursor:pointer}
+.rp .rp-bar .cb:hover{opacity:1}
+.rp .rp-bar .io{position:absolute;top:20px;transform:translateX(-50%);font:700 9px/13px system-ui;padding:0 4px;border-radius:3px;pointer-events:none}
+.rp .rp-bar .io::before{content:"";position:absolute;left:50%;top:-16px;width:2px;height:16px;margin-left:-1px;background:inherit}
+.rp .rp-bar .io.in{background:var(--red);color:#fff}
+.rp .rp-bar .io.out{background:var(--teal);color:var(--tealText)}
+.rp .rp-bar .rng{position:absolute;top:4px;height:11px;background:#1ec8c833;border:1px solid #1ec8c899;border-radius:3px}
+.rp .rp-bar .io.drag{pointer-events:auto;cursor:ew-resize;top:18px;font-size:10px;line-height:15px;padding:0 6px}
+/* In and Out close together (#65): IN left of its line, OUT right of its line, the stems stay on the lines. */
+.rp .rp-bar .io.in.left{transform:translateX(-100%)}
+.rp .rp-bar .io.out.right{transform:none}
+.rp .rp-bar .io.in.left::before{left:100%;margin-left:-2px}
+.rp .rp-bar .io.out.right::before{left:0;margin-left:0}

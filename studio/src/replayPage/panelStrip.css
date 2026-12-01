@@ -1,0 +1,17 @@
+/* The layout button and its strip (#46). The strip is a grid track that grows from 0fr to 1fr; closing waits 0.3 s before it turns invisible. */
+.rp .rp-layout{display:flex;align-items:center;flex-shrink:0;white-space:nowrap}
+.rp .rp-layout-btn{width:32px;height:30px;padding:0;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line2);border-radius:7px;background:#202020;color:var(--dim);cursor:pointer;transition:border-radius 0s linear .3s}
+.rp .rp-layout-btn:hover{color:var(--text);border-color:#666}
+.rp .rp-layout.open .rp-layout-btn{background:var(--teal);border-color:var(--teal);color:var(--tealText);border-top-right-radius:0;border-bottom-right-radius:0;transition:none}
+.rp .rp-strip-track{display:grid;grid-template-columns:0fr;opacity:0;overflow:hidden;transition:grid-template-columns .3s ease,opacity 0s linear .3s}
+.rp .rp-layout.open .rp-strip-track{grid-template-columns:1fr;opacity:1;transition:grid-template-columns .3s ease,opacity 0s}
+.rp .rp-strip-track>*{min-width:0;overflow:hidden}
+.rp .rp-strip{display:flex;border:1px solid var(--line2);border-left:none;border-radius:0 7px 7px 0;background:#202020}
+.rp .rp-strip button{flex-shrink:0;white-space:nowrap;background:none;border:none;border-radius:0;color:var(--text);font-size:12px;font-weight:600;padding:5px 8px;cursor:pointer}
+.rp .rp-strip .seg>button:first-child{padding-right:5px}
+.rp .rp-strip .seg{display:flex;align-items:center}
+.rp .rp-strip .seg+.seg,.rp .rp-strip>button{border-left:1px solid var(--line2)}
+.rp .rp-strip button.pop{padding:5px 7px 5px 0;color:var(--dim);display:inline-flex;align-items:center}
+.rp .rp-strip button.pop:hover{color:var(--teal)}
+.rp .rp-strip button.off{color:var(--faint)}
+.rp .rp-strip button:hover{color:var(--teal)}

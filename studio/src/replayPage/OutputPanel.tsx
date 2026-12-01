@@ -1,0 +1,113 @@
+import { useMemo, useState } from 'react'
+import type { ReplayV3Client } from '../lib/replayV3/client'
+import type { ReplayView } from '../lib/replayV3/types'
+import type { EndAction } from '../model'
+import { actions, useData } from '../state/store'
+import { OnAirPill } from './OnAirPill'
+import type { ClippingCtl } from './useClipping'
+import type { PlaylistCtl } from './usePlaylistCtl'
+import { outAfter, outputState } from './outputLogic'
+import { useOutputSettings } from './useOutputSettings'
+import { toast } from './overlays'
+import type { SideTab } from './clipsTabLogic'
+import './output.css'
+
+const OPTIONS: [EndAction, string][] = [
+  ['freeze', 'Hold last frame'],
+  ['live', 'Back to live'],
+  ['loop', 'Loop'],
+]
+
+/**
+ * The Output panel (#11): what is cued, what plays, what happens at a clip's end and how long a clip runs past Out.
+ * Worked out from Strom's state (`motion.cue`, `live`, `speed`, the cursor), the open clip and the playlist run's `index`.
+ * With the Playlist tab showing, or a run going, "At clip end" is the open playlist's own `endAction` (kept on the server and
+ * read once when the run starts); otherwise it is the per-browser setting for a single clip.
+ */
+export function OutputPanel({ client, view, clipping, playlist = null, tab, tally }: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; clipping: Pick<ClippingCtl, 'open'>; playlist?: PlaylistCtl | null; tab: SideTab; tally: boolean }) {
+  const set = useOutputSettings(view.grid.outputFrameNs)
+  const { clips } = useData()
+  const open = clipping.open
+  const pl = playlist?.open ?? null
+  const running = pl !== null && playlist !== null && playlist.isPlaying(pl)
+  const inPlaylist = pl !== null && (tab === 'playlist' || running)
+
+  const names = useMemo(() => {
+    const byId = new Map(clips.map((c) => [c.id, c.name]))
+    return (i: number) => (pl ? (byId.get(pl.items[i]?.clipId ?? '') ?? null) : null)
+  }, [clips, pl])
+  const now = running ? playlist!.now : null
+  const len = pl?.items.length ?? 0
+  const nextIndex = now === null ? null : now + 1 < len ? now + 1 : pl?.endAction === 'loop' && len > 0 ? 0 : null
+  const state = outputState(view, open, { now: now === null ? null : names(now), next: nextIndex === null ? null : names(nextIndex) })
+
+  const end: EndAction = inPlaylist ? (pl!.endAction ?? 'freeze') : set.endAction
+
+  /** A single clip is playing: Strom holds its cue and moves. A change goes to it as a new `play` with the same speed. */
+  const resend = (endAction: EndAction, frames: number) => {
+    const { cue, speed } = view.motion
+    if (inPlaylist || !open || !cue || !speed) return
+    void Promise.resolve(client.send({ cmd: 'play', speed, until: { t: outAfter(open.outT, frames, set.frameNs) }, end_action: endAction })).catch((e: unknown) => toast(`Could not send: ${e instanceof Error ? e.message : String(e)}`))
+  }
+
+  const onEnd = (a: EndAction) => {
+    if (inPlaylist) return actions.updatePlaylist(pl!.id, { endAction: a }) // a run in progress keeps the one it started with
+    set.setEndAction(a)
+    resend(a, set.frames)
+  }
+
+  // What is typed stays as typed while the field has the focus; the stored frames show again when it is left.
+  const [draft, setDraft] = useState<string | null>(null)
+  const onSeconds = (text: string) => {
+    setDraft(text)
+    const f = set.setSeconds(Number(text))
+    if (text.trim() !== '' && f !== null) resend(end, f)
+  }
+
+  return (
+    <>
+      <div className="phead">
+        <h2>Output</h2>
+        <span className="sp" />
+        <OnAirPill on={tally} id="tally2" />
+      </div>
+      <div className="ugrid">
+        <div>
+          <span>Cued</span>
+          <b id="uQ" className={state.cued.amber ? 'cued' : undefined}>
+            {state.cued.text}
+          </b>
+        </div>
+        <div>
+          <span>Playing clip</span>
+          <b id="uP">{state.playing}</b>
+        </div>
+        <div>
+          <span>At clip end</span>
+          <select className="plain" id="uEnd" aria-label="At clip end" value={end} onChange={(e) => onEnd(e.target.value as EndAction)}>
+            {OPTIONS.map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <span>Seconds after</span>
+          <input
+            className="plain"
+            id="uFa"
+            type="number"
+            min={0}
+            max={10}
+            step={0.1}
+            aria-label="Seconds after"
+            value={draft ?? set.shown}
+            onChange={(e) => onSeconds(e.target.value)}
+            onBlur={() => setDraft(null)}
+          />
+        </div>
+      </div>
+    </>
+  )
+}

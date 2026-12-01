@@ -1,0 +1,71 @@
+/* The replay page's shared overlays and small controls (#2). The overlays render through a portal on document.body,
+   outside .rp, so `.rp-ov` is their own root: it carries the tokens (set with .rp in replayPage.css) and the base look.
+   The controls (.rp-tag, .pchip, ...) are used both on the page (.rp) and inside the pop-up box (.rp-ov), so each rule
+   names both. The chip is `.rp-tag`, not `.tag`: Studio's global `.tag` would leak into it (as `.rp-pill` for `.pill`),
+   and the dialog's button row is `.rp-row`, not `.row` (Studio's `.row` adds padding and a top border). */
+.rp-ov{font:14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--text)}
+.rp-ov *{box-sizing:border-box}
+.rp-ov button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap;display:inline-block}
+.rp-ov button:disabled{opacity:.35;cursor:default}
+.rp-ov button:hover:not(:disabled){border-color:#666}
+.rp-ov button{gap:0;align-items:normal}
+/* Studio's `input[type=text]`, `select` and their :hover (ui.css) match as specifically as `.rp-ov input`, so the
+   :not() raises ours above them, and the :hover rule keeps Studio's hover border off. */
+.rp-ov input:not([type="checkbox"]),.rp-ov select:not([multiple]){font:inherit;color:var(--text);background:#151515;border:1px solid var(--line2);border-radius:8px;padding:6px 9px;min-width:auto}
+.rp-ov input:not([type="checkbox"]):hover,.rp-ov select:not([multiple]):hover{border-color:var(--line2)}
+
+/* toast */
+.rp-ov .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#2a2a2a;border:1px solid var(--line2);padding:9px 16px;border-radius:9px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:40}
+.rp-ov .toast.show{opacity:1}
+
+/* in-page dialog and pop-up box */
+.rp-ov .dlg{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;background:#0009}
+.rp-ov .dlg.show{display:flex}
+.rp-ov .dlg .box{width:min(420px,calc(100vw - 32px));background:var(--panel,#1e1e1e);border:1px solid var(--line2,#444);border-radius:12px;padding:18px 20px;box-shadow:0 20px 50px #000b}
+.rp-ov .dlg h3{margin:0 0 6px;font-size:17px;font-weight:600}
+.rp-ov .dlg p{margin:0 0 14px;color:var(--dim,#a0a0a0);font-size:14px}
+.rp-ov .dlg input{width:100%;margin-bottom:14px}
+.rp-ov .dlg .rp-row{display:flex;justify-content:flex-end;gap:10px}
+.rp-ov .dlg .ok{background:var(--teal);border-color:var(--teal);color:var(--tealText);font-weight:600}
+.rp-ov .dlg .ok.danger{background:var(--red);border-color:var(--red);color:#fff}
+.rp-ov .dlg .mbox input{margin:0}
+
+/* right-click menu */
+.rp-ov .cmenu{position:fixed;z-index:65;min-width:170px;padding:5px;background:var(--panel,#1e1e1e);border:1px solid var(--line2);border-radius:9px;box-shadow:0 12px 30px #000a}
+.rp-ov .cmenu button{display:block;width:100%;text-align:left;border:none;background:none;padding:7px 10px;border-radius:6px;font-size:13px;color:var(--text)}
+.rp-ov .cmenu button:hover{background:var(--panel2)}
+.rp-ov .cmenu button.danger{color:var(--red)}
+.rp-ov .cmenu hr{border:none;border-top:1px solid var(--line);margin:4px 2px}
+
+/* pills: .rp-pill itself is in replayPage.css (#1); this adds the ON AIR state */
+:is(.rp,.rp-ov) .rp-pill.air.on{background:var(--red);border-color:var(--red);color:#fff}
+
+/* chips */
+:is(.rp,.rp-ov) .rp-tag{font-size:14px;padding:4px 14px;border-radius:999px;background:var(--panel2);border:1px solid var(--line2);cursor:pointer;user-select:none;color:var(--text)}
+:is(.rp,.rp-ov) .rp-tag.on{background:var(--teal);border-color:var(--teal);color:var(--tealText);font-weight:600}
+:is(.rp,.rp-ov) .pchip{display:inline-flex;align-items:center;gap:5px;padding:3px 11px;border-radius:999px;background:var(--panel2);border:1px solid var(--line2);cursor:pointer;font-size:13px;user-select:none;white-space:nowrap}
+:is(.rp,.rp-ov) .pchip:hover{border-color:#666}
+:is(.rp,.rp-ov) .pchip.on{background:var(--teal);border-color:var(--teal);color:var(--tealText);font-weight:600}
+:is(.rp,.rp-ov) .pchip.pl{border-radius:7px}
+:is(.rp,.rp-ov) .pchip.pl.on{background:#1ec8c833;color:var(--text);border-color:var(--teal)}
+:is(.rp,.rp-ov) .pchip.add{border-style:dashed;background:none;color:var(--dim)}
+:is(.rp,.rp-ov) input.padd,:is(.rp,.rp-ov) input.padd:hover{width:150px;font-size:13px;padding:3px 9px;border-radius:999px;border-color:var(--teal)}
+
+/* switch */
+:is(.rp,.rp-ov) .sw{position:relative;display:block;width:38px;height:22px;border-radius:999px;background:#444;cursor:pointer;border:none;padding:0;flex:0 0 auto}
+:is(.rp,.rp-ov) .sw::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+:is(.rp,.rp-ov) .sw.on{background:var(--teal)}
+:is(.rp,.rp-ov) .sw.on::after{left:19px}
+
+/* checkbox */
+:is(.rp,.rp-ov) .ck{width:22px;height:22px;border-radius:5px;border:2px solid #9a9a9a;cursor:pointer;margin:auto;display:grid;place-items:center;color:var(--tealText);font-size:13px;font-weight:800}
+:is(.rp,.rp-ov) .ck.on{background:var(--teal);border-color:var(--teal)}
+:is(.rp,.rp-ov) .ck .ic{width:15px;height:15px;color:var(--tealText)}
+
+/* buttons (the element selector keeps these out of Studio's `.icon-btn` and out of the setup screens) */
+:is(.rp,.rp-ov) button.icon{background:var(--panel2);padding:6px 10px}
+:is(.rp,.rp-ov) button.bare{background:none;border:none;font-size:16px;padding:4px 6px;color:#bdbdbd}
+:is(.rp,.rp-ov) button.bare:hover:not(:disabled){color:#fff;border:none}
+
+/* icons */
+:is(.rp,.rp-ov) .ic{width:18px;height:18px;vertical-align:-3px;display:inline-block;flex:0 0 auto}

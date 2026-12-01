@@ -1,0 +1,146 @@
+// The objects of Open Replay, as ADR-0001 in the dev team repo defines them. A stream is read from a TAMS store;
+// everything else is Open Replay's own data.
+
+export type StreamId = string
+
+/** A recorded stream found in the store (a TAMS flow with its source's label). Never stored by Open Replay. */
+export interface Stream {
+  id: StreamId
+  label: string
+  tags: Record<string, string>
+  /** For example "1080p50". */
+  format: string
+  hasAudio: boolean
+  /** When the first segment starts, epoch ms. */
+  startedAt: number
+  /** When the last segment ends, epoch ms. `null` while the stream is still being written. */
+  endedAt: number | null
+  /** How far the newest segment is behind the clock while live, in ms. */
+  lagMs: number
+}
+
+/** How a replay finds its cameras (ADR-0006): the backend resolves it in the TAMS store each time a replay starts. */
+export type Selector =
+  /** Every stream carrying all of one to four tags, each `key=value` (ADR-0008). The backend reads an older one-tag set as a list of one. */
+  | { kind: 'tags'; tags: string[] }
+  /** TAMS flows named one by one. */
+  | { kind: 'endpoints'; flowIds: string[] }
+
+/** What the operator edited about one camera of a set, kept under the camera's key. */
+export interface CameraEdit {
+  label?: string
+  /** Trim added to this camera's timestamps. Stored; not yet sent to Strom. */
+  offsetMs?: number
+}
+
+/**
+ * A replay set: a name and a selector, kept by the backend. Its id is the replay's group id, which marks, clips and
+ * playlists use. The cameras are not part of it: they are found in the store each time.
+ */
+export interface ReplaySet {
+  id: string
+  name: string
+  /** The TAMS gateway the set reads: one per set. */
+  gateway: string
+  selector: Selector
+  /** Edits by camera key (`video_in_N` for a production, else the flow id). */
+  cameras: Record<string, CameraEdit>
+  /** Listed under Replays. `false` for a replay made only to be run now. Absent counts as saved. */
+  saved?: boolean
+  /** The TAMS connection the replay reads (ADR-0009); absent: the Default one. */
+  connectionId?: string
+  createdAt: string
+}
+
+/** What a screen needs to name a replay: its id (the replay's group id) and name. */
+export type GroupRef = Pick<ReplaySet, 'id' | 'name'>
+
+/** A moment on the timeline. */
+export interface Mark {
+  /** The exact time on the group's axis, nanoseconds as a decimal string. */
+  t: string
+  id: string
+  groupId: string
+  /** Wall-clock time in epoch ms, for showing. The page numbers marks in time order. */
+  at: number
+  /** Optional, at most 80 characters (ADR-0004). Absent shows as `Mark <n>`. */
+  name?: string
+}
+
+/** A range on one stream with tags and no speed (a single clip plays at the fader's). It points into the recording and is never a copy. */
+export interface Clip {
+  /** Exact in and out on the group's axis, nanoseconds as decimal strings. */
+  inT: string
+  outT: string
+  id: string
+  groupId: string
+  /** A running number per group, given by the server and never reused. 0 until the server has answered a new clip. */
+  number: number
+  name: string
+  streamId: StreamId
+  /** The camera's key in its replay set, so another angle of the range can be found. Old clips have none. */
+  cameraKey?: string
+  at: number
+  durationMs: number
+  tags: string[]
+  /** When the server stored the clip (ISO 8601); a clip not yet answered has the browser's time. Orders clips with the same In (#57). Absent only in old fixtures. */
+  createdAt?: string
+}
+
+/** The four audio-track switches of an entry, Track 1 to 4. Stored only: the replay flow has no audio yet. */
+export type AudioTracks = [boolean, boolean, boolean, boolean]
+/** A new entry has Track 1 and 2 on, 3 and 4 off (ADR-0004). */
+export const DEFAULT_AUDIO_TRACKS: AudioTracks = [true, true, false, false]
+
+export interface PlaylistItem {
+  clipId: string
+  /** The camera to play the clip from; the clip's own when left out. */
+  streamId?: string
+  /** A fraction of real time, 1 (100 %) by default. Its own: there is no control for it yet (ADR-0004). */
+  speed: number
+  audioTracks: AudioTracks
+}
+
+export interface Playlist {
+  id: string
+  name: string
+  /** The group the playlist belongs to (ADR-0004); the API requires it on create. */
+  groupId: string
+  items: PlaylistItem[]
+  /** The Auto-play switch (#10). Stored on the server; no run reads it yet. */
+  autoPlay?: boolean
+  /** What happens after the last item: hold the last frame (the default), play the list again, or go live. */
+  endAction?: EndAction
+}
+
+export type EndAction = 'freeze' | 'loop' | 'live'
+
+/** Where a replay's program can go: a named SRT destination, such as a replay slot of an Open Live production. */
+export interface Output {
+  id: string
+  name: string
+  /** An SRT address, for example srt://127.0.0.1:5031?mode=caller. */
+  uri: string
+}
+
+export interface Settings {
+  /** The tags offered on marks and clips. */
+  markTags: string[]
+  /** What a single clip does when it ends (#11); kept in this browser. Hold the last frame when absent. */
+  clipEndAction?: EndAction
+  /** Seconds after Out (#11), kept in whole frames at the group's frame rate. Absent until set: one second then. */
+  framesAfter?: number
+}
+
+/** What the studio keeps between visits. */
+export interface UserData {
+  marks: Mark[]
+  clips: Clip[]
+  playlists: Playlist[]
+  outputs: Output[]
+  settings: Settings
+  /** The playlist open on the Playlist tab, per group, kept in this browser (#10). */
+  openPlaylists?: Record<string, string>
+}
+
+export const SPEEDS = [0.25, 0.5, 0.75, 1] as const

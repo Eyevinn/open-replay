@@ -1,0 +1,47 @@
+/* The panel's tab row and the Clips tab (#9 part A). From the mockup's .side, .tabs, .list, .crow. */
+.rp .a-pl .side{flex:1;display:flex;flex-direction:column;min-height:0;height:100%}
+.rp .a-pl .tabs{display:flex;gap:6px;align-items:center;margin-bottom:14px;flex:none}
+.rp .a-pl .tabs .t{flex:0 0 auto;padding:10px 34px;font-size:17px;border-radius:9px;border:1px solid var(--line2);background:var(--panel2);font-weight:600;cursor:pointer}
+.rp .a-pl .tabs .t.on{background:var(--teal);border-color:var(--teal);color:var(--tealText)}
+.rp .a-pl .tabs .t .ic{width:17px;height:17px;margin-right:6px;vertical-align:-2px}
+.rp .a-pl .sidebody{flex:1;display:flex;flex-direction:column;min-height:0}
+.rp .a-pl .list{flex:1 1 auto;overflow:auto;min-height:0}
+.rp .a-pl .crow{display:grid;align-items:center;gap:8px;grid-template-columns:72px minmax(0,1fr) 70px auto;padding:6px 8px;border-radius:9px;border:1px solid transparent;cursor:pointer}
+.rp .a-pl .crow:hover{background:#ffffff08}
+.rp .a-pl .crow.sel{border-color:#1ec8c866;background:#1ec8c80f}
+.rp .a-pl .crow .thumb{width:72px;height:40px;border-radius:5px;background:#000}
+.rp .a-pl .crow .mid{min-width:0}
+.rp .a-pl .crow .n{font-weight:500;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp .a-pl .crow .c{font-size:14px;color:var(--dim);display:flex;align-items:center;white-space:nowrap;min-width:0;overflow:hidden}
+.rp .a-pl .crow .c .cam{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.rp .a-pl .crow .c .tg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 100 auto}
+.rp .a-pl .crow .mono{font-family:inherit;font-variant-numeric:tabular-nums;font-size:15px}
+.rp .a-pl .crow .inpl{opacity:0;transition:opacity .12s;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-flex;align-items:center;gap:2px;margin-left:6px;padding:0 6px;border-radius:999px;background:#1ec8c822;color:var(--teal);font-size:11px;font-weight:600;vertical-align:1px}
+.rp .a-pl .crow:hover .inpl{opacity:1}
+.rp .a-pl .crow .inpl .ic{width:9px;height:9px}
+.rp .a-pl .crow .btns{display:flex}
+.rp .a-pl .crow .more{background:none;border:none;color:var(--dim);width:30px;height:28px;border-radius:6px;padding:4px 6px;transition:background .12s,color .12s}
+.rp .a-pl .crow .more:hover{background:#ffffff14;color:var(--text)}
+.rp .a-pl .crow .more[data-a="del"]:hover{color:var(--red)}
+.rp .a-pl .nedit{width:100%;font-size:15px;font-weight:500;padding:2px 6px;border-color:var(--teal)}
+.rp .a-pl .empty{color:var(--dim);text-align:center;padding:30px 10px}
+
+/* Tag filter row (#9 part B). Mockup .pltabs / .pt. */
+.rp .a-pl .pltabs{display:flex;flex-wrap:wrap;gap:5px;flex:none;margin:0 0 10px;align-items:center;overflow:hidden;max-height:53px}
+.rp .a-pl .pltabs .pt{display:inline-flex;align-items:center;gap:5px;flex:none;max-width:150px;padding:2px 10px;min-height:24px;border-radius:999px;background:var(--panel2);border:1px solid var(--line2);color:var(--text);font-size:12px;cursor:pointer}
+.rp .a-pl .pltabs .pt span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp .a-pl .pltabs .pt b{font-weight:500;opacity:.6}
+.rp .a-pl .pltabs .pt:hover{border-color:#666}
+.rp .a-pl .pltabs .pt.on{background:var(--teal);border-color:var(--teal);color:var(--tealText);font-weight:600}
+.rp .a-pl .pltabs .pt.more{border-style:dashed;color:var(--dim);background:none}
+.rp .a-pl .pltabs .pt.add{padding:2px 7px;color:var(--dim);background:none}
+.rp .a-pl .pltabs .pt.add .ic{width:12px;height:12px}
+
+/* The + box and the More tags box render in the overlay portal (.rp-ov), so their rules name it. */
+.rp-ov .dlg .mbox .addh{display:flex;align-items:center;margin-bottom:10px}
+.rp-ov .dlg .mbox .addh b{flex:1;font-size:16px}
+.rp-ov .dlg .mbox .x{padding:0 6px;font-size:20px;line-height:1;color:var(--dim)}
+.rp-ov .dlg .mbox .pv{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 0}
+.rp-ov .dlg .mbox .pv>.pvl{font-size:12px;color:var(--dim);width:52px;flex:none}
+.rp-ov .dlg .mbox .mtags{display:flex;flex-wrap:wrap;gap:6px}
+.rp-ov .dlg .mbox .mtags .rp-tag{font-size:13px;padding:3px 11px}

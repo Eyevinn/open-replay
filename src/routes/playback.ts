@@ -245,6 +245,29 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
     }
   });
 
+  r.get('/playback/running', {
+    schema: {
+      tags: ['playback'],
+      description: 'The groups that have a replay on Strom now, in one call: the group ids of the camera players of every flow. Lets a list of replays show which run without asking each one.',
+      response: { 200: z.object({ groups: z.array(z.string()) }), 502: error, 503: error },
+    },
+  }, async (_req, reply) => {
+    if (!strom) return reply.code(503).send({ error: notReady });
+    try {
+      const prefix = replayGroupOf('');
+      const groups = new Set<string>();
+      for (const f of await listFlows(strom)) {
+        for (const b of f.blocks ?? []) {
+          const g = b.properties?.['group'] ?? b.properties?.['replay_group'];
+          if (isCameraBlock(b.id) && typeof g === 'string' && g.startsWith(prefix)) groups.add(g.slice(prefix.length));
+        }
+      }
+      return { groups: [...groups] };
+    } catch (err) {
+      return reply.code(502).send({ error: failed(err) });
+    }
+  });
+
   r.delete('/groups/:groupId/playback', {
     schema: { tags: ['playback'], description: 'Stop the replay of a group and remove its flow.', params, response: { 200: playbackSchema, 502: error, 503: error } },
   }, async (req, reply) => {

@@ -174,6 +174,30 @@ describe('the program WHEP video in the status', () => {
   });
 });
 
+describe('the groups that are running', () => {
+  const cam = (id: string, group: string) => ({ id, block_definition_id: 'builtin.media_player', properties: { group } });
+  it('lists the group of every flow with camera players in one call, and leaves clip players and other flows out', async () => {
+    const strom = new StromClient({ url: 'http://strom.test', key: undefined });
+    const real = globalThis.fetch;
+    const flows = [
+      { id: 'f1', blocks: [cam('cam1', 'studio-rs-1'), cam('cam2', 'studio-rs-1'), cam('clipA', 'studio-rs-1-a')] },
+      { id: 'f2', blocks: [cam('cam1', 'studio-rs-2')] },
+      { id: 'f3', blocks: [{ id: 'mixer', block_definition_id: 'builtin.vision_mixer', properties: {} }] },
+    ];
+    globalThis.fetch = (async () => new Response(JSON.stringify({ flows }), { status: 200 })) as unknown as typeof fetch;
+    try {
+      const app = await buildServer(base, db, { strom });
+      expect((await app.inject('/api/v1/playback/running')).json()).toEqual({ groups: ['rs-1', 'rs-2'] });
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+  it('answers 503 without a Strom', async () => {
+    const app = await buildServer(base, db, {});
+    expect((await app.inject('/api/v1/playback/running')).statusCode).toBe(503);
+  });
+});
+
 describe('playback with a Strom', () => {
   it('reports a group with no flow as stopped, and sends the Strom key', async () => {
     const seen: (Record<string, string> | undefined)[] = [];

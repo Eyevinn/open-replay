@@ -393,6 +393,33 @@ describe('starting a replay from a set', () => {
     expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: 'not an address' } })).statusCode).toBe(400);
   });
 
+  it('reads the cameras from the connection of the set, and builds the flow on that host, not on the Default', async () => {
+    const OTHER = 'https://olivedev-store.eyevinn-tams-gateway.auto.prod-se.osaas.io';
+    const answers = twoCameras();
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      if (String(url).includes('token.svc')) return new Response(JSON.stringify({ token: 't', expiry: Math.floor(Date.now() / 1000) + 600 }), { status: 200 });
+      try {
+        return new Response(JSON.stringify(await answers.get(String(url).slice(OTHER.length))), { status: 200 });
+      } catch {
+        return new Response('{}', { status: 404 });
+      }
+    }) as unknown as typeof fetch;
+    try {
+      const { strom, calls } = fakeStrom();
+      // The Default store holds nothing: a replay that reads it would find no cameras.
+      const app = await buildServer(base, fakeDb(), services(store({ [`/flows?tag.production=${PRODUCTION}`]: [] }), { strom, ...ready }));
+      const conn = (await app.inject({ method: 'POST', url: '/api/v1/tams-connections', payload: { name: 'Dev store', gatewayUrl: OTHER } })).json();
+      const made = (await app.inject({ method: 'POST', url: '/api/v1/replay-sets', payload: { name: 'Cup', selector: { kind: 'tags', tags: [`production=${PRODUCTION}`] }, connectionId: conn.id } })).json();
+      const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${made.id}/playback`, payload: {} });
+      expect(res.statusCode).toBe(200);
+      const built = calls.find((c) => c.path === '/api/flows' && c.method === 'POST')!.json as { blocks: { id: string; properties: Record<string, unknown> }[] };
+      expect(built.blocks.find((b) => b.id === 'cam1')!.properties['source']).toBe(`tams+https://${new URL(OTHER).host}/flows/f-a`);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
   it('puts the second camera in PRV on clip player B once the replay can play, so PRV has a time of its own from the start', async () => {
     const { strom, calls } = fakeStrom();
     const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));

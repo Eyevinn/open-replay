@@ -8,6 +8,7 @@ import { buildReplayFlow, CLIP_PLAYERS, clipBlockOf, clipGroupOf, PRV_CAMERA_REF
 import { goLiveWhenReady } from '../lib/replay-live.js';
 import { cueCameraOnB, PrvCameraError } from '../lib/prv-camera.js';
 import type { StromClient } from '../lib/strom.js';
+import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
 
 /** Where Strom is reachable through this API, for the operator screen's WebSocket and WHEP video. */
@@ -359,6 +360,8 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
 export interface StartRequest {
   groupId: string;
   name: string;
+  /** The store the cameras are read from; the Default one when absent (ADR-0009). */
+  tams?: TamsClient;
   /** Where the program goes out; none: the flow has no SRT output. */
   srtUri?: string;
   /** The cameras in mixer order: the TAMS flow, the name shown, and the camera key a clip keeps. */
@@ -370,7 +373,8 @@ export interface StartRequest {
  * ready. Throws when Strom cannot be reached or refuses; answers the flow id and the status.
  */
 export async function startReplayFlow(services: Services, req: StartRequest, log: (msg: string) => void = () => undefined): Promise<{ flowId: string; status: Playback }> {
-  const { strom, tams, oscAccessToken, encoderPreference, liveMarginMs } = services;
+  const { strom, oscAccessToken, encoderPreference, liveMarginMs } = services;
+  const tams = req.tams ?? services.tams;
   if (!strom || !tams || !oscAccessToken) throw new Error('Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to run replays.');
   const old = flowOf(await listFlows(strom), req.groupId);
   if (old) await removeFlow(strom, old.id);

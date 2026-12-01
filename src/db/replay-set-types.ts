@@ -44,6 +44,8 @@ export const replaySetInput = z.object({
   selector: selectorSchema,
   /** Edits by camera key (the `angle` tag, else `openlive-source`, else the flow id). */
   cameras: z.record(z.string().min(1).max(100), cameraEdit).default({}),
+  /** The TAMS connection the set reads (ADR-0009); absent: the Default one. */
+  connectionId: z.string().min(1).max(100).optional(),
   /** Kept on the Replays list. False for a replay made only to be run now: it still has its id, marks and clips, but is not listed. */
   saved: z.boolean().default(true),
 });
@@ -68,6 +70,8 @@ export const replaySetSchema = z.object({
   gateway: z.string(),
   selector: selectorSchema,
   cameras: z.record(z.string(), cameraEdit),
+  /** The connection the set reads; absent: the Default one. */
+  connectionId: z.string().optional(),
   saved: z.boolean(),
   running: runningSchema.optional(),
   createdAt: z.string(),
@@ -85,6 +89,8 @@ export interface ReplaySetDoc {
   cameras: Record<string, CameraEdit>;
   /** Absent on a set from before this existed: it counts as saved. */
   saved?: boolean;
+  /** Absent: the Default connection. */
+  connectionId?: string;
   running?: z.infer<typeof runningSchema>;
   createdAt: string;
   updatedAt: string;

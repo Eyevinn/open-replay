@@ -19,7 +19,8 @@ pnpm dev                  # http://localhost:3000, OpenAPI UI at /docs
 ## API
 
 - `GET /health`, `GET /ready` (ready checks CouchDB)
-- `GET /api/v1/streams`: the recorded streams in the TAMS store (every flow with segments, its tags and extent).
+- `GET /api/v1/streams`: the recorded streams in a TAMS store (every flow with segments, its tags and extent). `?connection=<id>` names the store; without it, the Default one.
+- `GET|POST /api/v1/tams-connections`, `PATCH|DELETE .../:id`, `POST .../:id/test`: the stores Open Replay can read (ADR-0009). The store in `TAMS_GATEWAY_URL` is the read-only Default connection; others are added here and read with the backend's own OSC token (nothing secret is stored). Only an HTTPS OSC gateway address is accepted, because the token is sent to it. A replay set is made on one connection (`connectionId`, none = Default) and reads that store each time; a connection that a replay uses cannot be deleted. Retention (`TAMS_RETENTION_MINUTES`) applies to the Default connection only.
 - `GET|PUT|DELETE /api/v1/groups/:groupId/playback`: whether the group's replay runs on Strom, start it (body: `name`, `srtUri`, `members`), stop it. The program goes out over SRT to `srtUri` and as WHEP video for the browser (`programPath` in the status). A flow started before the program WHEP existed is reported `outdated`.
 - `PUT /api/v1/groups/:groupId/playback/preview` (body `{source}`) puts a source in preview, including the one on air (the preview mixer can show any source); `POST .../playback/take` cuts the preview to program. Status lists the program's WHEP path, each source with its own WHEP video, one preview video that follows whatever is in preview (a second, preview-only mixer inside the replay flow, so changing the preview opens no new connection), and which source is on air and in preview.
 - `/api/v1/strom/*`: Strom for the browser (REST, the replay WebSocket, WHEP video), with the Strom key added here.

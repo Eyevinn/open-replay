@@ -9,6 +9,8 @@ import { cueCameraOnB, PrvCameraError } from '../lib/prv-camera.js';
 import { clipGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
 import { streamExtentNs, streamLabel } from '../lib/streams.js';
 import type { StromClient } from '../lib/strom.js';
+import type { Connections } from '../lib/tams-connections.js';
+import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
 import { clipInputIn, cutToInput, flowOf, listFlows, programInput, showInPreview, type StromFlow } from './playback.js';
 
@@ -57,10 +59,12 @@ type Found = { flow: StromFlow; flowId: string; group: string; input: number } |
  * answer 409 "no clip player". They are built and tested against a mock of Strom's planned clip queue.
  * The runners live in memory: a restart of this API forgets them, and the player keeps playing what it has queued.
  */
-export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; services: Services }) {
+export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<Doc>;
-  const { strom, tams } = opts.services;
+  const { strom } = opts.services;
+  /** The store a group's replay reads: its set's connection, else the Default (ADR-0009). */
+  const tamsOf = (groupId: string) => opts.connections.clientForGroup(groupId);
   const params = z.object({ groupId: z.string().min(1) });
   const playerQuery = z.object({ player: z.enum(['a', 'b']).default('a') });
   const error = z.object({ error: z.string() });
@@ -107,8 +111,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
    * `secondsAfter`). Returns the reason to refuse, or `null`. A stream that cannot be read (token, network, 5xx)
    * skips the check for its items: the route goes on as it did before the check.
    */
-  const refusalFor = async (playable: { name: string; streamId: string; inT: string; outT: string }[]): Promise<string | null> => {
-    const client = tams!;
+  const refusalFor = async (client: TamsClient, playable: { name: string; streamId: string; inT: string; outT: string }[]): Promise<string | null> => {
     const ids = [...new Set(playable.map((p) => p.streamId))];
     const extents = new Map<string, { start: bigint; end: bigint } | null | 'unknown'>(
       await Promise.all(ids.map(async (id) => [id, await streamExtentNs(client, id).catch(() => 'unknown' as const)] as const)),
@@ -126,7 +129,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     return null;
   };
 
-  const sourceOf = (streamId: string) => `tams+https://${tams!.host}/flows/${streamId}`;
+  const sourceOf = (client: TamsClient, streamId: string) => `tams+https://${client.host}/flows/${streamId}`;
   const busy = (groupId: string, player: string) => runners.get(keyOf(groupId, player))?.runner.status().state as RunnerStatus['state'] | undefined;
   const isBusy = (groupId: string, player: string) => { const st = busy(groupId, player); return st !== undefined && isActive(st); };
   /** A new clip or playlist replaces what the player is playing: a playlist run on it is stopped first, then the new one goes in. */
@@ -163,8 +166,9 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       response: { 200: statusSchema, 400: error, 404: error, 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
-    if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
+    const tams = await tamsOf(groupId);
+    if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { player } = req.query;
     const playlist = await getDoc(req.body.playlistId, 'playlist');
     if (!playlist) return reply.code(404).send({ error: 'No such playlist.' });
@@ -190,11 +194,11 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       }
       const streamId = it.streamId ?? String(clip['streamId']);
       playable.push({ name: String(clip['name']), streamId, inT: String(clip['inT']), outT: String(clip['outT']) });
-      items.push({ clipId: it.clipId, name: String(clip['name']), source: sourceOf(streamId), inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? 1 });
+      items.push({ clipId: it.clipId, name: String(clip['name']), source: sourceOf(tams, streamId), inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? 1 });
     }
     if (items.length === 0) return reply.code(409).send({ error: 'The playlist has no clips to play.' });
     if (first >= items.length) return reply.code(409).send({ error: `No clip to play from entry ${startIndex} on: they are all gone.` });
-    const refusal = await refusalFor(playable);
+    const refusal = await refusalFor(tams, playable);
     if (refusal) return reply.code(409).send({ error: refusal });
     // Seconds after: the last entry's out is later, so the player holds on the clip's Out and goes on.
     const last = items[items.length - 1]!;
@@ -277,8 +281,9 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       response: { 200: z.object({ player: z.enum(['a', 'b']), source: z.number().int(), at: z.string(), playing: z.boolean(), stoppedPlaylist: z.boolean().optional() }), 404: error, 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
-    if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
+    const tams = await tamsOf(groupId);
+    if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     // PRV's player is the clip player that is not on program: B, or A once B has been taken (ADR-0007).
     const flow = flowOf(await listFlows(strom), groupId);
     if (!flow) return reply.code(409).send({ error: 'This group has no running replay. Start it first.' });
@@ -332,8 +337,9 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       response: { 200: clipReply, 404: error, 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
-    if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
+    const tams = await tamsOf(groupId);
+    if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { player } = req.query;
     const clip = await getDoc(req.body.clipId, 'clip');
     if (!clip) return reply.code(404).send({ error: 'No such clip.' });
@@ -341,13 +347,13 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     if ('error' in found) return reply.code(found.status).send({ error: found.error });
 
     const streamId = req.body.streamId ?? String(clip['streamId']);
-    const refusal = await refusalFor([{ name: String(clip['name']), streamId, inT: String(clip['inT']), outT: String(clip['outT']) }]);
+    const refusal = await refusalFor(tams, [{ name: String(clip['name']), streamId, inT: String(clip['inT']), outT: String(clip['outT']) }]);
     if (refusal) return reply.code(409).send({ error: refusal });
     const { speed } = req.body;
     await release(groupId, player);
     const link = new StromReplayLink(strom, found.flowId, found.group);
     try {
-      await link.cue({ source: sourceOf(streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: 'freeze', client_ref: `clip-${req.body.clipId}` });
+      await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: 'freeze', client_ref: `clip-${req.body.clipId}` });
       if (req.body.play) await link.play(speed);
       if (req.body.program) await cutToInput(strom, found.flow, found.input);
       else if (req.body.preview) await showInPreview(strom, found.flow, found.input);
@@ -363,8 +369,9 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       response: { 200: z.object({ cleared: z.boolean() }), 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
-    if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { groupId } = req.params;
+    const tams = await tamsOf(groupId);
+    if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { player } = req.query;
     if (isBusy(groupId, player)) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is playing a playlist. Stop that instead.` });
     const found = await clipPlayerOf(strom, groupId, player, false);

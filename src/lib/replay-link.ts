@@ -40,6 +40,11 @@ export class StromReplayLink implements ReplayLink {
     return this.command({ cmd: 'seek', to: { t } });
   }
 
+  /** Point the player at another source where it is: the cue, the cursor and the play state stay (Strom's `source`). */
+  switchSource(source: string): Promise<void> {
+    return this.command({ cmd: 'source', source });
+  }
+
   play(speed: number): Promise<void> {
     return this.command({ cmd: 'play', speed });
   }

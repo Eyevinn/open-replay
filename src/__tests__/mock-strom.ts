@@ -255,6 +255,8 @@ export class MockStrom {
         g.cursor = BigInt(to);
         return null;
       }
+      case 'source': // another source for the angle: the cue, the cursor and the play state stay
+        return typeof cmd['source'] === 'string' ? null : { status: 400, error: 'invalid', message: 'source is required' };
       case 'pause': // speed 0 where the cursor is: the cue, the position and the queue stay
         this.halt(g);
         return null;

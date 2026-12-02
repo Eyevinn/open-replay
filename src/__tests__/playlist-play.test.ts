@@ -500,7 +500,8 @@ describe('cue a clip with program: the player goes on air held on the first fram
     const res = await put({ clipId, program: true, streamId: 'cam-2', keepPosition: true });
     expect(res.statusCode).toBe(200);
     expect(res.json().playing).toBe(true);
-    expect(mock.commands.map((c) => c['cmd']).slice(0, 3)).toEqual(['cue', 'seek', 'play']);
+    expect(mock.commands.map((c) => c['cmd'])).toEqual(['source', 'follow']);
+    expect(mock.commands[0]).toMatchObject({ source: 'tams+https://gw.test/flows/cam-2' });
   });
 
   it('makes the cameras follow a clip on program', async () => {

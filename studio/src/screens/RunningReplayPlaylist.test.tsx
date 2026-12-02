@@ -46,55 +46,58 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// Clip players A and B are mixer inputs 3 and 4; `program` says which one is on air.
-const status = (program: number) =>
-  ({
-    running: true,
-    stromUrl: 'http://api.test/strom',
-    flowId: 'f1',
-    state: 'playing',
-    group: 'g1',
-    previewUrl: '',
-    programUrl: null,
-    sources: [],
-    cameras: [],
-    previewCamera: null,
-    clipPlayers: [{ player: 'a', index: 3 }, { player: 'b', index: 4 }],
-    mixer: { program, preview: program === 3 ? 4 : 3 },
-    liveMarginMs: 1000,
-    srtUri: null,
-    outdated: false,
-  }) as never
+// Each flow has its own clip players A and B, which are its mixer inputs 3 and 4; `pgm` and `prv` say which one is on each flow's program.
+const flow = (program: number, id: string, group: string) => ({
+  stromUrl: 'http://api.test/strom',
+  flowId: id,
+  state: 'playing',
+  group,
+  programUrl: null,
+  sources: [],
+  cameras: [],
+  clipPlayers: [{ player: 'a', index: 3 }, { player: 'b', index: 4 }],
+  mixer: { program },
+  liveMarginMs: 1000,
+  srtUri: null,
+  outdated: false,
+})
+const status = (pgm: number, prv = 0) => ({ running: true, ...flow(pgm, 'f1', 'g1'), prv: flow(prv, 'f2', 'g1-prv') }) as never
 
-const open = (program: number) => {
-  const { container } = render(<RunningReplay groupId="g1" title="G" status={status(program)} fallback={null} onStatus={() => {}} />)
+const open = (pgm: number, prv = 0) => {
+  const { container } = render(<RunningReplay groupId="g1" title="G" status={status(pgm, prv)} fallback={null} onStatus={() => {}} />)
   return container
 }
 const playButton = () => screen.getByRole('button', { name: /^Play playlist/ })
+const run = async (c: HTMLElement, screenId: 'vid' | 'vid2') => {
+  fireEvent.pointerDown(c.querySelector(`#${screenId}`)!)
+  await act(async () => {})
+  fireEvent.click(playButton())
+  await act(async () => {})
+  return playPlaylist.mock.calls.at(-1) as unknown as [string, string, string, Record<string, unknown>]
+}
 
-describe('Play playlist goes to PGM (#20)', () => {
-  it.each(['vid', 'vid2'] as const)('with the screen %s selected it runs on clip player A, cut to program, not in preview', async (id) => {
-    const c = open(0)
-    fireEvent.pointerDown(c.querySelector(`#${id}`)!)
-    await act(async () => {})
-    fireEvent.click(playButton())
-    await act(async () => {})
-    expect(playPlaylist).toHaveBeenCalledTimes(1)
-    const [, , player, opts] = playPlaylist.mock.calls[0] as unknown as [string, string, string, Record<string, unknown>]
+describe('Play playlist goes to the selected screen\'s own flow (ADR-0013)', () => {
+  it('with PGM selected it runs on PGM\'s clip player A, cut to PGM\'s program', async () => {
+    const [group, , player, opts] = await run(open(0), 'vid')
+    expect(group).toBe('g1')
     expect(player).toBe('a')
     expect(opts).toMatchObject({ program: true })
-    expect(opts.preview).not.toBe(true)
+    expect(opts).not.toHaveProperty('preview')
   })
 
-  it('after a Take (B on program) both screens run it on B', async () => {
-    const c = open(4)
-    for (const id of ['vid2', 'vid']) {
-      fireEvent.pointerDown(c.querySelector(`#${id}`)!)
-      await act(async () => {})
-      fireEvent.click(playButton())
-      await act(async () => {})
-    }
-    const players = (playPlaylist.mock.calls as unknown[][]).map((x) => [x[2], (x[3] as { program?: boolean }).program])
-    expect(players).toEqual([['b', true], ['b', true]])
+  it('with PRV selected it runs on PRV\'s clip player A in PRV\'s flow, and PGM\'s flow is not addressed', async () => {
+    const [group, , player, opts] = await run(open(0), 'vid2')
+    expect(playPlaylist).toHaveBeenCalledTimes(1)
+    expect(group).toBe('g1-prv')
+    expect(player).toBe('a')
+    expect(opts).toMatchObject({ program: true })
+  })
+
+  it('uses the clip player that is on the selected flow\'s program already, flow by flow', async () => {
+    const c = open(4, 3) // PGM is on clip player B, PRV on clip player A
+    expect((await run(c, 'vid'))[0]).toBe('g1')
+    expect((await run(c, 'vid'))[2]).toBe('b')
+    expect((await run(c, 'vid2'))[0]).toBe('g1-prv')
+    expect((await run(c, 'vid2'))[2]).toBe('a')
   })
 })

@@ -206,18 +206,18 @@ describe('each screen follows the player that feeds it (ADR-0007)', () => {
   })
 })
 
-describe('PRV on a camera at a time of its own, on clip player B (ADR-0007)', () => {
-  /** PGM plays at 100 %; clip player B holds the whole-recording cue the backend gives a camera, paused at 900 s. */
+describe('PRV on one of its own cameras (ADR-0013)', () => {
+  /** PGM plays at 100 %; PRV\'s flow has a cameras\' replay group of its own, paused at 900 s. */
   const setupCamera = () => {
     localStorage.setItem('rp.viewMode', 'both')
     const pgm = fakeReplayClient(viewOf(1))
     const bView = viewOf(0, 900)
-    const b = fakeReplayClient({ ...bView, motion: { ...bView.motion, cue: { in: inst(0), out: inst(7200), endAction: 'freeze' } } })
-    const out = render(<ReplayPage title="G" client={pgm.client} clientB={b.client} prvCamera programUrl="p" previewUrl="v" />)
+    const b = fakeReplayClient(bView)
+    const out = render(<ReplayPage title="G" client={pgm.client} prvClient={b.client} prvCamera programUrl="p" previewUrl="v" />)
     return { pgm, b, ...out, prv: () => fireEvent.pointerDown(out.container.querySelector('#vid2')!) }
   }
 
-  it('sends PRV\'s transport to clip player B and nothing to PGM', () => {
+  it('sends PRV\'s transport to PRV\'s own cameras and nothing to PGM', () => {
     const m = setupCamera()
     m.prv()
     key('ArrowLeft', { shiftKey: true })
@@ -226,7 +226,7 @@ describe('PRV on a camera at a time of its own, on clip player B (ADR-0007)', ()
   })
 })
 
-describe('PRV active on a camera (no clip on PRV)', () => {
+describe('PRV active on a replay with no PRV flow (an older replay: PRV has no player of its own)', () => {
   it('the keys, buttons, timeline and fader send nothing to either client', () => {
     const m = setup({ prvClip: false })
     m.prv()

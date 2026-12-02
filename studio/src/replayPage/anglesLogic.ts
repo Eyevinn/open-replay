@@ -55,7 +55,7 @@ export const cutsPicture = (s: Sticky): boolean => s.entry === null && s.clip?.w
 /**
  * The one function every camera click on PGM goes through. With a playlist entry playing on PGM, or a clip on PGM's clip player, the
  * camera is saved and the picture is left alone (a player on program is never cued again, ADR-0002; the owner's decision on #57).
- * Otherwise the camera is cut straight to program (the preview is left as it is), and a clip open in edit mode gets the camera too.
+ * Otherwise the camera is cut straight to the flow's program, and a clip open in edit mode gets the camera too.
  * The camera is also saved when it is already on air.
  */
 export async function switchCamera(
@@ -94,15 +94,4 @@ export async function switchPrvClip(source: ReplaySource, clip: NonNullable<Stic
   await clip.recue?.(source.index)
   clip.save(source.index)
   return { toast: `${clip.name}: ${source.label}` }
-}
-
-/**
- * A camera click with PRV active: PRV shows that camera (at a time of its own, on clip player B when the replay has one).
- * It is never taken, so the program is not touched.
- */
-export async function previewCamera(groupId: string, source: ReplaySource, shown: number | null, api: { show: (g: string, i: number) => Promise<unknown> }): Promise<{ stoppedPlaylist: boolean; player: 'a' | 'b' | null }> {
-  if (source.index === shown) return { stoppedPlaylist: false, player: null }
-  const r = await api.show(groupId, source.index)
-  const player = typeof r === 'object' && r !== null && 'player' in r && (r.player === 'a' || r.player === 'b') ? r.player : null
-  return { stoppedPlaylist: typeof r === 'object' && r !== null && 'stoppedPlaylist' in r && r.stoppedPlaylist === true, player }
 }

@@ -22,9 +22,7 @@ const saved: string[] = []
 beforeEach(() => {
   calls.length = 0
   saved.length = 0
-  vi.spyOn(replayApi, 'cutToProgram').mockImplementation(async (_g, i) => (calls.push(`cut ${i}`), { program: i, preview: null }))
-  vi.spyOn(replayApi, 'setPreview').mockImplementation(async (_g, i) => (calls.push(`preview ${i}`), { program: null, preview: i }))
-  vi.spyOn(replayApi, 'previewCameraAt').mockImplementation(async (_g, i) => (calls.push(`prv camera ${i}`), { player: 'b' as const, source: i, at: '1', playing: true }))
+  vi.spyOn(replayApi, 'cutToProgram').mockImplementation(async (_g, i) => (calls.push(`cut ${i}`), { program: i }))
   vi.mocked(toast).mockClear()
 })
 afterEach(() => {
@@ -83,18 +81,18 @@ describe('a clip on PRV', () => {
     const recue = vi.fn(async (i: number) => void order.push(`recue ${i}`))
     const sticky = clip('prv', 0, recue)
     sticky.clip!.save = (i) => void order.push(`save ${i}`)
-    render(<Angles groupId="g" sources={sources} program={0} screen="prv" preview={null} prvOnClipPlayer sticky={sticky} />)
+    render(<Angles groupId="g" sources={sources} program={0} screen="prv" sticky={sticky} />)
     fireEvent.click(tile(2))
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Clip 5: Camera 3'))
     expect(order).toEqual(['recue 2', 'save 2'])
-    expect(calls).toEqual([]) // no camera shown at a time of its own, nothing cut
+    expect(calls).toEqual([]) // PRV's flow is cued again, not cut
   })
 
   it('saves nothing when the cue is refused, and says why', async () => {
     const recue = vi.fn(async () => {
       throw new Error('409')
     })
-    render(<Angles groupId="g" sources={sources} program={0} screen="prv" prvOnClipPlayer sticky={clip('prv', 0, recue)} />)
+    render(<Angles groupId="g" sources={sources} program={0} screen="prv" sticky={clip('prv', 0, recue)} />)
     fireEvent.click(tile(1))
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Could not show Clip 5 from Camera 2: 409'))
     expect(saved).toEqual([])
@@ -102,7 +100,7 @@ describe('a clip on PRV', () => {
 
   it('does nothing for the camera the clip already has', async () => {
     const recue = vi.fn(async () => {})
-    render(<Angles groupId="g" sources={sources} program={0} screen="prv" prvOnClipPlayer sticky={clip('prv', 1, recue)} />)
+    render(<Angles groupId="g" sources={sources} program={0} screen="prv" sticky={clip('prv', 1, recue)} />)
     fireEvent.click(tile(1))
     await Promise.resolve()
     expect(recue).not.toHaveBeenCalled()
@@ -196,7 +194,7 @@ describe('stickyFor', () => {
     expect(stickyFor(base({ editClip: c(2, 'cam-b') })).clip).toMatchObject({ where: 'cursor', camera: 1 })
   })
 
-  it('PRV: only the clip on PRV counts, never PGM\'s entry or clip', async () => {
+  it('PRV: the clip on PRV comes first, and PGM\'s own clip never counts', async () => {
     const recuePrv = vi.fn(async () => {})
     const s = stickyFor(base({ screen: 'prv', prvClip: c(2, 'cam-b'), pgmClip: c(1, 'cam-a'), playlist: { open: pl([item('clip:1')]), now: 0 }, recuePrv }))
     expect(s.entry).toBeNull()
@@ -206,6 +204,13 @@ describe('stickyFor', () => {
     s.clip!.save(2)
     expect(sets.clip).toHaveBeenCalledWith('clip:2', 'cam-c')
     expect(stickyFor(base({ screen: 'prv', pgmClip: c(1, 'cam-a') }))).toEqual(NO_STICKY)
+  })
+
+  it('PRV: a playlist entry playing on PRV\'s own flow is saved only, as on PGM, and PGM\'s clip and edit clip stay out of it (ADR-0013)', () => {
+    const s = stickyFor(base({ screen: 'prv', playlist: { open: pl([item('clip:1'), item('clip:2', 'cam-c')]), now: 1 }, pgmClip: c(1, 'cam-a'), editClip: c(2, 'cam-b') }))
+    expect(s.clip).toBeNull()
+    expect(s.entry).toMatchObject({ clip: 'Clip 2', playlist: 'Goals', camera: 2 })
+    expect(stickyFor(base({ screen: 'prv', editClip: c(2, 'cam-b') }))).toEqual(NO_STICKY)
   })
 
   it('a camera that is not in the group reads as no camera', () => {

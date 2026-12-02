@@ -32,9 +32,6 @@ body.rp-lock{overflow:hidden}
 .rp .rp-head .rp-hbtn{height:32px;padding:0 12px;font-size:13px;font-weight:600;border:1px solid var(--line2);border-radius:7px;background:transparent;color:var(--dim);cursor:pointer}
 .rp .rp-head .rp-hbtn:hover:not(:disabled){color:var(--text);border-color:#666}
 .rp .rp-head .rp-hbtn:disabled{opacity:.5;cursor:default}
-.rp .rp-head .rp-take{height:32px;padding:0 18px;font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border:1px solid var(--red);border-radius:7px;background:var(--red);color:#fff;cursor:pointer}
-.rp .rp-head .rp-take:hover:not(:disabled){filter:brightness(1.12)}
-.rp .rp-head .rp-take:disabled{background:transparent;border-color:var(--line2);color:var(--faint);cursor:default}
 .rp .rp-vseg{display:inline-flex;border:1px solid var(--line2);border-radius:7px;overflow:hidden;background:#202020}
 .rp .rp-vseg button{background:none;border:none;border-radius:0;color:var(--dim);font-size:13px;font-weight:600;padding:5px 11px}
 .rp .rp-vseg button+button{border-left:1px solid var(--line2)}

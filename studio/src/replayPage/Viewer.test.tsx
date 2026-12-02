@@ -221,3 +221,17 @@ describe('the panel', () => {
     expect(screen.getByTitle('Sound on/off').className).toContain('sw')
   })
 })
+
+describe('Send to PGM', () => {
+  const prv = { view: makeView(), angle: 'Camera 3', resumeSpeed: 1, onClip: false, clip: null, onClose: () => {} }
+  it('shows a button on the PRV screen that calls onSendToPgm', () => {
+    const onSendToPgm = vi.fn()
+    setup({ prv, mode: 'split', active: 'prv', onSendToPgm })
+    fireEvent.click(screen.getByTitle('Put what PRV shows on PGM'))
+    expect(onSendToPgm).toHaveBeenCalledTimes(1)
+  })
+  it('has no button without a handler', () => {
+    setup({ prv, mode: 'split', active: 'prv' })
+    expect(screen.queryByTitle('Put what PRV shows on PGM')).toBeNull()
+  })
+})

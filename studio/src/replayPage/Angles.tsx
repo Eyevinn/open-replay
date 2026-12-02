@@ -1,38 +1,34 @@
 import { useEffect, useRef, useState } from 'react'
 import { WhepVideo } from '../components/WhepVideo'
-import { cutToProgram, previewCameraAt, setPreview, type ReplaySource } from '../lib/replayApi'
+import { cutToProgram, type ReplaySource } from '../lib/replayApi'
 import { RpIcon, toast } from './overlays'
-import { cutsPicture, NO_STICKY, previewCamera, sticks, switchCamera, switchPrvClip, tileFill, tileWidth, type Sticky } from './anglesLogic'
+import { cutsPicture, NO_STICKY, sticks, switchCamera, switchPrvClip, tileFill, tileWidth, type Sticky } from './anglesLogic'
 import type { ScreenId } from './viewScreens'
 import { usePageKeys, type KeyMap } from './pageKeys'
 import './angles.css'
 
 export interface AnglesProps {
+  /** The group id that addresses the flow the strip belongs to: the replay's for PGM, `prvGroupOf` of it for PRV (ADR-0013). */
   groupId: string
+  /** The flow's own strip of sources: with PRV selected the tiles are PRV's, and follow its playhead. */
   sources: ReplaySource[]
-  /** Index of the camera on program, from the shared poll. */
+  /** Index of the camera on program in this flow, from the shared poll. */
   program: number | null
-  /** The camera now on program, after a switch of ours. */
+  /** The camera now on this flow's program, after a switch of ours. */
   onProgram?: (index: number) => void
   /** What a click also changes: the loaded clip or playing entry of the active screen (#57). Left out: nothing is loaded. */
   sticky?: Sticky
   /** A source's TAMS flow id (the camera's stream id) and the source a stream id is. Not used here: the page builds `sticky` from them, since a clip's and an entry's camera are streams. */
   streamIdOf?: (index: number) => string | null
   indexOfStream?: (streamId: string) => number | null
-  /** Index of the camera in preview (PRV's camera), from the shared poll. */
-  preview?: number | null
-  /** The camera now in preview, after a click of ours with PRV active. */
-  onPreview?: (index: number, player: 'a' | 'b' | null) => void
-  /** PRV has a clip player free, so it can show a camera at a time of its own (ADR-0007). Without it a click only sets the mixer's preview. */
-  prvOnClipPlayer?: boolean
-  /** The active screen (#41). PRV: a click sets the preview only and the highlight is PRV's camera. Default PGM. */
+  /** The active screen (#41). With PRV a clip loaded there is cued again on the clicked camera; otherwise a click cuts this flow's program. Default PGM. */
   screen?: ScreenId
   /** Both screens show: size the tiles to the panel's room (`tileFill`) and let them wrap. */
   fill?: boolean
 }
 
 /** The Angles row (#6): one tile per camera, the one on program outlined in teal. */
-export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICKY, preview = null, onPreview, screen = 'pgm', prvOnClipPlayer = false, fill = false }: AnglesProps) {
+export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICKY, screen = 'pgm', fill = false }: AnglesProps) {
   const row = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [height, setHeight] = useState(0)
@@ -57,10 +53,9 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
     return () => ro.disconnect()
   }, [fill])
   // A poll result is the truth again.
-  useEffect(() => setOptimistic(null), [program, preview, screen])
+  useEffect(() => setOptimistic(null), [program, screen])
 
-  const shown = screen === 'prv' ? preview : program
-  const on = optimistic ?? shown
+  const on = optimistic ?? program
   const w = width <= 0 ? 184 : fill ? tileFill(width, height, sources.length) : tileWidth(width, sources.length)
 
   const pick = (s: ReplaySource) => {
@@ -79,19 +74,6 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
         )
         return
       }
-      if (s.index === on) return
-      setOptimistic(s.index)
-      previewCamera(groupId, s, shown, { show: prvOnClipPlayer ? previewCameraAt : setPreview }).then(
-        (r) => {
-          onPreview?.(s.index, r.player)
-          if (r.stoppedPlaylist) toast('The playlist on PRV was stopped to show this camera.')
-        },
-        (e: unknown) => {
-          setOptimistic(null)
-          toast(`Could not preview ${s.label}: ${e instanceof Error ? e.message : String(e)}`)
-        },
-      )
-      return
     }
     // With something loaded the click also saves its camera, so it is not skipped when the camera is already on air.
     if (s.index === on && !sticks(sticky)) return

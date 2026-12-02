@@ -212,6 +212,6 @@ describe('a playlist', () => {
     await vi.waitFor(() => expect(result.current.ctl.open?.id).toBe('p1'))
     act(() => result.current.ctl.play())
     await vi.waitFor(() => expect(srv.calls.some((c) => c.method === 'PUT')).toBe(true))
-    expect(srv.calls.find((c) => c.method === 'PUT')).toEqual({ method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', preview: false, program: true, secondsAfter: 0.4 } })
+    expect(srv.calls.find((c) => c.method === 'PUT')).toEqual({ method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', program: true, secondsAfter: 0.4 } })
   })
 })

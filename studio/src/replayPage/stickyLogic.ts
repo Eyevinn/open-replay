@@ -26,9 +26,10 @@ export interface StickyInput {
 }
 
 /**
- * The thing a camera click on the active screen also changes. On PGM a playing playlist entry wins over a clip, as in the mockup. A clip
- * on PGM's own player is saved only (it is on program); a clip open in edit mode on the replay playhead is cut to. On PRV it is the clip on
- * PRV's player. Nothing loaded (a row that is only selected does not count): `NO_STICKY`.
+ * The thing a camera click on the active screen also changes. A clip on PRV's player comes first on PRV (it is cued again from the new
+ * camera). On either screen a playing playlist entry wins over a clip, as in the mockup. On PGM a clip on PGM's own player is saved only
+ * (it is on program) and a clip open in edit mode on the replay playhead is cut to. Nothing loaded (a row that is only selected does not
+ * count): `NO_STICKY`.
  */
 export function stickyFor(i: StickyInput): Sticky {
   const clipSticky = (clip: Clip, where: 'prv' | 'pgm' | 'cursor'): Sticky['clip'] => ({
@@ -48,7 +49,7 @@ export function stickyFor(i: StickyInput): Sticky {
         }
       : {}),
   })
-  if (i.screen === 'prv') return i.prvClip ? { entry: null, clip: clipSticky(i.prvClip, 'prv') } : NO_STICKY
+  if (i.screen === 'prv' && i.prvClip) return { entry: null, clip: clipSticky(i.prvClip, 'prv') }
   const open = i.playlist?.open
   const item = open && i.playlist!.now !== null ? open.items[i.playlist!.now] : undefined
   const entryClip = item ? i.clips.find((c) => c.id === item.clipId) : undefined
@@ -66,6 +67,8 @@ export function stickyFor(i: StickyInput): Sticky {
       },
     }
   }
+  // PRV's own flow has no more than its clip and its playlist run (ADR-0013): the clip put on PGM's player and the one open on PGM's playhead are PGM's.
+  if (i.screen === 'prv') return NO_STICKY
   if (i.pgmClip) return { entry: null, clip: clipSticky(i.pgmClip, 'pgm') }
   if (i.editClip) return { entry: null, clip: clipSticky(i.editClip, 'cursor') }
   return NO_STICKY

@@ -45,9 +45,8 @@ beforeEach(() => {
   localStorage.clear()
   api.length = 0
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
-  vi.spyOn(replayApi, 'setPreview').mockImplementation(async (_g, i) => (api.push(`preview ${i}`), { program: null, preview: i }))
-  vi.spyOn(replayApi, 'cutToProgram').mockImplementation(async (_g, i) => (api.push(`cut ${i}`), { program: i, preview: null }))
-  vi.spyOn(replayApi, 'take').mockImplementation(async () => (api.push('take'), { program: null, preview: null }))
+  // Each screen is a flow of its own (ADR-0013): PGM's is addressed by the group id, PRV's by the id with `-prv`.
+  vi.spyOn(replayApi, 'cutToProgram').mockImplementation(async (g, i) => (api.push(g === 'g1' ? `cut ${i}` : `cut ${g} ${i}`), { program: i }))
   saveClip = vi.spyOn(actions, 'saveClip').mockImplementation(async (c) => ({ id: 'clip:9', number: 9, name: 'Clip 9', tags: [], ...c }) as never)
   addMark = vi.spyOn(actions, 'addMark').mockReturnValue('mark:9')
 })
@@ -70,7 +69,7 @@ interface Opts {
   clip?: { name: string; lengthMs: number }
 }
 
-/** PGM at 100 % on camera 1 (index 0), clip player B at 0 %, camera 3 (index 2) in preview. Both screens show. */
+/** PGM at 100 % on camera 1 (index 0), clip player B at 0 %, camera 3 (index 2) on PRV's own program. Both screens show. */
 function setup({ prvClip = true, pgmView = viewOf(1), bView = viewOf(0, 900), quick = false, clip }: Opts = {}) {
   localStorage.setItem('rp.viewMode', 'both')
   const pgm = fakeReplayClient(pgmView)
@@ -98,8 +97,9 @@ function setup({ prvClip = true, pgmView = viewOf(1), bView = viewOf(0, 900), qu
         marks={marks}
         clip={clip}
         quick={q}
-        prv={{ groupId: 'g1', streamId: () => ids[2]!, angle: 'Camera 3' }}
-        angles={{ groupId: 'g1', sources, program: 0, preview: 2 }}
+        prv={{ groupId: 'g1', flowGroupId: 'g1-prv', streamId: () => ids[2]!, angle: 'Camera 3' }}
+        angles={{ groupId: 'g1', sources, program: 0 }}
+        prvAngles={{ groupId: 'g1-prv', sources, program: 2 }}
       />
     )
   }
@@ -132,31 +132,31 @@ describe('camera tiles keep their own size', () => {
 })
 
 describe('camera tiles and keys 1 to 9', () => {
-  it('with PRV active a click sets the preview only, never takes, and sends nothing to either client', async () => {
+  it('with PRV active a click cuts PRV\'s own flow, and sends nothing to either client or to PGM\'s flow', async () => {
     const m = setup()
     m.prv()
     fireEvent.click(m.tile(1))
     await settle()
-    expect(api).toEqual(['preview 1'])
+    expect(api).toEqual(['cut g1-prv 1'])
     none(m.pgm, m.b)
   })
-  it('with PRV active, keys 1 to 9 set the preview only', async () => {
+  it('with PRV active, keys 1 to 9 cut PRV\'s flow', async () => {
     const m = setup()
     m.prv()
     key('1')
     key('2')
     await settle()
-    expect(api).toEqual(['preview 0', 'preview 1'])
+    expect(api).toEqual(['cut g1-prv 0', 'cut g1-prv 1'])
     none(m.pgm, m.b)
   })
-  it('with PRV active the already previewed camera is not sent again', async () => {
+  it('with PRV active the camera already on PRV\'s program is not sent again', async () => {
     const m = setup()
     m.prv()
     key('3')
     await settle()
     expect(api).toEqual([])
   })
-  it('with PGM active a click cuts the camera straight to program, and leaves the preview alone', async () => {
+  it('with PGM active a click cuts the camera straight to PGM\'s program, and PRV\'s flow is not touched', async () => {
     const m = setup()
     fireEvent.click(m.tile(1))
     await settle()
@@ -184,7 +184,7 @@ describe('camera tiles and keys 1 to 9', () => {
     m.prv()
     fireEvent.click(m.tile(0))
     await settle()
-    expect(api).toEqual(['preview 0'])
+    expect(api).toEqual(['cut g1-prv 0'])
     none(m.pgm, m.b)
   })
 })

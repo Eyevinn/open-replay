@@ -44,6 +44,8 @@ export interface ViewerProps {
   /** Which screens show, and which is active (the page holds both). Alone, the viewer shows the program only. */
   mode?: ViewMode
   active?: ScreenId
+  /** Send to PGM, a button on the PRV screen: PGM goes to what PRV shows (ADR-0013). Without it the screen has no button. */
+  onSendToPgm?: () => void
   /** A pointer down on a screen (not on a button in it). */
   onActivate?: (screen: ScreenId) => void
   /** The name of the camera on air. */
@@ -72,7 +74,7 @@ export interface ViewerProps {
 }
 
 /** The "Live / program" panel body: sound controls and meters, the program picture with its tags, and full screen. */
-export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false }: ViewerProps) {
+export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPgm, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false }: ViewerProps) {
   const vid = useRef<HTMLDivElement>(null)
   const active = activeIn(mode, activeProp)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
@@ -182,6 +184,11 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
           {cursor ? timecodeOf(cursor.frame, cursor.at) : '--:--:--:--'}
         </span>
         <span className="rp-angtxt">{angleText(sh.angle, shownSpeed)}</span>
+        {!pgm && onSendToPgm && (
+          <button type="button" className="rp-send" title="Put what PRV shows on PGM" onClick={onSendToPgm}>
+            Send to PGM
+          </button>
+        )}
         {pgm && (
           <button type="button" className="rp-fs" title="Full screen" aria-label="Full screen" onClick={fullscreen}>
             <RpIcon name="full" size={20} />

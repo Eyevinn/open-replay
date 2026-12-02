@@ -49,6 +49,8 @@ export interface ReplaySet {
   saved?: boolean
   /** The TAMS connection the replay reads (ADR-0009); absent: the Default one. */
   connectionId?: string
+  /** Where the replay's program goes (an SRT address); absent: nowhere. Used when the replay is started from the Replays page. */
+  outputUri?: string
   createdAt: string
 }
 

@@ -10,7 +10,11 @@ import { useData } from '../state/store'
 import { selectorSummary } from './Groups'
 import { toast } from '../replayPage/overlays'
 import { change, WATCH_MS } from './replayWatch'
+import type { Output } from '../model'
 import type { PanelId } from '../replayPage/panelsLogic'
+
+/** The id of the option that stands for a saved address no output on the Outputs page has. */
+const SAVED_ADDRESS = 'saved-address'
 
 /** Where a replay runs: choose the output and start it while it is stopped, then the replay page. */
 export function Replay({ groupId, panel }: { groupId?: string; panel?: PanelId }) {
@@ -19,7 +23,8 @@ export function Replay({ groupId, panel }: { groupId?: string; panel?: PanelId }
   const title = set ? set.name : 'Replay'
   const id = set?.id ?? groupId ?? ''
 
-  const [outputId, setOutputId] = useState('')
+  // The output the operator picked; null until they pick one, when the replay's saved output is shown.
+  const [picked, setPicked] = useState<string | null>(null)
   const [status, setStatusRaw] = useState<ReplayStatus | null>(null)
   // Counts the changes this page made itself (a start, a stop, a restart): a poll that began before one is stale and is ignored.
   const own = useRef(0)
@@ -36,7 +41,13 @@ export function Replay({ groupId, panel }: { groupId?: string; panel?: PanelId }
 
   const running = status?.running === true ? status : null
   // A running replay shows the output it really sends to; otherwise the one chosen here.
-  const output = running?.srtUri ? (outputs.find((o) => o.uri.trim() === running.srtUri) ?? outputs.find((o) => o.id === outputId)) : outputs.find((o) => o.id === outputId)
+  // The saved output of the replay: the saved output with that address, else the address itself as one more option.
+  const savedUri = set?.outputUri?.trim() ?? ''
+  const savedOutput = savedUri ? outputs.find((o) => o.uri.trim() === savedUri) : undefined
+  const extra: Output | null = savedUri && !savedOutput ? { id: SAVED_ADDRESS, name: savedUri, uri: savedUri } : null
+  const choices = extra ? [...outputs, extra] : outputs
+  const outputId = picked ?? savedOutput?.id ?? extra?.id ?? ''
+  const output = running?.srtUri ? (choices.find((o) => o.uri.trim() === running.srtUri) ?? choices.find((o) => o.id === outputId)) : choices.find((o) => o.id === outputId)
 
   const refresh = useCallback(async () => {
     if (!id) return
@@ -130,12 +141,12 @@ export function Replay({ groupId, panel }: { groupId?: string; panel?: PanelId }
         <div className="form-row">
           <label className="field">
             <span>Send the program to</span>
-            <select value={output?.id ?? ''} disabled={busy} onChange={(e) => setOutputId(e.target.value)}>
+            <select value={output?.id ?? ''} disabled={busy} onChange={(e) => setPicked(e.target.value)}>
               <option value="">No output</option>
-              {outputs.map((o) => (
+              {choices.map((o) => (
                 <option key={o.id} value={o.id}>
-                  {o.name}
-                  {o.uri ? ` (${o.uri})` : ''}
+                  {o.id === SAVED_ADDRESS ? o.uri : o.name}
+                  {o.uri && o.id !== SAVED_ADDRESS ? ` (${o.uri})` : ''}
                 </option>
               ))}
             </select>

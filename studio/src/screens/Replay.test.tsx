@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { running, apiVersion } = vi.hoisted(() => {
+const { running, apiVersion, saved } = vi.hoisted(() => {
   const running = {
     running: true as const,
     stromUrl: 'http://api.test/strom',
@@ -19,7 +19,7 @@ const { running, apiVersion } = vi.hoisted(() => {
     srtUri: null,
     outdated: false,
   }
-  return { running, apiVersion: { v: 2 as 1 | 2 | undefined } }
+  return { running, apiVersion: { v: 2 as 1 | 2 | undefined }, saved: { uri: undefined as string | undefined } }
 })
 
 vi.mock('../lib/replayApi', () => ({
@@ -36,7 +36,7 @@ vi.mock('../lib/replayV3/useReplayV3', () => ({
 }))
 vi.mock('../state/store', () => ({
   actions: { setCameras: () => {} },
-  useData: () => ({ settings: {}, marks: [], clips: [], playlists: [], library: { status: 'loading' }, sets: [{ id: 'g1', name: 'Semi-final', gateway: 'tams.test', selector: { kind: 'tags', tags: ['a=b'] }, cameras: {}, createdAt: '' }], setsState: { status: 'ok', error: '' }, outputs: [{ id: 'o1', name: 'Slot 1', uri: 'srt://127.0.0.1:5031?mode=caller' }] }),
+  useData: () => ({ settings: {}, marks: [], clips: [], playlists: [], library: { status: 'loading' }, sets: [{ id: 'g1', name: 'Semi-final', gateway: 'tams.test', selector: { kind: 'tags', tags: ['a=b'] }, cameras: {}, ...(saved.uri ? { outputUri: saved.uri } : {}), createdAt: '' }], setsState: { status: 'ok', error: '' }, outputs: [{ id: 'o1', name: 'Slot 1', uri: 'srt://127.0.0.1:5031?mode=caller' }] }),
 }))
 
 import { resetOverlays } from '../replayPage/overlays/overlayStore'
@@ -52,6 +52,7 @@ class FakeResizeObserver {
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   apiVersion.v = 2
+  saved.uri = undefined
 })
 afterEach(() => {
   cleanup()
@@ -201,5 +202,36 @@ describe('starting a stopped replay', () => {
     expect(await screen.findByText('The replay was not started: a camera failed the check.')).toBeTruthy()
     expect(screen.getByText('The stream has no recording yet.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Start replay' })).toBeTruthy()
+  })
+})
+
+describe('the output of a stopped replay', () => {
+  beforeEach(() => vi.mocked(replayStatus).mockResolvedValue({ running: false }))
+  afterEach(() => vi.mocked(replayStatus).mockResolvedValue(running))
+  const select = async () => (await screen.findByLabelText('Send the program to')) as HTMLSelectElement
+
+  it('preselects the saved output with the saved address', async () => {
+    saved.uri = 'srt://127.0.0.1:5031?mode=caller'
+    render(<Replay groupId="g1" />)
+    expect((await select()).value).toBe('o1')
+    vi.mocked(startReplay).mockResolvedValue({ running: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Start replay' }))
+    await waitFor(() => expect(startReplay).toHaveBeenCalledWith('g1', 'srt://127.0.0.1:5031?mode=caller'))
+  })
+
+  it('offers the saved address as an extra option when no output has it', async () => {
+    saved.uri = 'srt://elsewhere:9'
+    render(<Replay groupId="g1" />)
+    const el = await select()
+    expect(el.selectedOptions[0]!.textContent).toBe('srt://elsewhere:9')
+    expect(el.options).toHaveLength(3)
+  })
+
+  it('shows No output when none is saved, and keeps a choice the operator makes', async () => {
+    render(<Replay groupId="g1" />)
+    const el = await select()
+    expect(el.value).toBe('')
+    fireEvent.change(el, { target: { value: 'o1' } })
+    expect(el.value).toBe('o1')
   })
 })

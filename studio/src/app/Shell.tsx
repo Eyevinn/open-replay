@@ -5,7 +5,6 @@ import { Empty } from './Page'
 import { Groups } from '../screens/Groups'
 import { GroupDetail } from '../screens/GroupDetail'
 import { Streams } from '../screens/Streams'
-import { NewReplay } from '../screens/NewReplay'
 import { Outputs } from '../screens/Outputs'
 import { SettingsScreen } from '../screens/Settings'
 import { Replay } from '../screens/Replay'
@@ -38,7 +37,7 @@ function LegacyRedirect() {
 function Screen({ route }: { route: string[] }) {
   const [a, b] = route
   if (!a || (a === 'groups' && !b)) return <Groups />
-  if (a === 'groups' && b === 'new') return <NewReplay />
+  if (a === 'groups' && b === 'new') return <Groups openNew />
   if (a === 'groups' && b) return <GroupDetail id={b} />
   if (a === 'streams') return <Streams />
   if (a === 'library' || a === 'playlists') return <LegacyRedirect />

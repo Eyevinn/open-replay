@@ -3,9 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({ sets: [] as { id: string; name: string }[] }))
 vi.mock('../state/store', () => ({ useData: () => ({ sets: h.sets }) }))
-vi.mock('../screens/Groups', () => ({ Groups: () => <div>groups screen</div> }))
+vi.mock('../screens/Groups', () => ({ Groups: ({ openNew }: { openNew?: boolean }) => <div>groups screen{openNew ? ' opening the wizard' : ''}</div> }))
 vi.mock('../screens/GroupDetail', () => ({ GroupDetail: () => <div>group detail</div> }))
-vi.mock('../screens/NewReplay', () => ({ NewReplay: () => <div>new replay screen</div> }))
 vi.mock('../screens/Streams', () => ({ Streams: () => <div>streams screen</div> }))
 vi.mock('../screens/Outputs', () => ({ Outputs: () => <div>outputs screen</div> }))
 vi.mock('../screens/Settings', () => ({ SettingsScreen: () => <div>settings screen</div> }))
@@ -46,10 +45,10 @@ describe('the replay page', () => {
 })
 
 describe('new replay', () => {
-  it('#/groups/new opens the New replay screen, not a replay called new', async () => {
+  it('#/groups/new opens the Replays page with the wizard, not a replay called new', async () => {
     window.location.hash = '#/groups/new'
     render(<Shell />)
-    expect(await screen.findByText('new replay screen')).toBeTruthy()
+    expect(await screen.findByText('groups screen opening the wizard')).toBeTruthy()
     expect(screen.queryByText('group detail')).toBeNull()
   })
 })

@@ -88,3 +88,22 @@ describe('the replay set calls', () => {
     expect(calls.find((c) => c.path === '/replay-sets/resolve')!.json).toEqual({ selector: { kind: 'tags', tags: ['a=b'] } })
   })
 })
+
+describe('create and patch with an output and a selector', () => {
+  const doc = { id: 'rs-1', name: 'A', gateway: 'g', selector: { kind: 'endpoints', flowIds: ['f1'] }, cameras: {}, createdAt: '2026-01-01T00:00:00Z' }
+
+  it('sends outputUri on create only when there is one', async () => {
+    const calls = fakeFetch({ 'POST /replay-sets': { body: { ...doc, outputUri: 'srt://x:1' } } })
+    const made = await replaySetsApi.create('A', { kind: 'endpoints', flowIds: ['f1'] }, true, 'default', 'srt://x:1')
+    await replaySetsApi.create('A', { kind: 'endpoints', flowIds: ['f1'] })
+    expect(calls[0]!.json).toEqual({ name: 'A', selector: { kind: 'endpoints', flowIds: ['f1'] }, outputUri: 'srt://x:1' })
+    expect(calls[1]!.json).toEqual({ name: 'A', selector: { kind: 'endpoints', flowIds: ['f1'] } })
+    expect(made.outputUri).toBe('srt://x:1')
+  })
+
+  it('patches a selector, and removes the output with null', async () => {
+    const calls = fakeFetch({ 'PATCH /replay-sets/rs-1': { body: doc } })
+    await replaySetsApi.patch('rs-1', { selector: { kind: 'endpoints', flowIds: ['f2'] }, outputUri: null })
+    expect(calls[0]!.json).toEqual({ selector: { kind: 'endpoints', flowIds: ['f2'] }, outputUri: null })
+  })
+})

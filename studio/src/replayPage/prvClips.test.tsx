@@ -147,7 +147,7 @@ describe('one click and double-click on a clip', () => {
     expect(cue).toHaveBeenCalledWith('g1-prv', 'clip:1', { player: 'b', play: false, program: true }) // PRV's own flow, cut to PRV's program
     expect(toastText()).toBe('Loaded in PRV (hidden: pick Both or PRV to see it)')
     expect(m.active()).toBe('pgm')
-    expect(m.vid('vid2')).toBeNull()
+    expect(m.vid('vid2')?.style.display).toBe('none')
     expect(m.pgm.send).not.toHaveBeenCalled()
   })
 

@@ -146,7 +146,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
   }
 
   // One screen: the same picture and tags on both (what each plays is #41). Only the active one is heard.
-  const screen = (id: ScreenId) => {
+  const screen = (id: ScreenId, shown: boolean) => {
     const pgm = id === 'pgm'
     const sh = shows[id]
     const { live, speed, cursor } = sh.view.motion
@@ -159,11 +159,14 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
         className={`rp-vid${onAir ? ' air' : ''}${active === id ? ' act' : ''}`}
         id={pgm ? 'vid' : 'vid2'}
         ref={pgm ? vid : undefined}
+        style={shown ? undefined : { display: 'none' }}
         onPointerDown={(e) => {
           if (!(e.target as Element).closest('button')) onActivate(id)
         }}
       >
         <WhepVideo url={pgm ? programUrl : previewUrl} label={pgm ? 'Program' : 'Preview'} muted={!prefs.on || active !== id} volume={dbToVolume(prefs.volumeDb)} />
+        {shown && (
+          <>
         <span className="rp-mon">{pgm ? 'PGM' : 'PRV'}</span>
         {tag !== null && (
           <span className={`rp-live${live === true ? '' : ' behind'}`} title={live === true ? '' : 'How far behind live'}>
@@ -193,6 +196,8 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
           <button type="button" className="rp-fs" title="Full screen" aria-label="Full screen" onClick={fullscreen}>
             <RpIcon name="full" size={20} />
           </button>
+        )}
+          </>
         )}
       </div>
     )
@@ -242,8 +247,9 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
               />
             </div>
           </div>
-          {mode !== 'pgm' && screen('prv')}
-          {mode !== 'prv' && screen('pgm')}
+          {/* A screen that is not shown keeps its video, so the connection is not rebuilt when it comes back. */}
+          {screen('prv', mode !== 'pgm')}
+          {screen('pgm', mode !== 'prv')}
         </div>
       )}
       <Timeline client={ctl.client} view={ctl.view} clip={clipWindow} marks={ctl.marks} clipping={ctl.clipping} />

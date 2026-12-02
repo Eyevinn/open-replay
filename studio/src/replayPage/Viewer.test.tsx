@@ -34,7 +34,7 @@ afterEach(() => {
 describe('the picture and its tags', () => {
   it('plays the program video from programUrl', () => {
     setup()
-    expect(screen.getByTestId('whep').dataset.url).toBe('http://api.test/strom/whep/x')
+    expect(screen.getAllByTestId('whep')[1]!.dataset.url).toBe('http://api.test/strom/whep/x')
   })
   it('shows LIVE in red when live', () => {
     setup({ motion: { live: true, speed: 1 } })
@@ -149,18 +149,18 @@ describe('sound', () => {
     expect(slider.value).toBe('-6')
     expect(slider.min).toBe('-40')
     expect(slider.max).toBe('0')
-    const w = screen.getByTestId('whep')
+    const w = screen.getAllByTestId('whep')[1]!
     expect(w.dataset.muted).toBe('false')
     expect(Number(w.dataset.volume)).toBeCloseTo(0.501, 3)
   })
   it('mutes with the switch and is remembered after a reload', () => {
     setup()
     fireEvent.click(screen.getByTitle('Sound on/off'))
-    expect(screen.getByTestId('whep').dataset.muted).toBe('true')
+    expect(screen.getAllByTestId('whep')[1]!.dataset.muted).toBe('true')
     cleanup()
     setup()
     expect(screen.getByTitle('Sound on/off').getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByTestId('whep').dataset.muted).toBe('true')
+    expect(screen.getAllByTestId('whep')[1]!.dataset.muted).toBe('true')
   })
   it('remembers the slider, and the tooltip follows it', () => {
     setup()

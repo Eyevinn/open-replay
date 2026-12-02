@@ -1,18 +1,43 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const h = vi.hoisted(() => ({ sets: [] as unknown[], status: 'ok', deleteSet: vi.fn(), running: vi.fn(), stop: vi.fn() }))
-vi.mock('../state/store', () => ({ useData: () => ({ sets: h.sets, setsState: { status: h.status, error: 'down' } }), actions: { deleteSet: h.deleteSet } }))
+const h = vi.hoisted(() => ({
+  sets: [] as unknown[],
+  status: 'ok',
+  streams: [] as unknown[],
+  storeStatus: 'ok',
+  outputs: [] as unknown[],
+  connections: [] as unknown[],
+  connectionId: 'default',
+  deleteSet: vi.fn(),
+  running: vi.fn(),
+  stop: vi.fn(),
+  start: vi.fn(),
+}))
+vi.mock('../state/store', () => ({
+  useData: () => ({ sets: h.sets, setsState: { status: h.status, error: 'down' }, store: { status: h.storeStatus, streams: h.streams }, outputs: h.outputs, connections: h.connections, connectionId: h.connectionId }),
+  actions: { deleteSet: h.deleteSet },
+}))
+vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: h.start }))
 
 vi.mock('../lib/replayApi', () => ({ runningReplays: h.running, stopReplay: h.stop }))
 
+import { StartRefused } from '../lib/replaySetsApi'
 import { Groups, selectorSummary } from './Groups'
+
+const stream = (id: string, label: string, over: Record<string, unknown> = {}) => ({ id, label, tags: {}, format: '1080p50', hasAudio: false, startedAt: 0, endedAt: null, lagMs: 0, ...over })
 
 const set = (id: string, name: string, selector: unknown) => ({ id, name, gateway: 'tams.test', selector, cameras: {}, createdAt: '' })
 
 beforeEach(() => {
   h.sets = [set('rs-1', 'Cup final', { kind: 'endpoints', flowIds: ['f1', 'f2'] }), set('rs-2', 'Wides', { kind: 'tags', tags: ['a=b'] })]
   h.status = 'ok'
+  h.streams = [stream('f1', 'Cam 1'), stream('f2', 'Cam 2', { endedAt: 9 }), stream('t1', 'Wide', { tags: { a: 'b' }, format: '1080p60' })]
+  h.storeStatus = 'ok'
+  h.outputs = []
+  h.connections = [{ id: 'default', name: 'Default' }, { id: 'c2', name: 'Arena store' }]
+  h.connectionId = 'default'
+  h.start.mockReset().mockResolvedValue({ running: false })
   h.deleteSet.mockReset().mockResolvedValue(undefined)
   h.running.mockReset().mockResolvedValue([])
   h.stop.mockReset().mockResolvedValue({ running: false })
@@ -24,11 +49,9 @@ describe('the replays list', () => {
   it('shows each replay with where its cameras come from, and opens it', () => {
     render(<Groups />)
     expect(screen.getByText('Cup final')).toBeTruthy()
-    expect(screen.getByText('2 named streams')).toBeTruthy()
-    expect(screen.getByText('Streams tagged a=b')).toBeTruthy()
+    expect(screen.getByText('Cam 1')).toBeTruthy()
+    expect(screen.getByText('Wide')).toBeTruthy()
     expect(selectorSummary({ kind: 'tags', tags: ['a=b', 'c=d'] })).toBe('Streams tagged a=b and c=d')
-    fireEvent.click(screen.getAllByRole('button', { name: /Open replay/ })[0]!)
-    expect(window.location.hash).toBe('#/replay/rs-1')
   })
 
   it('sends New replay to the Streams page, also when there are none', () => {
@@ -42,8 +65,26 @@ describe('the replays list', () => {
     render(<Groups />)
     fireEvent.click(screen.getByRole('button', { name: 'Delete Cup final' }))
     expect(h.deleteSet).not.toHaveBeenCalled()
+    expect(screen.getByRole('alertdialog', { name: 'Delete Cup final? The recordings stay.' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Delete replay' }))
     await waitFor(() => expect(h.deleteSet).toHaveBeenCalledWith('rs-1'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('keeps the replay when the dialog is dismissed', () => {
+    render(<Groups />)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Cup final' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(h.deleteSet).not.toHaveBeenCalled()
+  })
+
+  it('shows on the page why a delete failed', async () => {
+    h.deleteSet.mockRejectedValue(new Error('db down'))
+    render(<Groups />)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Cup final' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete replay' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('db down')
   })
 
   it('says so when the replays cannot be read', () => {
@@ -141,5 +182,123 @@ describe('running replays', () => {
     await waitFor(() => expect(h.running).toHaveBeenCalled())
     expect(screen.getByText('Cup final')).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('a replay card', () => {
+  const cardOf = (name: string) => screen.getByRole('heading', { name }).closest('article') as HTMLElement
+
+  it('lists the sources with lamps, No signal and Not found', () => {
+    h.sets = [set('rs-1', 'Cup final', { kind: 'endpoints', flowIds: ['f1', 'f2', 'gone'] })]
+    render(<Groups />)
+    const card = within(cardOf('Cup final'))
+    expect(card.getByText('50 fps')).toBeTruthy()
+    expect(card.getByText('No signal')).toBeTruthy()
+    expect(card.getByText('Not found')).toBeTruthy()
+    expect(card.queryByText('No sources found')).toBeNull()
+    expect(cardOf('Cup final').querySelectorAll('.lamp.on')).toHaveLength(1)
+    expect(cardOf('Cup final').querySelectorAll('.lamp')).toHaveLength(3)
+  })
+
+  it('shows a frame rate that differs from the others in amber', () => {
+    h.streams = [stream('a', 'A', { tags: { g: '1' } }), stream('b', 'B', { tags: { g: '1' } }), stream('c', 'C', { tags: { g: '1' }, format: '1080p60' })]
+    h.sets = [set('rs-1', 'Cup final', { kind: 'tags', tags: ['g=1'] })]
+    render(<Groups />)
+    expect(screen.getByText('60 fps').className).toContain('odd')
+    expect(screen.getAllByText('50 fps').every((e) => !e.className.includes('odd'))).toBe(true)
+  })
+
+  it('says No sources found and disables Open replay when the store finds none, also when every named stream is missing', () => {
+    h.sets = [set('rs-1', 'Training', { kind: 'tags', tags: ['none=here'] }), set('rs-2', 'Gone', { kind: 'endpoints', flowIds: ['x1'] })]
+    render(<Groups />)
+    expect(within(cardOf('Training')).getByText('No sources found')).toBeTruthy()
+    expect((within(cardOf('Training')).getByRole('button', { name: /Open replay/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(cardOf('Gone')).getByText('No sources found')).toBeTruthy()
+    expect(within(cardOf('Gone')).getByText('Not found')).toBeTruthy()
+    expect((within(cardOf('Gone')).getByRole('button', { name: /Open replay/ }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('says where the sources are when the replay is on another store', () => {
+    h.sets = [{ ...set('rs-1', 'Cup final', { kind: 'tags', tags: ['a=b'] }), connectionId: 'c2' }]
+    render(<Groups />)
+    expect(within(cardOf('Cup final')).getByText('Sources on Arena store')).toBeTruthy()
+    expect(screen.queryByText('Wide')).toBeNull()
+  })
+
+  it('shows the output: a saved output by name, else the address, else None', () => {
+    h.outputs = [{ id: 'o1', name: 'Slot 1', uri: 'srt://127.0.0.1:5031' }]
+    h.sets = [
+      { ...set('rs-1', 'A', { kind: 'tags', tags: ['a=b'] }), outputUri: 'srt://127.0.0.1:5031' },
+      { ...set('rs-2', 'B', { kind: 'tags', tags: ['a=b'] }), outputUri: 'srt://elsewhere:9' },
+      set('rs-3', 'C', { kind: 'tags', tags: ['a=b'] }),
+    ]
+    render(<Groups />)
+    expect(within(cardOf('A')).getByText('Slot 1')).toBeTruthy()
+    expect(within(cardOf('B')).getByText('srt://elsewhere:9').className).toContain('mono')
+    expect(cardOf('C').querySelector('.out-line')!.textContent).toBe('Output: None')
+  })
+
+  it('lists running replays first', async () => {
+    h.running.mockResolvedValue(['rs-2'])
+    render(<Groups />)
+    await screen.findByText('Running')
+    expect(screen.getAllByRole('heading', { level: 2 }).map((e) => e.textContent)).toEqual(['Wides', 'Cup final'])
+  })
+})
+
+describe('Open replay', () => {
+  const open = (name: string) => fireEvent.click(within(screen.getByRole('heading', { name }).closest('article') as HTMLElement).getByRole('button', { name: /Open replay|Starting/ }))
+
+  it('starts a stopped replay with its saved output, then opens the page', async () => {
+    h.sets = [{ ...set('rs-1', 'Cup final', { kind: 'tags', tags: ['a=b'] }), outputUri: 'srt://127.0.0.1:5031' }]
+    let done: (v: unknown) => void = () => {}
+    h.start.mockReturnValue(new Promise((r) => (done = r)))
+    render(<Groups />)
+    await waitFor(() => expect(h.running).toHaveBeenCalled())
+    open('Cup final')
+    expect(h.start).toHaveBeenCalledWith('rs-1', 'srt://127.0.0.1:5031')
+    expect(screen.getByRole('button', { name: 'Starting…' }).hasAttribute('disabled')).toBe(true)
+    expect(window.location.hash).toBe('#/groups')
+    done({ running: true })
+    await waitFor(() => expect(window.location.hash).toBe('#/replay/rs-1'))
+  })
+
+  it('starts with no address when the replay has no output', async () => {
+    h.sets = [set('rs-1', 'Cup final', { kind: 'tags', tags: ['a=b'] })]
+    render(<Groups />)
+    open('Cup final')
+    await waitFor(() => expect(window.location.hash).toBe('#/replay/rs-1'))
+    expect(h.start).toHaveBeenCalledWith('rs-1', undefined)
+  })
+
+  it('only opens a running replay, without starting it', async () => {
+    h.sets = [set('rs-1', 'Cup final', { kind: 'tags', tags: ['a=b'] })]
+    h.running.mockResolvedValue(['rs-1'])
+    render(<Groups />)
+    await screen.findByText('Running')
+    open('Cup final')
+    expect(window.location.hash).toBe('#/replay/rs-1')
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
+  it('lists why a refused start was refused and stays on the page', async () => {
+    h.sets = [set('rs-1', 'Cup final', { kind: 'tags', tags: ['a=b'] })]
+    h.start.mockRejectedValue(new StartRefused('refused', { ok: false, problems: ['Too many cameras'], cameras: [{ key: 'k', label: 'Wide', flowId: 't1', ok: false, message: 'has no footage' }] }))
+    render(<Groups />)
+    open('Cup final')
+    const list = await screen.findByRole('alert')
+    expect(within(list).getByText('Too many cameras')).toBeTruthy()
+    expect(within(list).getByText('Wide: has no footage')).toBeTruthy()
+    expect(window.location.hash).toBe('#/groups')
+    expect(screen.getByRole('button', { name: /Open replay/ }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('shows another error message in the same place', async () => {
+    h.sets = [set('rs-1', 'Cup final', { kind: 'tags', tags: ['a=b'] })]
+    h.start.mockRejectedValue(new Error('Strom is out of reach'))
+    render(<Groups />)
+    open('Cup final')
+    expect((await screen.findByRole('alert')).textContent).toBe('Strom is out of reach')
+    expect(window.location.hash).toBe('#/groups')
   })
 })

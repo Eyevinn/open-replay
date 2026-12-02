@@ -62,6 +62,14 @@ describe('problemLines', () => {
 })
 
 describe('the replay set calls', () => {
+  it('keeps the saved output of a set, and leaves it out when there is none', async () => {
+    const doc = { id: 'rs-1', name: 'Final', gateway: 'tams.test', selector: { kind: 'tags', tags: ['a=b'] }, cameras: {}, createdAt: '' }
+    fakeFetch({ 'GET /replay-sets': { body: [{ ...doc, outputUri: 'srt://host:1' }, { ...doc, id: 'rs-2' }] } })
+    const [a, b] = await replaySetsApi.list()
+    expect(a!.outputUri).toBe('srt://host:1')
+    expect('outputUri' in b!).toBe(false)
+  })
+
   it('lists, creates and patches sets', async () => {
     const doc = { id: 'rs-1', rev: '1-x', name: 'Final', gateway: 'tams.test', selector: { kind: 'tags', tags: ['production=p1'] }, cameras: {}, createdAt: '2026-11-30T00:00:00Z' }
     const calls = fakeFetch({

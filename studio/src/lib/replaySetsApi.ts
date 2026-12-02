@@ -42,7 +42,7 @@ export function problemLines(report: SetReport): string[] {
 
 type SetDoc = Omit<ReplaySet, 'createdAt'> & { createdAt: string; rev?: string }
 
-const toSet = (d: SetDoc): ReplaySet => ({ id: d.id, name: d.name, gateway: d.gateway, selector: d.selector, cameras: d.cameras ?? {}, saved: d.saved !== false, ...(d.connectionId ? { connectionId: d.connectionId } : {}), createdAt: d.createdAt })
+const toSet = (d: SetDoc): ReplaySet => ({ id: d.id, name: d.name, gateway: d.gateway, selector: d.selector, cameras: d.cameras ?? {}, saved: d.saved !== false, ...(d.connectionId ? { connectionId: d.connectionId } : {}), ...(d.outputUri ? { outputUri: d.outputUri } : {}), createdAt: d.createdAt })
 
 export const replaySetsApi = {
   list: async (): Promise<ReplaySet[]> => (await api<SetDoc[]>('/replay-sets')).map(toSet),

@@ -10,17 +10,18 @@ const playback = {
   group: 'studio-g1',
   stromPath: '/api/v1/strom',
   programPath: '/api/v1/strom/whep/pgm',
+  strip: { path: '/api/v1/strom/whep/strip', width: 960, height: 270, tiles: [{ index: 0, x: 0, y: 0, width: 480, height: 270 }, { index: 1, x: 480, y: 0, width: 480, height: 270 }] },
   sources: [
-    { index: 0, label: 'Camera 1', path: '/api/v1/strom/whep/s0' },
-    { index: 1, label: 'Camera 2', path: '/api/v1/strom/whep/s1' },
+    { index: 0, label: 'Camera 1' },
+    { index: 1, label: 'Camera 2' },
   ],
-  clipPlayers: [{ player: 'a', index: 2, label: 'Clip A' }],
+  clipPlayers: [{ player: 'a', index: 2, label: 'Clip' }],
   mixer: { program: 1 },
   liveMarginMs: 1000,
   srtUri: null,
   outdated: false,
 }
-const prvPlayback = { ...playback, flowId: 'f2', group: 'studio-g1-prv', programPath: '/api/v1/strom/whep/prv', sources: [{ index: 0, label: 'Camera 1', path: '/api/v1/strom/whep/p0' }, { index: 1, label: 'Camera 2', path: '/api/v1/strom/whep/p1' }], mixer: { program: 0 }, srtUri: null }
+const prvPlayback = { ...playback, flowId: 'f2', group: 'studio-g1-prv', programPath: '/api/v1/strom/whep/prv', strip: { path: '/api/v1/strom/whep/pstrip', width: 960, height: 270, tiles: [{ index: 0, x: 0, y: 0, width: 480, height: 270 }, { index: 1, x: 480, y: 0, width: 480, height: 270 }] }, mixer: { program: 0 }, srtUri: null }
 
 /** Answers each path of the API with its body; a path not listed answers 404. */
 const reply = (answers: Record<string, unknown>) =>
@@ -36,7 +37,8 @@ describe('replayStatus', () => {
     const s = await replayStatus('g1')
     if (!s.running) throw new Error('expected a running replay')
     expect(s.programUrl).toBe(`${API_URL}/api/v1/strom/whep/pgm`)
-    expect(s.sources[1]?.url).toBe(`${API_URL}/api/v1/strom/whep/s1`)
+    expect(s.strip).toEqual({ url: `${API_URL}/api/v1/strom/whep/strip`, width: 960, height: 270, tiles: [{ index: 0, x: 0, y: 0, width: 480, height: 270 }, { index: 1, x: 480, y: 0, width: 480, height: 270 }] })
+    expect(s.sources).toEqual([{ index: 0, label: 'Camera 1' }, { index: 1, label: 'Camera 2' }])
   })
 
   it('has no programUrl from a backend that does not send programPath', async () => {
@@ -46,13 +48,13 @@ describe('replayStatus', () => {
     expect(s.running && s.programUrl).toBeNull()
   })
 
-  it('carries PRV\'s flow with it: its own group, program, strip of sources and mixer (ADR-0013)', async () => {
+  it('carries PRV\'s flow with it: its own group, program, strip and strip switcher (ADR-0013)', async () => {
     reply({ '/api/v1/groups/g1/playback': playback, '/api/v1/groups/g1-prv/playback': prvPlayback })
     const s = await replayStatus('g1')
     if (!s.running || !s.prv) throw new Error('expected a running replay with a PRV flow')
     expect(s.flowId).toBe('f1')
     expect(s.prv).toMatchObject({ flowId: 'f2', group: 'studio-g1-prv', programUrl: `${API_URL}/api/v1/strom/whep/prv`, mixer: { program: 0 } })
-    expect(s.prv.sources[1]?.url).toBe(`${API_URL}/api/v1/strom/whep/p1`)
+    expect(s.prv.strip?.url).toBe(`${API_URL}/api/v1/strom/whep/pstrip`)
     expect(s.outdated).toBe(false)
   })
 
@@ -78,7 +80,7 @@ describe('programLabel', () => {
     const s = await replayStatus('g1')
     if (!s.running) throw new Error('expected a running replay')
     expect(programLabel(s, { program: 1 })).toBe('Camera 2')
-    expect(programLabel(s, { program: 2 })).toBe('Clip A')
+    expect(programLabel(s, { program: 2 })).toBe('Clip')
     expect(programLabel(s, { program: null })).toBeNull()
     expect(programLabel(s, { program: 9 })).toBeNull()
   })

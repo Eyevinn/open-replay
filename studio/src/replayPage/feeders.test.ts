@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { feederOf, flowIdOfSource, programFeeder, runPlayerFor } from './feeders'
 
-// Three cameras, so clip player A is mixer input 3 and clip player B is input 4.
-const clipPlayers = [{ player: 'a' as const, index: 3 }, { player: 'b' as const, index: 4 }]
+// Three cameras, so the clip player is input 3 of the strip switcher.
+const clipPlayers = [{ player: 'a' as const, index: 3 }]
 
 describe('feederOf', () => {
   it('says whether a mixer input is a camera or one of the clip players', () => {
     expect([0, 1, 2].map((i) => feederOf(i, clipPlayers))).toEqual(['cameras', 'cameras', 'cameras'])
     expect(feederOf(3, clipPlayers)).toBe('a')
-    expect(feederOf(4, clipPlayers)).toBe('b')
+    expect(feederOf(4, clipPlayers)).toBe('cameras')
     expect(feederOf(null, clipPlayers)).toBeNull()
   })
 
@@ -18,13 +18,12 @@ describe('feederOf', () => {
 })
 
 describe('programFeeder', () => {
-  // Each of a replay's two flows has its own mixer, and so its own feeder (ADR-0013).
+  // Each of a replay's two flows has its own strip switcher, and so its own feeder (ADR-0013).
   it('is the cameras while a camera is on the flow\'s program', () => {
     expect(programFeeder({ program: 0 }, clipPlayers)).toBe('cameras')
   })
   it('follows a clip or a playlist on program: the clip player that plays it', () => {
     expect(programFeeder({ program: 3 }, clipPlayers)).toBe('a')
-    expect(programFeeder({ program: 4 }, clipPlayers)).toBe('b')
   })
   it('is none while the mixer is not known', () => {
     expect(programFeeder({ program: null }, clipPlayers)).toBeNull()
@@ -32,14 +31,11 @@ describe('programFeeder', () => {
 })
 
 describe('runPlayerFor', () => {
-  const both = [{ player: 'a' as const }, { player: 'b' as const }]
-  it('is clip player A when a camera is on the flow\'s program or nothing is known', () => {
-    expect(runPlayerFor('cameras', both)).toBe('a')
-    expect(runPlayerFor(null, both)).toBe('a')
-  })
-  it('is the clip player that is on the flow\'s program already, so the new clip replaces what it plays', () => {
-    expect(runPlayerFor('a', both)).toBe('a')
-    expect(runPlayerFor('b', both)).toBe('b')
+  const one = [{ player: 'a' as const }]
+  it('is the flow\'s one clip player, whatever is on program: a new clip replaces what it plays', () => {
+    expect(runPlayerFor('cameras', one)).toBe('a')
+    expect(runPlayerFor(null, one)).toBe('a')
+    expect(runPlayerFor('a', one)).toBe('a')
   })
   it('is none on a flow without clip players: the cameras are cued as before', () => {
     expect(runPlayerFor('cameras', [])).toBeNull()

@@ -3,12 +3,28 @@ import { api, API_URL } from './api'
 /** An address on the API, whole: the replay screen opens WebSockets and video from it, and those need an absolute address even when the API is this page's own origin. */
 const onApi = (path: string) => new URL(`${API_URL}${path}`, window.location.href).href
 
-/** A source of the running replay, with its own video. */
+/** A source (camera) of the running replay: its place in the strip and its name. */
 export interface ReplaySource {
   index: number
   label: string
-  /** WHEP address of this source's video. */
+}
+
+/** One camera's rectangle in the strip, in pixels of the strip's picture. */
+export interface StripTile {
+  index: number
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** A flow's strip: all its cameras side by side in one picture, 1 or 2 rows, as one WHEP video. */
+export interface Strip {
+  /** WHEP address of the strip's video. */
   url: string
+  width: number
+  height: number
+  tiles: StripTile[]
 }
 
 export interface Mixer {
@@ -24,9 +40,9 @@ export interface RunningCamera {
   key: string | null
 }
 
-/** A clip player of the replay, and the mixer input it is on (after the cameras). */
+/** The clip player of a flow, and the input it is on (after the cameras). A flow has one. */
 export interface ClipPlayerInput {
-  player: 'a' | 'b'
+  player: 'a'
   index: number
   label: string
 }
@@ -43,6 +59,8 @@ export interface FlowStatus {
   group: string
   /** WHEP address of this flow's program. */
   programUrl: string | null
+  /** The cameras' strip video and tiles; null for a flow started before the strip, which has to be started again. */
+  strip: Strip | null
   sources: ReplaySource[]
   cameras: RunningCamera[]
   clipPlayers: ClipPlayerInput[]
@@ -55,7 +73,7 @@ export interface FlowStatus {
 /** The running replay is PGM's flow, with PRV's under `prv` (null when the replay has none: it was started before they were two flows, and must be started again). */
 export type ReplayStatus = { running: false } | ({ running: true } & FlowStatus & { prv: FlowStatus | null })
 
-type PlaybackFlow = { flowId: string; state: string; group: string; stromPath: string; programPath?: string; sources: { index: number; label: string; path: string }[]; cameras?: RunningCamera[]; clipPlayers?: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
+type PlaybackFlow = { flowId: string; state: string; group: string; stromPath: string; programPath?: string; strip?: { path: string; width: number; height: number; tiles: StripTile[] } | null; sources: { index: number; label: string }[]; cameras?: RunningCamera[]; clipPlayers?: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
 type Playback = { running: false } | ({ running: true } & PlaybackFlow)
 
 /** The group id that addresses a replay's PRV flow in the API: the replay's own id with `-prv` (ADR-0013). */
@@ -68,7 +86,8 @@ const flowOf = (p: PlaybackFlow): FlowStatus => ({
   group: p.group,
   stromUrl: onApi(p.stromPath),
   programUrl: p.programPath ? onApi(p.programPath) : null, // absent on a backend from before the program video
-  sources: p.sources.map((s) => ({ index: s.index, label: s.label, url: onApi(s.path) })),
+  strip: p.strip ? { url: onApi(p.strip.path), width: p.strip.width, height: p.strip.height, tiles: p.strip.tiles } : null,
+  sources: p.sources,
   cameras: p.cameras ?? [],
   mixer: p.mixer,
   clipPlayers: p.clipPlayers ?? [],
@@ -108,9 +127,9 @@ export const stopReplay = async (groupId: string) => resolve(await api<Playback>
 export const cutToProgram = (groupId: string, source: number) => api<Mixer>(`${path(groupId)}/program`, { method: 'PUT', json: { source } })
 
 // ---- Clips and playlists on the clip players of a group's replay ----
-// A replay flow gets its clip players (A and B) in a later version; until then these answer 409 and say so.
+// A replay flow has one clip player.
 
-export type PlayerId = 'a' | 'b'
+export type PlayerId = 'a'
 
 /** A playlist as the backend's runner is playing it. */
 export interface PlaylistRun {
@@ -140,9 +159,9 @@ export const stopPlaylist = (groupId: string, p: PlayerId = 'a') => api<Playlist
 
 /** Put a clip on a clip player: from its own camera, or another camera at the same range. It waits on its first frame unless `play`. */
 export const cueClip = (groupId: string, clipId: string, o: { streamId?: string; play?: boolean; speed?: number; player?: PlayerId; program?: boolean } = {}) =>
-  api<{ player: PlayerId; clipId: string; streamId: string; playing: boolean }>(`${path(groupId)}/clip${player(o.player ?? 'b')}`, {
+  api<{ player: PlayerId; clipId: string; streamId: string; playing: boolean }>(`${path(groupId)}/clip${player(o.player ?? 'a')}`, {
     method: 'PUT',
     // `program` cuts the player to the flow's program once the clip is cued.
     json: { clipId, ...(o.streamId ? { streamId: o.streamId } : {}), play: o.play ?? false, ...(o.speed ? { speed: o.speed } : {}), ...(o.program ? { program: true } : {}) },
   })
-export const clearClip = (groupId: string, p: PlayerId = 'b') => api<{ cleared: boolean }>(`${path(groupId)}/clip${player(p)}`, { method: 'DELETE' })
+export const clearClip = (groupId: string, p: PlayerId = 'a') => api<{ cleared: boolean }>(`${path(groupId)}/clip${player(p)}`, { method: 'DELETE' })

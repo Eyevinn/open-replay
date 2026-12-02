@@ -12,6 +12,7 @@ import { useClipping } from './useClipping'
 import { useCardClip } from './useCardClip'
 import { useMarks } from './useMarks'
 import type { QuickProps } from './QuickPanel'
+import { stripFor } from './testStrip'
 
 vi.mock('../components/WhepVideo', () => ({ WhepVideo: () => <div /> }))
 
@@ -33,9 +34,9 @@ function viewOf(speed: number, at = 1800, live: boolean | null = false, cue = fa
 }
 
 const sources = [
-  { index: 0, label: 'Camera 1', url: 'u0' },
-  { index: 1, label: 'Camera 2', url: 'u1' },
-  { index: 2, label: 'Camera 3', url: 'u2' },
+  { index: 0, label: 'Camera 1' },
+  { index: 1, label: 'Camera 2' },
+  { index: 2, label: 'Camera 3' },
 ]
 const api: string[] = []
 let saveClip: ReturnType<typeof vi.spyOn>
@@ -98,8 +99,8 @@ function setup({ prvClip = true, pgmView = viewOf(1), bView = viewOf(0, 900), qu
         clip={clip}
         quick={q}
         prv={{ groupId: 'g1', flowGroupId: 'g1-prv', streamId: () => ids[2]!, angle: 'Camera 3' }}
-        angles={{ groupId: 'g1', sources, program: 0 }}
-        prvAngles={{ groupId: 'g1-prv', sources, program: 2 }}
+        angles={{ groupId: 'g1', sources, strip: stripFor(sources), program: 0 }}
+        prvAngles={{ groupId: 'g1-prv', sources, strip: stripFor(sources), program: 2 }}
       />
     )
   }
@@ -108,7 +109,7 @@ function setup({ prvClip = true, pgmView = viewOf(1), bView = viewOf(0, 900), qu
   const prv = () => fireEvent.pointerDown(vid('vid2'))
   const pgmScreen = () => fireEvent.pointerDown(vid('vid'))
   // Both flows' strips stay mounted; the other one is display:none.
-  const tile = (i: number) => screen.getAllByTestId(`angle-${i}`).find((t) => t.parentElement?.style.display !== 'none')!
+  const tile = (i: number) => screen.getAllByTestId(`angle-${i}`).find((t) => (t.closest('#angles') as HTMLElement | null)?.style.display !== 'none')!
   const text = (id: 'vid' | 'vid2', sel: string) => vid(id).querySelector(sel)?.textContent ?? null
   return { ...out, pgm, b, prv, pgmScreen, tile, vid, text }
 }

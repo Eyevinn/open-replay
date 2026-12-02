@@ -46,16 +46,17 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// Each flow has its own clip players A and B, which are its mixer inputs 3 and 4; `pgm` and `prv` say which one is on each flow's program.
+// Each flow has its own clip player, input 3 of its strip switcher; `pgm` and `prv` say which input is on each flow's program.
 const flow = (program: number, id: string, group: string) => ({
   stromUrl: 'http://api.test/strom',
   flowId: id,
   state: 'playing',
   group,
   programUrl: null,
+  strip: null,
   sources: [],
   cameras: [],
-  clipPlayers: [{ player: 'a', index: 3 }, { player: 'b', index: 4 }],
+  clipPlayers: [{ player: 'a', index: 3 }],
   mixer: { program },
   liveMarginMs: 1000,
   srtUri: null,
@@ -93,10 +94,10 @@ describe('Play playlist goes to the selected screen\'s own flow (ADR-0013)', () 
     expect(opts).toMatchObject({ program: true })
   })
 
-  it('uses the clip player that is on the selected flow\'s program already, flow by flow', async () => {
-    const c = open(4, 3) // PGM is on clip player B, PRV on clip player A
+  it('uses the selected flow\'s own clip player, flow by flow', async () => {
+    const c = open(3, 0) // PGM is on its clip player, PRV on a camera
     expect((await run(c, 'vid'))[0]).toBe('g1')
-    expect((await run(c, 'vid'))[2]).toBe('b')
+    expect((await run(c, 'vid'))[2]).toBe('a')
     expect((await run(c, 'vid2'))[0]).toBe('g1-prv')
     expect((await run(c, 'vid2'))[2]).toBe('a')
   })

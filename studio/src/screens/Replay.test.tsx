@@ -9,6 +9,7 @@ const { running, apiVersion } = vi.hoisted(() => {
     state: 'playing',
     group: 'g1',
     programUrl: null,
+    strip: null,
     sources: [],
     cameras: [],
     clipPlayers: [],

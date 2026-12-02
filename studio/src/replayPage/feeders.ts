@@ -1,11 +1,11 @@
 import type { Mixer } from '../lib/replayApi'
 
-/** The replay groups that can feed a flow's program: its cameras' (one timeline for every camera), clip player A, clip player B. */
-export type Feeder = 'cameras' | 'a' | 'b'
+/** The replay groups that can feed a flow's program: its cameras' (one timeline for every camera), or its clip player (`a`). */
+export type Feeder = 'cameras' | 'a'
 
-type Players = { player: 'a' | 'b'; index: number }[]
+type Players = { player: 'a'; index: number }[]
 
-/** What a mixer input is: a camera (the first inputs), or clip player A or B (the two after them). */
+/** What an input of the strip switcher is: a camera (the first inputs), or the clip player (the one after them). */
 export function feederOf(input: number | null, clipPlayers: Players): Feeder | null {
   if (input === null) return null
   const clip = clipPlayers.find((p) => p.index === input)
@@ -20,12 +20,11 @@ export function feederOf(input: number | null, clipPlayers: Players): Feeder | n
 export const programFeeder = (mixer: Pick<Mixer, 'program'>, clipPlayers: Players): Feeder | null => feederOf(mixer.program, clipPlayers)
 
 /**
- * The clip player a clip or a playlist is cued on in a flow: the one that is on its program already (the new clip replaces what it
- * plays), else A, which is then cut to program. `null` on a flow without clip players (an older replay), where the cameras are cued.
+ * The clip player a clip or a playlist is cued on in a flow: its one, which is then cut to program (a new clip replaces what it
+ * plays). `null` on a flow without a clip player (an older replay), where the cameras are cued.
  */
-export function runPlayerFor(feeder: Feeder | null, clipPlayers: { player: 'a' | 'b' }[]): 'a' | 'b' | null {
-  if (clipPlayers.length === 0) return null
-  return feeder === 'a' || feeder === 'b' ? feeder : 'a'
+export function runPlayerFor(_feeder: Feeder | null, clipPlayers: { player: 'a' }[]): 'a' | null {
+  return clipPlayers.length === 0 ? null : 'a'
 }
 
 /** The TAMS flow id in a player's source (`tams+https://<gateway>/flows/<flow id>`), or null. */

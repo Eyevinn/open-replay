@@ -59,7 +59,7 @@ export function ReplayPage({
   output,
   session,
   clientB = null,
-  prvPlayerId = 'b',
+  prvPlayerId = 'a',
   pgmPlayerId = null,
   programClient,
   prvClient,
@@ -91,10 +91,10 @@ export function ReplayPage({
   session?: ReplaySession
   /** The replay client of the clip player a clip is cued on in PRV's flow (ADR-0013): the one on PRV's program already, else A. */
   clientB?: ReplayV3Client | null
-  /** Which clip player `clientB` is. Default B. */
-  prvPlayerId?: 'a' | 'b'
+  /** Which clip player `clientB` is: the flow's one, `a`. */
+  prvPlayerId?: 'a'
   /** The clip player PGM cues and plays clips on (the one on PGM's program, else A). Null on a replay without clip players: PGM then cues on the cameras. */
-  pgmPlayerId?: 'a' | 'b' | null
+  pgmPlayerId?: 'a' | null
   /** The player that feeds PGM now, when that is not the cameras' (`client`): clip player A or B on PGM's program. */
   programClient?: ReplayV3Client
   /** The player that feeds PRV now: its own flow's cameras, or one of its clip players. Null without a PRV flow (the page then has no PRV controls of its own). */

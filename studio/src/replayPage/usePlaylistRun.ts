@@ -32,13 +32,13 @@ const FAILED_TEXT = 'The playlist run failed.'
  * timer is cleared when the run ends and on unmount. `enabled: false` asks nothing.
  */
 export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId = 'a', takes: boolean = player === 'a'): RunCtl {
-  // One status per player, so that a run on A keeps its state while the operator works on PRV (B), and the other way round.
-  const [runs, setRuns] = useState<Record<PlayerId, PlaylistRun | null>>({ a: null, b: null })
-  const [failures, setFailures] = useState<Record<PlayerId, RunCtl['failure']>>({ a: null, b: null })
+  // One status per player. A flow has one clip player, so this is one entry: PGM and PRV each have their own flow and their own run (ADR-0013).
+  const [runs, setRuns] = useState<Record<PlayerId, PlaylistRun | null>>({ a: null })
+  const [failures, setFailures] = useState<Record<PlayerId, RunCtl['failure']>>({ a: null })
   const run = runs[player]
   const failure = failures[player]
   // `running` of the last answer taken, per player; undefined before the first.
-  const was = useRef<Record<PlayerId, boolean | undefined>>({ a: undefined, b: undefined })
+  const was = useRef<Record<PlayerId, boolean | undefined>>({ a: undefined })
   /** An answer to a Play or a Stop: it is the status, and any failed note is gone. */
   const answered = (p: PlayerId, r: PlaylistRun) => {
     was.current[p] = r.running

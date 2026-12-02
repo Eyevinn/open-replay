@@ -27,16 +27,14 @@ export function RunningReplay({ groupId, title, panel, status, fallback, onStatu
 }
 
 /**
- * The players of one of a replay's flows (ADR-0013): the cameras' replay group, clip players A and B (each in a group of its own), and
- * which of them feeds the flow's program now, from its mixer. PGM and PRV each have a set.
+ * The players of one of a replay's flows (ADR-0013): the cameras' replay group, its clip player (in a group of its own), and
+ * which of them feeds the flow's program now, from its strip switcher. PGM and PRV each have a set.
  */
 function useFlowPlayers(flow: FlowStatus, mixer: Mixer) {
   const client = useReplayClient({ baseUrl: flow.stromUrl, flowId: flow.flowId, group: flow.group })
-  const clip = (p: 'a' | 'b') => (flow.clipPlayers.some((c) => c.player === p) ? { baseUrl: flow.stromUrl, flowId: flow.flowId, group: `${flow.group}-${p}` } : null)
-  const clientA = useOptionalReplayClient(clip('a'))
-  const clientB = useOptionalReplayClient(clip('b'))
+  const clientA = useOptionalReplayClient(flow.clipPlayers.some((c) => c.player === 'a') ? { baseUrl: flow.stromUrl, flowId: flow.flowId, group: `${flow.group}-a` } : null)
   const feeder = programFeeder(mixer, flow.clipPlayers)
-  const clientFor = { cameras: client, a: clientA, b: clientB }
+  const clientFor = { cameras: client, a: clientA }
   const programClient = (feeder && clientFor[feeder]) || client
   // The clip player a clip or a playlist is cued on in this flow: the one on its program already, else A.
   const runPlayer = runPlayerFor(feeder, flow.clipPlayers)
@@ -64,10 +62,10 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   // The camera a clip or mark is cut on: the one on program, or, while a clip player is on program (a clip or a playlist), the
   // camera that clip is playing. A clip player's input is not a camera, so it cannot be looked up by the program's number.
   const programView = useReplayView(programClient)
-  const streamId = () => (pgm.feeder === 'a' || pgm.feeder === 'b' ? flowIdOfSource(programView.angles[0]?.source) : program === null ? null : (cameras[program]?.flowId ?? null))
+  const streamId = () => (pgm.feeder === 'a' ? flowIdOfSource(programView.angles[0]?.source) : program === null ? null : (cameras[program]?.flowId ?? null))
   // PRV's camera: the one on PRV's program, or, while a clip player is on it, the camera that clip is playing.
   const prvProgramView = useReplayView(prv.programClient)
-  const prvStreamId = () => (prv.feeder === 'a' || prv.feeder === 'b' ? flowIdOfSource(prvProgramView.angles[0]?.source) : mixers.prv.program === null ? null : (cameras[mixers.prv.program]?.flowId ?? null))
+  const prvStreamId = () => (prv.feeder === 'a' ? flowIdOfSource(prvProgramView.angles[0]?.source) : mixers.prv.program === null ? null : (cameras[mixers.prv.program]?.flowId ?? null))
   // The angle menu's cameras: the running replay's own, in key order (ADR-0006), the ones with a flow.
   const cameraChoices = useMemo(() => cameras.flatMap((c) => (c.flowId ? [{ streamId: c.flowId, label: c.label || `Camera ${c.index + 1}` }] : [])), [cameras])
   const stopRun = useRef<() => void>(() => undefined)
@@ -108,7 +106,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
     const i = cameras.findIndex((c) => c.flowId === id)
     return i < 0 ? null : i
   }
-  const anglesOf = (flowGroupId: string, flow: FlowStatus, mixer: Mixer, onProgram: (p: number) => void) => ({ groupId: flowGroupId, sources: flow.sources, streamIdOf: (i: number) => cameras[i]?.flowId ?? null, indexOfStream, program: mixer.program, onProgram })
+  const anglesOf = (flowGroupId: string, flow: FlowStatus, mixer: Mixer, onProgram: (p: number) => void) => ({ groupId: flowGroupId, sources: flow.sources, strip: flow.strip, streamIdOf: (i: number) => cameras[i]?.flowId ?? null, indexOfStream, program: mixer.program, onProgram })
   return (
     <ReplayPage
       title={title}
@@ -119,7 +117,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       output={{ playlist, tab }}
       client={client}
       clientB={prv.runClient}
-      prvPlayerId={prv.runPlayer ?? 'b'}
+      prvPlayerId={prv.runPlayer ?? 'a'}
       pgmPlayerId={pgm.runPlayer}
       screens={screens}
       programClient={programClient}

@@ -263,6 +263,8 @@ export class MockStrom {
         g.current = null;
         g.queue = [];
         g.live = true;
+        // Strom's `live` event, with the command's own ref (not part of `happened`: it is not a clip's event).
+        for (const sock of g.sockets) if (sock.readyState === 1) sock.send(JSON.stringify({ type: 'event', event: 'live', cause: 'live', client_ref: 'op-1', event_seq: ++g.seq }));
         return null;
       case 'uncue': // drops the cue and keeps the queue, as Strom does today
         this.halt(g);

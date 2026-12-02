@@ -492,11 +492,10 @@ describe('cue a clip with program: the player goes on air held on the first fram
     expect(mock.commands.some((c) => c['cmd'] === 'play')).toBe(false);
   });
 
-  it('keeps the cameras live when a clip is cued on program (held on its first frame), and follows only a hand cut to the clip player', async () => {
+  it('makes the cameras follow a clip on program, showing live while it is only cued', async () => {
     const { a: clipId } = await library();
     await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId, program: true } });
-    expect(mock.commands.some((c) => c['cmd'] === 'follow')).toBe(false);
-    expect(mock.commands.slice(-2)).toEqual([{ cmd: 'unfollow' }, { cmd: 'live' }]);
+    expect(mock.commands).toContainEqual({ cmd: 'follow', group: 'studio-g1-a', live_while_held: true });
     const status = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
     const a = status.clipPlayers.find((p: { player: string }) => p.player === 'a').index as number;
     await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 0 } });

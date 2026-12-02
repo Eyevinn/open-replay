@@ -295,8 +295,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     try {
       await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: 'freeze', client_ref: `clip-${req.body.clipId}` });
       if (req.body.play) await link.play(speed);
-      // A cued clip is held on its first frame: cameras following it would freeze. They stay live, as in a playlist run.
-      if (req.body.program) await cutToInput(strom, found.flow, found.input, { follow: false });
+      // Held on its first frame the cameras stay live; they follow the clip once it plays or is paused mid-clip.
+      if (req.body.program) await cutToInput(strom, found.flow, found.input, { liveWhileHeld: true });
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }

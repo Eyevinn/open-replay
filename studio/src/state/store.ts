@@ -602,7 +602,7 @@ export const actions = {
 
   addOutput(): string {
     const id = newId('out')
-    update((d) => ({ ...d, outputs: [...d.outputs, { id, name: `Output ${d.outputs.length + 1}`, uri: '' }] }))
+    update((d) => ({ ...d, outputs: [...d.outputs, { id, name: `Replay ${d.outputs.length + 1}`, uri: '' }] }))
     return id
   },
   updateOutput(id: string, patch: Partial<Omit<Output, 'id'>>) {

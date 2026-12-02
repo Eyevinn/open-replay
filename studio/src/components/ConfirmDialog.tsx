@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 
 /** A small yes/no box. The shared dialog component is #2's; this one only serves Stop replay. */
-export function ConfirmDialog({ text, confirmLabel, busy, onConfirm, onCancel }: { text: string; confirmLabel: string; busy?: boolean; onConfirm: () => void; onCancel: () => void }) {
+export function ConfirmDialog({ text, confirmLabel, cancelLabel = 'Cancel', busy, onConfirm, onCancel }: { text: string; confirmLabel: string; cancelLabel?: string; busy?: boolean; onConfirm: () => void; onCancel: () => void }) {
   const cancel = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     cancel.current?.focus()
@@ -15,7 +15,7 @@ export function ConfirmDialog({ text, confirmLabel, busy, onConfirm, onCancel }:
         <p>{text}</p>
         <div className="btn-row">
           <button ref={cancel} onClick={onCancel} disabled={busy}>
-            Cancel
+            {cancelLabel}
           </button>
           <button className="danger" onClick={onConfirm} disabled={busy}>
             {confirmLabel}

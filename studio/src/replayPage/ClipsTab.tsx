@@ -150,12 +150,12 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
   const rows = frozen.current ?? live
   const selected = card.clip?.id ?? null
 
-  // One click only selects. A double-click loads the clip in PRV. Play plays on the selected screen's clip player (PRV's, or PGM's cut to
-  // program); on a replay without clip players it plays through the cameras' timeline. Neither changes the other screen.
+  // One click only selects. A double-click loads the clip in PRV. Play always plays on PGM's clip player, cut to
+  // program, whichever screen is selected (#20); on a replay without clip players it plays through the cameras' timeline.
   const select = (c: Clip) => card.pick(c.id)
   const play = async (c: Clip) => {
     select(c)
-    // On a clip player, on the screen that is selected (PRV's player, or PGM's, which is cut to program). The cameras' group is left alone.
+    // On PGM's clip player, cut to program. The cameras' group is left alone.
     if (playOn && (await playOn(c))) return
     if (mode === 'prv') toast(`Playing ${c.name} on PGM`)
     await clipping.openClip(c)

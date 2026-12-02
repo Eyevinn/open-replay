@@ -96,7 +96,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     if (o) setNexts((m) => ({ ...m, [o.id]: n }))
   }, [])
 
-  // The run follows the selected screen: PGM's is clip player A, which is then taken; PRV's is its own player, which is not. `null`: PRV has no player.
+  // The run is on PGM's clip player, which is taken (#20). `null`: no player (kept as a guard).
   const runCtl = usePlaylistRun(groupId, runs, player ?? 'a', takes)
   const playerRef = useRef(player)
   playerRef.current = player

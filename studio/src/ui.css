@@ -93,7 +93,9 @@ button.link { background:none; border:0; padding:0; color:var(--accent); text-de
 .side-list-head { color:var(--muted); font-size:12px; }
 .unit { font-size:12px; }
 
-.cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:14px; }
+.cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:12px; }
+.mono { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.warn-line { color:var(--warn); font-size:12px; }
 .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; display:flex; flex-direction:column; gap:8px; }
 .card p { margin:0; }
 .card-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }

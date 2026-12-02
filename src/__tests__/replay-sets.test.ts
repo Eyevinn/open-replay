@@ -106,7 +106,7 @@ describe('resolveCameras', () => {
     expect((await resolveCameras(store({ [`/flows?tag.production=${PRODUCTION}`]: [] }), productionSet)).problems).toEqual(['No stream in the store carries this tag.']);
     const flows = Array.from({ length: 15 }, (_, i) => multi(`f${i}`, i, `Cam ${i}`));
     const { problems } = await resolveCameras(store({ [`/flows?tag.production=${PRODUCTION}`]: flows }), productionSet);
-    expect(problems[0]).toMatch(/at most 14 cameras; this set has 15/);
+    expect(problems[0]).toMatch(/at most 10 cameras; this set has 15/);
   });
 });
 
@@ -260,6 +260,7 @@ function fakeStrom() {
         return { ok: true, status: 200, body: { flow: { id } } };
       }
       if (path === '/api/flows') return { ok: true, status: 200, body: { flows: created.map((f) => ({ id: f.id, gst_state: 'Playing', blocks: f.blocks })) } };
+      if (path.endsWith('/strip-layout')) return { ok: true, status: 200, body: { width: 960, height: 270, columns: 2, rows: 1, tiles: [0, 1].map((i) => ({ input: i, x: i * 480, y: 0, width: 480, height: 270 })) } };
       return { ok: true, status: 200, body: { program_input: 0, preview_input: 1, range: { start: { t: '1' }, live_edge: { t: '9' } }, motion: { speed: 1, live: true, cursor: { at: { t: '5' } } } } };
     },
   } as unknown as StromClient;

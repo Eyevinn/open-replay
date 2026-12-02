@@ -65,7 +65,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   /** The store a group's replay reads: its set's connection, else the Default (ADR-0009). PRV's flow reads the same store as PGM's. */
   const tamsOf = (groupId: string) => opts.connections.clientForGroup(baseGroupOf(groupId));
   const params = z.object({ groupId: z.string().min(1) });
-  const playerQuery = z.object({ player: z.enum(['a', 'b']).default('a') });
+  const playerQuery = z.object({ player: z.enum(['a']).default('a') });
   const error = z.object({ error: z.string() });
   const runners = new Map<string, Entry>();
   const keyOf = (groupId: string, player: string) => `${groupId}/${player}`;
@@ -254,12 +254,12 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
 
   // ---- one clip ----
 
-  const clipReply = z.object({ player: z.enum(['a', 'b']), clipId: z.string(), streamId: z.string(), playing: z.boolean() });
+  const clipReply = z.object({ player: z.enum(['a']), clipId: z.string(), streamId: z.string(), playing: z.boolean() });
 
   /** Put a clip on a clip player, from its own camera or another one at the same range, held on its first frame or playing. */
   r.put('/groups/:groupId/playback/clip', {
     schema: {
-      tags: ['playback'], params, querystring: z.object({ player: z.enum(['a', 'b']).default('b') }),
+      tags: ['playback'], params, querystring: z.object({ player: z.enum(['a']).default('a') }),
       body: z.object({
         clipId: z.string().min(1),
         /** Another camera of the group at the clip's range ("check another angle"). The clip's own camera when left out. */
@@ -303,7 +303,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
 
   r.delete('/groups/:groupId/playback/clip', {
     schema: {
-      tags: ['playback'], params, querystring: z.object({ player: z.enum(['a', 'b']).default('b') }),
+      tags: ['playback'], params, querystring: z.object({ player: z.enum(['a']).default('a') }),
       response: { 200: z.object({ cleared: z.boolean() }), 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {

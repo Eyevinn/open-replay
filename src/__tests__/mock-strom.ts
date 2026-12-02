@@ -61,11 +61,9 @@ export class MockStrom {
   readonly commands: Record<string, unknown>[] = [];
   /** `item_started` and `ended` as they happened, in order, whether or not they were sent. */
   readonly happened: string[] = [];
-  /** The mixer calls it saw, as `<mixer> preview <input>` and `<mixer> cut <input>`, and what each mixer shows. */
+  /** The cuts of the strip switcher it saw, as `ss cut <input>`. */
   readonly mixerCalls: string[] = [];
   private readonly program = new Map<string, number>();
-  /** The main mixer's preview bus: set by a preview call, and handed the old program by a transition (a take swaps). */
-  private mainPreview: number | undefined;
   dropEvents: boolean;
   private readonly timeScale: number;
   private readonly features: string[];
@@ -156,25 +154,19 @@ export class MockStrom {
       }
       return send(200, { flows: [...flows.values()] });
     }
-    const mixer = /^\/api\/flows\/[^/]+\/blocks\/(vm|pvw)\/(state|preview|transition)$/.exec(path);
-    if (mixer) {
-      const [, name, what] = mixer as unknown as [string, string, string];
-      let body: Record<string, any> = {};
-      if (req.method !== 'GET') {
+    const strip = /^\/api\/flows\/[^/]+\/blocks\/ss\/(properties|strip-layout)$/.exec(path);
+    if (strip) {
+      if (strip[1] === 'strip-layout') return send(200, { width: 1920, height: 270, columns: 4, rows: 1, tiles: [0, 1, 2, 3].map((i) => ({ input: i, x: i * 480, y: 0, width: 480, height: 270 })) });
+      if (req.method === 'PATCH') {
         let text = '';
         for await (const chunk of req) text += chunk;
-        body = text ? (JSON.parse(text) as Record<string, any>) : {};
+        const input = (JSON.parse(text) as { properties?: { program?: number } }).properties?.program;
+        if (typeof input === 'number') {
+          this.mixerCalls.push(`ss cut ${input}`);
+          this.program.set('ss', input);
+        }
       }
-      if (what === 'preview') {
-        this.mixerCalls.push(`${name} preview ${body['source']?.input}`);
-        if (name === 'vm') this.mainPreview = body['source']?.input;
-      }
-      if (what === 'transition') {
-        this.mixerCalls.push(`${name} cut ${body['to_input']}`);
-        if (name === 'vm' && typeof body['from_input'] === 'number') this.mainPreview = body['from_input'];
-        this.program.set(name, body['to_input']);
-      }
-      return send(200, { program_input: this.program.get(name) ?? 0, preview_input: name === 'vm' ? (this.mainPreview ?? 1) : 1 });
+      return send(200, { block_id: 'ss', properties: { program: this.program.get('ss') ?? 0 } });
     }
     const g = this.find(path);
     if (!g) return send(404, { error: 'no such group' });
@@ -275,6 +267,9 @@ export class MockStrom {
       case 'uncue': // drops the cue and keeps the queue, as Strom does today
         this.halt(g);
         g.current = null;
+        return null;
+      case 'follow': // the cameras group takes the clip group's playhead (recorded: nothing else is simulated)
+      case 'unfollow':
         return null;
       default:
         return { status: 400, error: 'invalid', message: `unknown cmd ${String(cmd['cmd'])}` };

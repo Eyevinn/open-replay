@@ -332,7 +332,8 @@ export function ReplayPage({
           recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true }),
         })
       : undefined
-  const camerasPanel = <section className="rp-panel a-ang">{angles && <Angles {...(drive.screen === 'prv' && prvAngles ? prvAngles : angles)} sticky={sticky} screen={drive.screen} />}</section>
+  const camerasPanel = <section className="rp-panel a-ang">{angles && <Angles {...angles} sticky={sticky} screen={drive.screen} inactive={drive.screen === 'prv' && !!prvAngles} />}
+      {prvAngles && <Angles {...prvAngles} sticky={sticky} screen={drive.screen} inactive={drive.screen !== 'prv'} />}</section>
   const libraryPanel = (
     <section className="rp-panel a-pl">
       {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} marks={activeMarks} marksTab={marksOn} {...side} />}

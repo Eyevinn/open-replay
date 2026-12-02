@@ -25,10 +25,12 @@ export interface AnglesProps {
   screen?: ScreenId
   /** Both screens show: size the tiles to the panel's room (`tileFill`) and let them wrap. */
   fill?: boolean
+  /** The other flow's strip: kept mounted so its video connections stay open, but not shown and deaf to the number keys. */
+  inactive?: boolean
 }
 
 /** The Angles row (#6): one tile per camera, the one on program outlined in teal. */
-export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICKY, screen = 'pgm', fill = false }: AnglesProps) {
+export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICKY, screen = 'pgm', fill = false, inactive = false }: AnglesProps) {
   const row = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [height, setHeight] = useState(0)
@@ -99,11 +101,11 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
       return undefined
     }
   })
-  usePageKeys(keys)
+  usePageKeys(inactive ? {} : keys)
 
   const hearing = heard ?? on
   return (
-    <div id="angles" ref={row} className={fill ? 'fill' : undefined}>
+    <div id="angles" ref={row} className={fill ? 'fill' : undefined} style={inactive ? { display: 'none' } : undefined}>
       {sources.map((s) => (
         <div
           key={s.index}

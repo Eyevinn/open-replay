@@ -107,7 +107,8 @@ function setup({ prvClip = true, pgmView = viewOf(1), bView = viewOf(0, 900), qu
   const vid = (id: 'vid' | 'vid2') => out.container.querySelector<HTMLElement>(`#${id}`)!
   const prv = () => fireEvent.pointerDown(vid('vid2'))
   const pgmScreen = () => fireEvent.pointerDown(vid('vid'))
-  const tile = (i: number) => screen.getByTestId(`angle-${i}`)
+  // Both flows' strips stay mounted; the other one is display:none.
+  const tile = (i: number) => screen.getAllByTestId(`angle-${i}`).find((t) => t.parentElement?.style.display !== 'none')!
   const text = (id: 'vid' | 'vid2', sel: string) => vid(id).querySelector(sel)?.textContent ?? null
   return { ...out, pgm, b, prv, pgmScreen, tile, vid, text }
 }

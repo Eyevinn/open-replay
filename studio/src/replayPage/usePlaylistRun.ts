@@ -6,8 +6,7 @@ import { RUN_POLL_MS } from './playlistTabLogic'
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /**
- * The backend's run of a playlist on one of a group's clip players (#10 part B): A, which is PGM's, or B, which is PRV's (the
- * selected screen's, ADR-0007). The Studio does not chain entries: it starts, stops and reads the runner.
+ * The backend's run of a playlist on one of a group's clip players (#10 part B): PGM's, which is A, or B after a Take (ADR-0007). The Studio does not chain entries: it starts, stops and reads the runner.
  */
 export interface RunCtl {
   /** The last status the backend gave, or null before the first answer. */
@@ -15,8 +14,7 @@ export interface RunCtl {
   /** A run is going (the runner's state is `running`). */
   active: boolean
   /**
-   * PUT: from the first entry (or `startIndex`). On PGM it is cut to program, so it plays on air and PRV is not touched (#42); on PRV it
-   * plays in preview, and Take puts it on air. Refused (409, ...) with the backend's message as a toast; answers whether it started.
+   * PUT: from the first entry (or `startIndex`). It is cut to program, so it plays on air and PRV is not touched (#20). Refused (409, ...) with the backend's message as a toast; answers whether it started.
    */
   play: (playlistId: string, secondsAfter: number, startIndex?: number) => Promise<boolean>
   /** DELETE: ends the run. */
@@ -91,7 +89,7 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
     async (playlistId: string, secondsAfter: number, startIndex?: number) => {
       epoch.current++
       try {
-        // On PGM the player is cut to program by the backend, and PRV is left as it is (a Take would swap it). On PRV it plays in preview.
+        // With `takes` the player is cut to program by the backend, and PRV is left as it is (a Take would swap it). The page always passes it (#20).
         const r = await playPlaylist(groupId, playlistId, player, { preview: !takes, program: takes, secondsAfter, startIndex })
         if (live.current) answered(player, r)
         return true

@@ -201,25 +201,36 @@ describe('Play on a clip row, and Cue on the card, go where the operator is work
   const play = (m: ReturnType<typeof setup>, name: string) => fireEvent.click(m.row(name).querySelector('[data-a="play"]')!)
   const call = (i = 0) => (cue.mock.calls as unknown[][])[i]![2]
 
-  it('with PRV active, Play plays the clip on PRV\'s clip player and sends nothing to the cameras or to PGM', async () => {
+  it('with PRV active, Play plays the clip on PGM\'s clip player, cut to program (#20), and sends nothing to PRV\'s player, the cameras or PGM', async () => {
     const m = setup()
     fireEvent.pointerDown(m.vid('vid2')!)
     expect(m.active()).toBe('prv')
     play(m, 'Clip 1')
     await settle()
-    expect(call()).toMatchObject({ player: 'b', play: true })
-    expect(call()).not.toHaveProperty('program')
+    expect(cue).toHaveBeenCalledTimes(1)
+    expect(call()).toMatchObject({ player: 'a', play: true, program: true })
     expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(m.b.send).not.toHaveBeenCalled()
     expect(m.active()).toBe('prv')
   })
 
-  it('with the view on PRV only, Play plays in PRV too', async () => {
+  it('with the view on PRV only, Play plays on PGM\'s player too', async () => {
     const m = setup('prv')
     play(m, 'Clip 1')
     await settle()
-    expect(call()).toMatchObject({ player: 'b', play: true })
+    expect(call()).toMatchObject({ player: 'a', play: true, program: true })
     expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(m.b.send).not.toHaveBeenCalled()
     expect(m.active()).toBe('prv')
+  })
+
+  it('after a Take (B on program, A is PRV\'s) Play with PRV active goes to B', async () => {
+    const m = setup('both', 'clips', true, 'a', 'b')
+    fireEvent.pointerDown(m.vid('vid2')!)
+    play(m, 'Clip 1')
+    await settle()
+    expect(cue).toHaveBeenCalledTimes(1)
+    expect(call()).toMatchObject({ player: 'b', play: true, program: true })
   })
 
   it('with PGM active, Play plays the clip on PGM\'s clip player, cut to program, and sends nothing to the cameras (the tiles keep running)', async () => {

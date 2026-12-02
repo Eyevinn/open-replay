@@ -82,10 +82,10 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   const tagStore = useMemo(() => createTagStore(groupId), [groupId])
   // Seconds after (#11): a playlist run is started with it, counted in frames at the group's frame rate.
   const after = useOutputSettings(view.grid.outputFrameNs)
-  // The selected screen is held here so that the playlist's run can follow it: PGM runs a playlist on clip player A and puts it on
-  // air, PRV runs it on clip player B in preview. While B is what is on program (after a Take) PRV has no player to run it on.
+  // The selected screen is held here for the page. A playlist always runs on PGM's clip player (A, or B after a Take) and is cut to
+  // program, whichever screen is selected (#20); PRV's player is not touched.
   const screens = useViewScreens()
-  const playlist = usePlaylistCtl(groupId, { secondsAfter: after.seconds, player: runPlayerFor(screens.active, feeders, status.clipPlayers), takes: screens.active === 'pgm' })
+  const playlist = usePlaylistCtl(groupId, { secondsAfter: after.seconds, player: runPlayerFor('pgm', feeders, status.clipPlayers), takes: true })
   const [tab, setTab] = useState<SideTab>(loadTab)
   const hooks: CardRowHooks = playlist.hooks
   stopRun.current = () => {

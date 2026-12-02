@@ -44,7 +44,7 @@ export function prvPlayerFor(feeders: Pick<ScreenFeeders, 'pgm'>, clipPlayers: P
 }
 
 /**
- * The clip player a playlist runs on for the selected screen. PGM's is the clip player that is on program already (a Take put it
+ * The clip player a playlist runs on for a screen. The page asks for 'pgm' only (#20: Play playlist always goes to PGM). PGM's is the clip player that is on program already (a Take put it
  * there: the playlist then replaces what it plays, and PRV's player is not borrowed), else A, which is cut to program. PRV's is its
  * own player (`prvPlayerFor`), which plays in preview and is put on air by Take. Without a clip player B (an older replay) it is A
  * whatever is selected. `null` when PRV has no player.

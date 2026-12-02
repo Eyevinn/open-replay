@@ -185,18 +185,12 @@ export function ReplayPage({
     await viewer.clipping?.openClip(clip)
     toast(`Cued ${clip.name}. Space rolls it.`)
   }
-  // A clip's Play button plays where the operator is working, on a clip player and never through the cameras' group (that made every tile
-  // play its angle of the clip): with PRV selected the clip plays in PRV's player, with PGM selected on PGM's player, which is cut to
-  // program. Returns false on a replay without clip players, where the Clips tab plays through the cameras as before.
+  // A clip's Play button always plays on PGM's clip player, cut to program, whichever screen is selected (#20); PRV is not touched. It never
+  // goes through the cameras' group (that made every tile play its angle of the clip). Returns false on a replay without clip players,
+  // where the Clips tab plays through the cameras as before.
   const playHere = async (clip: Clip): Promise<boolean> => {
-    const on = screens.active === 'prv' ? players.prv : players.pgm
-    const speed = Math.min(1, playSpeed(on.speed))
-    if (screens.active === 'prv' && prv && clientB) {
-      if (!prvCanLoad) return void toast('PRV has no free clip player to play on.'), true
-      await loadInPrv(clip, { play: true, speed })
-      return true
-    }
     if (!pgmPlayerId) return false
+    const speed = Math.min(1, playSpeed(players.pgm.speed))
     try {
       await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: true, speed, program: true })
     } catch (e) {

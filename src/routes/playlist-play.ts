@@ -273,6 +273,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         program: z.boolean().default(false),
         /** Seconds added after the clip's out point. */
         secondsAfter,
+        /** The player already holds this clip: change the angle where it is, at the same instant and still playing or paused as it was. */
+        keepPosition: z.boolean().default(false),
       }),
       response: { 200: clipReply, 404: error, 409: error, 502: error, 503: error },
     },
@@ -292,15 +294,28 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     const { speed } = req.body;
     await release(groupId, player);
     const link = new StromReplayLink(strom, found.flowId, found.group);
+    let play = req.body.play;
+    let playSpeed = speed;
     try {
+      // Another angle of the clip it holds: remember where it is and whether it plays, and put it back there on the new source.
+      let resume: string | null = null;
+      if (req.body.keepPosition) {
+        const before = await link.state().catch(() => null);
+        if (before?.currentRef === `clip-${req.body.clipId}` && before.cursor) {
+          resume = before.cursor;
+          play = (before.speed ?? 0) > 0;
+          if (play && before.speed) playSpeed = before.speed;
+        }
+      }
       await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: 'freeze', client_ref: `clip-${req.body.clipId}` });
-      if (req.body.play) await link.play(speed);
-      // Held on its first frame the cameras stay live; they follow the clip once it plays or is paused mid-clip.
-      if (req.body.program) await cutToInput(strom, found.flow, found.input, { liveWhileHeld: true });
+      if (resume) await link.seek(resume);
+      if (play) await link.play(playSpeed);
+      // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
+      if (req.body.program) await cutToInput(strom, found.flow, found.input);
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
-    return { player, clipId: req.body.clipId, streamId, playing: req.body.play };
+    return { player, clipId: req.body.clipId, streamId, playing: play };
   });
 
   r.delete('/groups/:groupId/playback/clip', {

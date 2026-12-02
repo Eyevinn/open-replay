@@ -329,7 +329,7 @@ export function ReplayPage({
           pgmClip: pgmClipId ? (allClips.find((c) => c.id === pgmClipId) ?? null) : null,
           editClip: viewer.clipping?.open ?? null,
           save: { clip: actions.setClipCamera, item: actions.setItemCamera },
-          recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true }),
+          recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true, keepPosition: true }),
         })
       : undefined
   const camerasPanel = <section className="rp-panel a-ang">{angles && <Angles {...angles} sticky={sticky} screen={drive.screen} inactive={drive.screen === 'prv' && !!prvAngles} />}

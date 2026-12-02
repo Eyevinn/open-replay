@@ -492,10 +492,21 @@ describe('cue a clip with program: the player goes on air held on the first fram
     expect(mock.commands.some((c) => c['cmd'] === 'play')).toBe(false);
   });
 
-  it('makes the cameras follow a clip on program, showing live while it is only cued', async () => {
+  it('changes the angle of a playing clip where it is, and keeps it playing', async () => {
+    const { a: clipId } = await library();
+    const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });
+    await put({ clipId, program: true, play: true });
+    mock.commands.length = 0;
+    const res = await put({ clipId, program: true, streamId: 'cam-2', keepPosition: true });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().playing).toBe(true);
+    expect(mock.commands.map((c) => c['cmd']).slice(0, 3)).toEqual(['cue', 'seek', 'play']);
+  });
+
+  it('makes the cameras follow a clip on program', async () => {
     const { a: clipId } = await library();
     await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId, program: true } });
-    expect(mock.commands).toContainEqual({ cmd: 'follow', group: 'studio-g1-a', live_while_held: true });
+    expect(mock.commands).toContainEqual({ cmd: 'follow', group: 'studio-g1-a' });
     const status = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
     const a = status.clipPlayers.find((p: { player: string }) => p.player === 'a').index as number;
     await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 0 } });

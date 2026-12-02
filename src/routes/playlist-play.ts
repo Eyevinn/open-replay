@@ -213,7 +213,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
     // Straight to this flow's program, as a cut. The other flow is not touched.
-    if (req.body.program) await cutToInput(strom, found.flow, found.input).catch(() => undefined);
+    // The cameras stay live: the clips play on the clip player while the strip shows the game.
+    if (req.body.program) await cutToInput(strom, found.flow, found.input, { follow: false }).catch(() => undefined);
     const entry = { runner, playlistId: req.body.playlistId, skipped };
     runners.set(keyOf(groupId, player), entry);
     return statusOf(entry);

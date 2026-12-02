@@ -465,6 +465,19 @@ describe('play with program: the player goes on air by a cut', () => {
   });
 });
 
+describe('a playlist run keeps the cameras live', () => {
+  beforeEach(() => setup(true));
+
+  it('lets the cameras go to live instead of following the clip player', async () => {
+    const { playlist } = await library();
+    const res = await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, program: true } });
+    expect(res.statusCode).toBe(200);
+    expect(mock.commands.some((c) => c['cmd'] === 'follow')).toBe(false);
+    expect(mock.commands.slice(-2)).toEqual([{ cmd: 'unfollow' }, { cmd: 'live' }]);
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+});
+
 describe('cue a clip with program: the player goes on air held on the first frame', () => {
   beforeEach(() => setup(true));
 

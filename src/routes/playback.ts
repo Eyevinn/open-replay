@@ -110,26 +110,34 @@ const clipGroupIn = (flow: StromFlow) => (flow.blocks ?? []).find((b) => b.id ==
  * Make the strip show what the program shows. While the clip player is on program the cameras follow its playhead (Strom's `follow`),
  * so the strip's angles are the clip's moment from every camera, in step with it; on a camera they do not follow, and the cameras'
  * own controls drive them. A flow that does not follow, or is not following, answers 409: that is the state we wanted.
+ *
+ * `follow: false` is for a playlist run: the operator watches the live game while the clips play, so the cameras let go of any
+ * clip and go to live instead of following.
  */
-async function followProgram(strom: StromClient, flow: StromFlow, input: number): Promise<void> {
+async function followProgram(strom: StromClient, flow: StromFlow, input: number, follow: boolean): Promise<void> {
   const cameras = camerasGroupOf(flow);
   const clip = clipGroupIn(flow);
   if (typeof cameras !== 'string' || typeof clip !== 'string') return;
   const onClip = clipInputIn(flow, 'a') === input;
-  const r = await strom.request(`/api/replay/${flow.id}/${encodeURIComponent(cameras)}/command`, { method: 'POST', json: onClip ? { cmd: 'follow', group: clip } : { cmd: 'unfollow' } });
-  if (!r.ok && r.status !== 409) throw new Error(`Strom would not ${onClip ? 'make the strip follow the clip' : 'let the strip go'}: ${JSON.stringify(r.body).slice(0, 160)}`);
+  const command = async (json: Record<string, unknown>) => {
+    const r = await strom.request(`/api/replay/${flow.id}/${encodeURIComponent(cameras)}/command`, { method: 'POST', json });
+    if (!r.ok && r.status !== 409) throw new Error(`Strom would not ${String(json['cmd'])} the strip: ${JSON.stringify(r.body).slice(0, 160)}`);
+  };
+  if (onClip && follow) return command({ cmd: 'follow', group: clip });
+  await command({ cmd: 'unfollow' });
+  if (onClip) await command({ cmd: 'live' });
 }
 
 /**
- * Cut an input straight to program, and let the strip follow the clip player when that is what goes on air. An input already on
- * air is left as it is (and its follow state is still made right).
+ * Cut an input straight to program, and let the strip follow the clip player when that is what goes on air (`follow`, on by default).
+ * An input already on air is left as it is (and its follow state is still made right).
  */
-export async function cutToInput(strom: StromClient, flow: StromFlow, input: number): Promise<void> {
+export async function cutToInput(strom: StromClient, flow: StromFlow, input: number, opts: { follow?: boolean } = {}): Promise<void> {
   if ((await programInput(strom, flow)) !== input) {
     const cut = await strom.request(`${stripPath(flow)}/properties`, { method: 'PATCH', json: { properties: { program: input } } });
     if (!cut.ok) throw new Error(`Strom would not cut: ${JSON.stringify(cut.body).slice(0, 160)}`);
   }
-  await followProgram(strom, flow, input);
+  await followProgram(strom, flow, input, opts.follow ?? true);
 }
 
 const flowIdOf = (b: StromBlock) => /\/flows\/([^/?#]+)/.exec(String(b.properties?.['source'] ?? ''))?.[1] ?? null;

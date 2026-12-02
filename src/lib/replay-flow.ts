@@ -11,10 +11,23 @@ export interface PlaybackRequest {
   /** Where the program goes, an SRT address such as srt://127.0.0.1:5031?mode=caller. Without one the flow has no SRT output and no encoder for it. */
   srtUri?: string;
   members: PlaybackMember[];
+  /** Which of the replay's two flows this is; PGM when left out. It only names the flow and its mixer: build the PRV one with the PRV group id and no `srtUri`. */
+  screen?: 'pgm' | 'prv';
 }
 
 /** The replay group of a studio group's media players. Unique per group, so two replays never share a timeline. */
 export const replayGroupOf = (groupId: string) => `studio-${groupId}`;
+
+/**
+ * A replay is two Strom flows that share nothing: PGM, which goes to air, and PRV, a second replay to look for and prepare a
+ * moment on (ADR-0013). The PRV flow is built exactly like the PGM one, under the group id with this suffix, so every route that
+ * takes a group id drives either flow.
+ */
+export const PRV_SUFFIX = '-prv';
+export const prvGroupOf = (groupId: string) => `${groupId}${PRV_SUFFIX}`;
+export const isPrvGroup = (groupId: string) => groupId.endsWith(PRV_SUFFIX);
+/** The group id of the replay a flow belongs to: the id itself for PGM, the id without the suffix for PRV. */
+export const baseGroupOf = (groupId: string) => (isPrvGroup(groupId) ? groupId.slice(0, -PRV_SUFFIX.length) : groupId);
 
 /** The two clip players of a replay flow (ADR-0002): they play clips and playlists, each in a replay group of its own. */
 export type ClipPlayer = 'a' | 'b';
@@ -28,26 +41,17 @@ export const clipInputOf = (cameras: number, p: ClipPlayer) => cameras + CLIP_PL
 /** The most cameras a replay can have: the vision mixer has 16 inputs and the two clip players take two. */
 export const MAX_CAMERAS = 14;
 
-/** The `client_ref` of the cue that puts a camera on clip player B for PRV: `prv-camera-<index>`. It tells a camera at its own time from a clip. */
-export const PRV_CAMERA_REF = 'prv-camera-';
-
-/** The id of the mixer block, which the preview and take calls address. */
+/** The id of the mixer block, which the cut calls address. */
 export const MIXER_BLOCK = 'vm';
 
-/**
- * A second mixer whose program is always the first mixer's preview. Strom's mixer has no preview video output, and
- * pointing the browser at a different source's video on every click would open a new connection each time; this keeps
- * one preview connection and switches inside Strom.
- */
-export const PREVIEW_BLOCK = 'pvw';
-
-/** The WHEP endpoint of the program (`pgm`), of the preview, or of one source (`cam1`, `cam2`, ...). */
-export const endpointOf = (groupId: string, kind: 'pgm' | 'pvw' | `cam${number}`) => `or-${groupId.replace(/[^a-z0-9]/gi, '').slice(-10)}-${kind}`;
+/** The WHEP endpoint of a flow's program (`pgm`), or of one of its sources (`cam1`, `cam2`, ...). */
+export const endpointOf = (groupId: string, kind: 'pgm' | `cam${number}`) => `or-${groupId.replace(/[^a-z0-9]/gi, '').slice(-10)}-${kind}`;
 
 /**
- * The Strom flow that replays one group: a media player per stream, each with its own WHEP video; two clip players
- * (A and B) for clips and playlists; a mixer with a preview and a program bus, which takes the cameras and the two clip
- * players; the program goes out over SRT and as WHEP video for the browser. `encoderPreference` is passed to every encoder.
+ * The Strom flow that replays one group: a media player per stream, each with its own WHEP video (the strip of sources); two
+ * clip players (A and B) for clips and playlists; a mixer that cuts between the cameras and the two clip players; its program
+ * goes out as WHEP video for the browser and, when `srtUri` is set, over SRT. PGM and PRV are two such flows (ADR-0013); only
+ * PGM has an SRT output. `encoderPreference` is passed to every encoder.
  */
 export type EncoderPreference = 'auto' | 'hardware' | 'software';
 
@@ -64,8 +68,8 @@ export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderP
       properties: { mode: 'timeline', group, source: `tams+https://${tamsHost}/flows/${m.streamId}`, auth_mode: 'osc', output_framerate: '25/1', num_audio_tracks: 0 },
       position: { x: 100, y: 80 + i * 160 },
     });
-    links.push({ from: `cam${i + 1}:video_out`, to: `${MIXER_BLOCK}:video_in_${i}` }, { from: `cam${i + 1}:video_out`, to: `${PREVIEW_BLOCK}:video_in_${i}` });
-    // The same picture to the operator's browser: the strip of sources, and the preview window.
+    links.push({ from: `cam${i + 1}:video_out`, to: `${MIXER_BLOCK}:video_in_${i}` });
+    // The same picture to the operator's browser: the strip of sources.
     blocks.push(
       { id: `enc_cam${i + 1}`, block_definition_id: 'builtin.videoenc', name: `Enc ${m.label}`, properties: { encoder_preference: encoderPreference, bitrate: 3000 }, position: { x: 400, y: 80 + i * 160 } },
       { id: `whep_cam${i + 1}`, block_definition_id: 'builtin.whep_output', name: `${m.label} WHEP`, properties: { num_audio_tracks: 0, endpoint_id: endpointOf(req.groupId, `cam${i + 1}`) }, position: { x: 650, y: 80 + i * 160 } },
@@ -86,15 +90,11 @@ export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderP
         follow_live: false },
       position: { x: 100, y: 80 + (n + k) * 160 },
     });
-    links.push({ from: `${id}:video_out`, to: `${MIXER_BLOCK}:video_in_${clipInputOf(n, p)}` }, { from: `${id}:video_out`, to: `${PREVIEW_BLOCK}:video_in_${clipInputOf(n, p)}` });
+    links.push({ from: `${id}:video_out`, to: `${MIXER_BLOCK}:video_in_${clipInputOf(n, p)}` });
   });
   const labels = Object.fromEntries([...req.members.map((m) => m.label), ...CLIP_PLAYERS.map((p) => `Clip ${p.toUpperCase()}`)].map((l, i) => [`input_${i}_label`, l]));
   blocks.push(
-    { id: MIXER_BLOCK, block_definition_id: 'builtin.vision_mixer', name: 'Replay mixer', properties: { num_inputs: n + CLIP_PLAYERS.length, pgm_framerate: '25/1', pgm_resolution: '1280x720', ...labels }, position: { x: 400, y: 160 } },
-    // The preview mixer starts on the same source the main mixer previews first (its second input).
-    { id: PREVIEW_BLOCK, block_definition_id: 'builtin.vision_mixer', name: 'Preview mixer', properties: { num_inputs: n + CLIP_PLAYERS.length, pgm_framerate: '25/1', pgm_resolution: '1280x720', initial_pgm_input: Math.min(1, n - 1), ...labels }, position: { x: 400, y: 320 } },
-    { id: 'enc_pvw', block_definition_id: 'builtin.videoenc', name: 'Enc preview', properties: { encoder_preference: encoderPreference, bitrate: 3000 }, position: { x: 700, y: 340 } },
-    { id: 'whep_pvw', block_definition_id: 'builtin.whep_output', name: 'Preview WHEP', properties: { num_audio_tracks: 0, endpoint_id: endpointOf(req.groupId, 'pvw') }, position: { x: 950, y: 340 } },
+    { id: MIXER_BLOCK, block_definition_id: 'builtin.vision_mixer', name: req.screen === 'prv' ? 'PRV mixer' : 'Replay mixer', properties: { num_inputs: n + CLIP_PLAYERS.length, pgm_framerate: '25/1', pgm_resolution: '1280x720', ...labels }, position: { x: 400, y: 160 } },
     { id: 'enc_pgm', block_definition_id: 'builtin.videoenc', name: 'Enc program', properties: { encoder_preference: encoderPreference, bitrate: 3000 }, position: { x: 700, y: 500 } },
     { id: 'whep_pgm', block_definition_id: 'builtin.whep_output', name: 'Program WHEP', properties: { num_audio_tracks: 0, endpoint_id: endpointOf(req.groupId, 'pgm') }, position: { x: 950, y: 500 } },
   );
@@ -110,8 +110,6 @@ export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderP
     );
   }
   links.push(
-    { from: `${PREVIEW_BLOCK}:pgm_out`, to: 'enc_pvw:video_in' },
-    { from: 'enc_pvw:encoded_out', to: 'whep_pvw:video_in' },
     // The same program picture for the browser, from its own lower-bitrate encoder: the SRT encoder is untouched.
     { from: `${MIXER_BLOCK}:pgm_out`, to: 'enc_pgm:video_in' },
     { from: 'enc_pgm:encoded_out', to: 'whep_pgm:video_in' },
@@ -119,7 +117,7 @@ export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderP
   const elements = !req.srtUri ? [] : [{ id: 'q_air', element_type: 'queue', properties: { leaky: 'downstream', 'max-size-buffers': 0, 'max-size-bytes': 0, 'max-size-time': 1_000_000_000 }, position: [560, 420] }];
   return {
     id: randomUUID(),
-    name: `Open Replay: ${req.name}`,
+    name: `Open Replay: ${req.name}${req.screen === 'prv' ? ' (PRV)' : ''}`,
     properties: { description: `Open Replay group ${req.groupId}`, ephemeral: false },
     elements,
     blocks,

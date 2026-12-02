@@ -11,8 +11,6 @@ export interface Services {
   oscAccessToken?: string;
   /** Encoder preference written into replay flows. */
   encoderPreference?: 'auto' | 'hardware' | 'software';
-  /** Pause between looks while PRV is being put on a camera after a start, in ms. Default 2000; tests use 0. */
-  prvRetryMs?: number;
   /** How far behind the live edge a started replay plays, in ms. */
   liveMarginMs?: number;
 }

@@ -149,7 +149,7 @@ export class MockStrom {
     if (path === '/api/flows') {
       const flows = new Map<string, { id: string; gst_state: string; blocks: unknown[] }>();
       for (const g of this.groups.values()) {
-        const f = flows.get(g.flowId) ?? { id: g.flowId, gst_state: 'Playing', blocks: [{ id: 'pvw', block_definition_id: 'builtin.vision_mixer', properties: {} }] as unknown[] };
+        const f = flows.get(g.flowId) ?? { id: g.flowId, gst_state: 'Playing', blocks: [] as unknown[] };
         const clip = /-([ab])$/.exec(g.name);
         f.blocks.push({ id: clip ? `clip${clip[1]!.toUpperCase()}` : 'cam1', block_definition_id: 'builtin.media_player', properties: { group: g.name, mode: 'timeline', ...(clip ? {} : { source: 'tams+https://gw.test/flows/cam-flow-1' }) } });
         flows.set(g.flowId, f);

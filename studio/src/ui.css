@@ -178,9 +178,6 @@ button.primary.on { box-shadow:0 0 0 2px rgba(45, 212, 191, .35); }
 .dialog .btn-row { justify-content:flex-end; margin-top:0; }
 
 /* Streams page: the list and, once streams are ticked, the replay panel beside it */
-.streams-layout { display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:16px; align-items:start; }
-.streams-main { min-width:0; }
-@media (max-width: 1100px) { .streams-layout { grid-template-columns:minmax(0,1fr); } }
 .rpanel { position:sticky; top:16px; display:flex; flex-direction:column; gap:0; background:var(--panel); border:1px solid var(--line, var(--panel-2)); border-radius:8px; }
 .rp-sec { padding:14px 16px; display:flex; flex-direction:column; gap:8px; }
 .rp-sec + .rp-sec, .rpanel > .notice, .rpanel > .btn-row { border-top:1px solid var(--line, var(--panel-2)); }
@@ -189,8 +186,6 @@ button.primary.on { box-shadow:0 0 0 2px rgba(45, 212, 191, .35); }
 .rp-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
 .rp-list li { display:flex; gap:8px; align-items:center; }
 .rp-list .icon-btn { margin-left:auto; }
-.rbar { display:block; position:relative; width:120px; height:8px; background:var(--panel-2); border-radius:4px; }
-.rbar > span { position:absolute; top:0; bottom:0; background:var(--accent); border-radius:4px; }
 
 /* Settings: the list of TAMS stores */
 .conn-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:6px 0; border-top:1px solid var(--line); }
@@ -242,3 +237,16 @@ button.primary.on { box-shadow:0 0 0 2px rgba(45, 212, 191, .35); }
 .wz-row { display:flex; align-items:center; gap:10px; padding:8px 4px; border-bottom:1px solid var(--line); cursor:pointer; }
 .wz-row span:first-of-type { flex:1; }
 .note-line { margin:0; font-size:12px; color:var(--muted); }
+
+/* The Streams table: one row per stream, a row opens to its detail. */
+.streams-table .row-click { cursor:pointer; }
+.streams-table .row-click:hover td { background:var(--panel-2); }
+.streams-table .c-lamp { width:16px; }
+.streams-table .c-chev { width:12px; font-size:11px; }
+.streams-table .amber { color:var(--warn); }
+.streams-table .stream-more td { background:var(--panel-2); padding:12px 16px 14px 44px; }
+.streams-table dl { display:grid; grid-template-columns:110px 1fr; gap:8px 16px; margin:0; font-size:13px; }
+.streams-table dt { color:var(--muted); }
+.streams-table dd { margin:0; user-select:text; word-break:break-all; }
+.streams-table .tag { margin-right:4px; }
+@media (max-width: 700px) { .streams-table .c-prod, .streams-table .c-lag, .streams-table .c-since { display:none; } .streams-table .stream-more td { padding-left:16px; } }

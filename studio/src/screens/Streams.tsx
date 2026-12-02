@@ -1,186 +1,158 @@
-import { useMemo, useState } from 'react'
-import { go, href } from '../app/router'
+import { Fragment, useMemo, useState } from 'react'
 import { Icon } from '../app/icons'
-import { RecordedState, TagList } from '../components/Bits'
-import { ReplayPanel } from '../components/ReplayPanel'
+import { displayName, groupStreams, frameRate } from '../lib/sourceGroups'
+import { sourcesOf } from '../lib/sources'
 import { useNow } from '../lib/useNow'
-import { productionOptions } from '../lib/productionTags'
-import { actions, isLive, useData } from '../state/store'
+import { actions, useData } from '../state/store'
+import type { Stream } from '../model'
 
-/** Browse what the store holds: every recorded stream with its tags, format and extent. Replays are made under Replays. */
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/** `HH:MM` for today, `D Mon HH:MM` for an earlier day. */
+function since(epochMs: number, now: number): string {
+  const d = new Date(epochMs)
+  const t = new Date(now)
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const sameDay = d.getFullYear() === t.getFullYear() && d.getMonth() === t.getMonth() && d.getDate() === t.getDate()
+  return sameDay ? time : `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'short' })} ${time}`
+}
+
+const format = (s: Stream) => [s.format, frameRate(s)].filter(Boolean).join(' · ')
+
+/** What the store holds, information only: every recorded stream with its lamp, production, format and lag. A row opens to the technical detail. */
 export function Streams() {
   const now = useNow()
-  const { store, connections, connectionId } = useData()
-  const all = store.streams
+  const { store, connections, connectionId, sets } = useData()
   const [query, setQuery] = useState('')
-  const [tagFilter, setTagFilter] = useState('')
-  const [production, setProduction] = useState('')
-  const [picked, setPicked] = useState<Set<string>>(new Set())
-  const [liveOnly, setLiveOnly] = useState(false)
+  const [open, setOpen] = useState<string | null>(null)
+  const all = store.streams
 
-  const tagOptions = useMemo(() => [...new Set(all.flatMap((s) => Object.entries(s.tags).map(([k, v]) => `${k}=${v}`)))].sort(), [all])
-  const productions = useMemo(() => productionOptions(all), [all])
-  const hasTag = (s: (typeof all)[number], tag: string) => Object.entries(s.tags).some(([k, v]) => `${k}=${v}` === tag)
-  const shown = all.filter(
-    (s) =>
-      s.label.toLowerCase().includes(query.trim().toLowerCase()) &&
-      (!tagFilter || Object.entries(s.tags).some(([k, v]) => `${k}=${v}` === tagFilter)) &&
-      (!production || hasTag(s, production)) &&
-      (!liveOnly || isLive(s)),
-  )
-
-  const pickedStreams = all.filter((s) => picked.has(s.id))
-  // The time axis the bars share: from the earliest start to the latest end (a live stream counts up to now).
-  const axisStart = Math.min(...shown.map((x) => x.startedAt), now)
-  const axisEnd = Math.max(...shown.map((x) => x.endedAt ?? now), axisStart + 1)
-  const bar = (x: (typeof all)[number]) => ({
-    left: `${((x.startedAt - axisStart) / (axisEnd - axisStart)) * 100}%`,
-    width: `${Math.max(1, (((x.endedAt ?? now) - x.startedAt) / (axisEnd - axisStart)) * 100)}%`,
-  })
-  const toggle = (id: string) =>
-    setPicked((p) => {
-      const next = new Set(p)
-      if (!next.delete(id)) next.add(id)
-      return next
-    })
+  const rows = useMemo(() => groupStreams(all).flatMap((g) => g.streams.map((s) => ({ s, group: g, name: displayName(s, g) }))), [all])
+  const q = query.trim().toLowerCase()
+  const shown = rows.filter((r) => !q || r.name.toLowerCase().includes(q) || r.group.name.toLowerCase().includes(q) || r.s.id.toLowerCase().includes(q))
+  const recording = all.filter((s) => s.endedAt === null).length
+  const storeName = connections.find((c) => c.id === connectionId)?.name ?? ''
+  const usedBy = (s: Stream) => (sets ?? []).filter((r) => sourcesOf(r, all).some((x) => x.flowId === s.id)).map((r) => r.name)
 
   return (
     <section className="page wide">
-      <div className="streams-layout">
-        <div className="streams-main">
-          <div className="page-head">
-            <div>
-              <h1>Streams</h1>
-              <p className="page-sub">Recorded streams in the store. Tick the ones to replay and start the replay from the panel.</p>
-            </div>
-          </div>
-          <div className="page-body">
-      {store.status === 'error' && (
-        <p className="notice" role="alert">
-          The store could not be read: {store.error}
-        </p>
-      )}
-      {store.status === 'ok' && all.length === 0 && <p className="muted">The store holds no recordings yet. Streams appear here once something is written to it.</p>}
-      <div className="filters">
-        {connections.length > 1 && (
-          <label className="field-inline">
-            <span className="sr-only">Store</span>
-            <select
-              value={connectionId}
-              onChange={(e) => {
-                actions.selectConnection(e.target.value)
-                setPicked(new Set())
-                setProduction('')
-                setTagFilter('')
-              }}
-            >
-              {connections.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label className="field-inline">
-          <span className="sr-only">Search label</span>
-          <Icon name="search" size={16} />
-          <input type="search" placeholder="Search label" value={query} onChange={(e) => setQuery(e.target.value)} />
-        </label>
-        <label className="field-inline">
-          <span className="sr-only">Filter by production</span>
-          <select value={production} onChange={(e) => setProduction(e.target.value)}>
-            <option value="">Any production</option>
-            {productions.map((p) => (
-              <option key={p.tag} value={p.tag}>
-                {p.name ? `${p.name} · ${p.tag.slice(p.tag.indexOf('=') + 1)}` : p.tag.slice(p.tag.indexOf('=') + 1)} ({p.cameras})
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field-inline">
-          <span className="sr-only">Filter by tag</span>
-          <select value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}>
-            <option value="">Any tag</option>
-            {tagOptions.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={liveOnly} onChange={(e) => setLiveOnly(e.target.checked)} /> Live only
-        </label>
+      <div className="page-head">
+        <h1>Streams</h1>
+        <span className="muted small">
+          {recording} recording{storeName ? ` · ${storeName}` : ''}
+        </span>
       </div>
-      <p className="muted" aria-label="Streams shown">
-        {store.status === 'ok' ? `${shown.length} stream${shown.length === 1 ? '' : 's'} shown` : store.status === 'loading' ? 'Reading the store' : 'Store not reachable'}
-        {shown.length > 0 && !shown.every((x) => picked.has(x.id)) && (
-          <>
-            {' · '}
-            <button className="link" onClick={() => setPicked((p) => new Set([...p, ...shown.map((x) => x.id)]))}>
-              Select all
-            </button>
-          </>
+      <div className="page-body">
+        {store.status === 'error' && (
+          <p className="notice" role="alert">
+            The store could not be read: {store.error}
+          </p>
         )}
-        {shown.some((x) => picked.has(x.id)) && (
-          <>
-            {' · '}
-            <button className="link" onClick={() => setPicked((p) => new Set([...p].filter((id) => !shown.some((x) => x.id === id))))}>
-              Unselect all
-            </button>
-          </>
-        )}
-      </p>
-      <table className="table">
-        <thead>
-          <tr>
-            <th>
-              <span className="sr-only">Select</span>
-            </th>
-            <th>Label</th>
-            <th>Tags</th>
-            <th>Format</th>
-            <th>Recorded</th>
-            <th>Timeline</th>
-            <th>Id</th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((s) => (
-            <tr key={s.id}>
-              <td>
-                <input type="checkbox" aria-label={`Select ${s.label}`} checked={picked.has(s.id)} onChange={() => toggle(s.id)} />
-              </td>
-              <td className="strong">{s.label}</td>
-              <td>
-                <TagList tags={s.tags} />
-              </td>
-              <td className="muted">{s.format}</td>
-              <td>
-                <RecordedState stream={s} now={now} />
-              </td>
-              <td>
-                <span className="rbar" aria-hidden="true">
-                  <span style={bar(s)} />
-                </span>
-              </td>
-              <td className="muted small">{s.id}</td>
-            </tr>
-          ))}
-          {shown.length === 0 && (
-            <tr>
-              <td colSpan={7} className="muted center">
-                No stream matches. Clear a filter to see more.
-              </td>
-            </tr>
+        {store.status === 'ok' && all.length === 0 && <p className="muted">The store holds no recordings yet. Streams appear here once something is written to it.</p>}
+        {store.status === 'loading' && <p className="muted">Reading the store</p>}
+        <div className="filters">
+          {connections.length > 1 && (
+            <label className="field-inline">
+              <span className="sr-only">Store</span>
+              <select
+                value={connectionId}
+                onChange={(e) => {
+                  actions.selectConnection(e.target.value)
+                  setOpen(null)
+                }}
+              >
+                {connections.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
-        </tbody>
-      </table>
-      <p className="hint">Everything here comes from the store: labels, tags, format and the first and last segment.</p>
-          </div>
+          <label className="field-inline">
+            <span className="sr-only">Find a stream</span>
+            <Icon name="search" size={16} />
+            <input type="search" placeholder="Find a stream, production or flow id" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </label>
         </div>
-        <ReplayPanel streams={pickedStreams} onRemove={toggle} onClear={() => setPicked(new Set())} />
+        {store.status === 'ok' && all.length > 0 && (
+          <table className="table streams-table">
+            <thead>
+              <tr>
+                <th className="c-lamp">
+                  <span className="sr-only">Status</span>
+                </th>
+                <th>Name</th>
+                <th className="c-prod">Production</th>
+                <th>Format</th>
+                <th className="c-lag">Behind live</th>
+                <th className="c-since">Recording since</th>
+                <th className="c-chev">
+                  <span className="sr-only">Details</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map(({ s, group, name }) => {
+                const stopped = s.endedAt !== null
+                const behind = !stopped && s.lagMs >= 1000
+                const lamp = stopped ? { cls: '', tip: 'Stopped' } : behind ? { cls: 'warn', tip: 'Falling behind' } : { cls: 'on', tip: 'Recording' }
+                const isOpen = open === s.id
+                const used = isOpen ? usedBy(s) : []
+                return (
+                  <Fragment key={s.id}>
+                    <tr className="row-click" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : s.id)}>
+                      <td className="c-lamp">
+                        <span className={`lamp ${lamp.cls}`.trim()} title={lamp.tip} role="img" aria-label={lamp.tip} />
+                      </td>
+                      <td style={{ fontWeight: 500 }}>{name}</td>
+                      <td className="muted c-prod">{group.name}</td>
+                      <td className="muted">{s.format}</td>
+                      <td className={`c-lag ${behind ? 'amber' : 'muted'}`}>{stopped ? '' : `${(s.lagMs / 1000).toFixed(1)} s`}</td>
+                      <td className="muted c-since">{stopped ? 'Stopped' : since(s.startedAt, now)}</td>
+                      <td className="muted c-chev">{isOpen ? '▾' : '▸'}</td>
+                    </tr>
+                    {isOpen && (
+                      <tr className="stream-more">
+                        <td colSpan={7}>
+                          <dl>
+                            <dt>Flow id</dt>
+                            <dd className="mono">{s.id}</dd>
+                            <dt>Format</dt>
+                            <dd>{format(s)}</dd>
+                            <dt>Tags</dt>
+                            <dd>
+                              {Object.entries(s.tags).length === 0 ? (
+                                <span className="muted">No tags</span>
+                              ) : (
+                                Object.entries(s.tags).map(([k, v]) => (
+                                  <span key={k} className="tag mono">
+                                    {k}={v}
+                                  </span>
+                                ))
+                              )}
+                            </dd>
+                            <dt>Recorded</dt>
+                            <dd>{stopped ? `${since(s.startedAt, now)} to ${since(s.endedAt as number, now)}` : `${since(s.startedAt, now)} until now`}</dd>
+                            <dt>Used by</dt>
+                            <dd>{used.length > 0 ? used.join(', ') : <span className="muted">No replay</span>}</dd>
+                          </dl>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                )
+              })}
+              {shown.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="muted center">
+                    No stream matches.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        )}
       </div>
     </section>
   )

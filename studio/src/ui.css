@@ -220,3 +220,25 @@ button.primary.on { box-shadow:0 0 0 2px rgba(45, 212, 191, .35); }
 .card-acts { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .card-acts .spacer { flex:1; }
 .card-problems { margin:0; padding-left:18px; color:var(--red); font-size:13px; }
+
+/* The replay wizard (#29) */
+.wz-backdrop { position:fixed; inset:0; background:rgba(0, 0, 0, .6); display:flex; align-items:center; justify-content:center; z-index:50; padding:16px; }
+.wz { background:var(--panel); border:1px solid var(--line); border-radius:12px; width:100%; max-width:520px; max-height:88vh; display:flex; flex-direction:column; }
+.wz-head { padding:18px 20px 0; }
+.wz-head h2 { margin:0; font-size:17px; }
+.wz-steps { display:flex; gap:6px; margin-top:14px; }
+.wz-step { flex:1; text-align:left; font-size:12px; color:var(--muted); opacity:.6; padding:8px 0 0; border:0; border-top:2px solid var(--line); border-radius:0; background:none; }
+.wz-step.on { color:var(--text); opacity:1; border-top-color:var(--accent); }
+.wz-step.done { opacity:1; border-top-color:var(--accent); border-top-style:dotted; }
+.wz-step:disabled { cursor:default; }
+.wz-body { padding:16px 20px; overflow:auto; display:flex; flex-direction:column; gap:12px; min-height:200px; }
+.wz-foot { display:flex; align-items:center; gap:8px; padding:14px 20px; border-top:1px solid var(--line); }
+.wz-foot-note { margin:0; padding:8px 20px 0; list-style:none; font-size:12px; }
+.wz-warn { color:var(--warn); font-size:12px; margin:0; }
+.wz-pills { display:flex; flex-wrap:wrap; gap:6px; }
+.wz-pill { padding:4px 11px; border-radius:999px; font-size:12px; color:var(--muted); }
+.wz-pill.on { border-color:var(--accent); color:var(--accent); }
+.wz-group { display:flex; align-items:center; justify-content:space-between; padding:10px 0 4px; border-bottom:1px solid var(--line); color:var(--muted); font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.4px; }
+.wz-row { display:flex; align-items:center; gap:10px; padding:8px 4px; border-bottom:1px solid var(--line); cursor:pointer; }
+.wz-row span:first-of-type { flex:1; }
+.note-line { margin:0; font-size:12px; color:var(--muted); }

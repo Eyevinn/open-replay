@@ -37,31 +37,6 @@ export function productionOptions(streams: Stream[]): ProductionOption[] {
   return [...found].map(([tag, cameras]) => ({ tag, cameras, name: nameOf(tag) })).sort((a, b) => (a.name ?? a.tag).localeCompare(b.name ?? b.tag) || a.tag.localeCompare(b.tag))
 }
 
-/** The tags a replay of a production selects: an Open Live capture needs the role as well, so the program is left out (ADR-0008). */
-export const replayTagsFor = (productionTag: string): string[] => (productionTag.startsWith('openlive-production=') ? [productionTag, 'openlive-role=iso'] : [productionTag])
-
-/** Tags handed from the Streams page to New replay, read once. */
-let prefill: string[] | null = null
-export const setReplayPrefill = (tags: string[]) => {
-  prefill = tags
-}
-export const takeReplayPrefill = (): string[] | null => {
-  const t = prefill
-  prefill = null
-  return t
-}
-
-/** Streams handed over by id, read once. */
-let prefillIds: string[] | null = null
-export const setReplayFlowIds = (ids: string[]) => {
-  prefillIds = ids
-}
-export const takeReplayFlowIds = (): string[] | null => {
-  const t = prefillIds
-  prefillIds = null
-  return t
-}
-
 /** A replay of streams named one by one has at most this many cameras (the backend's limit). */
 export const MAX_NAMED_STREAMS = 14
 

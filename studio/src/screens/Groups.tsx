@@ -3,6 +3,7 @@ import { Empty, Page } from '../app/Page'
 import { go, href } from '../app/router'
 import { Icon } from '../app/icons'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { ReplayWizard } from '../components/ReplayWizard'
 import { runningReplays, stopReplay } from '../lib/replayApi'
 import { actions, useData } from '../state/store'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
@@ -18,7 +19,8 @@ export function selectorSummary(s: Selector): string {
 /** The home screen: the replays the operator can open (ADR-0006). A replay finds its cameras in the store each time it starts. */
 const POLL_MS = 5000
 
-export function Groups() {
+/** `openNew`: the address `#/groups/new` was followed; the wizard opens and the address becomes `#/groups`. */
+export function Groups({ openNew = false }: { openNew?: boolean }) {
   const { sets, setsState, store, outputs, connections, connectionId } = useData()
   const streams = store.streams
   const [confirmDelete, setConfirmDelete] = useState<ReplaySet | null>(null)
@@ -31,6 +33,15 @@ export function Groups() {
   const [stopping, setStopping] = useState<string | null>(null) // a set id, or 'all'
   const [confirmStop, setConfirmStop] = useState<string | null>(null) // a set id, or 'all'
   const own = useRef(0)
+  // The wizard: absent, a new replay, or the replay being edited. A running replay whose sources or output were edited keeps the old ones until it starts again.
+  const [wizard, setWizard] = useState<'new' | ReplaySet | null>(openNew ? 'new' : null)
+  const [pending, setPending] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    if (openNew) window.location.replace(href('groups'))
+  }, [openNew])
+  useEffect(() => {
+    setPending((p) => (p.size === 0 || [...p].every((id) => running.has(id)) ? p : new Set([...p].filter((id) => running.has(id)))))
+  }, [running])
 
   useEffect(() => {
     let live = true
@@ -109,9 +120,9 @@ export function Groups() {
                 {stopping === 'all' ? 'Stopping…' : `Stop all running (${runningIds.length})`}
               </button>
             ))}
-          <a className="btn primary" href={href('streams')}>
+          <button className="primary" onClick={() => setWizard('new')}>
             <Icon name="plus" size={16} /> New replay
-          </a>
+          </button>
         </>
       }
     >
@@ -126,8 +137,15 @@ export function Groups() {
         </p>
       )}
       {listed.length === 0 && setsState.status === 'ok' ? (
-        <Empty title="Make your first replay" action={<a className="btn primary" href={href('streams')}>New replay</a>}>
-          Pick the streams to replay on the Streams page, then start the replay from the panel there.
+        <Empty
+          title="No replays yet"
+          action={
+            <button className="primary" onClick={() => setWizard('new')}>
+              + New replay
+            </button>
+          }
+        >
+          Make one to start replaying.
         </Empty>
       ) : (
         <div className="cards">
@@ -181,6 +199,7 @@ export function Groups() {
                     'None'
                   )}
                 </div>
+                {isRunning && pending.has(g.id) && <p className="note-line">Changes apply the next time it starts.</p>}
                 <div className="card-acts">
                   <button className="primary" disabled={none || starting !== null} onClick={() => void open(g)}>
                     {starting === g.id ? (
@@ -191,9 +210,7 @@ export function Groups() {
                       </>
                     )}
                   </button>
-                  <a className="btn" href={href(`groups/${g.id}`)}>
-                    Edit
-                  </a>
+                  <button onClick={() => setWizard(g)}>Edit</button>
                   {isRunning &&
                     (confirmStop === g.id ? (
                       <span className="confirm">
@@ -224,6 +241,13 @@ export function Groups() {
             )
           })}
         </div>
+      )}
+      {wizard && (
+        <ReplayWizard
+          edit={wizard === 'new' ? undefined : wizard}
+          onClose={() => setWizard(null)}
+          onSaved={(r) => r.sourcesOrOutputChanged && running.has(r.id) && setPending((p) => new Set([...p, r.id]))}
+        />
       )}
       {confirmDelete && (
         <ConfirmDialog

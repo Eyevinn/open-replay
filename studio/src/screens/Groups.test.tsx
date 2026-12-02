@@ -10,13 +10,14 @@ const h = vi.hoisted(() => ({
   connections: [] as unknown[],
   connectionId: 'default',
   deleteSet: vi.fn(),
+  updateSet: vi.fn(),
   running: vi.fn(),
   stop: vi.fn(),
   start: vi.fn(),
 }))
 vi.mock('../state/store', () => ({
   useData: () => ({ sets: h.sets, setsState: { status: h.status, error: 'down' }, store: { status: h.storeStatus, streams: h.streams }, outputs: h.outputs, connections: h.connections, connectionId: h.connectionId }),
-  actions: { deleteSet: h.deleteSet },
+  actions: { deleteSet: h.deleteSet, createSet: vi.fn(), updateSet: h.updateSet },
 }))
 vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: h.start }))
 
@@ -38,6 +39,7 @@ beforeEach(() => {
   h.connections = [{ id: 'default', name: 'Default' }, { id: 'c2', name: 'Arena store' }]
   h.connectionId = 'default'
   h.start.mockReset().mockResolvedValue({ running: false })
+  h.updateSet.mockReset().mockResolvedValue(undefined)
   h.deleteSet.mockReset().mockResolvedValue(undefined)
   h.running.mockReset().mockResolvedValue([])
   h.stop.mockReset().mockResolvedValue({ running: false })
@@ -54,11 +56,48 @@ describe('the replays list', () => {
     expect(selectorSummary({ kind: 'tags', tags: ['a=b', 'c=d'] })).toBe('Streams tagged a=b and c=d')
   })
 
-  it('sends New replay to the Streams page, also when there are none', () => {
+  it('opens the wizard on step 1 from + New replay and from the empty state', () => {
+    render(<Groups />)
+    fireEvent.click(screen.getByRole('button', { name: /New replay/ }))
+    expect(screen.getByRole('dialog', { name: 'New replay' })).toBeTruthy()
+    expect(screen.getByPlaceholderText('Saturday match')).toBeTruthy()
+    cleanup()
     h.sets = []
     render(<Groups />)
-    expect(screen.getByText('Make your first replay')).toBeTruthy()
-    expect(screen.getAllByRole('link', { name: /New replay/ })[0]!.getAttribute('href')).toBe('#/streams')
+    expect(screen.getByText('No replays yet')).toBeTruthy()
+    expect(screen.getByText('Make one to start replaying.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '+ New replay' }))
+    expect(screen.getByRole('dialog', { name: 'New replay' })).toBeTruthy()
+  })
+
+  it('opens the wizard from the address #/groups/new and goes to #/groups', () => {
+    window.location.hash = '#/groups/new'
+    render(<Groups openNew />)
+    expect(screen.getByRole('dialog', { name: 'New replay' })).toBeTruthy()
+    expect(window.location.hash).toBe('#/groups')
+  })
+
+  it('Edit opens the wizard on step 2 with the replay\'s sources ticked', () => {
+    render(<Groups />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!)
+    expect(screen.getByRole('dialog', { name: 'Edit replay' })).toBeTruthy()
+    expect(screen.getByPlaceholderText('Find a source')).toBeTruthy()
+    expect(screen.getByText('2 selected')).toBeTruthy()
+  })
+
+  it('says changes apply the next time a running replay starts, after an edit changed its output, until it stops', async () => {
+    h.running.mockResolvedValue(['rs-1'])
+    render(<Groups />)
+    await screen.findByText('Running')
+    expect(screen.queryByText('Changes apply the next time it starts.')).toBeNull()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!)
+    fireEvent.click(screen.getByRole('button', { name: '3. Output' }))
+    fireEvent.change(screen.getByPlaceholderText('srt://…'), { target: { value: 'srt://h:3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Changes apply the next time it starts.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop replay' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop replay' }))
+    await waitFor(() => expect(screen.queryByText('Changes apply the next time it starts.')).toBeNull())
   })
 
   it('asks before deleting, then deletes through the store', async () => {
@@ -112,7 +151,7 @@ describe('replays that are not kept', () => {
   it('shows the empty page when every replay is a throwaway', () => {
     h.sets = [{ ...set('rs-2', 'Run now', { kind: 'tags', tags: ['c=d'] }), saved: false }]
     render(<Groups />)
-    expect(screen.getByText('Make your first replay')).toBeTruthy()
+    expect(screen.getByText('No replays yet')).toBeTruthy()
   })
 })
 

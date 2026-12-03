@@ -1,0 +1,21 @@
+{
+  "name": "Open Replay",
+  "short_name": "Open Replay",
+  "icons": [
+    {
+      "src": "/favicon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "theme_color": "#0A090D",
+  "background_color": "#0A090D",
+  "display": "standalone"
+}

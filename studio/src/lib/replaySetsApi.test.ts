@@ -62,6 +62,14 @@ describe('problemLines', () => {
 })
 
 describe('the replay set calls', () => {
+  it('keeps the saved output of a set, and leaves it out when there is none', async () => {
+    const doc = { id: 'rs-1', name: 'Final', gateway: 'tams.test', selector: { kind: 'tags', tags: ['a=b'] }, cameras: {}, createdAt: '' }
+    fakeFetch({ 'GET /replay-sets': { body: [{ ...doc, outputUri: 'srt://host:1' }, { ...doc, id: 'rs-2' }] } })
+    const [a, b] = await replaySetsApi.list()
+    expect(a!.outputUri).toBe('srt://host:1')
+    expect('outputUri' in b!).toBe(false)
+  })
+
   it('lists, creates and patches sets', async () => {
     const doc = { id: 'rs-1', rev: '1-x', name: 'Final', gateway: 'tams.test', selector: { kind: 'tags', tags: ['production=p1'] }, cameras: {}, createdAt: '2026-11-30T00:00:00Z' }
     const calls = fakeFetch({
@@ -78,5 +86,24 @@ describe('the replay set calls', () => {
     expect((await replaySetsApi.check('rs-1')).cameras).toHaveLength(2)
     expect(calls.find((c) => c.method === 'POST' && c.path === '/replay-sets')!.json).toEqual({ name: 'Final', selector: { kind: 'tags', tags: ['production=p1'] } })
     expect(calls.find((c) => c.path === '/replay-sets/resolve')!.json).toEqual({ selector: { kind: 'tags', tags: ['a=b'] } })
+  })
+})
+
+describe('create and patch with an output and a selector', () => {
+  const doc = { id: 'rs-1', name: 'A', gateway: 'g', selector: { kind: 'endpoints', flowIds: ['f1'] }, cameras: {}, createdAt: '2026-01-01T00:00:00Z' }
+
+  it('sends outputUri on create only when there is one', async () => {
+    const calls = fakeFetch({ 'POST /replay-sets': { body: { ...doc, outputUri: 'srt://x:1' } } })
+    const made = await replaySetsApi.create('A', { kind: 'endpoints', flowIds: ['f1'] }, true, 'default', 'srt://x:1')
+    await replaySetsApi.create('A', { kind: 'endpoints', flowIds: ['f1'] })
+    expect(calls[0]!.json).toEqual({ name: 'A', selector: { kind: 'endpoints', flowIds: ['f1'] }, outputUri: 'srt://x:1' })
+    expect(calls[1]!.json).toEqual({ name: 'A', selector: { kind: 'endpoints', flowIds: ['f1'] } })
+    expect(made.outputUri).toBe('srt://x:1')
+  })
+
+  it('patches a selector, and removes the output with null', async () => {
+    const calls = fakeFetch({ 'PATCH /replay-sets/rs-1': { body: doc } })
+    await replaySetsApi.patch('rs-1', { selector: { kind: 'endpoints', flowIds: ['f2'] }, outputUri: null })
+    expect(calls[0]!.json).toEqual({ selector: { kind: 'endpoints', flowIds: ['f2'] }, outputUri: null })
   })
 })

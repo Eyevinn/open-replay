@@ -93,7 +93,9 @@ button.link { background:none; border:0; padding:0; color:var(--accent); text-de
 .side-list-head { color:var(--muted); font-size:12px; }
 .unit { font-size:12px; }
 
-.cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:14px; }
+.cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:12px; }
+.mono { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.warn-line { color:var(--warn); font-size:12px; }
 .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; display:flex; flex-direction:column; gap:8px; }
 .card p { margin:0; }
 .card-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
@@ -176,9 +178,6 @@ button.primary.on { box-shadow:0 0 0 2px rgba(45, 212, 191, .35); }
 .dialog .btn-row { justify-content:flex-end; margin-top:0; }
 
 /* Streams page: the list and, once streams are ticked, the replay panel beside it */
-.streams-layout { display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:16px; align-items:start; }
-.streams-main { min-width:0; }
-@media (max-width: 1100px) { .streams-layout { grid-template-columns:minmax(0,1fr); } }
 .rpanel { position:sticky; top:16px; display:flex; flex-direction:column; gap:0; background:var(--panel); border:1px solid var(--line, var(--panel-2)); border-radius:8px; }
 .rp-sec { padding:14px 16px; display:flex; flex-direction:column; gap:8px; }
 .rp-sec + .rp-sec, .rpanel > .notice, .rpanel > .btn-row { border-top:1px solid var(--line, var(--panel-2)); }
@@ -187,10 +186,68 @@ button.primary.on { box-shadow:0 0 0 2px rgba(45, 212, 191, .35); }
 .rp-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
 .rp-list li { display:flex; gap:8px; align-items:center; }
 .rp-list .icon-btn { margin-left:auto; }
-.rbar { display:block; position:relative; width:120px; height:8px; background:var(--panel-2); border-radius:4px; }
-.rbar > span { position:absolute; top:0; bottom:0; background:var(--accent); border-radius:4px; }
 
-/* Settings: the list of TAMS stores */
+/* Settings: the logo, then the list of TAMS stores */
+.settings-logo { display:block; height:36px; width:auto; max-width:100%; margin-bottom:16px; }
 .conn-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:6px 0; border-top:1px solid var(--line); }
 .conn-row:first-child { border-top:0; }
 .conn-url { flex:1; min-width:200px; overflow-wrap:anywhere; }
+
+/* A small square lamp, as on a broadcast router panel. */
+.lamp { width:8px; height:8px; flex:none; border-radius:2px; background:#3a3a3a; box-shadow:inset 0 0 0 1px rgba(0,0,0,.45); }
+.lamp.on { --c:var(--green); }
+.lamp.warn { --c:var(--warn); }
+.lamp.on, .lamp.warn { background:var(--c); box-shadow:inset 0 0 0 1px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.35), 0 0 5px var(--c); }
+
+/* The replay cards on the Replays page. */
+.replay-card { gap:12px; }
+.replay-card .card-head h2 { flex:1; font-size:15px; font-weight:700; }
+.run-status { display:inline-flex; align-items:center; gap:7px; font-size:13px; color:var(--text); }
+.srcs { display:flex; flex-direction:column; border-top:1px solid var(--line); }
+.src { display:flex; align-items:center; gap:10px; padding:7px 0; border-bottom:1px solid var(--line); font-size:13px; }
+.src-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.src-rate { font-size:12px; color:var(--muted); }
+.src-rate.odd { color:var(--warn); }
+.src.none { color:var(--warn); }
+.src.dim { color:var(--muted); }
+.out-line { font-size:13px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.out-line b { color:var(--text); font-weight:500; }
+.out-line .mono { font-size:12px; color:var(--text); }
+.card-acts { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.card-acts .spacer { flex:1; }
+.card-problems { margin:0; padding-left:18px; color:var(--red); font-size:13px; }
+
+/* The replay wizard (#29) */
+.wz-backdrop { position:fixed; inset:0; background:rgba(0, 0, 0, .6); display:flex; align-items:center; justify-content:center; z-index:50; padding:16px; }
+.wz { background:var(--panel); border:1px solid var(--line); border-radius:12px; width:100%; max-width:520px; max-height:88vh; display:flex; flex-direction:column; }
+.wz-head { padding:18px 20px 0; }
+.wz-head h2 { margin:0; font-size:17px; }
+.wz-steps { display:flex; gap:6px; margin-top:14px; }
+.wz-step { flex:1; text-align:left; font-size:12px; color:var(--muted); opacity:.6; padding:8px 0 0; border:0; border-top:2px solid var(--line); border-radius:0; background:none; }
+.wz-step.on { color:var(--text); opacity:1; border-top-color:var(--accent); }
+.wz-step.done { opacity:1; border-top-color:var(--accent); border-top-style:dotted; }
+.wz-step:disabled { cursor:default; }
+.wz-body { padding:16px 20px; overflow:auto; display:flex; flex-direction:column; gap:12px; min-height:200px; }
+.wz-foot { display:flex; align-items:center; gap:8px; padding:14px 20px; border-top:1px solid var(--line); }
+.wz-foot-note { margin:0; padding:8px 20px 0; list-style:none; font-size:12px; }
+.wz-warn { color:var(--warn); font-size:12px; margin:0; }
+.wz-pills { display:flex; flex-wrap:wrap; gap:6px; }
+.wz-pill { padding:4px 11px; border-radius:999px; font-size:12px; color:var(--muted); }
+.wz-pill.on { border-color:var(--accent); color:var(--accent); }
+.wz-group { display:flex; align-items:center; justify-content:space-between; padding:10px 0 4px; border-bottom:1px solid var(--line); color:var(--muted); font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.4px; }
+.wz-row { display:flex; align-items:center; gap:10px; padding:8px 4px; border-bottom:1px solid var(--line); cursor:pointer; }
+.wz-row span:first-of-type { flex:1; }
+.note-line { margin:0; font-size:12px; color:var(--muted); }
+
+/* The Streams table: one row per stream, a row opens to its detail. */
+.streams-table .row-click { cursor:pointer; }
+.streams-table .row-click:hover td { background:var(--panel-2); }
+.streams-table .c-lamp { width:16px; }
+.streams-table .c-chev { width:12px; font-size:11px; }
+.streams-table .amber { color:var(--warn); }
+.streams-table .stream-more td { background:var(--panel-2); padding:12px 16px 14px 44px; }
+.streams-table dl { display:grid; grid-template-columns:110px 1fr; gap:8px 16px; margin:0; font-size:13px; }
+.streams-table dt { color:var(--muted); }
+.streams-table dd { margin:0; user-select:text; word-break:break-all; }
+.streams-table .tag { margin-right:4px; }
+@media (max-width: 700px) { .streams-table .c-prod, .streams-table .c-lag, .streams-table .c-since { display:none; } .streams-table .stream-more td { padding-left:16px; } }

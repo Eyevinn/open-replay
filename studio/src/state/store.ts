@@ -342,8 +342,8 @@ export const actions = {
    * Make a replay set on the API (ADR-0006) and answer its id, which is the replay's group id. A new set gets a playlist
    * (#10) and the Settings' mark tags, as a new group did. Rejects when the API refused.
    */
-  async createSet(name: string, selector: Selector, saved = true, onConnection?: string): Promise<string> {
-    const created = await replaySetsApi.create(name, selector, saved, onConnection)
+  async createSet(name: string, selector: Selector, saved = true, onConnection?: string, outputUri?: string): Promise<string> {
+    const created = await replaySetsApi.create(name, selector, saved, onConnection, outputUri)
     sets = [created, ...sets.filter((x) => x.id !== created.id)]
     publish()
     actions.createPlaylist('New playlist', created.id, { autoPlay: true }) // a replay always has at least one playlist (#10)
@@ -353,6 +353,12 @@ export const actions = {
   /** Rename a set. Rejects when the API refused. */
   async renameSet(id: string, name: string): Promise<void> {
     const saved = await replaySetsApi.patch(id, { name })
+    sets = sets.map((x) => (x.id === id ? saved : x))
+    publish()
+  },
+  /** Change a set's name, how it finds its cameras or its output (`null` removes it). Rejects when the API refused. */
+  async updateSet(id: string, patch: { name?: string; selector?: Selector; outputUri?: string | null }): Promise<void> {
+    const saved = await replaySetsApi.patch(id, patch)
     sets = sets.map((x) => (x.id === id ? saved : x))
     publish()
   },
@@ -602,7 +608,7 @@ export const actions = {
 
   addOutput(): string {
     const id = newId('out')
-    update((d) => ({ ...d, outputs: [...d.outputs, { id, name: `Output ${d.outputs.length + 1}`, uri: '' }] }))
+    update((d) => ({ ...d, outputs: [...d.outputs, { id, name: `Replay ${d.outputs.length + 1}`, uri: '' }] }))
     return id
   },
   updateOutput(id: string, patch: Partial<Omit<Output, 'id'>>) {

@@ -2,10 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Empty, Page } from '../app/Page'
 import { go, href } from '../app/router'
 import { Icon } from '../app/icons'
-import { Pill } from '../components/Bits'
+import { ConfirmDialog } from '../components/ConfirmDialog'
+import { ReplayWizard } from '../components/ReplayWizard'
 import { runningReplays, stopReplay } from '../lib/replayApi'
 import { actions, useData } from '../state/store'
-import type { Selector } from '../model'
+import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
+import { sourcesOf } from '../lib/sources'
+import type { ReplaySet, Selector } from '../model'
 
 /** One line saying where a replay's cameras come from. */
 export function selectorSummary(s: Selector): string {
@@ -16,15 +19,29 @@ export function selectorSummary(s: Selector): string {
 /** The home screen: the replays the operator can open (ADR-0006). A replay finds its cameras in the store each time it starts. */
 const POLL_MS = 5000
 
-export function Groups() {
-  const { sets, setsState } = useData()
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+/** `openNew`: the address `#/groups/new` was followed; the wizard opens and the address becomes `#/groups`. */
+export function Groups({ openNew = false }: { openNew?: boolean }) {
+  const { sets, setsState, store, outputs, connections, connectionId } = useData()
+  const streams = store.streams
+  const [confirmDelete, setConfirmDelete] = useState<ReplaySet | null>(null)
+  const [starting, setStarting] = useState<string | null>(null)
+  // The reasons a start was refused, for the card it was started from.
+  const [refused, setRefused] = useState<{ id: string; lines: string[] } | null>(null)
   const [error, setError] = useState('')
   // Which replays run on Strom, read in one call. A poll that began before this page changed something itself (a stop) is stale and ignored.
   const [running, setRunning] = useState<Set<string>>(new Set())
   const [stopping, setStopping] = useState<string | null>(null) // a set id, or 'all'
   const [confirmStop, setConfirmStop] = useState<string | null>(null) // a set id, or 'all'
   const own = useRef(0)
+  // The wizard: absent, a new replay, or the replay being edited. A running replay whose sources or output were edited keeps the old ones until it starts again.
+  const [wizard, setWizard] = useState<'new' | ReplaySet | null>(openNew ? 'new' : null)
+  const [pending, setPending] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    if (openNew) window.location.replace(href('groups'))
+  }, [openNew])
+  useEffect(() => {
+    setPending((p) => (p.size === 0 || [...p].every((id) => running.has(id)) ? p : new Set([...p].filter((id) => running.has(id)))))
+  }, [running])
 
   useEffect(() => {
     let live = true
@@ -65,11 +82,28 @@ export function Groups() {
   // A replay made only to be run now is not kept, but while it runs it is listed, so it can be stopped from here.
   const listed = sets.filter((g) => g.saved !== false || running.has(g.id))
   const runningIds = listed.filter((g) => running.has(g.id)).map((g) => g.id)
+  // Running replays first, then the rest in the API's order.
+  const ordered = [...listed.filter((g) => running.has(g.id)), ...listed.filter((g) => !running.has(g.id))]
+
+  // A running replay is opened as it is; a stopped one is started with its saved output first (about 10 seconds).
+  const open = async (g: ReplaySet) => {
+    setRefused(null)
+    if (running.has(g.id)) return go(`replay/${g.id}`)
+    setStarting(g.id)
+    try {
+      await startReplay(g.id, g.outputUri)
+      go(`replay/${g.id}`)
+    } catch (e) {
+      const reasons = e instanceof StartRefused ? problemLines(e.report) : []
+      setRefused({ id: g.id, lines: reasons.length > 0 ? reasons : [e instanceof Error ? e.message : String(e)] })
+    } finally {
+      setStarting(null)
+    }
+  }
 
   return (
     <Page
       title="Replays"
-      subtitle="A replay finds its cameras in the store each time it starts: from an Open Live production, a tag, or streams you name."
       actions={
         <>
           {runningIds.length > 0 &&
@@ -86,9 +120,9 @@ export function Groups() {
                 {stopping === 'all' ? 'Stopping…' : `Stop all running (${runningIds.length})`}
               </button>
             ))}
-          <a className="btn primary" href={href('streams')}>
+          <button className="primary" onClick={() => setWizard('new')}>
             <Icon name="plus" size={16} /> New replay
-          </a>
+          </button>
         </>
       }
     >
@@ -103,68 +137,130 @@ export function Groups() {
         </p>
       )}
       {listed.length === 0 && setsState.status === 'ok' ? (
-        <Empty title="Make your first replay" action={<a className="btn primary" href={href('streams')}>New replay</a>}>
-          Pick the streams to replay on the Streams page, then start the replay from the panel there.
+        <Empty
+          title="No replays yet"
+          action={
+            <button className="primary" onClick={() => setWizard('new')}>
+              + New replay
+            </button>
+          }
+        >
+          Make one to start replaying.
         </Empty>
       ) : (
         <div className="cards">
-          {listed.map((g) => (
-            <article key={g.id} className="card">
-              <div className="card-head">
-                <h2>{g.name}</h2>
-                {running.has(g.id) && <Pill tone="ok">Running</Pill>}
-                {g.saved === false && <Pill>Not saved</Pill>}
-              </div>
-              <p className="muted">{selectorSummary(g.selector)}</p>
-              <div className="btn-row">
-                <button className="primary" onClick={() => go(`replay/${g.id}`)}>
-                  <Icon name="play" size={14} fill /> Open replay
-                </button>
-                <a className="btn" href={href(`groups/${g.id}`)}>
-                  Edit
-                </a>
-                {running.has(g.id) &&
-                  (confirmStop === g.id ? (
-                    <span className="confirm">
-                      Stop this replay? Its output ends.
-                      <button className="danger" onClick={() => void stop([g.id], g.id)}>
-                        Stop replay
-                      </button>
-                      <button onClick={() => setConfirmStop(null)}>Keep</button>
+          {ordered.map((g) => {
+            const isRunning = running.has(g.id)
+            const sources = sourcesOf(g, streams)
+            const otherStore = connectionId !== '' && (g.connectionId ?? 'default') !== connectionId
+            const unread = !otherStore && streams.length === 0 && store.status !== 'ok'
+            const none = !otherStore && !unread && !sources.some((s) => s.state !== 'missing')
+            const out = g.outputUri ? outputs.find((o) => o.uri.trim() === g.outputUri) : undefined
+            const problems = refused?.id === g.id ? refused.lines : []
+            return (
+              <article key={g.id} className="card replay-card">
+                <div className="card-head">
+                  <h2>{g.name}</h2>
+                  {g.saved === false && <span className="muted small">Not saved</span>}
+                  {isRunning && (
+                    <span className="run-status">
+                      <i className="lamp on" aria-hidden="true" />
+                      Running
                     </span>
+                  )}
+                </div>
+                <div className="srcs">
+                  {otherStore ? (
+                    <div className="src dim">Sources on {connections.find((c) => c.id === (g.connectionId ?? 'default'))?.name ?? g.connectionId ?? 'another store'}</div>
+                  ) : unread ? (
+                    <div className="src dim">Reading the store…</div>
                   ) : (
-                    <button disabled={stopping !== null} onClick={() => setConfirmStop(g.id)}>
-                      {stopping === g.id ? 'Stopping…' : 'Stop replay'}
-                    </button>
-                  ))}
-                {confirmDelete === g.id ? (
-                  <span className="confirm">
-                    Delete this replay? The recordings stay.
-                    <button
-                      className="danger"
-                      onClick={() => {
-                        actions.deleteSet(g.id).then(
-                          () => setConfirmDelete(null),
-                          (e) => {
-                            setError(e instanceof Error ? e.message : String(e))
-                            setConfirmDelete(null)
-                          },
-                        )
-                      }}
-                    >
-                      Delete replay
-                    </button>
-                    <button onClick={() => setConfirmDelete(null)}>Keep</button>
-                  </span>
-                ) : (
-                  <button className="ghost" aria-label={`Delete ${g.name}`} onClick={() => setConfirmDelete(g.id)}>
+                    <>
+                      {none && <div className="src none">No sources found</div>}
+                      {sources.map((s) => (
+                        <div key={s.flowId} className="src">
+                          <i className={`lamp${s.state === 'live' ? ' on' : ''}`} aria-hidden="true" />
+                          <span className="src-name">{s.name}</span>
+                          <span className={`src-rate${s.odd ? ' odd' : ''}`}>{s.state === 'live' ? s.rate : s.state === 'missing' ? 'Not found' : 'No signal'}</span>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+                <div className="out-line">
+                  Output:{' '}
+                  {out ? (
+                    <b title={g.outputUri}>{out.name}</b>
+                  ) : g.outputUri ? (
+                    <b className="mono" title={g.outputUri}>
+                      {g.outputUri}
+                    </b>
+                  ) : (
+                    'None'
+                  )}
+                </div>
+                {isRunning && pending.has(g.id) && <p className="note-line">Changes apply the next time it starts.</p>}
+                <div className="card-acts">
+                  <button className="primary" disabled={none || starting !== null} onClick={() => void open(g)}>
+                    {starting === g.id ? (
+                      'Starting…'
+                    ) : (
+                      <>
+                        <Icon name="play" size={14} fill /> Open replay
+                      </>
+                    )}
+                  </button>
+                  <button onClick={() => setWizard(g)}>Edit</button>
+                  {isRunning &&
+                    (confirmStop === g.id ? (
+                      <span className="confirm">
+                        Stop this replay? Its output ends.
+                        <button className="danger" onClick={() => void stop([g.id], g.id)}>
+                          Stop replay
+                        </button>
+                        <button onClick={() => setConfirmStop(null)}>Keep</button>
+                      </span>
+                    ) : (
+                      <button disabled={stopping !== null} onClick={() => setConfirmStop(g.id)}>
+                        {stopping === g.id ? 'Stopping…' : 'Stop replay'}
+                      </button>
+                    ))}
+                  <span className="spacer" />
+                  <button className="ghost" aria-label={`Delete ${g.name}`} onClick={() => setConfirmDelete(g)}>
                     <Icon name="trash" size={16} />
                   </button>
+                </div>
+                {problems.length > 0 && (
+                  <ul className="card-problems" role="alert">
+                    {problems.map((p, i) => (
+                      <li key={i}>{p}</li>
+                    ))}
+                  </ul>
                 )}
-              </div>
-            </article>
-          ))}
+              </article>
+            )
+          })}
         </div>
+      )}
+      {wizard && (
+        <ReplayWizard
+          edit={wizard === 'new' ? undefined : wizard}
+          onClose={() => setWizard(null)}
+          onSaved={(r) => r.sourcesOrOutputChanged && running.has(r.id) && setPending((p) => new Set([...p, r.id]))}
+        />
+      )}
+      {confirmDelete && (
+        <ConfirmDialog
+          text={`Delete ${confirmDelete.name}? The recordings stay.`}
+          confirmLabel="Delete replay"
+          cancelLabel="Keep"
+          onConfirm={() => {
+            const id = confirmDelete.id
+            setConfirmDelete(null)
+            actions.deleteSet(id).catch((e) => setError(e instanceof Error ? e.message : String(e)))
+          }}
+          onCancel={() => setConfirmDelete(null)}
+        />
       )}
     </Page>
   )

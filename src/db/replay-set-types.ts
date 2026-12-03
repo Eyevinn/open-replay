@@ -32,6 +32,9 @@ export function readSelector(raw: unknown): Selector {
   return raw as Selector;
 }
 
+/** The address a replay sends its program to, as `srtUri` on playback: an SRT address, at most 500 characters. */
+const outputUri = z.string().max(500).regex(/^srt:\/\/\S+$/, 'An SRT address, such as srt://receiver.example.net:5031');
+
 export const cameraEdit = z.object({
   label: z.string().min(1).max(100).optional(),
   /** Sync offset in ms, positive later. Stored; not yet sent to Strom. */
@@ -46,11 +49,17 @@ export const replaySetInput = z.object({
   cameras: z.record(z.string().min(1).max(100), cameraEdit).default({}),
   /** The TAMS connection the set reads (ADR-0009); absent: the Default one. */
   connectionId: z.string().min(1).max(100).optional(),
+  /** The output the replay is meant to send to. Kept with the set; starting a replay still takes its own `srtUri`. */
+  outputUri: outputUri.optional(),
   /** Kept on the Replays list. False for a replay made only to be run now: it still has its id, marks and clips, but is not listed. */
   saved: z.boolean().default(true),
 });
 export const replaySetPatch = z.object({
   name: name.optional(),
+  /** A new selector, used the next time the set is resolved or started. */
+  selector: selectorSchema.optional(),
+  /** `null` removes the output. */
+  outputUri: outputUri.nullable().optional(),
   cameras: z.record(z.string().min(1).max(100), cameraEdit).optional(),
   saved: z.boolean().optional(),
   rev: z.string().optional(),
@@ -72,6 +81,8 @@ export const replaySetSchema = z.object({
   cameras: z.record(z.string(), cameraEdit),
   /** The connection the set reads; absent: the Default one. */
   connectionId: z.string().optional(),
+  /** The output kept with the set; absent when none. */
+  outputUri: z.string().optional(),
   saved: z.boolean(),
   running: runningSchema.optional(),
   createdAt: z.string(),
@@ -91,6 +102,8 @@ export interface ReplaySetDoc {
   saved?: boolean;
   /** Absent: the Default connection. */
   connectionId?: string;
+  /** Absent: no output kept. */
+  outputUri?: string;
   running?: z.infer<typeof runningSchema>;
   createdAt: string;
   updatedAt: string;

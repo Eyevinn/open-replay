@@ -42,13 +42,14 @@ export function problemLines(report: SetReport): string[] {
 
 type SetDoc = Omit<ReplaySet, 'createdAt'> & { createdAt: string; rev?: string }
 
-const toSet = (d: SetDoc): ReplaySet => ({ id: d.id, name: d.name, gateway: d.gateway, selector: d.selector, cameras: d.cameras ?? {}, saved: d.saved !== false, ...(d.connectionId ? { connectionId: d.connectionId } : {}), createdAt: d.createdAt })
+const toSet = (d: SetDoc): ReplaySet => ({ id: d.id, name: d.name, gateway: d.gateway, selector: d.selector, cameras: d.cameras ?? {}, saved: d.saved !== false, ...(d.connectionId ? { connectionId: d.connectionId } : {}), ...(d.outputUri ? { outputUri: d.outputUri } : {}), createdAt: d.createdAt })
 
 export const replaySetsApi = {
   list: async (): Promise<ReplaySet[]> => (await api<SetDoc[]>('/replay-sets')).map(toSet),
-  create: async (name: string, selector: Selector, saved = true, connectionId?: string): Promise<ReplaySet> =>
-    toSet(await api<SetDoc>('/replay-sets', { method: 'POST', json: { name, selector, ...(saved ? {} : { saved }), ...(connectionId && connectionId !== 'default' ? { connectionId } : {}) } })),
-  patch: async (id: string, patch: { name?: string; cameras?: Record<string, CameraEdit>; saved?: boolean }): Promise<ReplaySet> =>
+  create: async (name: string, selector: Selector, saved = true, connectionId?: string, outputUri?: string): Promise<ReplaySet> =>
+    toSet(await api<SetDoc>('/replay-sets', { method: 'POST', json: { name, selector, ...(saved ? {} : { saved }), ...(connectionId && connectionId !== 'default' ? { connectionId } : {}), ...(outputUri ? { outputUri } : {}) } })),
+  /** `selector` replaces how the cameras are found; `outputUri: null` removes the output. */
+  patch: async (id: string, patch: { name?: string; cameras?: Record<string, CameraEdit>; saved?: boolean; selector?: Selector; outputUri?: string | null }): Promise<ReplaySet> =>
     toSet(await api<SetDoc>(`/replay-sets/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch })),
   remove: (id: string) => api<void>(`/replay-sets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Find and check the cameras of a selector, without saving it. */

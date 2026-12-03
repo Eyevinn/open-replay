@@ -52,13 +52,16 @@ const url = (p: string) => `/api/v1/groups/g1/playback/playlist${p}`;
 type Reply = { statusCode: number; json: () => Record<string, any> };
 const post = async (path: string, payload: object): Promise<Reply> => (await app.inject({ method: 'POST', url: `/api/v1${path}`, payload })) as unknown as Reply;
 
+let mockUrl = '';
+
 async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (path: string) => Promise<unknown>) {
   mock = new MockStrom({ timeScale: 0.02, ...(features ? { features } : {}) });
   mock.addGroup('f1', 'studio-g1');
   if (withClipPlayer) {
     mock.addGroup('f1', 'studio-g1-a');
   }
-  const strom = new StromClient({ url: await mock.listen(), key: undefined });
+  mockUrl = await mock.listen();
+  const strom = new StromClient({ url: mockUrl, key: undefined });
   db = fakeDb();
   app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, tams: { host: 'gw.test', ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
 }
@@ -502,6 +505,19 @@ describe('cue a clip with program: the player goes on air held on the first fram
     expect(res.json().playing).toBe(true);
     expect(mock.commands.map((c) => c['cmd'])).toEqual(['source', 'follow']);
     expect(mock.commands[0]).toMatchObject({ source: 'tams+https://gw.test/flows/cam-2' });
+  });
+
+  it('knows the clip it holds even when a later command has replaced its reference (Play after the clip ended)', async () => {
+    const { a: clipId } = await library();
+    const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });
+    await put({ clipId, program: true, play: true });
+    // The page's own Play carries a reference of its own, and Strom then reports that as the clip it holds.
+    const cue = mock.commands.find((c) => c['cmd'] === 'cue')!;
+    await fetch(`${mockUrl}/api/replay/f1/studio-g1-a/command`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...cue, client_ref: 'ui-1' }) });
+    mock.commands.length = 0;
+    const res = await put({ clipId, program: true, streamId: 'cam-2', keepPosition: true });
+    expect(res.statusCode).toBe(200);
+    expect(mock.commands.map((c) => c['cmd'])).toEqual(['source', 'follow']); // switched where it stands: no new cue, so no restart
   });
 
   it('bridges an angle change with a cut to that camera, so the picture does not freeze, and returns to the clip player', async () => {

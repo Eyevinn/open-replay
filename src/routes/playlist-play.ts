@@ -300,7 +300,10 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       // Another angle of the clip it holds: Strom switches the player's source where it stands, with no new cue, seek or play,
       // so the picture is not flushed and the clip does not move.
       const before = req.body.keepPosition ? await link.state().catch(() => null) : null;
-      if (before?.currentRef === `clip-${req.body.clipId}`) {
+      // The player holds this clip when its reference says so, or its cue is this clip's range: a command of the page's own (Play after the
+      // clip ended) carries a reference of its own, and Strom then reports that one.
+      const holdsClip = before !== null && (before.currentRef === `clip-${req.body.clipId}` || (before.cueIn !== null && before.cueIn === String(clip['inT'])));
+      if (before && holdsClip) {
         sameClip = true;
         // While the clip player is on program its source takes a moment to change and holds its last picture meanwhile. The cameras follow
         // the clip's playhead, in step with it, so the new angle's camera is already showing the same frame: cut to it for that moment

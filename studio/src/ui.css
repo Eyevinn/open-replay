@@ -187,7 +187,8 @@ button.primary.on { box-shadow:0 0 0 2px rgba(45, 212, 191, .35); }
 .rp-list li { display:flex; gap:8px; align-items:center; }
 .rp-list .icon-btn { margin-left:auto; }
 
-/* Settings: the list of TAMS stores */
+/* Settings: the logo, then the list of TAMS stores */
+.settings-logo { display:block; height:36px; width:auto; max-width:100%; margin-bottom:16px; }
 .conn-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:6px 0; border-top:1px solid var(--line); }
 .conn-row:first-child { border-top:0; }
 .conn-url { flex:1; min-width:200px; overflow-wrap:anywhere; }

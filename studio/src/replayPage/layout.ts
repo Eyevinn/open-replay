@@ -122,15 +122,27 @@ export function startFit(app: HTMLElement): () => void {
     if (both) {
       const cols = getComputedStyle(main).gridTemplateColumns.split(' ').map(parseFloat)
       if (cols.length === 2 && cols.every((c) => c > 0)) {
-        viewer.style.minHeight = `${(bothW * 9) / 16}px`
-        const extra = Math.min((slackNow() * 16) / 9, (cols[1]! - MIN_RIGHT) / 2) // the screens' height grows by the slack, their width by 16/9 of it
-        if (extra > 4) {
-          const delta = extra * 2 // two screens side by side
-          main.style.gridTemplateColumns = `${cols[0]! + delta}px minmax(0, 1fr)`
-          const wider = bothScreenWidth(viewer.clientWidth)
-          pgm!.style.width = `${wider}px`
-          prv!.style.width = `${wider}px`
-          bothW = wider
+        const maxExtra = Math.max(0, (cols[1]! - MIN_RIGHT) / 2)
+        // Widening also makes the camera tiles taller, so the gain is measured, not predicted: step until the room left
+        // is small and never negative (a negative one would overflow the window and make the page rescale and flicker).
+        const apply = (extra: number) => {
+          main.style.gridTemplateColumns = extra > 0 ? `${Math.round(cols[0]! + extra * 2)}px minmax(0, 1fr)` : ''
+          bothW = Math.round(bothScreenWidth(viewer.clientWidth))
+          pgm!.style.width = `${bothW}px`
+          prv!.style.width = `${bothW}px`
+          viewer.style.minHeight = `${(bothW * 9) / 16}px`
+          return slackNow()
+        }
+        let extra = 0
+        let slack = apply(0)
+        for (let k = 0; k < 6 && slack > 6 && extra < maxExtra; k++) {
+          extra = Math.min(maxExtra, extra + ((slack * 16) / 9) * 0.5)
+          slack = apply(extra)
+        }
+        // Over: back off until it fits.
+        for (let k = 0; k < 6 && slack < 0 && extra > 0; k++) {
+          extra = Math.max(0, extra + ((slack * 16) / 9) * 0.75 - 1)
+          slack = apply(extra)
         }
       }
     }

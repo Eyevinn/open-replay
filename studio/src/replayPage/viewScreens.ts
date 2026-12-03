@@ -22,7 +22,8 @@ export const activeIn = (mode: ViewMode, wanted: ScreenId): ScreenId => (mode ==
 export function useViewScreens({ popped = false }: { popped?: boolean } = {}): ViewScreens {
   // A popped-out window (#47) starts on PGM and neither reads nor writes the browser's saved mode: it is its own, not synced with the main window.
   const [mode, setModeState] = useState<ViewMode>(() => (popped ? 'pgm' : loadViewMode()))
-  const [wanted, setWanted] = useState<ScreenId>('pgm')
+  // The page opens on PRV: the operator finds the moment there, then sends it to PGM. A popped-out window is PGM's.
+  const [wanted, setWanted] = useState<ScreenId>(popped ? 'pgm' : 'prv')
   const setMode = useCallback((m: ViewMode) => {
     setModeState(m)
     if (!popped) saveViewMode(m)

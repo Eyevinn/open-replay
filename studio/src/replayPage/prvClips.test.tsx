@@ -102,6 +102,8 @@ function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' 
     )
   }
   const out = render(<Host />)
+  // The page opens on PRV; these tests were written with PGM active, so they start there.
+  if (mode === 'both') fireEvent.pointerDown(out.container.querySelector('#vid')!)
   const vid = (id: 'vid' | 'vid2') => out.container.querySelector<HTMLElement>(`#${id}`)
   const row = (name: string) => screen.getByText(name, { selector: '.crow .n' }).closest('.crow') as HTMLElement
   const active = () => (vid('vid2')?.classList.contains('act') ? 'prv' : vid('vid')?.classList.contains('act') ? 'pgm' : null)

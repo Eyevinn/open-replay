@@ -124,12 +124,12 @@ describe('the page: switch and active screen', () => {
     expect(kids[2]!.id).toBe('layout')
     expect(kids[3]!.className).toBe('sp')
   })
-  it('starts with both toggles lit, PGM active, and shows both screens', () => {
+  it('starts with both toggles lit, PRV active, and shows both screens', () => {
     const { container } = page()
     expect(on()).toEqual(['PRV', 'PGM'])
     expect(vid(container, 'vid2')).toBeTruthy()
-    expect(vid(container, 'vid').className).toContain('act')
-    expect(vid(container, 'vid2').className).not.toContain('act')
+    expect(vid(container, 'vid2').className).toContain('act')
+    expect(vid(container, 'vid').className).not.toContain('act')
   })
   it.each(['both', 'prv', 'pgm'] as const)('restores a saved %s after a remount', (m) => {
     localStorage.setItem('open-replay.replay.view', m)
@@ -239,10 +239,14 @@ describe('the screens', () => {
 })
 
 describe('useViewScreens', () => {
-  it('is Both with PGM active by default', () => {
+  it('is Both with PRV active by default', () => {
     const { result } = renderHook(useViewScreens)
     expect(result.current.mode).toBe('both')
-    expect(result.current.active).toBe('pgm')
+    expect(result.current.active).toBe('prv')
+  })
+  it('keeps the saved PGM alone as the active one, so a saved choice is not overridden', () => {
+    localStorage.setItem('open-replay.replay.view', 'pgm')
+    expect(renderHook(useViewScreens).result.current.active).toBe('pgm')
   })
   it('starts on the saved screen alone, as the active one', () => {
     localStorage.setItem('open-replay.replay.view', 'prv')

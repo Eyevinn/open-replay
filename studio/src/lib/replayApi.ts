@@ -79,6 +79,19 @@ type Playback = { running: false } | ({ running: true } & PlaybackFlow)
 /** The group id that addresses a replay's PRV flow in the API: the replay's own id with `-prv` (ADR-0013). */
 export const prvGroupOf = (groupId: string) => `${groupId}-prv`
 
+/**
+ * The labels of a flow's cameras without the production name they all start with: `Demo Production – Skate 1` and
+ * `Demo Production – Skate 2` become `Skate 1` and `Skate 2`. Only a prefix up to ` – ` that every label shares is cut, and only
+ * when there are two or more labels, so a lone camera keeps its full name.
+ */
+export function withoutSharedProduction<T extends { label: string }>(items: T[]): T[] {
+  const sep = ' – '
+  const prefixOf = (l: string) => (l.indexOf(sep) > 0 ? l.slice(0, l.indexOf(sep)) : null)
+  const first = items[0] ? prefixOf(items[0].label) : null
+  if (items.length < 2 || !first || !items.every((i) => prefixOf(i.label) === first && i.label.length > first.length + sep.length)) return items
+  return items.map((i) => ({ ...i, label: i.label.slice(first.length + sep.length) }))
+}
+
 /** The API hands out paths on itself (under its Strom proxy prefix); the controller and the video players want full addresses. */
 const flowOf = (p: PlaybackFlow): FlowStatus => ({
   flowId: p.flowId,
@@ -87,8 +100,8 @@ const flowOf = (p: PlaybackFlow): FlowStatus => ({
   stromUrl: onApi(p.stromPath),
   programUrl: p.programPath ? onApi(p.programPath) : null, // absent on a backend from before the program video
   strip: p.strip ? { url: onApi(p.strip.path), width: p.strip.width, height: p.strip.height, tiles: p.strip.tiles } : null,
-  sources: p.sources,
-  cameras: p.cameras ?? [],
+  sources: withoutSharedProduction(p.sources),
+  cameras: withoutSharedProduction(p.cameras ?? []),
   mixer: p.mixer,
   clipPlayers: p.clipPlayers ?? [],
   liveMarginMs: p.liveMarginMs,

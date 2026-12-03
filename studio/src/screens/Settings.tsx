@@ -63,6 +63,7 @@ export function SettingsScreen() {
 
   return (
     <Page title="Settings">
+      <img className="settings-logo" src="/wordmark-light.svg" alt="Open Replay" />
       <section className="panel">
         <h2>TAMS stores</h2>
         <p className="muted">

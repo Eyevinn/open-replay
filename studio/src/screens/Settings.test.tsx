@@ -35,6 +35,14 @@ describe('the settings screen', () => {
   })
 })
 
+describe('the logo', () => {
+  it('shows the Open Replay wordmark at the top of the page', () => {
+    render(<SettingsScreen />)
+    const logo = screen.getByRole('img', { name: 'Open Replay' })
+    expect(logo.getAttribute('src')).toBe('/wordmark-light.svg')
+  })
+})
+
 describe('the TAMS stores', () => {
   it('lists each store with its address, marks the Default one, and shows the one being read', () => {
     render(<SettingsScreen />)

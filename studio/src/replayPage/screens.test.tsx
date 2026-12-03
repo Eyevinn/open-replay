@@ -43,6 +43,8 @@ function setup({ prvClip = true, mode = 'both', extra = {} }: { prvClip?: boolea
   const pgm = fakeReplayClient(viewOf(1))
   const b = fakeReplayClient(viewOf(0, 900))
   const out = render(<ReplayPage title="G" client={pgm.client} clientB={b.client} prvClip={prvClip} {...extra} programUrl="p" previewUrl="v" />)
+  // The page opens on PRV; these tests were written with PGM active, so they start there.
+  if (mode === 'both') fireEvent.pointerDown(out.container.querySelector('#vid')!)
   const vid = (id: 'vid' | 'vid2') => out.container.querySelector<HTMLElement>(`#${id}`)!
   // The fader is a new element after a switch of the active screen, so it is looked up each time.
   const fader = () => {
@@ -168,6 +170,7 @@ describe('each screen follows the player that feeds it (ADR-0007)', () => {
     const a = fakeReplayClient(viewOf(0, 900))
     const b = fakeReplayClient(viewOf(1))
     const out = render(<ReplayPage title="G" client={cams.client} {...extra({ cams, a, b })} programUrl="p" previewUrl="v" />)
+    fireEvent.pointerDown(out.container.querySelector('#vid')!) // the page opens on PRV; these start on PGM
     return { cams, a, b, ...out, prv: () => fireEvent.pointerDown(out.container.querySelector('#vid2')!), pgm: () => fireEvent.pointerDown(out.container.querySelector('#vid')!) }
   }
   const back = () => key('ArrowLeft', { shiftKey: true })

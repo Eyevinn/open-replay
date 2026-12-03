@@ -167,13 +167,13 @@ describe('a camera click with PRV selected (ADR-0013)', () => {
     expect(tile(1).className).toContain('on')
   })
 
-  it('cues a clip loaded on PRV again from the camera clicked, instead of cutting', async () => {
+  it('points the clip player at the camera clicked, instead of cutting, and does not save it', async () => {
     const recue = vi.fn(async () => undefined)
     const save = vi.fn()
     prv({ sticky: { entry: null, clip: { name: 'Goal', camera: 0, where: 'prv', save, recue } } })
     fireEvent.click(tile(2))
     await waitFor(() => expect(recue).toHaveBeenCalledWith(2))
-    expect(save).toHaveBeenCalledWith(2)
+    expect(save).not.toHaveBeenCalled()
     expect(calls).toEqual([])
   })
 })

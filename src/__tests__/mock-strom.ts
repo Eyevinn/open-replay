@@ -66,6 +66,10 @@ export class MockStrom {
   private readonly program = new Map<string, number>();
   dropEvents: boolean;
   private readonly timeScale: number;
+  /** A source switch in progress: how many state reads still report `pending_source`. */
+  pendingStates = 0;
+  /** How many of those were still left when `play` arrived. */
+  pendingAtPlay: number | null = null;
   private readonly features: string[];
   private readonly holdAtEnd: boolean;
   private readonly failSource: string | undefined;
@@ -198,7 +202,7 @@ export class MockStrom {
       time_domain: 'tai',
       range: { start: t('1'), live_edge: t(this.liveEdge) },
       // The angle shows the source of the last cue, else its placeholder: the first camera.
-      angles: [{ block: /-([ab])$/.test(g.name) ? `clip${/-([ab])$/.exec(g.name)![1]!.toUpperCase()}` : 'cam1', source: g.current?.source ?? g.lastSource ?? 'tams+https://gw.test/flows/cam-flow-1' }],
+      angles: [{ block: /-([ab])$/.test(g.name) ? `clip${/-([ab])$/.exec(g.name)![1]!.toUpperCase()}` : 'cam1', source: g.current?.source ?? g.lastSource ?? 'tams+https://gw.test/flows/cam-flow-1', pending_source: this.pendingStates > 0 && this.pendingStates-- > 0 ? 'tams+https://gw.test/flows/next' : null }],
       // `motion` is null until there is media. The cue is {in, out, end_action} with `in` and `out` as instants {t}, as Strom gives them.
       motion: g.current
         ? { speed: g.playing ? g.current.speed : 0, live: false, cursor: { at: t(this.cursorOf(g)) }, cue: { in: t(g.current.in), out: t(g.current.out), end_action: g.current.end_action }, ramp: null }
@@ -236,6 +240,7 @@ export class MockStrom {
       case 'play': {
         if (!g.current) return { status: 409, error: 'conflict', message: 'nothing is cued' };
         g.current.speed = typeof cmd['speed'] === 'number' ? cmd['speed'] : 1;
+        this.pendingAtPlay = this.pendingStates;
         this.start(g);
         return null;
       }

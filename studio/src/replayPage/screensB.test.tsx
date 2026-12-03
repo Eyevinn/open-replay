@@ -105,6 +105,8 @@ function setup({ prvClip = true, pgmView = viewOf(1), bView = viewOf(0, 900), qu
     )
   }
   const out = render(<Host />)
+  // The page opens on PRV; these tests were written with PGM active, so they start there.
+  fireEvent.pointerDown(out.container.querySelector('#vid')!)
   const vid = (id: 'vid' | 'vid2') => out.container.querySelector<HTMLElement>(`#${id}`)!
   const prv = () => fireEvent.pointerDown(vid('vid2'))
   const pgmScreen = () => fireEvent.pointerDown(vid('vid'))

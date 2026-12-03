@@ -106,7 +106,14 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
     const i = cameras.findIndex((c) => c.flowId === id)
     return i < 0 ? null : i
   }
-  const anglesOf = (flowGroupId: string, flow: FlowStatus, mixer: Mixer, onProgram: (p: number) => void) => ({ groupId: flowGroupId, sources: flow.sources, strip: flow.strip, streamIdOf: (i: number) => cameras[i]?.flowId ?? null, indexOfStream, program: mixer.program, onProgram })
+  // The camera the strip outlines: the one on program, or, while the flow's clip player is on program, the camera that player shows. The page
+  // does not remember a clip after a refresh, but the player does, so this is what keeps a tile outlined on PRV after one.
+  const shownProgram = (mixer: Mixer, feeder: string | null, programView: { angles: { source?: string | null }[] }): number | null => {
+    if (feeder !== 'a') return mixer.program
+    const id = flowIdOfSource(programView.angles[0]?.source)
+    return (id ? indexOfStream(id) : null) ?? mixer.program
+  }
+  const anglesOf = (flowGroupId: string, flow: FlowStatus, mixer: Mixer, onProgram: (p: number) => void, feeder: string | null, programView: { angles: { source?: string | null }[] }) => ({ groupId: flowGroupId, sources: flow.sources, strip: flow.strip, streamIdOf: (i: number) => cameras[i]?.flowId ?? null, indexOfStream, program: shownProgram(mixer, feeder, programView), onProgram })
   return (
     <ReplayPage
       title={title}
@@ -136,8 +143,8 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
         angle: programLabel(prvStatus, mixers.prv),
         onSaved: (c) => cardRef.current?.saved(c),
       }}
-      angles={anglesOf(groupId, status, mixers.pgm, (p) => setMixers({ pgm: { program: p } }))}
-      prvAngles={anglesOf(prvGroupId, prvStatus, mixers.prv, (p) => setMixers({ prv: { program: p } }))}
+      angles={anglesOf(groupId, status, mixers.pgm, (p) => setMixers({ pgm: { program: p } }), pgm.feeder, programView)}
+      prvAngles={anglesOf(prvGroupId, prvStatus, mixers.prv, (p) => setMixers({ prv: { program: p } }), prv.feeder, prvProgramView)}
     />
   )
 }

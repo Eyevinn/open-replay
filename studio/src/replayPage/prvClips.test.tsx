@@ -102,6 +102,8 @@ function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' 
     )
   }
   const out = render(<Host />)
+  // The page opens on PRV; these tests were written with PGM active, so they start there.
+  if (mode === 'both') fireEvent.pointerDown(out.container.querySelector('#vid')!)
   const vid = (id: 'vid' | 'vid2') => out.container.querySelector<HTMLElement>(`#${id}`)
   const row = (name: string) => screen.getByText(name, { selector: '.crow .n' }).closest('.crow') as HTMLElement
   const active = () => (vid('vid2')?.classList.contains('act') ? 'prv' : vid('vid')?.classList.contains('act') ? 'pgm' : null)
@@ -132,7 +134,7 @@ describe('one click and double-click on a clip', () => {
     fireEvent.doubleClick(m.row('Clip 1'))
     await settle()
     expect(cue).toHaveBeenCalledTimes(1)
-    expect(cue).toHaveBeenCalledWith('g1-prv', 'clip:1', { player: 'a', play: false, program: true }) // PRV's own flow, cut to PRV's program
+    expect(cue).toHaveBeenCalledWith('g1-prv', 'clip:1', { player: 'a', play: false, program: true, secondsAfter: 1 }) // PRV's own flow, cut to PRV's program
     expect(m.active()).toBe('prv')
     expect(m.text('vid2', '.rp-ctx span')).toBe('Editing · Clip 1 · 5.0 s')
     expect(m.text('vid', '.rp-ctx')).toBeNull() // PGM's picture has no clip tag
@@ -144,7 +146,7 @@ describe('one click and double-click on a clip', () => {
     const m = setup('pgm')
     fireEvent.doubleClick(m.row('Clip 1'))
     await settle()
-    expect(cue).toHaveBeenCalledWith('g1-prv', 'clip:1', { player: 'a', play: false, program: true }) // PRV's own flow, cut to PRV's program
+    expect(cue).toHaveBeenCalledWith('g1-prv', 'clip:1', { player: 'a', play: false, program: true, secondsAfter: 1 }) // PRV's own flow, cut to PRV's program
     expect(toastText()).toBe('Loaded in PRV (hidden: pick Both or PRV to see it)')
     expect(m.active()).toBe('pgm')
     expect(m.vid('vid2')?.style.display).toBe('none')
@@ -190,7 +192,7 @@ describe('one click and double-click on a clip', () => {
     await settle()
     fireEvent.doubleClick(m.row('Clip 2'))
     await settle()
-    expect(cue).toHaveBeenLastCalledWith('g1-prv', 'clip:2', { player: 'a', play: false, program: true })
+    expect(cue).toHaveBeenLastCalledWith('g1-prv', 'clip:2', { player: 'a', play: false, program: true, secondsAfter: 1 })
     expect(m.text('vid2', '.rp-ctx span')).toBe('Editing · Clip 2 · 3.0 s')
   })
 })
@@ -258,7 +260,7 @@ describe('Play on a clip row, and Cue on the card, go where the operator is work
     fireEvent.pointerDown(m.vid('vid2')!)
     fireEvent.click(screen.getByRole('button', { name: /Cue/ }))
     await settle()
-    expect((cue.mock.calls as unknown[][]).map((c) => (c[2] as { player: string; play: boolean; program: boolean }))).toEqual([{ player: 'a', play: false, program: true }])
+    expect((cue.mock.calls as unknown[][]).map((c) => (c[2] as { player: string; play: boolean; program: boolean; secondsAfter: number }))).toEqual([{ player: 'a', play: false, program: true, secondsAfter: 1 }])
     expect(m.pgm.send).not.toHaveBeenCalled()
     expect(m.active()).toBe('prv')
   })
@@ -268,7 +270,7 @@ describe('Play on a clip row, and Cue on the card, go where the operator is work
     fireEvent.pointerDown(m.vid('vid')!)
     fireEvent.click(screen.getByRole('button', { name: /Cue/ }))
     await settle()
-    expect((cue.mock.calls as unknown[][])[0]![2]).toMatchObject({ player: 'a', play: false, program: true })
+    expect((cue.mock.calls as unknown[][])[0]![2]).toMatchObject({ player: 'a', play: false, program: true, secondsAfter: 1 })
     expect(m.pgm.send).not.toHaveBeenCalled()
     expect(m.b.send).not.toHaveBeenCalled()
     expect(m.active()).toBe('pgm')
@@ -280,7 +282,7 @@ describe('Play on a clip row, and Cue on the card, go where the operator is work
     fireEvent.click(screen.getByRole('button', { name: /Cue/ }))
     await settle()
     expect((cue.mock.calls as unknown[][])[0]![0]).toBe('g1-prv')
-    expect((cue.mock.calls as unknown[][])[0]![2]).toMatchObject({ player: 'a', play: false, program: true })
+    expect((cue.mock.calls as unknown[][])[0]![2]).toMatchObject({ player: 'a', play: false, program: true, secondsAfter: 1 })
   })
 
   it('on a replay without clip players, Cue with PGM selected cues on the cameras as before', async () => {
@@ -380,7 +382,7 @@ describe('Cue on the Playlist tab goes where the operator is working', () => {
     fireEvent.click(cueButton())
     await settle()
     expect((cue.mock.calls as unknown[][]).map((c) => c[1])).toEqual(['clip:1'])
-    expect((cue.mock.calls as unknown[][])[0]![2]).toMatchObject({ player: 'a', play: false, program: true })
+    expect((cue.mock.calls as unknown[][])[0]![2]).toMatchObject({ player: 'a', play: false, program: true, secondsAfter: 1 })
     expect(m.pgm.send).not.toHaveBeenCalled()
     expect(playPlaylist).not.toHaveBeenCalled()
   })

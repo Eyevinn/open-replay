@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { API_URL } from './api'
-import { cutToProgram, prvGroupOf, replayStatus } from './replayApi'
+import { cutToProgram, prvGroupOf, replayStatus, withoutSharedProduction } from './replayApi'
 import { programLabel } from './useProgramAngle'
 
 const playback = {
@@ -98,5 +98,17 @@ describe('the two flows of a replay', () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(String(url)).toBe(`${API_URL}/api/v1/groups/g1-prv/playback/program`)
     expect(init).toMatchObject({ method: 'PUT', body: JSON.stringify({ source: 2 }) })
+  })
+})
+
+describe('withoutSharedProduction', () => {
+  const l = (...labels: string[]) => labels.map((label) => ({ label }))
+  it('cuts the production name every camera starts with', () => {
+    expect(withoutSharedProduction(l('Demo Production – Skate 1', 'Demo Production – Skate 2')).map((x) => x.label)).toEqual(['Skate 1', 'Skate 2'])
+  })
+  it('keeps a lone camera, mixed productions and labels without a prefix as they are', () => {
+    expect(withoutSharedProduction(l('Demo Production – Skate 1'))).toEqual(l('Demo Production – Skate 1'))
+    expect(withoutSharedProduction(l('A – Cam 1', 'B – Cam 2'))).toEqual(l('A – Cam 1', 'B – Cam 2'))
+    expect(withoutSharedProduction(l('Camera 1', 'Camera 2'))).toEqual(l('Camera 1', 'Camera 2'))
   })
 })

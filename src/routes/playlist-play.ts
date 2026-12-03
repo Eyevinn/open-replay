@@ -11,7 +11,7 @@ import type { StromClient } from '../lib/strom.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
-import { clipInputIn, cutToInput, flowOf, listFlows, type StromFlow } from './playback.js';
+import { cameraInputOf, clipInputIn, cutToInput, flowOf, listFlows, programInput, setProgramInput, type StromFlow } from './playback.js';
 
 type Doc = Record<string, unknown> & { _id: string; type?: string };
 
@@ -273,6 +273,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         program: z.boolean().default(false),
         /** Seconds added after the clip's out point. */
         secondsAfter,
+        /** What the clip does at its end: hold its last frame, go back to live, or play again from its In. */
+        endAction: z.enum(['freeze', 'live', 'loop']).default('freeze'),
         /** The player already holds this clip: change the angle where it is, at the same instant and still playing or paused as it was. */
         keepPosition: z.boolean().default(false),
       }),
@@ -295,19 +297,38 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     await release(groupId, player);
     const link = new StromReplayLink(strom, found.flowId, found.group);
     let play = req.body.play;
+    let sameClip = false;
     try {
       // Another angle of the clip it holds: Strom switches the player's source where it stands, with no new cue, seek or play,
       // so the picture is not flushed and the clip does not move.
       const before = req.body.keepPosition ? await link.state().catch(() => null) : null;
-      if (before?.currentRef === `clip-${req.body.clipId}`) {
-        await link.switchSource(sourceOf(tams, streamId));
+      // The player holds this clip when its reference says so, or its cue is this clip's range: a command of the page's own (Play after the
+      // clip ended) carries a reference of its own, and Strom then reports that one.
+      const holdsClip = before !== null && (before.currentRef === `clip-${req.body.clipId}` || (before.cueIn !== null && before.cueIn === String(clip['inT'])));
+      if (before && holdsClip) {
+        sameClip = true;
+        // While the clip player is on program its source takes a moment to change and holds its last picture meanwhile. The cameras follow
+        // the clip's playhead, in step with it, so the new angle's camera is already showing the same frame: cut to it for that moment
+        // (a plain cut, the cameras keep following) and back to the clip player once the new source is in.
+        const cam = cameraInputOf(found.flow, streamId);
+        const bridge = cam !== null && (await programInput(strom, found.flow).catch(() => null)) === found.input;
+        if (bridge) await setProgramInput(strom, found.flow, cam);
+        try {
+          await link.switchSource(sourceOf(tams, streamId));
+          if (bridge) await link.settle();
+        } finally {
+          if (bridge) await setProgramInput(strom, found.flow, found.input).catch(() => undefined);
+        }
         play = (before.speed ?? 0) > 0;
       } else {
-        await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: 'freeze', client_ref: `clip-${req.body.clipId}` });
-        if (play) await link.play(speed);
+        await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: req.body.endAction, client_ref: `clip-${req.body.clipId}` });
+        // The player shows its old source until the new one is decoded: cut to it and play only then, so the clip starts on its first frame.
+        await link.settle();
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
       if (req.body.program) await cutToInput(strom, found.flow, found.input);
+      // A switched angle keeps playing by itself; a new cue starts here.
+      if (play && !sameClip) await link.play(speed);
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }

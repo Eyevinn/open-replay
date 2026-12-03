@@ -20,6 +20,8 @@ export const meterOffset = (viewerWidth: number, pictureWidth: number, meterWidt
 export const BOTH_MARGIN = 118
 /** The space between the two screens: room for the active screen's 3 px frame, 3 px outside the picture. */
 export const SCREEN_GAP = 6
+/** The right column (Library, Output) is never made narrower than this when the screens grow into the room under the panels. */
+export const MIN_RIGHT = 560
 
 /**
  * The width of each screen in Both: half of what is left of the viewer. The height is 16:9 of it.
@@ -80,37 +82,76 @@ export function startFit(app: HTMLElement): () => void {
     // meters and picture(s) are joined, and the group is centred in the panel (mockup: centerVid)
     const centre = () => {
       const pictures = both ? v.offsetWidth * 2 + SCREEN_GAP : v.offsetWidth
-      if (meters) meters.style.marginLeft = `${meterOffset(viewer.clientWidth, pictures, meters.offsetWidth)}px`
+      if (meters) {
+        meters.style.marginLeft = `${meterOffset(viewer.clientWidth, pictures, meters.offsetWidth)}px`
+        // In Both the viewer is taller than the two smaller screens (it keeps the height of one big one): the meter box is as tall as the screens, centred like them.
+        meters.style.height = both ? `${v.offsetHeight}px` : ''
+        meters.style.alignSelf = both ? 'center' : ''
+      }
     }
     if (window.innerWidth <= PHONE_WIDTH) {
       if (pgm) pgm.style.width = ''
       if (prv) prv.style.width = ''
       viewer.style.minHeight = ''
+      main.style.gridTemplateColumns = ''
       if (meters) meters.style.marginLeft = ''
       return
     }
     const maxW = viewer.clientWidth - 96 // room for the meter box (#3) and space either side of the picture
     const padB = parseFloat(getComputedStyle(main).paddingBottom) || 0
-    // In Both the viewer is as tall as one big screen would make it, so the page does not jump on a switch; the
-    // two smaller screens sit in the middle of it. Alone, the picture sets the height itself.
+    // In Both the viewer is only as tall as the two screens and the meter box gets the same height; the room that
+    // frees goes to the panels below. Alone, the picture sets the height itself.
     const sized = both ? viewer : v
-    const bothW = bothScreenWidth(viewer.clientWidth)
+    let bothW = bothScreenWidth(viewer.clientWidth)
     if (both) {
       pgm.style.width = `${bothW}px`
       prv.style.width = `${bothW}px`
     } else {
       viewer.style.minHeight = ''
     }
-    for (let i = 0; i < 4; i++) {
+    const slackNow = () => {
       const ut = app.querySelector('.a-ut')
       const utEnd = ut && ut.lastElementChild ? R(ut.lastElementChild).bottom : 0
       const low = lowestLeft(app)
-      const end = Math.min(R(main).bottom - padB, R(low.panel).bottom) - 16
-      const slack = Math.min(end - R(low.content).bottom, end - utEnd) // the left column's last panel must fit its content, and the Output panel
+      const end = R(main).bottom - padB - 16 // the room under the left column's last panel counts: that panel is as tall as its content, not stretched
+      return Math.min(end - R(low.content).bottom, end - utEnd) // the left column's last panel must fit its content, and the Output panel
+    }
+    // In Both the screens are as wide as the left column allows, so room left under the panels is used by widening the
+    // left column (the screens grow, and so do the boxes around them) instead of leaving it empty. The right column keeps a minimum.
+    main.style.gridTemplateColumns = ''
+    if (both) {
+      const cols = getComputedStyle(main).gridTemplateColumns.split(' ').map(parseFloat)
+      if (cols.length === 2 && cols.every((c) => c > 0)) {
+        const maxExtra = Math.max(0, (cols[1]! - MIN_RIGHT) / 2)
+        // Widening also makes the camera tiles taller, so the gain is measured, not predicted: step until the room left
+        // is small and never negative (a negative one would overflow the window and make the page rescale and flicker).
+        const apply = (extra: number) => {
+          main.style.gridTemplateColumns = extra > 0 ? `${Math.round(cols[0]! + extra * 2)}px minmax(0, 1fr)` : ''
+          bothW = Math.round(bothScreenWidth(viewer.clientWidth))
+          pgm!.style.width = `${bothW}px`
+          prv!.style.width = `${bothW}px`
+          viewer.style.minHeight = `${(bothW * 9) / 16}px`
+          return slackNow()
+        }
+        let extra = 0
+        let slack = apply(0)
+        for (let k = 0; k < 6 && slack > 6 && extra < maxExtra; k++) {
+          extra = Math.min(maxExtra, extra + ((slack * 16) / 9) * 0.5)
+          slack = apply(extra)
+        }
+        // Over: back off until it fits.
+        for (let k = 0; k < 6 && slack < 0 && extra > 0; k++) {
+          extra = Math.max(0, extra + ((slack * 16) / 9) * 0.75 - 1)
+          slack = apply(extra)
+        }
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      const slack = slackNow()
       const h = R(sized).height
       const w = Math.max(Math.min(460, maxW), Math.min(maxW, ((h + slack) * 16) / 9)) // never narrower than 460: shrink the page instead
       if (both) {
-        const target = Math.max((w * 9) / 16, (bothW * 9) / 16)
+        const target = (bothW * 9) / 16
         if (Math.abs(target - h) < 1) break
         viewer.style.minHeight = `${target}px`
       } else {
@@ -186,7 +227,11 @@ export function startSoloFit(app: HTMLElement): () => void {
     if (pgm) pgm.style.width = `${w}px`
     if (prv) prv.style.width = `${w}px`
     const meters = viewer.querySelector<HTMLElement>('.rp-vleft')
-    if (meters) meters.style.marginLeft = `${meterOffset(viewer.clientWidth, both ? w * 2 + SCREEN_GAP : w, meters.offsetWidth)}px`
+    if (meters) {
+      meters.style.marginLeft = `${meterOffset(viewer.clientWidth, both ? w * 2 + SCREEN_GAP : w, meters.offsetWidth)}px`
+      meters.style.height = both ? `${(pgm ?? prv)!.offsetHeight}px` : ''
+      meters.style.alignSelf = both ? 'center' : ''
+    }
   }
   const refit = () => requestAnimationFrame(fit)
   const observer = new ResizeObserver(refit)

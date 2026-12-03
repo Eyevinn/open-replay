@@ -56,10 +56,16 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
     measure()
     return () => ro.disconnect()
   }, [fill])
-  // A poll result is the truth again.
-  useEffect(() => setOptimistic(null), [program, screen])
+  // The camera a loaded clip or playlist entry is shown from. While a clip player is on program, `program` is that player's input, not
+  // a camera, so the outlined tile is this one. A clip only open on the replay playhead (`cursor`) is not on air: the program's camera counts.
+  const shownCamera = sticky.entry ? sticky.entry.camera : sticky.clip && sticky.clip.where !== 'cursor' ? sticky.clip.camera : null
+  const loadedKey = sticky.entry ? `e:${sticky.entry.playlist}:${sticky.entry.clip}` : sticky.clip && sticky.clip.where !== 'cursor' ? `c:${sticky.clip.where}:${sticky.clip.name}` : ''
+  // A poll result is the truth again, and so is a different clip or entry, or the same one shown from another camera.
+  useEffect(() => setOptimistic(null), [program, screen, loadedKey, shownCamera])
 
-  const on = optimistic ?? program
+  // Only while a clip player is on program: a camera the operator cut to wins, whatever is still loaded.
+  const programIsCamera = program !== null && sources.some((x) => x.index === program)
+  const on = optimistic ?? (!programIsCamera && shownCamera !== null && shownCamera >= 0 ? shownCamera : program)
   // The strip keeps its picture's proportions: as wide as the row, or, when the panel is short, as wide as its height allows.
   const stripWidth = !strip ? 0 : fill && height > 0 && width > 0 ? Math.min(width, (height * strip.width) / strip.height) : width
 
@@ -67,8 +73,8 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
     if (screen === 'prv') {
       const clip = sticky.clip
       if (clip?.where === 'prv') {
-        // A clip on PRV: cue it again there with this camera and save it. The picture on PGM is not touched.
-        if (clip.camera === s.index) return
+        // A clip on PRV: point the clip player at this camera, where it stands (the clip's own camera is not changed). The picture on PGM is not touched.
+        if (s.index === on) return // already showing it
         setOptimistic(s.index)
         switchPrvClip(s, clip).then(
           (r) => r.toast && toast(r.toast),

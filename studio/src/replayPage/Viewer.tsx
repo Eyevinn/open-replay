@@ -94,7 +94,13 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
     void Promise.resolve(client.send({ cmd: 'pause' })).catch((e: unknown) => toast(`Could not pause: ${e instanceof Error ? e.message : String(e)}`))
   }
   // Esc closes the clip on the active screen only. Nothing happens, and Esc is not taken, without a clip there.
+  // Enter is the key for the Send to PGM button, so it does something only while that button is drawn. A held key sends once.
   usePageKeys({
+    enter: (e) => {
+      if (!onSendToPgm || mode === 'pgm' || hideScreens) return false
+      if (!e.repeat) onSendToPgm()
+      return undefined
+    },
     escape: () => {
       if (active === 'prv') {
         // PRV's clip is on clip player B (the driven client): leave it as PGM's is left, pause and uncue. Never PGM.
@@ -188,7 +194,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
         </span>
         <span className="rp-angtxt">{angleText(sh.angle, shownSpeed)}</span>
         {!pgm && onSendToPgm && (
-          <button type="button" className="rp-send" title="Put what PRV shows on PGM" onClick={onSendToPgm}>
+          <button type="button" className="rp-send" title="Put what PRV shows on PGM (Enter)" onClick={onSendToPgm}>
             Send to PGM
           </button>
         )}

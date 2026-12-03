@@ -159,15 +159,15 @@ describe('where the overlays render', () => {
 })
 
 describe('the overlay guard', () => {
-  const blocked = [' ', '1', '5', '9', 'j', 'k', 'l', 'i', 'o', 'm', 'J', 'M']
-  const allowed = ['0', 'a', 'Enter']
+  const blocked = [' ', '1', '5', '9', 'j', 'k', 'l', 'i', 'o', 'm', 'J', 'M', 'Enter']
+  const allowed = ['0', 'a']
 
   it('lets every key through while nothing is open', () => {
     expect(isOverlayOpen()).toBe(false)
     for (const key of [...blocked, ...allowed]) expect(isShortcutBlocked({ key })).toBe(false)
   })
 
-  it('blocks Space, 1 to 9, J, K, L, I, O and M while a dialog is open, and only those', () => {
+  it('blocks Space, Enter, 1 to 9, J, K, L, I, O and M while a dialog is open, and only those', () => {
     render(<OverlayHost />)
     act(() => ask({ title: 'Sure?' }, () => {}))
     expect(isOverlayOpen()).toBe(true)

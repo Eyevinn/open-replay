@@ -227,11 +227,11 @@ describe('Send to PGM', () => {
   it('shows a button on the PRV screen that calls onSendToPgm', () => {
     const onSendToPgm = vi.fn()
     setup({ prv, mode: 'both', active: 'prv', onSendToPgm })
-    fireEvent.click(screen.getByTitle('Put what PRV shows on PGM'))
+    fireEvent.click(screen.getByTitle('Put what PRV shows on PGM (Enter)'))
     expect(onSendToPgm).toHaveBeenCalledTimes(1)
   })
   it('has no button without a handler', () => {
     setup({ prv, mode: 'both', active: 'prv' })
-    expect(screen.queryByTitle('Put what PRV shows on PGM')).toBeNull()
+    expect(screen.queryByTitle('Put what PRV shows on PGM (Enter)')).toBeNull()
   })
 })

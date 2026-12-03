@@ -73,8 +73,8 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
     if (screen === 'prv') {
       const clip = sticky.clip
       if (clip?.where === 'prv') {
-        // A clip on PRV: cue it again there with this camera and save it. The picture on PGM is not touched.
-        if (clip.camera === s.index) return
+        // A clip on PRV: point the clip player at this camera, where it stands (the clip's own camera is not changed). The picture on PGM is not touched.
+        if (s.index === on) return // already showing it
         setOptimistic(s.index)
         switchPrvClip(s, clip).then(
           (r) => r.toast && toast(r.toast),

@@ -56,13 +56,36 @@ export async function switchCamera(
   return { toast: null, cut }
 }
 
+let busy: Promise<void> | null = null
+let waiting: (() => Promise<unknown>) | null = null
+
+/** One request at a time, and the last click wins: clicks made while one is in flight are replaced by the newest, which runs after it. */
+function latestWins(job: () => Promise<unknown>): Promise<void> {
+  if (busy) {
+    waiting = job
+    return busy
+  }
+  busy = (async () => {
+    try {
+      await job()
+      while (waiting) {
+        const next = waiting
+        waiting = null
+        await next()
+      }
+    } finally {
+      busy = null
+    }
+  })()
+  return busy
+}
+
 /**
- * A camera click with PRV active and a clip on PRV's clip player: the clip is cued again there with the new camera, then its camera
- * is saved. PRV is not on air, so cueing it is allowed. Nothing happens when the clip already has that camera.
+ * A camera click with PRV active and a clip on PRV's clip player: the player is pointed at that camera where it stands, so the
+ * clip keeps playing from the same moment. The clip's own camera is not changed: saving another angle is a separate action.
+ * Rapid clicks do not queue up: the last one wins.
  */
 export async function switchPrvClip(source: ReplaySource, clip: NonNullable<Sticky['clip']>): Promise<{ toast: string | null }> {
-  if (clip.camera === source.index) return { toast: null }
-  await clip.recue?.(source.index)
-  clip.save(source.index)
-  return { toast: `${clip.name}: ${source.label}` }
+  await latestWins(async () => void (await clip.recue?.(source.index)))
+  return { toast: null }
 }

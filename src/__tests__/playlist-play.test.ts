@@ -530,6 +530,17 @@ describe('cue a clip with program: the player goes on air held on the first fram
     expect(mock.commands.find((c) => c['cmd'] === 'cue')).toMatchObject({ end_action: 'loop' });
   });
 
+  it('runs a clip past its Out by the seconds after it is given', async () => {
+    const { a: clipId } = await library();
+    const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });
+    await put({ clipId, program: true });
+    const plain = BigInt(((mock.commands.find((c) => c['cmd'] === 'cue') as { out: { t: string } }).out.t));
+    mock.commands.length = 0;
+    await put({ clipId, program: true, secondsAfter: 2 });
+    const later = BigInt(((mock.commands.find((c) => c['cmd'] === 'cue') as { out: { t: string } }).out.t));
+    expect(later - plain).toBe(2_000_000_000n);
+  });
+
   it('bridges an angle change with a cut to that camera, so the picture does not freeze, and returns to the clip player', async () => {
     const { a: clipId } = await library();
     const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });

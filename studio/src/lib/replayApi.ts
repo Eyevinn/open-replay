@@ -171,10 +171,10 @@ export const playPlaylist = (groupId: string, playlistId: string, p: PlayerId = 
 export const stopPlaylist = (groupId: string, p: PlayerId = 'a') => api<PlaylistRun>(`${path(groupId)}/playlist${player(p)}`, { method: 'DELETE' })
 
 /** Put a clip on a clip player: from its own camera, or another camera at the same range. It waits on its first frame unless `play`. */
-export const cueClip = (groupId: string, clipId: string, o: { streamId?: string; play?: boolean; speed?: number; player?: PlayerId; program?: boolean; keepPosition?: boolean; endAction?: 'freeze' | 'live' | 'loop' } = {}) =>
+export const cueClip = (groupId: string, clipId: string, o: { streamId?: string; play?: boolean; speed?: number; player?: PlayerId; program?: boolean; keepPosition?: boolean; endAction?: 'freeze' | 'live' | 'loop'; secondsAfter?: number } = {}) =>
   api<{ player: PlayerId; clipId: string; streamId: string; playing: boolean }>(`${path(groupId)}/clip${player(o.player ?? 'a')}`, {
     method: 'PUT',
     // `program` cuts the player to the flow's program once the clip is cued.
-    json: { clipId, ...(o.streamId ? { streamId: o.streamId } : {}), play: o.play ?? false, ...(o.speed ? { speed: o.speed } : {}), ...(o.program ? { program: true } : {}), ...(o.keepPosition ? { keepPosition: true } : {}), ...(o.endAction && o.endAction !== 'freeze' ? { endAction: o.endAction } : {}) },
+    json: { clipId, ...(o.streamId ? { streamId: o.streamId } : {}), play: o.play ?? false, ...(o.speed ? { speed: o.speed } : {}), ...(o.program ? { program: true } : {}), ...(o.keepPosition ? { keepPosition: true } : {}), ...(o.endAction && o.endAction !== 'freeze' ? { endAction: o.endAction } : {}), ...(o.secondsAfter ? { secondsAfter: o.secondsAfter } : {}) },
   })
 export const clearClip = (groupId: string, p: PlayerId = 'a') => api<{ cleared: boolean }>(`${path(groupId)}/clip${player(p)}`, { method: 'DELETE' })

@@ -218,3 +218,42 @@ describe('stickyFor', () => {
     expect(stickyFor(base({ pgmClip: c(1, 'gone') })).clip?.camera).toBeNull()
   })
 })
+
+describe('the outlined tile while a clip player is on program', () => {
+  const CLIP_PLAYER = 3 // after the cameras 0 to 2: a clip player's input is not a camera tile
+  const on = () => [0, 1, 2].filter((i) => tile(i).className.split(' ').includes('on'))
+
+  it('outlines the camera the loaded clip is shown from', () => {
+    render(<Angles groupId="g" sources={sources} strip={stripFor(sources)} program={CLIP_PLAYER} screen="prv" sticky={clip('prv', 1)} />)
+    expect(on()).toEqual([1])
+  })
+
+  it('moves the outline to the next clip\'s camera, also after an angle was clicked on the one before', async () => {
+    const recue = vi.fn(async () => {})
+    const view = render(<Angles groupId="g" sources={sources} strip={stripFor(sources)} program={CLIP_PLAYER} screen="prv" sticky={clip('prv', 0, recue)} />)
+    expect(on()).toEqual([0])
+    fireEvent.click(tile(2)) // changes the angle of clip 1: outlined at once, before the poll
+    await waitFor(() => expect(recue).toHaveBeenCalledWith(2))
+    expect(on()).toEqual([2])
+    // The next clip is loaded, from camera 1: the click's leftover must not keep camera 2 outlined.
+    view.rerender(<Angles groupId="g" sources={sources} strip={stripFor(sources)} program={CLIP_PLAYER} screen="prv" sticky={{ entry: null, clip: { name: 'Clip 6', camera: 1, where: 'prv', save: save('clip'), recue } }} />)
+    expect(on()).toEqual([1])
+  })
+
+  it('outlines the camera of the playlist entry that is playing, and follows it to the next entry', () => {
+    const view = render(<Angles groupId="g" sources={sources} strip={stripFor(sources)} program={CLIP_PLAYER} sticky={entry(2)} />)
+    expect(on()).toEqual([2])
+    view.rerender(<Angles groupId="g" sources={sources} strip={stripFor(sources)} program={CLIP_PLAYER} sticky={{ clip: null, entry: { clip: 'Clip 4', playlist: 'Goals', camera: 0, save: save('entry') } }} />)
+    expect(on()).toEqual([0])
+  })
+
+  it('leaves a camera the operator cut to outlined, whatever is still loaded', () => {
+    render(<Angles groupId="g" sources={sources} strip={stripFor(sources)} program={2} screen="prv" sticky={clip('prv', 1)} />)
+    expect(on()).toEqual([2])
+  })
+
+  it('does not take a clip that is only open on the playhead for the picture', () => {
+    render(<Angles groupId="g" sources={sources} strip={stripFor(sources)} program={2} sticky={clip('cursor', 0)} />)
+    expect(on()).toEqual([2])
+  })
+})

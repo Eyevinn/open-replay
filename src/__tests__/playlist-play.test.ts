@@ -504,6 +504,15 @@ describe('cue a clip with program: the player goes on air held on the first fram
     expect(mock.commands[0]).toMatchObject({ source: 'tams+https://gw.test/flows/cam-2' });
   });
 
+  it('plays a new clip only once its source has been switched to, so it starts on its first frame', async () => {
+    const { a: clipId } = await library();
+    mock.pendingStates = 3; // Strom is still fetching the new source for three state reads
+    const res = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId, program: true, play: true } });
+    expect(res.statusCode).toBe(200);
+    expect(mock.pendingAtPlay).toBe(0);
+    expect(mock.commands.map((c) => c['cmd'])).toEqual(['cue', 'follow', 'play']);
+  });
+
   it('makes the cameras follow a clip on program', async () => {
     const { a: clipId } = await library();
     await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId, program: true } });

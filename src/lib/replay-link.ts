@@ -72,6 +72,20 @@ export class StromReplayLink implements ReplayLink {
     await this.command({ cmd: 'pause' });
   }
 
+  /**
+   * Strom's `cue {source}` returns at once; the player then fetches and decodes the new source and shows its last picture until it
+   * has the frame. A `play` sent before that runs the clip's clock while the old picture is still on screen, so the clip starts late.
+   * This waits until the switch is done. It gives up after `timeoutMs` (Strom itself gives up at 10 s) and does not fail.
+   */
+  async settle(timeoutMs = 8000, pollMs = 100): Promise<void> {
+    const until = Date.now() + timeoutMs;
+    while (Date.now() < until) {
+      const s = await this.state().catch(() => null);
+      if (!s?.switching) return;
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+  }
+
   async state(): Promise<ClipPlayerState> {
     const r = await this.strom.request(`${this.base}/state`);
     if (!r.ok) throw new Error(`Strom answered ${r.status}`);
@@ -117,7 +131,9 @@ export function readClipState(body: Record<string, unknown>): ClipPlayerState {
   const q = obj(body['queue']);
   const motion = obj(body['motion']);
   const cue = obj(motion?.['cue']);
+  const angles = Array.isArray(body['angles']) ? (body['angles'] as unknown[]) : [];
   return {
+    switching: angles.some((a) => obj(a)?.['pending_source'] != null),
     currentRef: str(q?.['clip_ref']),
     queued: num(q?.['waiting']),
     speed: num(motion?.['speed']),

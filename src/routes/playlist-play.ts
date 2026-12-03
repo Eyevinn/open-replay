@@ -295,19 +295,24 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     await release(groupId, player);
     const link = new StromReplayLink(strom, found.flowId, found.group);
     let play = req.body.play;
+    let sameClip = false;
     try {
       // Another angle of the clip it holds: Strom switches the player's source where it stands, with no new cue, seek or play,
       // so the picture is not flushed and the clip does not move.
       const before = req.body.keepPosition ? await link.state().catch(() => null) : null;
       if (before?.currentRef === `clip-${req.body.clipId}`) {
+        sameClip = true;
         await link.switchSource(sourceOf(tams, streamId));
         play = (before.speed ?? 0) > 0;
       } else {
         await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: 'freeze', client_ref: `clip-${req.body.clipId}` });
-        if (play) await link.play(speed);
+        // The player shows its old source until the new one is decoded: cut to it and play only then, so the clip starts on its first frame.
+        await link.settle();
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
       if (req.body.program) await cutToInput(strom, found.flow, found.input);
+      // A switched angle keeps playing by itself; a new cue starts here.
+      if (play && !sameClip) await link.play(speed);
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }

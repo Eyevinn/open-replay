@@ -21,7 +21,7 @@ export const BOTH_MARGIN = 118
 /** The space between the two screens: room for the active screen's 3 px frame, 3 px outside the picture. */
 export const SCREEN_GAP = 6
 /** The right column (Library, Output) is never made narrower than this when the screens grow into the room under the panels. */
-export const MIN_RIGHT = 440
+export const MIN_RIGHT = 560
 
 /**
  * The width of each screen in Both: half of what is left of the viewer. The height is 16:9 of it.

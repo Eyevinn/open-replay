@@ -48,5 +48,6 @@ pnpm studio:typecheck && pnpm studio:build && pnpm studio:test   # from the repo
   code, commits, issues or pull requests. Keys live in the backend's `.env`, never in the Studio.
 - Minimise dependencies. Add a library only when it does real work, and say why in the pull request.
 - No two module files in a folder may have names that differ only in case or only in the extension (`CardRows.tsx` and `cardRows.ts` was one). On macOS and Windows an import then resolves to the wrong file, while Linux CI passes. A component keeps its PascalCase name and its logic gets a distinct name (`cardRowsModel.ts`). `src/fileNames.test.ts` checks it.
+- Brand files (favicon set, `apple-touch-icon.png`, `site.webmanifest`, the icon SVGs, `wordmark-light.svg`) live in `public/` and are served from the site root. Use them as they are: never redraw, recolour or replace the logo. A new brand file is added there by a person.
 - Times from Strom are nanosecond strings on the group axis: read them with `BigInt`, never as a JSON number.
 - Never push to `main` without a pull request when working as the dev team; the owner may push directly.

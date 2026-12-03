@@ -80,7 +80,12 @@ export function startFit(app: HTMLElement): () => void {
     // meters and picture(s) are joined, and the group is centred in the panel (mockup: centerVid)
     const centre = () => {
       const pictures = both ? v.offsetWidth * 2 + SCREEN_GAP : v.offsetWidth
-      if (meters) meters.style.marginLeft = `${meterOffset(viewer.clientWidth, pictures, meters.offsetWidth)}px`
+      if (meters) {
+        meters.style.marginLeft = `${meterOffset(viewer.clientWidth, pictures, meters.offsetWidth)}px`
+        // In Both the viewer is taller than the two smaller screens (it keeps the height of one big one): the meter box is as tall as the screens, centred like them.
+        meters.style.height = both ? `${v.offsetHeight}px` : ''
+        meters.style.alignSelf = both ? 'center' : ''
+      }
     }
     if (window.innerWidth <= PHONE_WIDTH) {
       if (pgm) pgm.style.width = ''
@@ -186,7 +191,11 @@ export function startSoloFit(app: HTMLElement): () => void {
     if (pgm) pgm.style.width = `${w}px`
     if (prv) prv.style.width = `${w}px`
     const meters = viewer.querySelector<HTMLElement>('.rp-vleft')
-    if (meters) meters.style.marginLeft = `${meterOffset(viewer.clientWidth, both ? w * 2 + SCREEN_GAP : w, meters.offsetWidth)}px`
+    if (meters) {
+      meters.style.marginLeft = `${meterOffset(viewer.clientWidth, both ? w * 2 + SCREEN_GAP : w, meters.offsetWidth)}px`
+      meters.style.height = both ? `${(pgm ?? prv)!.offsetHeight}px` : ''
+      meters.style.alignSelf = both ? 'center' : ''
+    }
   }
   const refit = () => requestAnimationFrame(fit)
   const observer = new ResizeObserver(refit)

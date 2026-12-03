@@ -106,7 +106,7 @@ describe('resolveCameras', () => {
     expect((await resolveCameras(store({ [`/flows?tag.production=${PRODUCTION}`]: [] }), productionSet)).problems).toEqual(['No stream in the store carries this tag.']);
     const flows = Array.from({ length: 15 }, (_, i) => multi(`f${i}`, i, `Cam ${i}`));
     const { problems } = await resolveCameras(store({ [`/flows?tag.production=${PRODUCTION}`]: flows }), productionSet);
-    expect(problems[0]).toMatch(/at most 14 cameras; this set has 15/);
+    expect(problems[0]).toMatch(/at most 10 cameras; this set has 15/);
   });
 });
 
@@ -247,7 +247,7 @@ const SRT = 'srt://127.0.0.1:5030?mode=caller';
 /** A Strom that records what it is asked, answers a flow list from what was created, and reports a moving group so the live call ends at once. */
 function fakeStrom() {
   const calls: { path: string; method: string; json?: unknown }[] = [];
-  let created: { blocks: unknown[] } | null = null;
+  const created: { id: string; blocks: unknown[] }[] = [];
   const strom = {
     url: 'http://strom.test',
     authHeaders: {},
@@ -255,10 +255,12 @@ function fakeStrom() {
       const method = init?.method ?? 'GET';
       calls.push({ path, method, json: init?.json });
       if (path === '/api/flows' && method === 'POST') {
-        created = init!.json as { blocks: unknown[] };
-        return { ok: true, status: 200, body: { flow: { id: 'flow-1' } } };
+        const id = `flow-${created.length + 1}`;
+        created.push({ id, blocks: (init!.json as { blocks: unknown[] }).blocks });
+        return { ok: true, status: 200, body: { flow: { id } } };
       }
-      if (path === '/api/flows') return { ok: true, status: 200, body: { flows: created ? [{ id: 'flow-1', gst_state: 'Playing', blocks: created.blocks }] : [] } };
+      if (path === '/api/flows') return { ok: true, status: 200, body: { flows: created.map((f) => ({ id: f.id, gst_state: 'Playing', blocks: f.blocks })) } };
+      if (path.endsWith('/strip-layout')) return { ok: true, status: 200, body: { width: 960, height: 270, columns: 2, rows: 1, tiles: [0, 1].map((i) => ({ input: i, x: i * 480, y: 0, width: 480, height: 270 })) } };
       return { ok: true, status: 200, body: { program_input: 0, preview_input: 1, range: { start: { t: '1' }, live_edge: { t: '9' } }, motion: { speed: 1, live: true, cursor: { at: { t: '5' } } } } };
     },
   } as unknown as StromClient;
@@ -435,7 +437,7 @@ describe('a replay that is not kept', () => {
 });
 
 describe('starting a replay from a set', () => {
-  const ready = { oscAccessToken: 'tok', prvRetryMs: 0 };
+  const ready = { oscAccessToken: 'tok' };
 
   it('answers 503 without Strom', async () => {
     const app = await buildServer(base, fakeDb(), services(twoCameras()));
@@ -513,17 +515,41 @@ describe('starting a replay from a set', () => {
     }
   });
 
-  it('puts the second camera in PRV on clip player B once the replay can play, so PRV has a time of its own from the start', async () => {
+  it('starts a PRV flow too: the same cameras in a replay group of its own, and no SRT output', async () => {
+    const { strom, calls } = fakeStrom();
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
+    const set = (await create(app)).json();
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } })).statusCode).toBe(200);
+    const built = calls.filter((c) => c.path === '/api/flows' && c.method === 'POST').map((c) => c.json as { name: string; blocks: { id: string; properties: Record<string, unknown> }[] });
+    expect(built.map((f) => f.name)).toEqual(['Open Replay: Cup final', 'Open Replay: Cup final (PRV)']);
+    const prv = built[1]!;
+    expect(prv.blocks.find((b) => b.id === 'cam2')!.properties['source']).toBe('tams+https://tams.test/flows/f-b');
+    expect(prv.blocks.find((b) => b.id === 'cam1')!.properties['group']).toBe(`studio-${set.id}-prv`);
+    expect(prv.blocks.map((b) => b.id)).not.toContain('srt_air');
+    expect(calls.some((c) => c.path === '/api/flows/flow-2/start' && c.method === 'POST')).toBe(true);
+    // Both flows can be asked about by group id: PRV's by the id with the suffix, with the same camera keys.
+    const status = (await app.inject(`/api/v1/groups/${set.id}-prv/playback`)).json();
+    expect(status).toMatchObject({ running: true, flowId: 'flow-2', srtUri: null, outdated: false });
+    expect(status.cameras.map((c: { key: string | null }) => c.key)).toEqual(['video_in_0', 'video_in_1']);
+  });
+
+  it('takes the PGM flow down again when the PRV flow cannot be started', async () => {
+    const { strom, calls } = fakeStrom();
+    const real = strom.request.bind(strom);
+    (strom as unknown as { request: typeof strom.request }).request = async (path, init) => (path === '/api/flows/flow-2/start' ? { ok: false, status: 500, body: {} } : real(path, init));
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
+    const set = (await create(app)).json();
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } })).statusCode).toBeGreaterThanOrEqual(500);
+    expect(calls.some((c) => c.path === '/api/flows/flow-1' && c.method === 'DELETE')).toBe(true);
+  });
+
+  it('stops both flows when the replay is stopped, from either id', async () => {
     const { strom, calls } = fakeStrom();
     const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
     const set = (await create(app)).json();
     await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
-    const cueOnB = () => calls.find((c) => c.method === 'POST' && c.path.endsWith(`/studio-${set.id}-b/command`) && (c.json as { cmd?: string }).cmd === 'cue');
-    // The start waits two seconds before it first looks at the replay (goLiveWhenReady), then puts PRV on a camera.
-    await vi.waitFor(() => expect(cueOnB()).toBeDefined(), { timeout: 6000 });
-    expect(cueOnB()!.json).toMatchObject({ cmd: 'cue', source: 'tams+https://tams.test/flows/f-b', client_ref: 'prv-camera-1' });
-    // ... and clip player B is put in the preview mixer, input 3 after two cameras and clip player A.
-    await vi.waitFor(() => expect(calls.some((c) => c.path.includes('/blocks/pvw/transition') && (c.json as { to_input?: number }).to_input === 3)).toBe(true));
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/groups/${set.id}/playback` })).statusCode).toBe(200);
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path).sort()).toEqual(['/api/flows/flow-1', '/api/flows/flow-2']);
   });
 
   it('gives no camera keys once the running flow is not the one the set started', async () => {

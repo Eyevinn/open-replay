@@ -85,9 +85,9 @@ vi.mock('../lib/api', () => {
   }
   return { api, ApiError, API_URL: 'http://api.test' }
 })
-vi.mock('../lib/replayApi', async (orig) => ({ ...(await orig<typeof import('../lib/replayApi')>()), setPreview: vi.fn(), take: vi.fn(), cutToProgram: vi.fn() }))
+vi.mock('../lib/replayApi', async (orig) => ({ ...(await orig<typeof import('../lib/replayApi')>()), cutToProgram: vi.fn() }))
 
-import { cutToProgram, setPreview, take } from '../lib/replayApi'
+import { cutToProgram } from '../lib/replayApi'
 import { ApiError } from '../lib/api'
 import { actions, loadLibrary, useData } from '../state/store'
 import { replaySetsApi } from '../lib/replaySetsApi'
@@ -159,19 +159,17 @@ describe('playing a playlist (part B)', () => {
     fireEvent.click(playBtn())
     await vi.waitFor(() => expect(playBtn().textContent).toContain('Stop'))
     expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toEqual([
-      { method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', preview: false, program: true, secondsAfter: 1 } },
+      { method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', program: true, secondsAfter: 1 } },
     ])
   })
   it('a double-click on row N starts from entry N (startIndex), cut to program; Play playlist sends none', async () => {
-    vi.mocked(take).mockReset()
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     fireEvent.doubleClick(rows()[2]!.querySelector('.thumb')!)
     await vi.waitFor(() => expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toHaveLength(1))
     const puts = calls('PUT').filter((c) => c.path.includes('/playback/'))
-    expect(puts).toEqual([{ method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', preview: false, program: true, secondsAfter: 1, startIndex: 2 } }])
-    expect(take).not.toHaveBeenCalled()
+    expect(puts).toEqual([{ method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', program: true, secondsAfter: 1, startIndex: 2 } }])
   })
   it('a double-click on row 0 leaves startIndex out', async () => {
     await setup()
@@ -179,7 +177,7 @@ describe('playing a playlist (part B)', () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     fireEvent.doubleClick(rows()[0]!.querySelector('.thumb')!)
     await vi.waitFor(() => expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toHaveLength(1))
-    expect(calls('PUT').find((c) => c.path.includes('/playback/'))!.json).toEqual({ playlistId: 'p1', preview: false, program: true, secondsAfter: 1 })
+    expect(calls('PUT').find((c) => c.path.includes('/playback/'))!.json).toEqual({ playlistId: 'p1', program: true, secondsAfter: 1 })
   })
   it('a double-click on the name renames and does not play; on a button it does not play either', async () => {
     await setup()
@@ -192,25 +190,20 @@ describe('playing a playlist (part B)', () => {
     await act(async () => {})
     expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toEqual([])
   })
-  it('a playlist start on PGM asks the backend to cut it to program: no Take, so what PRV shows is not swapped (#42)', async () => {
-    vi.mocked(take).mockReset()
+  it('a playlist start asks the backend to cut it to the flow\'s program, and sends no preview (ADR-0013)', async () => {
     await setup()
     await loaded()
     fireEvent.click(playBtn())
     await vi.waitFor(() => expect(playBtn().textContent).toContain('Stop'))
-    expect(take).not.toHaveBeenCalled()
-    expect(setPreview).not.toHaveBeenCalled()
-    expect(calls('PUT').find((c) => c.path.includes('/playback/playlist'))!.json).toMatchObject({ program: true, preview: false })
+    expect(calls('PUT').find((c) => c.path.includes('/playback/playlist'))!.json).toEqual({ playlistId: 'p1', program: true, secondsAfter: 1 })
     expect(toastText()).toBe('')
   })
-  it('a refused start (409) does not take', async () => {
-    vi.mocked(take).mockReset()
+  it('a refused start (409) says why', async () => {
     srv.refuse = 'Not now.'
     await setup()
     await loaded()
     fireEvent.click(playBtn())
     await vi.waitFor(() => expect(toastText()).toBe('Not now.'))
-    expect(take).not.toHaveBeenCalled()
   })
   it('Stop sends DELETE and the button reads Play playlist again', async () => {
     run({ index: 0 })
@@ -438,8 +431,6 @@ beforeEach(() => {
   program = 0
   localStorage.clear()
   resetOverlays()
-  vi.mocked(setPreview).mockClear()
-  vi.mocked(take).mockClear()
 })
 afterEach(() => {
   cleanup()
@@ -1124,7 +1115,6 @@ describe('footer', () => {
     expect(nextText()).toBe('Next: –')
     fireEvent.click(document.querySelector('#cuePl')!)
     await vi.waitFor(() => expect(toastText()).toBe('Cued Clip 1. Space rolls it.'))
-    expect(setPreview).not.toHaveBeenCalled() // cam-1 is on program already
     expect(send.mock.calls[0]![0]).toMatchObject({ cmd: 'cue', in: { t: ns(100) } })
   })
 })

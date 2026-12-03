@@ -4,7 +4,7 @@ import { href } from '../app/router'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { clippingFor, marksFor, useScreenPlayers } from './screens'
 import { useClipping } from './useClipping'
-import { useMarks } from './useMarks'
+import { playheadT, useMarks } from './useMarks'
 import type { Clip } from '../model'
 import { diffMs } from '../lib/replayV3/ns'
 import { startFit, startSoloFit } from './layout'
@@ -13,7 +13,6 @@ import { usePanels } from './usePanels'
 import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
 import { Angles, type AnglesProps } from './Angles'
-import { TakeButton, type TakeProps } from './TakeButton'
 import { useViewScreens, type ViewScreens } from './viewScreens'
 import { ViewSwitch } from './ViewSwitch'
 import { Viewer, type ViewerProps } from './Viewer'
@@ -25,7 +24,7 @@ import type { SideTab } from './clipsTabLogic'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { actions, useData } from '../state/store'
 import { stickyFor } from './stickyLogic'
-import { cueClip, stopReplay, type ReplayStatus } from '../lib/replayApi'
+import { cueClip, cutToProgram, stopReplay, type ReplayStatus } from '../lib/replayApi'
 import { playSpeed } from './clipsTabLogic'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
 import { ask, toast } from './overlays/overlayStore'
@@ -54,13 +53,13 @@ export function ReplayPage({
   previewUrl = null,
   angle = null,
   angles,
-  take,
+  prvAngles,
   quick,
   side,
   output,
   session,
   clientB = null,
-  prvPlayerId = 'b',
+  prvPlayerId = 'a',
   pgmPlayerId = null,
   programClient,
   prvClient,
@@ -76,13 +75,12 @@ export function ReplayPage({
   client: ReplayV3Client
   /** WHEP address of the program video (`programUrl` of the replay status), and the name of the camera on air. */
   programUrl?: string | null
-  /** WHEP address of the preview video (`previewUrl` of the replay status). */
+  /** WHEP address of PRV's video: the program of the PRV flow. */
   previewUrl?: string | null
   angle?: string | null
-  /** The Angles row's cameras and the camera on program; without it the panel stays empty. */
+  /** The Angles row's cameras and the camera on program; without it the panel stays empty. With PRV selected the row shows `prvAngles`: PRV's own flow (ADR-0013). */
   angles?: AnglesProps
-  /** Take (preview to program) in the header; without it there is no button. */
-  take?: TakeProps
+  prvAngles?: AnglesProps
   /** The Quick replay / clip panel and the Last clip card (#8); without it the panel stays empty. */
   quick?: QuickProps
   /** The right-hand panel's tabs and the Clips tab (#9); without it the panel stays empty. */
@@ -91,29 +89,30 @@ export function ReplayPage({
   output?: { playlist: PlaylistCtl | null; tab: SideTab }
   /** The running replay, for the header's Stop replay and Restart replay (#38); without it the header has neither. */
   session?: ReplaySession
-  /** The replay client of PRV's clip player, when it has one (#41): clip player B normally, clip player A while B is on program (ADR-0007). Named for B, its usual owner. */
+  /** The replay client of the clip player a clip is cued on in PRV's flow (ADR-0013): the one on PRV's program already, else A. */
   clientB?: ReplayV3Client | null
-  /** Which clip player `clientB` is: the one a clip is cued on for PRV. Default B. */
-  prvPlayerId?: 'a' | 'b'
-  /** The clip player PGM cues and plays clips on (the one on program, else A). Null on a replay without clip players: PGM then cues on the cameras. */
-  pgmPlayerId?: 'a' | 'b' | null
-  /** The player that feeds PGM now, when that is not the cameras' (`client`): clip player A or B on program (ADR-0007). */
+  /** Which clip player `clientB` is: the flow's one, `a`. */
+  prvPlayerId?: 'a'
+  /** The clip player PGM cues and plays clips on (the one on PGM's program, else A). Null on a replay without clip players: PGM then cues on the cameras. */
+  pgmPlayerId?: 'a' | null
+  /** The player that feeds PGM now, when that is not the cameras' (`client`): clip player A or B on PGM's program. */
   programClient?: ReplayV3Client
-  /** The player that feeds PRV: null when PRV shows the same group as PGM (it then mirrors PGM). Left out: clip player B when `prvClip` or `prvCamera` says so. */
+  /** The player that feeds PRV now: its own flow's cameras, or one of its clip players. Null without a PRV flow (the page then has no PRV controls of its own). */
   prvClient?: ReplayV3Client | null
-  /** A clip is on PRV (clip player B) from the start. A double-click on a clip in the Clips tab puts one there (#42). */
+  /** A clip is on PRV from the start. A double-click on a clip in the Clips tab puts one there (#42). */
   prvClip?: boolean
-  /** PRV shows a camera at a time of its own on clip player B (ADR-0007): its controls drive B, but the whole-recording cue it holds is not a clip. */
+  /** PRV shows one of its cameras, not a clip: its controls drive PRV's cameras, which hold no clip. */
   prvCamera?: boolean
-  /** PRV can be given a clip: false when it has no clip player free, because loading one on the player that is on program would cue the program. */
+  /** PRV can be given a clip: false when its flow has no clip player. */
   prvCanLoad?: boolean
   /** The view mode and the selected screen, when the parent needs them too (the playlist's run follows the selected screen). Left out: the page holds them. */
   screens?: ViewScreens
   /**
-   * PRV's own part of the page (#41): the group, the camera in preview (its stream id and its name for the picture),
-   * and what happens when PRV saves a clip. Without it PRV has no Mark In / Out, no M and no camera name of its own.
+   * PRV's own part of the page (#41): the group (the library's), the group id that addresses PRV's flow in the API, the camera on
+   * PRV (its stream id and its name for the picture), and what happens when PRV saves a clip. Without it PRV has no Mark In / Out, no M
+   * and no camera name of its own.
    */
-  prv?: { groupId: string; streamId: () => string | null; angle: string | null; onSaved?: (clip: Clip) => void }
+  prv?: { groupId: string; flowGroupId?: string; streamId: () => string | null; angle: string | null; onSaved?: (clip: Clip) => void }
   /** A popped-out window (#47): only this panel, under a small header with its panel name and a PRV / PGM switch. No rail, no zoom, nothing saved. */
   panel?: PanelId
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
@@ -134,8 +133,8 @@ export function ReplayPage({
   // The clip put on PGM's clip player (Cue or Play with PGM selected) while that player is on program (#57): a camera click saves its camera and
   // leaves the picture alone, since a player on program is never cued again (ADR-0002).
   const [pgmClipId, setPgmClipId] = useState<string | null>(null)
-  // A clip loaded in PRV by a double-click makes clip player B PRV's player at once, before the status says B is in preview.
-  const prvPlayer = prvClipId !== null ? clientB : prvClient !== undefined ? prvClient : prvClip || prvCamera ? clientB : null
+  // A clip loaded in PRV by a double-click makes its clip player PRV's player at once, before the status says that player is on PRV's program.
+  const prvPlayer = prvClipId !== null ? clientB : prvClient !== undefined ? prvClient : prvClip ? clientB : null
   const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active })
   const { view, speed, setSpeed } = players.pgm
   const drive = players.active
@@ -149,9 +148,10 @@ export function ReplayPage({
   }, [prvClipId, prvClipping.open])
   const loadInPrv = async (clip: Clip, o: { play?: boolean; speed?: number } = {}) => {
     if (!prv) return void toast('PRV is not available here')
-    if (!prvCanLoad) return void toast('PRV has no free clip player to load a clip on.')
+    if (!prvCanLoad) return void toast('PRV has no clip player to load a clip on.')
     try {
-      await cueClip(clip.groupId, clip.id, { player: prvPlayerId, play: o.play ?? false, speed: o.speed }) // PRV's clip player, held on its first frame (or playing), in preview
+      // PRV's own flow (ADR-0013): the clip is cued on its clip player and cut to PRV's program, held on its first frame (or playing). PGM is not touched.
+      await cueClip(prv.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, play: o.play ?? false, speed: o.speed, program: true })
     } catch (e) {
       return void toast(`Could not load the clip in PRV: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -162,16 +162,38 @@ export function ReplayPage({
     else screens.activate('prv')
   }
   const prvLoad: PrvLoad = { load: loadInPrv, open: prvClipping.open, leave: prvClipping.leave }
-  // Cue goes where the operator is working, and always on a clip player, never on the cameras' group (that froze the tiles and showed
-  // through in PRV). With PRV selected the clip is held on its first frame on PRV's player, and Take puts it on air. With PGM selected
-  // it is held on its first frame on PGM's player, which is cut to program; PRV is not touched. A replay without clip players has
-  // no player to cue on, so it is cued on the cameras as before.
+  // Send to PGM: PGM goes to what PRV shows, so that the operator who found a moment in PRV can put it on air. A clip on PRV is cued on PGM's
+  // clip player, held on its first frame (Space rolls it). A camera is cut to program and PGM's cameras are parked on PRV's frame. PRV is not touched.
+  const sendToPgm = async () => {
+    if (!prv) return
+    try {
+      const clip = prvClipping.open
+      if (clip && pgmPlayerId) {
+        await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, streamId: prv.streamId() ?? undefined, play: false, program: true })
+        setPgmClipId(clip.id)
+        return void toast(`Cued ${clip.name} on PGM. Space rolls it.`)
+      }
+      const stream = prv.streamId()
+      const index = stream && angles?.indexOfStream ? angles.indexOfStream(stream) : null
+      const t = playheadT(players.prv.view)
+      if (index === null || index === undefined || !t) return void toast('PRV has no camera or clip to send yet')
+      await cutToProgram(prv.groupId, index)
+      angles?.onProgram?.(index)
+      await client.send({ cmd: 'seek', to: { t }, speed: 0 })
+      toast(`PGM is on ${prv.angle ?? 'the camera'} at the PRV frame. Space rolls it.`)
+    } catch (e) {
+      toast(`Could not send to PGM: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  // Cue goes where the operator is working, and always on a clip player, never on the cameras' group (that froze the tiles). With PRV
+  // selected the clip is held on its first frame on PRV's own flow, and Send to PGM puts it on air. With PGM selected it is held on its first
+  // frame on PGM's player, which is cut to program; PRV is not touched. A replay without clip players has no player to cue on, so it is cued
+  // on the cameras as before.
   const cueHere = async (clip: Clip) => {
     if (screens.active === 'prv' && prv && clientB) {
-      // PRV has no free clip player: cueing on the cameras instead would cut the program away from what is on air.
-      if (!prvCanLoad) return void toast('PRV has no free clip player to cue on.')
+      if (!prvCanLoad) return void toast('PRV has no clip player to cue on.')
       await loadInPrv(clip)
-      return void toast(`Cued ${clip.name} in PRV. Space rolls it, Take puts it on air.`)
+      return void toast(`Cued ${clip.name} in PRV. Space rolls it, Send to PGM puts it on air.`)
     }
     if (pgmPlayerId) {
       try {
@@ -185,10 +207,14 @@ export function ReplayPage({
     await viewer.clipping?.openClip(clip)
     toast(`Cued ${clip.name}. Space rolls it.`)
   }
-  // A clip's Play button always plays on PGM's clip player, cut to program, whichever screen is selected (#20); PRV is not touched. It never
-  // goes through the cameras' group (that made every tile play its angle of the clip). Returns false on a replay without clip players,
-  // where the Clips tab plays through the cameras as before.
+  // A clip's Play button plays on the selected screen's own flow (ADR-0013): PRV's clip player with PRV selected, PGM's, cut to program, with PGM
+  // selected. The other screen is not touched. It never goes through the cameras' group (that made every tile play its angle of the clip).
+  // Returns false on a replay without clip players, where the Clips tab plays through the cameras as before.
   const playHere = async (clip: Clip): Promise<boolean> => {
+    if (screens.active === 'prv' && prv && clientB) {
+      await loadInPrv(clip, { play: true, speed: Math.min(1, playSpeed(players.prv.speed)) })
+      return true
+    }
     if (!pgmPlayerId) return false
     const speed = Math.min(1, playSpeed(players.pgm.speed))
     try {
@@ -282,7 +308,7 @@ export function ReplayPage({
 
   const progPanel = (
     <section className="rp-panel" id="prog">
-              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} onSendToPgm={prv ? () => void sendToPgm() : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
     </section>
   )
   const clipPanel = (
@@ -303,10 +329,11 @@ export function ReplayPage({
           pgmClip: pgmClipId ? (allClips.find((c) => c.id === pgmClipId) ?? null) : null,
           editClip: viewer.clipping?.open ?? null,
           save: { clip: actions.setClipCamera, item: actions.setItemCamera },
-          recuePrv: (clip, streamId) => cueClip(clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false }),
+          recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true, keepPosition: true }),
         })
       : undefined
-  const camerasPanel = <section className="rp-panel a-ang">{angles && <Angles {...angles} sticky={sticky} screen={drive.screen} />}</section>
+  const camerasPanel = <section className="rp-panel a-ang">{angles && <Angles {...angles} sticky={sticky} screen={drive.screen} inactive={drive.screen === 'prv' && !!prvAngles} />}
+      {prvAngles && <Angles {...prvAngles} sticky={sticky} screen={drive.screen} inactive={drive.screen !== 'prv'} />}</section>
   const libraryPanel = (
     <section className="rp-panel a-pl">
       {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} marks={activeMarks} marksTab={marksOn} {...side} />}
@@ -343,7 +370,6 @@ export function ReplayPage({
           <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} />
           <PanelStrip shown={shown} toggle={toggle} marksOn={marksOn} toggleMarks={toggleMarks} popOut={popOut} />
           <span className="sp" />
-          {take && <TakeButton {...take} />}
           {connected ? (
             <span className="rp-pill ok">
               <i />

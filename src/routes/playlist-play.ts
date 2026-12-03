@@ -5,14 +5,13 @@ import { z } from 'zod';
 import { isNotFound, type Db } from '../db/index.js';
 import { isActive, PlaylistRunner, RunnerStateError, type EndAction, type Playhead, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
 import { readQueueFeatures, StromReplayLink } from '../lib/replay-link.js';
-import { cueCameraOnB, PrvCameraError } from '../lib/prv-camera.js';
-import { clipGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
+import { baseGroupOf, clipGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
 import { streamExtentNs, streamLabel } from '../lib/streams.js';
 import type { StromClient } from '../lib/strom.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
-import { clipInputIn, cutToInput, flowOf, listFlows, programInput, showInPreview, type StromFlow } from './playback.js';
+import { clipInputIn, cutToInput, flowOf, listFlows, type StromFlow } from './playback.js';
 
 type Doc = Record<string, unknown> & { _id: string; type?: string };
 
@@ -63,10 +62,10 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<Doc>;
   const { strom } = opts.services;
-  /** The store a group's replay reads: its set's connection, else the Default (ADR-0009). */
-  const tamsOf = (groupId: string) => opts.connections.clientForGroup(groupId);
+  /** The store a group's replay reads: its set's connection, else the Default (ADR-0009). PRV's flow reads the same store as PGM's. */
+  const tamsOf = (groupId: string) => opts.connections.clientForGroup(baseGroupOf(groupId));
   const params = z.object({ groupId: z.string().min(1) });
-  const playerQuery = z.object({ player: z.enum(['a', 'b']).default('a') });
+  const playerQuery = z.object({ player: z.enum(['a']).default('a') });
   const error = z.object({ error: z.string() });
   const runners = new Map<string, Entry>();
   const keyOf = (groupId: string, player: string) => `${groupId}/${player}`;
@@ -154,9 +153,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       tags: ['playback'], params, querystring: playerQuery,
       body: z.object({
         playlistId: z.string().min(1),
-        /** Show the clip player in preview, so Take sends it to air. */
-        preview: z.boolean().default(true),
-        /** Put the player on program with a cut when the run has started. The preview is left as it is (a Take would swap it). */
+        /** Put the player on this flow's program with a cut when the run has started. */
         program: z.boolean().default(false),
         /** Seconds added after the last entry's out point, so the player holds on its last frame a while longer. */
         secondsAfter,
@@ -215,11 +212,9 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
-    // The player goes in preview so that a Take can put it on air. When it is on air already there is nothing to take, and showing it in
-    // preview too would put the playlist's first frame in PRV as well.
-    if (req.body.preview && !req.body.program && (await programInput(strom, found.flow).catch(() => null)) !== found.input) await showInPreview(strom, found.flow, found.input).catch(() => undefined);
-    // Straight to air, as a cut: what PRV shows is not touched.
-    if (req.body.program) await cutToInput(strom, found.flow, found.input).catch(() => undefined);
+    // Straight to this flow's program, as a cut. The other flow is not touched.
+    // The cameras stay live: the clips play on the clip player while the strip shows the game.
+    if (req.body.program) await cutToInput(strom, found.flow, found.input, { follow: false }).catch(() => undefined);
     const entry = { runner, playlistId: req.body.playlistId, skipped };
     runners.set(keyOf(groupId, player), entry);
     return statusOf(entry);
@@ -258,67 +253,14 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   transport('resume', (runner) => runner.resume());
 
 
-  // ---- PRV on a camera, at a time of its own (ADR-0007, option A) ----
-
-  /**
-   * Show a camera in PRV at its own time: clip player B plays that camera from `at` (the cameras' replay cursor by default),
-   * and is put in preview. PRV's transport then drives clip player B's group. The cameras' own timeline, which PGM shows,
-   * is left alone.
-   */
-  r.put('/groups/:groupId/playback/preview/camera', {
-    schema: {
-      tags: ['playback'],
-      description: "Show a camera in PRV at a time of its own, on clip player B. It starts where the cameras' replay is (or at `at`), paused unless the replay is live or `play` says so. A playlist running on B is stopped (`stoppedPlaylist`).",
-      params,
-      body: z.object({
-        /** The camera, by its index in the status's `sources`. */
-        source: z.number().int().min(0),
-        /** Where to start, on the group's axis (nanoseconds, a decimal string). The cameras' replay cursor when left out. */
-        at: z.string().regex(/^\d+$/).optional(),
-        /** Play from there at 1x. Left out: play when the cameras' replay is live, else wait on the frame. */
-        play: z.boolean().optional(),
-      }),
-      response: { 200: z.object({ player: z.enum(['a', 'b']), source: z.number().int(), at: z.string(), playing: z.boolean(), stoppedPlaylist: z.boolean().optional() }), 404: error, 409: error, 502: error, 503: error },
-    },
-  }, async (req, reply) => {
-    const { groupId } = req.params;
-    const tams = await tamsOf(groupId);
-    if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
-    // PRV's player is the clip player that is not on program: B, or A once B has been taken (ADR-0007).
-    const flow = flowOf(await listFlows(strom), groupId);
-    if (!flow) return reply.code(409).send({ error: 'This group has no running replay. Start it first.' });
-    const onAir = await programInput(strom, flow);
-    const player: ClipPlayer = onAir !== null && onAir === clipInputIn(flow, 'b') ? 'a' : 'b';
-    const found = await clipPlayerOf(strom, groupId, player, false);
-    if ('error' in found) return reply.code(found.status).send({ error: found.error });
-    if (found.input === onAir) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is on program, and there is no other clip player for PRV.` });
-
-    // PRV is one screen: picking a camera for it takes its player over, so a playlist running there is stopped rather than refusing the pick.
-    const stoppedPlaylist = isBusy(groupId, player);
-    await release(groupId, player);
-
-    const block = (found.flow.blocks ?? []).find((b) => b.id === `cam${req.body.source + 1}`);
-    const camera = typeof block?.properties?.['source'] === 'string' ? block.properties['source'] : null;
-    if (!camera) return reply.code(409).send({ error: `There is no camera ${req.body.source + 1}.` });
-
-    try {
-      const { at, playing } = await cueCameraOnB(strom, { flowId: found.flowId, groupId, bGroup: found.group, camera, index: req.body.source, at: req.body.at, play: req.body.play });
-      await showInPreview(strom, found.flow, found.input);
-      return { player, source: req.body.source, at, playing, ...(stoppedPlaylist ? { stoppedPlaylist: true } : {}) };
-    } catch (err) {
-      if (err instanceof PrvCameraError) return reply.code(409).send({ error: err.message });
-      return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
-    }
-  });
-
   // ---- one clip ----
 
-  const clipReply = z.object({ player: z.enum(['a', 'b']), clipId: z.string(), streamId: z.string(), playing: z.boolean() });
+  const clipReply = z.object({ player: z.enum(['a']), clipId: z.string(), streamId: z.string(), playing: z.boolean() });
 
   /** Put a clip on a clip player, from its own camera or another one at the same range, held on its first frame or playing. */
   r.put('/groups/:groupId/playback/clip', {
     schema: {
-      tags: ['playback'], params, querystring: z.object({ player: z.enum(['a', 'b']).default('b') }),
+      tags: ['playback'], params, querystring: z.object({ player: z.enum(['a']).default('a') }),
       body: z.object({
         clipId: z.string().min(1),
         /** Another camera of the group at the clip's range ("check another angle"). The clip's own camera when left out. */
@@ -327,12 +269,12 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         speed: z.number().gt(0).lte(1).default(1),
         /** Play at that speed at once. Otherwise it waits on its first frame. */
         play: z.boolean().default(false),
-        /** Show the clip player in preview, so Take sends it to air. */
-        preview: z.boolean().default(true),
-        /** Put the clip player on program with a cut once the clip is cued. The preview is left as it is (a Take would swap it). */
+        /** Put the clip player on this flow's program with a cut once the clip is cued. */
         program: z.boolean().default(false),
         /** Seconds added after the clip's out point. */
         secondsAfter,
+        /** The player already holds this clip: change the angle where it is, at the same instant and still playing or paused as it was. */
+        keepPosition: z.boolean().default(false),
       }),
       response: { 200: clipReply, 404: error, 409: error, 502: error, 503: error },
     },
@@ -352,20 +294,29 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     const { speed } = req.body;
     await release(groupId, player);
     const link = new StromReplayLink(strom, found.flowId, found.group);
+    let play = req.body.play;
     try {
-      await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: 'freeze', client_ref: `clip-${req.body.clipId}` });
-      if (req.body.play) await link.play(speed);
+      // Another angle of the clip it holds: Strom switches the player's source where it stands, with no new cue, seek or play,
+      // so the picture is not flushed and the clip does not move.
+      const before = req.body.keepPosition ? await link.state().catch(() => null) : null;
+      if (before?.currentRef === `clip-${req.body.clipId}`) {
+        await link.switchSource(sourceOf(tams, streamId));
+        play = (before.speed ?? 0) > 0;
+      } else {
+        await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: 'freeze', client_ref: `clip-${req.body.clipId}` });
+        if (play) await link.play(speed);
+      }
+      // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
       if (req.body.program) await cutToInput(strom, found.flow, found.input);
-      else if (req.body.preview) await showInPreview(strom, found.flow, found.input);
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
-    return { player, clipId: req.body.clipId, streamId, playing: req.body.play };
+    return { player, clipId: req.body.clipId, streamId, playing: play };
   });
 
   r.delete('/groups/:groupId/playback/clip', {
     schema: {
-      tags: ['playback'], params, querystring: z.object({ player: z.enum(['a', 'b']).default('b') }),
+      tags: ['playback'], params, querystring: z.object({ player: z.enum(['a']).default('a') }),
       response: { 200: z.object({ cleared: z.boolean() }), 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {

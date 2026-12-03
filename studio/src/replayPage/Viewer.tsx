@@ -44,6 +44,8 @@ export interface ViewerProps {
   /** Which screens show, and which is active (the page holds both). Alone, the viewer shows the program only. */
   mode?: ViewMode
   active?: ScreenId
+  /** Send to PGM, a button on the PRV screen: PGM goes to what PRV shows (ADR-0013). Without it the screen has no button. */
+  onSendToPgm?: () => void
   /** A pointer down on a screen (not on a button in it). */
   onActivate?: (screen: ScreenId) => void
   /** The name of the camera on air. */
@@ -72,7 +74,7 @@ export interface ViewerProps {
 }
 
 /** The "Live / program" panel body: sound controls and meters, the program picture with its tags, and full screen. */
-export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false }: ViewerProps) {
+export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPgm, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false }: ViewerProps) {
   const vid = useRef<HTMLDivElement>(null)
   const active = activeIn(mode, activeProp)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
@@ -144,7 +146,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
   }
 
   // One screen: the same picture and tags on both (what each plays is #41). Only the active one is heard.
-  const screen = (id: ScreenId) => {
+  const screen = (id: ScreenId, shown: boolean) => {
     const pgm = id === 'pgm'
     const sh = shows[id]
     const { live, speed, cursor } = sh.view.motion
@@ -157,11 +159,14 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
         className={`rp-vid${onAir ? ' air' : ''}${active === id ? ' act' : ''}`}
         id={pgm ? 'vid' : 'vid2'}
         ref={pgm ? vid : undefined}
+        style={shown ? undefined : { display: 'none' }}
         onPointerDown={(e) => {
           if (!(e.target as Element).closest('button')) onActivate(id)
         }}
       >
         <WhepVideo url={pgm ? programUrl : previewUrl} label={pgm ? 'Program' : 'Preview'} muted={!prefs.on || active !== id} volume={dbToVolume(prefs.volumeDb)} />
+        {shown && (
+          <>
         <span className="rp-mon">{pgm ? 'PGM' : 'PRV'}</span>
         {tag !== null && (
           <span className={`rp-live${live === true ? '' : ' behind'}`} title={live === true ? '' : 'How far behind live'}>
@@ -182,10 +187,17 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
           {cursor ? timecodeOf(cursor.frame, cursor.at) : '--:--:--:--'}
         </span>
         <span className="rp-angtxt">{angleText(sh.angle, shownSpeed)}</span>
+        {!pgm && onSendToPgm && (
+          <button type="button" className="rp-send" title="Put what PRV shows on PGM" onClick={onSendToPgm}>
+            Send to PGM
+          </button>
+        )}
         {pgm && (
           <button type="button" className="rp-fs" title="Full screen" aria-label="Full screen" onClick={fullscreen}>
             <RpIcon name="full" size={20} />
           </button>
+        )}
+          </>
         )}
       </div>
     )
@@ -235,8 +247,9 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
               />
             </div>
           </div>
-          {mode !== 'pgm' && screen('prv')}
-          {mode !== 'prv' && screen('pgm')}
+          {/* A screen that is not shown keeps its video, so the connection is not rebuilt when it comes back. */}
+          {screen('prv', mode !== 'pgm')}
+          {screen('pgm', mode !== 'prv')}
         </div>
       )}
       <Timeline client={ctl.client} view={ctl.view} clip={clipWindow} marks={ctl.marks} clipping={ctl.clipping} />

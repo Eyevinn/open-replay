@@ -36,7 +36,7 @@ export interface ClipPlayerState {
   cueOut: string | null;
 }
 
-export type LinkEvent = { type: 'item_started' | 'ended' | 'source_failed'; clientRef: string | null; seq: number | null };
+export type LinkEvent = { type: 'item_started' | 'ended' | 'source_failed' | 'live'; clientRef: string | null; seq: number | null };
 
 /** The runner's view of one clip player. */
 export interface ReplayLink {
@@ -317,6 +317,14 @@ export class PlaylistRunner {
 
   private onEvent(e: LinkEvent): void {
     if (this.state !== 'running' || this.moving) return;
+    // The player went live by someone else's command (the operator's Back to live): that ends the run, and Strom drops the queue with
+    // it, so the items it was about to switch to are not failures. Our own `live` is only sent when the run is not running.
+    if (e.type === 'live') {
+      this.state = 'stopped';
+      this.cleanup();
+      this.changed();
+      return;
+    }
     const n = this.parse(e.clientRef);
     if (n === null) return;
     if (e.type === 'source_failed') {

@@ -25,7 +25,7 @@ describe('a Studio on the same origin as the API', () => {
     vi.stubEnv('OPEN_REPLAY_API_URL', '')
     vi.stubGlobal('fetch', async () =>
       new Response(
-        JSON.stringify({ running: true, flowId: 'f1', state: 'Playing', group: 'studio-g', stromPath: '/api/v1/strom/api/replay/f1/studio-g', previewPath: '/api/v1/strom/whep/pvw', programPath: '/api/v1/strom/whep/pgm', sources: [{ index: 0, label: 'A', path: '/api/v1/strom/whep/a' }], mixer: { program: 0, preview: 1 }, liveMarginMs: null, srtUri: null, outdated: false }),
+        JSON.stringify({ running: true, flowId: 'f1', state: 'Playing', group: 'studio-g', stromPath: '/api/v1/strom/api/replay/f1/studio-g', programPath: '/api/v1/strom/whep/pgm', strip: { path: '/api/v1/strom/whep/strip', width: 480, height: 270, tiles: [{ index: 0, x: 0, y: 0, width: 480, height: 270 }] }, sources: [{ index: 0, label: 'A' }], mixer: { program: 0 }, liveMarginMs: null, srtUri: null, outdated: false }),
         { status: 200 },
       ),
     )
@@ -34,8 +34,9 @@ describe('a Studio on the same origin as the API', () => {
     if (!st.running) throw new Error('expected a running replay')
     expect(st.stromUrl).toBe(`${window.location.origin}/api/v1/strom/api/replay/f1/studio-g`)
     expect(st.stromUrl.replace(/^http/, 'ws')).toMatch(/^ws:\/\//)
-    expect(st.previewUrl).toBe(`${window.location.origin}/api/v1/strom/whep/pvw`)
-    expect(st.sources[0]!.url).toBe(`${window.location.origin}/api/v1/strom/whep/a`)
+    expect(st.programUrl).toBe(`${window.location.origin}/api/v1/strom/whep/pgm`)
+    expect(st.prv?.stromUrl).toBe(`${window.location.origin}/api/v1/strom/api/replay/f1/studio-g`)
+    expect(st.strip?.url).toBe(`${window.location.origin}/api/v1/strom/whep/strip`)
   })
 
   it('keeps the address it is given', async () => {

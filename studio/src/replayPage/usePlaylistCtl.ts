@@ -55,7 +55,7 @@ const ids = (p: Playlist | null) => (p ? p.items.map((i) => i.clipId) : [])
  * "New playlist" once the library has loaded. Only one hook of a page should ask for it. `run: false` leaves the backend's run alone (a second
  * controller that only wants the Next rules). `isPlaying` replaces the run's answer, for tests. `secondsAfter` (#11, seconds, one by default) goes to the backend with Play: it is held after the last entry's Out.
  */
-export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = true, isPlaying: playing, secondsAfter = 1, player = 'a', takes }: { ensureOne?: boolean; run?: boolean; isPlaying?: (p: Playlist) => boolean; secondsAfter?: number; player?: PlayerId | null; takes?: boolean } = {}): PlaylistCtl {
+export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = true, isPlaying: playing, secondsAfter = 1, player = 'a', takes, runGroup }: { ensureOne?: boolean; run?: boolean; isPlaying?: (p: Playlist) => boolean; secondsAfter?: number; player?: PlayerId | null; takes?: boolean; runGroup?: string } = {}): PlaylistCtl {
   const { playlists: all, openPlaylists, library } = useData()
   const playlists = useMemo(() => all.filter((p) => p.groupId === groupId), [all, groupId])
   const open = openOf(playlists, openPlaylists, groupId)
@@ -96,8 +96,9 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     if (o) setNexts((m) => ({ ...m, [o.id]: n }))
   }, [])
 
-  // The run is on PGM's clip player, which is taken (#20). `null`: no player (kept as a guard).
-  const runCtl = usePlaylistRun(groupId, runs, player ?? 'a', takes)
+  // The run is on a clip player of the selected screen's flow, which is cut to that flow's program (ADR-0013). `runGroup` addresses that flow (PRV's is the
+  // replay's id with `-prv`); the playlists themselves stay the group's. `null`: no player (kept as a guard).
+  const runCtl = usePlaylistRun(runGroup ?? groupId, runs, player ?? 'a', takes)
   const playerRef = useRef(player)
   playerRef.current = player
   // The clips of the open playlist as they were when Play was pressed: the runner's `index` is a position in that snapshot.

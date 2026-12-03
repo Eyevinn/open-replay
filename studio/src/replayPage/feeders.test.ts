@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { feederOf, flowIdOfSource, prvPlayerFor, runPlayerFor, screenFeeders } from './feeders'
+import { feederOf, flowIdOfSource, programFeeder, runPlayerFor } from './feeders'
 
-// Three cameras, so clip player A is mixer input 3 and clip player B is input 4.
-const clipPlayers = [{ player: 'a' as const, index: 3 }, { player: 'b' as const, index: 4 }]
+// Three cameras, so the clip player is input 3 of the strip switcher.
+const clipPlayers = [{ player: 'a' as const, index: 3 }]
 
 describe('feederOf', () => {
   it('says whether a mixer input is a camera or one of the clip players', () => {
     expect([0, 1, 2].map((i) => feederOf(i, clipPlayers))).toEqual(['cameras', 'cameras', 'cameras'])
     expect(feederOf(3, clipPlayers)).toBe('a')
-    expect(feederOf(4, clipPlayers)).toBe('b')
+    expect(feederOf(4, clipPlayers)).toBe('cameras')
     expect(feederOf(null, clipPlayers)).toBeNull()
   })
 
@@ -17,61 +17,28 @@ describe('feederOf', () => {
   })
 })
 
-describe('screenFeeders', () => {
-  it('gives PRV a player of its own when it is fed by another group than PGM', () => {
-    expect(screenFeeders({ program: 0, preview: 4 }, clipPlayers)).toEqual({ pgm: 'cameras', prv: 'b', prvOwn: true })
+describe('programFeeder', () => {
+  // Each of a replay's two flows has its own strip switcher, and so its own feeder (ADR-0013).
+  it('is the cameras while a camera is on the flow\'s program', () => {
+    expect(programFeeder({ program: 0 }, clipPlayers)).toBe('cameras')
   })
-
-  it('swaps after a Take: PGM is clip player B, PRV is the cameras', () => {
-    expect(screenFeeders({ program: 4, preview: 0 }, clipPlayers)).toEqual({ pgm: 'b', prv: 'cameras', prvOwn: true })
+  it('follows a clip or a playlist on program: the clip player that plays it', () => {
+    expect(programFeeder({ program: 3 }, clipPlayers)).toBe('a')
   })
-
-  it('follows a playlist on program: PGM is clip player A', () => {
-    expect(screenFeeders({ program: 3, preview: 4 }, clipPlayers)).toEqual({ pgm: 'a', prv: 'b', prvOwn: true })
-  })
-
-  it('has no player of its own for PRV when both show cameras: one timeline, so PRV mirrors PGM', () => {
-    expect(screenFeeders({ program: 0, preview: 1 }, clipPlayers)).toEqual({ pgm: 'cameras', prv: 'cameras', prvOwn: false })
-  })
-
-  it('has none while the mixer is not known', () => {
-    expect(screenFeeders({ program: null, preview: null }, clipPlayers)).toEqual({ pgm: null, prv: null, prvOwn: false })
-  })
-})
-
-const both = [{ player: 'a' as const }, { player: 'b' as const }]
-const onlyA = [{ player: 'a' as const }]
-
-describe('prvPlayerFor', () => {
-  it('is clip player B while B is not on program', () => {
-    expect(prvPlayerFor({ pgm: 'cameras' }, both)).toBe('b')
-    expect(prvPlayerFor({ pgm: 'a' }, both)).toBe('b')
-  })
-  it('is clip player A once B is on program (after a Take), so PRV keeps a player of its own', () => {
-    expect(prvPlayerFor({ pgm: 'b' }, both)).toBe('a')
-  })
-  it('is none on a replay without clip player B, and none while B is on air with no A', () => {
-    expect(prvPlayerFor({ pgm: 'cameras' }, onlyA)).toBeNull()
-    expect(prvPlayerFor({ pgm: 'b' }, [{ player: 'b' }])).toBeNull()
+  it('is none while the mixer is not known', () => {
+    expect(programFeeder({ program: null }, clipPlayers)).toBeNull()
   })
 })
 
 describe('runPlayerFor', () => {
-  it('runs a playlist on clip player A for PGM, and on PRV\'s own player for PRV', () => {
-    expect(runPlayerFor('pgm', { pgm: 'cameras' }, both)).toBe('a')
-    expect(runPlayerFor('prv', { pgm: 'cameras' }, both)).toBe('b')
-    expect(runPlayerFor('prv', { pgm: 'a' }, both)).toBe('b')
+  const one = [{ player: 'a' as const }]
+  it('is the flow\'s one clip player, whatever is on program: a new clip replaces what it plays', () => {
+    expect(runPlayerFor('cameras', one)).toBe('a')
+    expect(runPlayerFor(null, one)).toBe('a')
+    expect(runPlayerFor('a', one)).toBe('a')
   })
-
-  it('runs it for PRV on clip player A while B is on program, and for PGM on B itself, so PRV\'s player is not borrowed', () => {
-    expect(runPlayerFor('prv', { pgm: 'b' }, both)).toBe('a')
-    expect(runPlayerFor('pgm', { pgm: 'b' }, both)).toBe('b')
-    expect(runPlayerFor('pgm', { pgm: 'a' }, both)).toBe('a')
-    expect(runPlayerFor('pgm', { pgm: 'cameras' }, both)).toBe('a')
-  })
-
-  it('uses A whatever is selected on a replay without clip player B', () => {
-    expect(runPlayerFor('prv', { pgm: 'cameras' }, onlyA)).toBe('a')
+  it('is none on a flow without clip players: the cameras are cued as before', () => {
+    expect(runPlayerFor('cameras', [])).toBeNull()
   })
 })
 

@@ -1,74 +1,102 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { API_URL } from './api'
-import { previewCameraAt, replayStatus } from './replayApi'
+import { cutToProgram, prvGroupOf, replayStatus } from './replayApi'
 import { programLabel } from './useProgramAngle'
 
 const playback = {
   running: true,
   flowId: 'f1',
   state: 'playing',
-  group: 'g1',
+  group: 'studio-g1',
   stromPath: '/api/v1/strom',
-  previewPath: '/api/v1/strom/whep/pvw',
   programPath: '/api/v1/strom/whep/pgm',
+  strip: { path: '/api/v1/strom/whep/strip', width: 960, height: 270, tiles: [{ index: 0, x: 0, y: 0, width: 480, height: 270 }, { index: 1, x: 480, y: 0, width: 480, height: 270 }] },
   sources: [
-    { index: 0, label: 'Camera 1', path: '/api/v1/strom/whep/s0' },
-    { index: 1, label: 'Camera 2', path: '/api/v1/strom/whep/s1' },
+    { index: 0, label: 'Camera 1' },
+    { index: 1, label: 'Camera 2' },
   ],
-  clipPlayers: [{ player: 'a', index: 2, label: 'Clip A' }],
-  mixer: { program: 1, preview: 0 },
+  clipPlayers: [{ player: 'a', index: 2, label: 'Clip' }],
+  mixer: { program: 1 },
   liveMarginMs: 1000,
   srtUri: null,
   outdated: false,
 }
+const prvPlayback = { ...playback, flowId: 'f2', group: 'studio-g1-prv', programPath: '/api/v1/strom/whep/prv', strip: { path: '/api/v1/strom/whep/pstrip', width: 960, height: 270, tiles: [{ index: 0, x: 0, y: 0, width: 480, height: 270 }, { index: 1, x: 480, y: 0, width: 480, height: 270 }] }, mixer: { program: 0 }, srtUri: null }
 
-const reply = (body: unknown) => vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => body }))
+/** Answers each path of the API with its body; a path not listed answers 404. */
+const reply = (answers: Record<string, unknown>) =>
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const body = answers[String(url).slice(API_URL.length)]
+    return body === undefined ? { ok: false, status: 404, statusText: 'Not Found', json: async () => ({ error: 'no' }), text: async () => '' } : { ok: true, status: 200, json: async () => body }
+  }))
 afterEach(() => vi.unstubAllGlobals())
 
 describe('replayStatus', () => {
   it('resolves programPath against the API like the other paths', async () => {
-    reply(playback)
+    reply({ '/api/v1/groups/g1/playback': playback, '/api/v1/groups/g1-prv/playback': prvPlayback })
     const s = await replayStatus('g1')
     if (!s.running) throw new Error('expected a running replay')
     expect(s.programUrl).toBe(`${API_URL}/api/v1/strom/whep/pgm`)
-    expect(s.previewUrl).toBe(`${API_URL}/api/v1/strom/whep/pvw`)
-    expect(s.sources[1]?.url).toBe(`${API_URL}/api/v1/strom/whep/s1`)
+    expect(s.strip).toEqual({ url: `${API_URL}/api/v1/strom/whep/strip`, width: 960, height: 270, tiles: [{ index: 0, x: 0, y: 0, width: 480, height: 270 }, { index: 1, x: 480, y: 0, width: 480, height: 270 }] })
+    expect(s.sources).toEqual([{ index: 0, label: 'Camera 1' }, { index: 1, label: 'Camera 2' }])
   })
+
   it('has no programUrl from a backend that does not send programPath', async () => {
     const { programPath: _omit, ...older } = playback
-    reply(older)
+    reply({ '/api/v1/groups/g1/playback': older, '/api/v1/groups/g1-prv/playback': prvPlayback })
     const s = await replayStatus('g1')
     expect(s.running && s.programUrl).toBeNull()
+  })
+
+  it('carries PRV\'s flow with it: its own group, program, strip and strip switcher (ADR-0013)', async () => {
+    reply({ '/api/v1/groups/g1/playback': playback, '/api/v1/groups/g1-prv/playback': prvPlayback })
+    const s = await replayStatus('g1')
+    if (!s.running || !s.prv) throw new Error('expected a running replay with a PRV flow')
+    expect(s.flowId).toBe('f1')
+    expect(s.prv).toMatchObject({ flowId: 'f2', group: 'studio-g1-prv', programUrl: `${API_URL}/api/v1/strom/whep/prv`, mixer: { program: 0 } })
+    expect(s.prv.strip?.url).toBe(`${API_URL}/api/v1/strom/whep/pstrip`)
+    expect(s.outdated).toBe(false)
+  })
+
+  it('says the replay is outdated when it has no PRV flow: it was started before they were two flows', async () => {
+    reply({ '/api/v1/groups/g1/playback': playback, '/api/v1/groups/g1-prv/playback': { running: false } })
+    const s = await replayStatus('g1')
+    expect(s).toMatchObject({ running: true, prv: null, outdated: true })
+  })
+
+  it('says the same when asking for PRV fails, and does not ask for PRV of a replay that does not run', async () => {
+    reply({ '/api/v1/groups/g1/playback': playback })
+    expect(await replayStatus('g1')).toMatchObject({ prv: null, outdated: true })
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ running: false }) }))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await replayStatus('g2')).toEqual({ running: false })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
 
 describe('programLabel', () => {
   it('names the source on air, a clip player too, and nothing when unknown', async () => {
-    reply(playback)
+    reply({ '/api/v1/groups/g1/playback': playback, '/api/v1/groups/g1-prv/playback': prvPlayback })
     const s = await replayStatus('g1')
     if (!s.running) throw new Error('expected a running replay')
-    expect(programLabel(s, { program: 1, preview: 0 })).toBe('Camera 2')
-    expect(programLabel(s, { program: 2, preview: 0 })).toBe('Clip A')
-    expect(programLabel(s, { program: null, preview: 0 })).toBeNull()
-    expect(programLabel(s, { program: 9, preview: 0 })).toBeNull()
+    expect(programLabel(s, { program: 1 })).toBe('Camera 2')
+    expect(programLabel(s, { program: 2 })).toBe('Clip')
+    expect(programLabel(s, { program: null })).toBeNull()
+    expect(programLabel(s, { program: 9 })).toBeNull()
   })
 })
 
-describe('PRV on a camera', () => {
-  it('reads the camera PRV shows from the status, null when the backend says nothing', async () => {
-    reply({ ...playback, previewCamera: 1 })
-    expect(await replayStatus('g1')).toMatchObject({ previewCamera: 1 })
-    reply(playback)
-    expect(await replayStatus('g1')).toMatchObject({ previewCamera: null })
+describe('the two flows of a replay', () => {
+  it('addresses PRV\'s flow by the replay\'s id with -prv', () => {
+    expect(prvGroupOf('rs-1')).toBe('rs-1-prv')
   })
 
-  it('asks the backend to show a camera in PRV', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ player: 'b', source: 1, at: '5', playing: true }) })
+  it('cuts a flow\'s camera to its program, in the flow the id names', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ program: 2 }) }))
     vi.stubGlobal('fetch', fetchMock)
-    expect(await previewCameraAt('g1', 1)).toEqual({ player: 'b', source: 1, at: '5', playing: true })
-    const [url, init] = fetchMock.mock.calls[0]!
-    expect(String(url)).toBe(`${API_URL}/api/v1/groups/g1/playback/preview/camera`)
-    expect(init).toMatchObject({ method: 'PUT', body: JSON.stringify({ source: 1 }) })
+    expect(await cutToProgram(prvGroupOf('g1'), 2)).toEqual({ program: 2 })
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(String(url)).toBe(`${API_URL}/api/v1/groups/g1-prv/playback/program`)
+    expect(init).toMatchObject({ method: 'PUT', body: JSON.stringify({ source: 2 }) })
   })
 })
-

@@ -1,38 +1,38 @@
 import { useEffect, useRef, useState } from 'react'
 import { WhepVideo } from '../components/WhepVideo'
-import { cutToProgram, previewCameraAt, setPreview, type ReplaySource } from '../lib/replayApi'
+import { cutToProgram, type ReplaySource, type Strip } from '../lib/replayApi'
 import { RpIcon, toast } from './overlays'
-import { cutsPicture, NO_STICKY, previewCamera, sticks, switchCamera, switchPrvClip, tileFill, tileWidth, type Sticky } from './anglesLogic'
+import { cutsPicture, NO_STICKY, sticks, switchCamera, switchPrvClip, type Sticky } from './anglesLogic'
 import type { ScreenId } from './viewScreens'
 import { usePageKeys, type KeyMap } from './pageKeys'
 import './angles.css'
 
 export interface AnglesProps {
+  /** The group id that addresses the flow the strip belongs to: the replay's for PGM, `prvGroupOf` of it for PRV (ADR-0013). */
   groupId: string
+  /** The flow's cameras, in strip order. */
   sources: ReplaySource[]
-  /** Index of the camera on program, from the shared poll. */
+  /** The flow's own strip: one video of all its cameras side by side, and where each camera is in it. With PRV selected it is PRV's. Null: the flow has none and has to be started again. */
+  strip: Strip | null
+  /** Index of the camera on program in this flow, from the shared poll. */
   program: number | null
-  /** The camera now on program, after a switch of ours. */
+  /** The camera now on this flow's program, after a switch of ours. */
   onProgram?: (index: number) => void
   /** What a click also changes: the loaded clip or playing entry of the active screen (#57). Left out: nothing is loaded. */
   sticky?: Sticky
   /** A source's TAMS flow id (the camera's stream id) and the source a stream id is. Not used here: the page builds `sticky` from them, since a clip's and an entry's camera are streams. */
   streamIdOf?: (index: number) => string | null
   indexOfStream?: (streamId: string) => number | null
-  /** Index of the camera in preview (PRV's camera), from the shared poll. */
-  preview?: number | null
-  /** The camera now in preview, after a click of ours with PRV active. */
-  onPreview?: (index: number, player: 'a' | 'b' | null) => void
-  /** PRV has a clip player free, so it can show a camera at a time of its own (ADR-0007). Without it a click only sets the mixer's preview. */
-  prvOnClipPlayer?: boolean
-  /** The active screen (#41). PRV: a click sets the preview only and the highlight is PRV's camera. Default PGM. */
+  /** The active screen (#41). With PRV a clip loaded there is cued again on the clicked camera; otherwise a click cuts this flow's program. Default PGM. */
   screen?: ScreenId
-  /** Both screens show: size the tiles to the panel's room (`tileFill`) and let them wrap. */
+  /** Both screens show: the strip is sized to the panel's height too, so it does not push the page taller. */
   fill?: boolean
+  /** The other flow's strip: kept mounted so its video connections stay open, but not shown and deaf to the number keys. */
+  inactive?: boolean
 }
 
-/** The Angles row (#6): one tile per camera, the one on program outlined in teal. */
-export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICKY, preview = null, onPreview, screen = 'pgm', prvOnClipPlayer = false, fill = false }: AnglesProps) {
+/** The Angles strip (#6): one video of every camera side by side, a clickable tile over each camera, the one on program outlined in teal. */
+export function Angles({ groupId, sources, strip, program, onProgram, sticky = NO_STICKY, screen = 'pgm', fill = false, inactive = false }: AnglesProps) {
   const row = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [height, setHeight] = useState(0)
@@ -57,11 +57,11 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
     return () => ro.disconnect()
   }, [fill])
   // A poll result is the truth again.
-  useEffect(() => setOptimistic(null), [program, preview, screen])
+  useEffect(() => setOptimistic(null), [program, screen])
 
-  const shown = screen === 'prv' ? preview : program
-  const on = optimistic ?? shown
-  const w = width <= 0 ? 184 : fill ? tileFill(width, height, sources.length) : tileWidth(width, sources.length)
+  const on = optimistic ?? program
+  // The strip keeps its picture's proportions: as wide as the row, or, when the panel is short, as wide as its height allows.
+  const stripWidth = !strip ? 0 : fill && height > 0 && width > 0 ? Math.min(width, (height * strip.width) / strip.height) : width
 
   const pick = (s: ReplaySource) => {
     if (screen === 'prv') {
@@ -79,19 +79,6 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
         )
         return
       }
-      if (s.index === on) return
-      setOptimistic(s.index)
-      previewCamera(groupId, s, shown, { show: prvOnClipPlayer ? previewCameraAt : setPreview }).then(
-        (r) => {
-          onPreview?.(s.index, r.player)
-          if (r.stoppedPlaylist) toast('The playlist on PRV was stopped to show this camera.')
-        },
-        (e: unknown) => {
-          setOptimistic(null)
-          toast(`Could not preview ${s.label}: ${e instanceof Error ? e.message : String(e)}`)
-        },
-      )
-      return
     }
     // With something loaded the click also saves its camera, so it is not skipped when the camera is already on air.
     if (s.index === on && !sticks(sticky)) return
@@ -117,39 +104,39 @@ export function Angles({ groupId, sources, program, onProgram, sticky = NO_STICK
       return undefined
     }
   })
-  usePageKeys(keys)
+  usePageKeys(inactive ? {} : keys)
 
   const hearing = heard ?? on
+  const tiles = strip ? strip.tiles.flatMap((t) => { const s = sources.find((x) => x.index === t.index); return s ? [{ t, s }] : [] }) : []
   return (
-    <div id="angles" ref={row} className={fill ? 'fill' : undefined}>
-      {sources.map((s) => (
-        <div
-          key={s.index}
-          className={`ang${s.index === on ? ' on' : ''}${s.index === hearing ? ' hear' : ''}`}
-          style={{ flexBasis: w }}
-          data-testid={`angle-${s.index}`}
-          onClick={() => pick(s)}
-        >
-          <WhepVideo url={s.url} label={s.label} />
-          <span className="nm">{s.label}</span>
-          <span
-            className="spk"
-            role="button"
-            aria-label={`Hear ${s.label}`}
-            onClick={(e) => {
-              e.stopPropagation()
-              setHeard(heard === s.index ? null : s.index)
-            }}
-          >
-            <RpIcon name="vol" size={16} />
-          </span>
-          <div className="m">
-            <i><b style={{ height: 0 }} /></i>
-            <i><b style={{ height: 0 }} /></i>
-            <i><b style={{ height: 0 }} /></i>
-          </div>
+    <div id="angles" ref={row} className={fill ? 'fill' : undefined} style={inactive ? { display: 'none' } : undefined}>
+      {strip && (
+        <div className="strip" data-testid="strip" style={{ aspectRatio: `${strip.width} / ${strip.height}`, width: stripWidth > 0 ? stripWidth : '100%' }}>
+          <WhepVideo url={strip.url} label="Cameras" />
+          {tiles.map(({ t, s }) => (
+            <div
+              key={s.index}
+              className={`ang${s.index === on ? ' on' : ''}${s.index === hearing ? ' hear' : ''}`}
+              style={{ left: `${(t.x / strip.width) * 100}%`, top: `${(t.y / strip.height) * 100}%`, width: `${(t.width / strip.width) * 100}%`, height: `${(t.height / strip.height) * 100}%` }}
+              data-testid={`angle-${s.index}`}
+              onClick={() => pick(s)}
+            >
+              <span className="nm">{s.label}</span>
+              <span
+                className="spk"
+                role="button"
+                aria-label={`Hear ${s.label}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setHeard(heard === s.index ? null : s.index)
+                }}
+              >
+                <RpIcon name="vol" size={16} />
+              </span>
+            </div>
+          ))}
         </div>
-      ))}
+      )}
     </div>
   )
 }

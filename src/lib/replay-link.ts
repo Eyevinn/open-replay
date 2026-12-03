@@ -7,7 +7,7 @@ import type { StromClient } from './strom.js';
  *
  * The queue commands are Strom's (ADR-0002), as its author confirmed on 2026-11-27 for `feat/open-replay-integration`
  * at 15390f51: `cue {source, in, out, end_action, client_ref}`, `cue_next` with the same fields plus `speed`, events
- * `{type: "event", event: "item_started" | "ended" | "source_failed" | ..., client_ref, event_seq}`, and a state
+ * `{type: "event", event: "item_started" | "ended" | "source_failed" | "live" | ..., client_ref, event_seq}`, and a state
  * with `queue.clip_ref` and `queue.waiting`. This file is the only place that knows those names.
  */
 export class StromReplayLink implements ReplayLink {
@@ -38,6 +38,11 @@ export class StromReplayLink implements ReplayLink {
   /** Move the cursor to an instant of the group's axis. The cue is kept when it holds that instant (Strom's REPLAY_API.md at 4a6690f1). */
   seek(t: string): Promise<void> {
     return this.command({ cmd: 'seek', to: { t } });
+  }
+
+  /** Point the player at another source where it is: the cue, the cursor and the play state stay (Strom's `source`). */
+  switchSource(source: string): Promise<void> {
+    return this.command({ cmd: 'source', source });
   }
 
   play(speed: number): Promise<void> {
@@ -140,6 +145,6 @@ export function readEvent(text: string): LinkEvent | 'lagged' | null {
   if (str(m['type']) === 'lagged') return 'lagged';
   if (str(m['type']) !== 'event') return null;
   const event = str(m['event']);
-  if (event === 'item_started' || event === 'ended' || event === 'source_failed') return { type: event, clientRef: str(m['client_ref']), seq: num(m['event_seq']) };
+  if (event === 'item_started' || event === 'ended' || event === 'source_failed' || event === 'live') return { type: event, clientRef: str(m['client_ref']), seq: num(m['event_seq']) };
   return null;
 }

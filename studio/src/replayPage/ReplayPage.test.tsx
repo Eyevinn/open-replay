@@ -181,14 +181,13 @@ describe('Stop replay and Restart replay in the header (#38)', () => {
   })
 })
 
-describe('Take in the header', () => {
-  it('is there, enabled, when a different camera is in preview, and not there without a mixer', () => {
-    const { unmount } = render(<ReplayPage title="Semi-final" client={fakeClient(true)} take={{ groupId: 'g1', program: 0, preview: 1, onMixer: vi.fn() }} />)
-    const take = within(document.querySelector('.rp-head') as HTMLElement).getByRole('button', { name: 'Take' }) as HTMLButtonElement
-    expect(take.disabled).toBe(false)
-    unmount()
+describe('no Take (ADR-0013)', () => {
+  // PGM and PRV are two flows that share nothing, so there is nothing to cut from one to the other: what is on PRV goes to PGM with Send to PGM.
+  it('has no Take button in the header, and T does nothing', () => {
     render(<ReplayPage title="Semi-final" client={fakeClient(true)} />)
     expect(screen.queryByRole('button', { name: 'Take' })).toBeNull()
+    fireEvent.keyDown(window, { key: 't' })
+    expect(document.querySelector('.rp-toast, [role="status"]')?.textContent ?? '').not.toMatch(/take/i)
   })
 })
 

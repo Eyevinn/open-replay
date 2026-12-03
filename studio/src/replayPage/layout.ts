@@ -30,6 +30,12 @@ export const MIN_RIGHT = 560
  */
 export const bothScreenWidth = (viewerWidth: number): number => Math.max(0, (viewerWidth - BOTH_MARGIN) / 2)
 
+/** A screen (`#vid` PGM, `#vid2` PRV) if it shows. One that does not stays in the page, hidden, to keep its video: it is not counted. */
+export function shownScreen(app: ParentNode, selector: '#vid' | '#vid2'): HTMLElement | null {
+  const el = app.querySelector<HTMLElement>(selector)
+  return el && el.style.display !== 'none' ? el : null
+}
+
 interface Box {
   bottom: number
   width: number
@@ -42,7 +48,9 @@ interface Box {
  */
 export function lowestLeft(app: ParentNode): { panel: HTMLElement; content: Element } {
   const cameras = app.querySelector<HTMLElement>('.a-ang')
-  if (cameras) return { panel: cameras, content: app.querySelector('#angles') ?? cameras }
+  // Each screen has its own tiles and the inactive one stays in the page, hidden (it keeps its video): measure the shown one.
+  const tiles = Array.from(cameras?.querySelectorAll<HTMLElement>('#angles') ?? []).find((el) => el.style.display !== 'none')
+  if (cameras) return { panel: cameras, content: tiles ?? cameras }
   const clip = app.querySelector<HTMLElement>('.a-snab')
   if (clip) return { panel: clip, content: clip.lastElementChild ?? clip }
   const top = app.querySelector<HTMLElement>('.a-top')!
@@ -71,9 +79,9 @@ export function startFit(app: HTMLElement): () => void {
 
   const fitPlayer = (tries = 0) => {
     if (!tries) scaleApp()
-    const pgm = app.querySelector<HTMLElement>('#vid')
-    const prv = app.querySelector<HTMLElement>('#vid2')
     const viewer = app.querySelector<HTMLElement>('#viewer')
+    const pgm = shownScreen(app, '#vid')
+    const prv = shownScreen(app, '#vid2')
     const main = app.querySelector<HTMLElement>('main')
     const v = pgm ?? prv // the screen that sets the size when one shows alone
     if (!v || !viewer || !main) return
@@ -211,8 +219,8 @@ export function startSoloFit(app: HTMLElement): () => void {
   const fit = () => {
     const prog = app.querySelector<HTMLElement>('#prog')
     const viewer = app.querySelector<HTMLElement>('#viewer')
-    const pgm = app.querySelector<HTMLElement>('#vid')
-    const prv = app.querySelector<HTMLElement>('#vid2')
+    const pgm = shownScreen(app, '#vid')
+    const prv = shownScreen(app, '#vid2')
     if (!prog || !viewer || (!pgm && !prv)) return
     const css = getComputedStyle(prog)
     let rest = 0

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { appHeightFor, bothScreenWidth, meterOffset, SCREEN_GAP, soloPictureWidth, startSoloFit, zoomFor } from './layout'
+import { appHeightFor, bothScreenWidth, meterOffset, SCREEN_GAP, shownScreen, soloPictureWidth, startSoloFit, zoomFor } from './layout'
 
 describe('zoomFor', () => {
   it('is 1 at the design size', () => expect(zoomFor(1440, 880)).toBe(1))
@@ -81,5 +81,24 @@ describe('startSoloFit (#47)', () => {
     window.dispatchEvent(new Event('resize'))
     expect(q('#vid').style.width).toBe('213px')
     stop()
+  })
+})
+
+describe('shownScreen', () => {
+  const page = (pgmHidden: boolean, prvHidden: boolean) => {
+    const app = document.createElement('div')
+    app.innerHTML = `<div id="vid2"${prvHidden ? ' style="display: none"' : ''}></div><div id="vid"${pgmHidden ? ' style="display: none"' : ''}></div>`
+    return app
+  }
+  it('finds both screens in Both', () => {
+    const app = page(false, false)
+    expect(shownScreen(app, '#vid')).not.toBeNull()
+    expect(shownScreen(app, '#vid2')).not.toBeNull()
+  })
+  it('does not count a hidden screen, so PGM or PRV alone is fitted as one screen', () => {
+    expect(shownScreen(page(false, true), '#vid2')).toBeNull()
+    expect(shownScreen(page(false, true), '#vid')).not.toBeNull()
+    expect(shownScreen(page(true, false), '#vid')).toBeNull()
+    expect(shownScreen(page(true, false), '#vid2')).not.toBeNull()
   })
 })

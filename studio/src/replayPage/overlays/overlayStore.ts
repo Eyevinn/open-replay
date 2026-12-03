@@ -117,7 +117,7 @@ export function closeMenu(): void {
 
 // --- the guard the page's key handler reads
 /** Keys that do nothing on the page while a dialog or box is open (Esc is handled by the overlay itself). */
-export const BLOCKED_KEYS: readonly string[] = [' ', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'j', 'k', 'l', 'i', 'o', 'm']
+export const BLOCKED_KEYS: readonly string[] = [' ', 'enter', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'j', 'k', 'l', 'i', 'o', 'm']
 
 /** True while a dialog or a pop-up box is open. The toast and the right-click menu do not count. */
 export const isOverlayOpen = (): boolean => state.layer !== null
@@ -125,7 +125,7 @@ export const useOverlayOpen = (): boolean => useOverlayState().layer !== null
 
 /**
  * For the page's key handler: true when this key must do nothing because a dialog or box is open
- * (Space, 1 to 9, J, K, L, I, O, M). Typing in the overlay's own field still works: that is the field's, not the page's.
+ * (Space, Enter, 1 to 9, J, K, L, I, O, M). Typing in the overlay's own field still works: that is the field's, not the page's.
  */
 export function isShortcutBlocked(e: { key: string }): boolean {
   if (!isOverlayOpen()) return false

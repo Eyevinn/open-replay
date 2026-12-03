@@ -504,6 +504,22 @@ describe('cue a clip with program: the player goes on air held on the first fram
     expect(mock.commands[0]).toMatchObject({ source: 'tams+https://gw.test/flows/cam-2' });
   });
 
+  it('bridges an angle change with a cut to that camera, so the picture does not freeze, and returns to the clip player', async () => {
+    const { a: clipId } = await library();
+    const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });
+    await put({ clipId, program: true, play: true });
+    const status = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
+    const clipInput = status.clipPlayers.find((p: { player: string }) => p.player === 'a').index as number;
+    const cam2 = status.cameras.find((c: { flowId: string | null }) => c.flowId === 'cam-flow-1').index as number;
+    mock.commands.length = 0;
+    mock.mixerCalls.length = 0;
+    mock.pendingStates = 2; // the new source is not in yet when it is switched to
+    const res = await put({ clipId, program: true, streamId: 'cam-flow-1', keepPosition: true });
+    expect(res.statusCode).toBe(200);
+    expect(mock.mixerCalls).toEqual([`ss cut ${cam2}`, `ss cut ${clipInput}`]);
+    expect(mock.commands.map((c) => c['cmd'])).toEqual(['source', 'follow']); // the cameras keep following the clip: the bridge sends no unfollow
+  });
+
   it('plays a new clip only once its source has been switched to, so it starts on its first frame', async () => {
     const { a: clipId } = await library();
     mock.pendingStates = 3; // Strom is still fetching the new source for three state reads

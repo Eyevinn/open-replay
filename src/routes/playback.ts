@@ -102,6 +102,18 @@ async function mixerState(strom: StromClient, flow: StromFlow): Promise<z.infer<
   return { program: await programInput(strom, flow) };
 }
 
+/** The mixer input of the camera that plays this TAMS flow, or null when the flow has none of it. */
+export function cameraInputOf(flow: StromFlow, streamId: string): number | null {
+  const at = (flow.blocks ?? []).filter((b) => b.block_definition_id === 'builtin.media_player' && isCameraBlock(b.id)).findIndex((b) => flowIdOf(b) === streamId);
+  return at >= 0 ? at : null;
+}
+
+/** Put an input on program with a plain cut, leaving the cameras' follow state as it is (`cutToInput` also changes that). */
+export async function setProgramInput(strom: StromClient, flow: StromFlow, input: number): Promise<void> {
+  const cut = await strom.request(`${stripPath(flow)}/properties`, { method: 'PATCH', json: { properties: { program: input } } });
+  if (!cut.ok) throw new Error(`Strom would not cut: ${JSON.stringify(cut.body).slice(0, 160)}`);
+}
+
 /** The replay group of a flow's cameras, and of its clip player, read from its blocks. */
 const camerasGroupOf = (flow: StromFlow) => (flow.blocks ?? []).find((b) => isCameraBlock(b.id))?.properties?.['group'];
 const clipGroupIn = (flow: StromFlow) => (flow.blocks ?? []).find((b) => b.id === clipBlockOf('a'))?.properties?.['group'];

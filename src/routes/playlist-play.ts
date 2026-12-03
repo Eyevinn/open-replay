@@ -11,7 +11,7 @@ import type { StromClient } from '../lib/strom.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
-import { clipInputIn, cutToInput, flowOf, listFlows, type StromFlow } from './playback.js';
+import { cameraInputOf, clipInputIn, cutToInput, flowOf, listFlows, programInput, setProgramInput, type StromFlow } from './playback.js';
 
 type Doc = Record<string, unknown> & { _id: string; type?: string };
 
@@ -302,7 +302,18 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       const before = req.body.keepPosition ? await link.state().catch(() => null) : null;
       if (before?.currentRef === `clip-${req.body.clipId}`) {
         sameClip = true;
-        await link.switchSource(sourceOf(tams, streamId));
+        // While the clip player is on program its source takes a moment to change and holds its last picture meanwhile. The cameras follow
+        // the clip's playhead, in step with it, so the new angle's camera is already showing the same frame: cut to it for that moment
+        // (a plain cut, the cameras keep following) and back to the clip player once the new source is in.
+        const cam = cameraInputOf(found.flow, streamId);
+        const bridge = cam !== null && (await programInput(strom, found.flow).catch(() => null)) === found.input;
+        if (bridge) await setProgramInput(strom, found.flow, cam);
+        try {
+          await link.switchSource(sourceOf(tams, streamId));
+          if (bridge) await link.settle();
+        } finally {
+          if (bridge) await setProgramInput(strom, found.flow, found.input).catch(() => undefined);
+        }
         play = (before.speed ?? 0) > 0;
       } else {
         await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: 'freeze', client_ref: `clip-${req.body.clipId}` });

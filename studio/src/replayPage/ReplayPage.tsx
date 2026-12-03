@@ -116,7 +116,8 @@ export function ReplayPage({
   /** A popped-out window (#47): only this panel, under a small header with its panel name and a PRV / PGM switch. No rail, no zoom, nothing saved. */
   panel?: PanelId
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
-  const { tally, clips: allClips } = useData()
+  const { tally, clips: allClips, settings } = useData()
+  const endAction = settings.clipEndAction === 'live' || settings.clipEndAction === 'loop' ? settings.clipEndAction : undefined // what a single clip does at its end (the Output panel's setting); holding the last frame is the default
   const app = useRef<HTMLDivElement>(null)
   // Which panels show (#46): kept in this browser; the header's strip changes it.
   const stored = usePanels()
@@ -151,7 +152,7 @@ export function ReplayPage({
     if (!prvCanLoad) return void toast('PRV has no clip player to load a clip on.')
     try {
       // PRV's own flow (ADR-0013): the clip is cued on its clip player and cut to PRV's program, held on its first frame (or playing). PGM is not touched.
-      await cueClip(prv.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, play: o.play ?? false, speed: o.speed, program: true })
+      await cueClip(prv.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, play: o.play ?? false, speed: o.speed, program: true, endAction })
     } catch (e) {
       return void toast(`Could not load the clip in PRV: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -169,7 +170,7 @@ export function ReplayPage({
     try {
       const clip = prvClipping.open
       if (clip && pgmPlayerId) {
-        await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, streamId: prv.streamId() ?? undefined, play: false, program: true })
+        await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, streamId: prv.streamId() ?? undefined, play: false, program: true, endAction })
         setPgmClipId(clip.id)
         return void toast(`Cued ${clip.name} on PGM. Space rolls it.`)
       }
@@ -197,7 +198,7 @@ export function ReplayPage({
     }
     if (pgmPlayerId) {
       try {
-        await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: false, program: true })
+        await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: false, program: true, endAction })
       } catch (e) {
         return void toast(`Could not cue the clip: ${e instanceof Error ? e.message : String(e)}`)
       }
@@ -218,7 +219,7 @@ export function ReplayPage({
     if (!pgmPlayerId) return false
     const speed = Math.min(1, playSpeed(players.pgm.speed))
     try {
-      await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: true, speed, program: true })
+      await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: true, speed, program: true, endAction })
     } catch (e) {
       return toast(`Could not play the clip: ${e instanceof Error ? e.message : String(e)}`), true
     }
@@ -329,7 +330,7 @@ export function ReplayPage({
           pgmClip: pgmClipId ? (allClips.find((c) => c.id === pgmClipId) ?? null) : null,
           editClip: viewer.clipping?.open ?? null,
           save: { clip: actions.setClipCamera, item: actions.setItemCamera },
-          recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true, keepPosition: true }),
+          recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true, keepPosition: true, endAction }),
         })
       : undefined
   const camerasPanel = <section className="rp-panel a-ang">{angles && <Angles {...angles} sticky={sticky} screen={drive.screen} inactive={drive.screen === 'prv' && !!prvAngles} />}

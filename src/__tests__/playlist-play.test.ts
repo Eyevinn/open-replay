@@ -520,6 +520,16 @@ describe('cue a clip with program: the player goes on air held on the first fram
     expect(mock.commands.map((c) => c['cmd'])).toEqual(['source', 'follow']); // switched where it stands: no new cue, so no restart
   });
 
+  it('cues the clip with the end action it is given, and holds the last frame by default', async () => {
+    const { a: clipId } = await library();
+    const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });
+    await put({ clipId, program: true });
+    expect(mock.commands.find((c) => c['cmd'] === 'cue')).toMatchObject({ end_action: 'freeze' });
+    mock.commands.length = 0;
+    await put({ clipId, program: true, endAction: 'loop' });
+    expect(mock.commands.find((c) => c['cmd'] === 'cue')).toMatchObject({ end_action: 'loop' });
+  });
+
   it('bridges an angle change with a cut to that camera, so the picture does not freeze, and returns to the clip player', async () => {
     const { a: clipId } = await library();
     const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });

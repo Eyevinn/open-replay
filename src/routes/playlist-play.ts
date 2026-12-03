@@ -273,6 +273,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         program: z.boolean().default(false),
         /** Seconds added after the clip's out point. */
         secondsAfter,
+        /** What the clip does at its end: hold its last frame, go back to live, or play again from its In. */
+        endAction: z.enum(['freeze', 'live', 'loop']).default('freeze'),
         /** The player already holds this clip: change the angle where it is, at the same instant and still playing or paused as it was. */
         keepPosition: z.boolean().default(false),
       }),
@@ -319,7 +321,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         }
         play = (before.speed ?? 0) > 0;
       } else {
-        await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: 'freeze', client_ref: `clip-${req.body.clipId}` });
+        await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: req.body.endAction, client_ref: `clip-${req.body.clipId}` });
         // The player shows its old source until the new one is decoded: cut to it and play only then, so the clip starts on its first frame.
         await link.settle();
       }

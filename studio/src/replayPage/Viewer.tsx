@@ -164,7 +164,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
           if (!(e.target as Element).closest('button')) onActivate(id)
         }}
       >
-        <WhepVideo url={pgm ? programUrl : previewUrl} label={pgm ? 'Program' : 'Preview'} muted={!prefs.on || active !== id} volume={dbToVolume(prefs.volumeDb)} />
+        <WhepVideo url={pgm ? programUrl : previewUrl} label={pgm ? 'Program' : 'Preview'} muted={!prefs.on || active !== id} shown={shown} volume={dbToVolume(prefs.volumeDb)} />
         {shown && (
           <>
         <span className="rp-mon">{pgm ? 'PGM' : 'PRV'}</span>

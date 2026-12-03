@@ -9,6 +9,7 @@ export function WhepVideo({
   videoRef,
   muted = true,
   volume = 1,
+  shown = true,
 }: {
   url: string | null
   label?: string
@@ -18,10 +19,58 @@ export function WhepVideo({
   muted?: boolean
   /** 0 to 1, linear. */
   volume?: number
+  /** False while the screen is hidden (`display: none`); a screen that becomes shown is played again if it is paused. */
+  shown?: boolean
 }) {
   const own = useRef<HTMLVideoElement>(null)
   const ref = videoRef ?? own
   const [error, setError] = useState<string | null>(null)
+  const want = useRef({ muted, volume })
+  want.current = { muted, volume }
+  const retrySound = useRef<(() => void) | null>(null)
+
+  const clearRetry = () => {
+    retrySound.current?.()
+    retrySound.current = null
+  }
+
+  // Browsers refuse to autoplay with sound, so a stream starts muted and the wanted sound is applied after it plays.
+  // If the sound itself is refused, the video keeps playing silent and the next press on the page tries again.
+  const start = (v: HTMLVideoElement) => {
+    const play = (): Promise<void> => {
+      try {
+        return Promise.resolve(v.play())
+      } catch (e) {
+        return Promise.reject(e)
+      }
+    }
+    const applySound = () => {
+      const w = want.current
+      v.volume = Math.min(1, Math.max(0, w.volume))
+      v.muted = w.muted
+      if (w.muted) return
+      play().catch((e: unknown) => {
+        if ((e as { name?: string } | null)?.name !== 'NotAllowedError') return
+        v.muted = true
+        play().catch(() => {})
+        if (retrySound.current) return
+        const again = () => {
+          clearRetry()
+          applySound()
+        }
+        document.addEventListener('pointerdown', again)
+        document.addEventListener('keydown', again)
+        retrySound.current = () => {
+          document.removeEventListener('pointerdown', again)
+          document.removeEventListener('keydown', again)
+        }
+      })
+    }
+    v.muted = true
+    play().then(applySound, () => {
+      // Refused or interrupted: not a connection failure. A later change of sound or visibility plays it again.
+    })
+  }
 
   useEffect(() => {
     setError(null)
@@ -35,7 +84,10 @@ export function WhepVideo({
     // Strom's video endpoints come up a few seconds after a replay starts, so a refused connection is tried again.
     const connect = (attempt: number) => {
       connectWhep(url, (stream) => {
-        if (!cancelled && ref.current && ref.current.srcObject !== stream) ref.current.srcObject = stream
+        if (!cancelled && ref.current && ref.current.srcObject !== stream) {
+          ref.current.srcObject = stream
+          start(ref.current)
+        }
       })
         .then((s) => {
           if (cancelled) s()
@@ -55,6 +107,7 @@ export function WhepVideo({
     return () => {
       cancelled = true
       clearTimeout(timer)
+      clearRetry()
       stop?.()
     }
   }, [url])
@@ -65,7 +118,13 @@ export function WhepVideo({
     if (!v) return
     v.muted = muted
     v.volume = Math.min(1, Math.max(0, volume))
+    if (v.srcObject && v.paused && shown) start(v)
   }, [muted, volume])
+
+  useEffect(() => {
+    const v = ref.current
+    if (shown && v?.srcObject && v.paused) start(v)
+  }, [shown])
 
   return (
     <div className={`mv-frame ${className ?? ''}`}>

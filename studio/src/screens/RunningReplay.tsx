@@ -8,6 +8,7 @@ import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/r
 import { prvGroupOf, type FlowStatus, type Mixer, type ReplayStatus } from '../lib/replayApi'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import { actions, useData } from '../state/store'
+import { toast } from '../replayPage/overlays'
 import { usePlaylistCtl } from '../replayPage/usePlaylistCtl'
 import { useCardClip, type CardCtl } from '../replayPage/useCardClip'
 import { useClipping } from '../replayPage/useClipping'
@@ -94,8 +95,10 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   // The selected screen is held here for the page. A playlist runs on a clip player of the selected screen's own flow and is cut to that flow's
   // program (ADR-0013): select PGM to put it on air, PRV to try it. The other screen is not touched.
   const screens = useViewScreens()
-  const onPrv = screens.active === 'prv'
-  const playlist = usePlaylistCtl(groupId, { secondsAfter: after.seconds, player: onPrv ? prv.runPlayer : pgm.runPlayer, runGroup: onPrv ? prvGroupId : groupId, takes: true })
+  // With both on view that is the selected screen; with PRV alone on view it still goes on PGM, with a notice.
+  const onPrv = screens.mode === 'both' && screens.active === 'prv'
+  const ctl = usePlaylistCtl(groupId, { secondsAfter: after.seconds, player: onPrv ? prv.runPlayer : pgm.runPlayer, runGroup: onPrv ? prvGroupId : groupId, takes: true })
+  const playlist = screens.mode === 'prv' ? { ...ctl, play: (from?: number) => (toast('Playing the playlist on PGM'), ctl.play(from)) } : ctl
   const [tab, setTab] = useState<SideTab>(loadTab)
   const hooks: CardRowHooks = playlist.hooks
   stopRun.current = () => {

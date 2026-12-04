@@ -216,14 +216,60 @@ describe('Play on a clip row, and Cue on the card, go where the operator is work
     expect(m.active()).toBe('prv')
   })
 
-  it('with the view on PRV only, Play plays on PRV\'s flow too', async () => {
+  it('with the view on PRV only, Play goes on air on PGM\'s clip player with a notice, and nothing is sent to PRV\'s flow or the cameras', async () => {
     const m = setup('prv')
     play(m, 'Clip 1')
     await settle()
-    expect(flow()).toBe('g1-prv')
+    expect(cue).toHaveBeenCalledTimes(1)
+    expect(flow()).toBe('g1')
     expect(call()).toMatchObject({ player: 'a', play: true, program: true })
+    expect(cue).not.toHaveBeenCalledWith('g1-prv', expect.anything(), expect.anything())
     expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(m.b.send).not.toHaveBeenCalled()
+    expect(toastText()).toBe('Playing Clip 1 on PGM')
     expect(m.active()).toBe('prv')
+  })
+
+  it('with PGM only on view, Play goes to PGM with no notice', async () => {
+    const m = setup('pgm')
+    play(m, 'Clip 1')
+    await settle()
+    expect(flow()).toBe('g1')
+    expect(call()).toMatchObject({ player: 'a', play: true, program: true })
+    expect(toastText()).toBe('')
+  })
+
+  it('with the view on PRV only, Cue and a double-click on a clip stay on PRV\'s flow', async () => {
+    const m = setup('prv')
+    fireEvent.click(screen.getByRole('button', { name: /Cue/ }))
+    await settle()
+    expect(flow(0)).toBe('g1-prv')
+    expect(call(0)).toMatchObject({ player: 'a', play: false, program: true })
+    fireEvent.doubleClick(m.row('Clip 2'))
+    await settle()
+    expect(cue).toHaveBeenCalledTimes(2)
+    expect(flow(1)).toBe('g1-prv')
+    expect(call(1)).toMatchObject({ player: 'a', play: false, program: true })
+    expect(m.pgm.send).not.toHaveBeenCalled()
+  })
+
+  it('with the view on PRV only, the transport (Space) still acts on PRV and not on PGM', async () => {
+    const m = setup('prv')
+    fireEvent.doubleClick(m.row('Clip 1'))
+    await settle()
+    fireEvent.keyDown(document.body, { key: ' ' })
+    await settle()
+    expect(m.b.send).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'play' }))
+    expect(m.pgm.send).not.toHaveBeenCalled()
+  })
+
+  it('with the view on PRV only, the playlist\'s Cue cues on PRV\'s flow', async () => {
+    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }] }]
+    setup('prv', 'playlist')
+    fireEvent.click(document.querySelector('#cuePl')!)
+    await settle()
+    expect(flow()).toBe('g1-prv')
+    expect(call()).toMatchObject({ player: 'a', play: false, program: true })
   })
 
   it('Play with PRV active goes to PRV\'s own clip player, with PGM having one too', async () => {

@@ -211,11 +211,11 @@ export function ReplayPage({
     await viewer.clipping?.openClip(clip)
     toast(`Cued ${clip.name}. Space rolls it.`)
   }
-  // A clip's Play button plays on the selected screen's own flow (ADR-0013): PRV's clip player with PRV selected, PGM's, cut to program, with PGM
-  // selected. The other screen is not touched. It never goes through the cameras' group (that made every tile play its angle of the clip).
+  // A clip's Play button plays on the selected screen's own flow when both screens are on view (ADR-0013): PRV's clip player with PRV selected, PGM's,
+  // cut to program, with PGM selected. With PRV alone on view it plays on PGM (on air, not shown), with a notice. The other screen is not touched. It never goes through the cameras' group (that made every tile play its angle of the clip).
   // Returns false on a replay without clip players, where the Clips tab plays through the cameras as before.
   const playHere = async (clip: Clip): Promise<boolean> => {
-    if (screens.active === 'prv' && prv && clientB) {
+    if (screens.mode === 'both' && screens.active === 'prv' && prv && clientB) {
       await loadInPrv(clip, { play: true, speed: Math.min(1, playSpeed(players.prv.speed)) })
       return true
     }
@@ -227,6 +227,7 @@ export function ReplayPage({
       return toast(`Could not play the clip: ${e instanceof Error ? e.message : String(e)}`), true
     }
     setPgmClipId(clip.id)
+    if (screens.mode === 'prv') toast(`Playing ${clip.name} on PGM`)
     return true
   }
   // The clip on PGM's player stops being PGM's when the program leaves that player (a Take, a camera cut) or a playlist takes the player over.

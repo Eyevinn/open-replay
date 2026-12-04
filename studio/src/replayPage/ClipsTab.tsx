@@ -150,8 +150,8 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
   const rows = frozen.current ?? live
   const selected = card.clip?.id ?? null
 
-  // One click only selects. A double-click loads the clip in PRV. Play always plays on PGM's clip player, cut to
-  // program, whichever screen is selected (#20); on a replay without clip players it plays through the cameras' timeline.
+  // One click only selects. A double-click loads the clip in PRV. Play follows the selected screen when both are on view and goes to PGM's
+  // clip player, cut to program, otherwise (ADR-0013); on a replay without clip players it plays through the cameras' timeline.
   const select = (c: Clip) => card.pick(c.id)
   const play = async (c: Clip) => {
     select(c)

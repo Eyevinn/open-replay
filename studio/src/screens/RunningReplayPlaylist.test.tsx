@@ -23,7 +23,7 @@ vi.mock('../lib/replayV3/useReplayV3', async () => {
 
 import * as replayApi from '../lib/replayApi'
 import { RunningReplay } from './RunningReplay'
-import { resetOverlays } from '../replayPage/overlays/overlayStore'
+import { getOverlayState, resetOverlays } from '../replayPage/overlays/overlayStore'
 
 class FakeResizeObserver {
   observe() {}
@@ -64,6 +64,8 @@ const flow = (program: number, id: string, group: string) => ({
 })
 const status = (pgm: number, prv = 0) => ({ running: true, ...flow(pgm, 'f1', 'g1'), prv: flow(prv, 'f2', 'g1-prv') }) as never
 
+const view = (mode: 'both' | 'prv' | 'pgm') => localStorage.setItem('open-replay.replay.view', mode)
+const toastText = () => getOverlayState().toast.text
 const open = (pgm: number, prv = 0) => {
   const { container } = render(<RunningReplay groupId="g1" title="G" status={status(pgm, prv)} fallback={null} onStatus={() => {}} />)
   return container
@@ -100,5 +102,47 @@ describe('Play playlist goes to the selected screen\'s own flow (ADR-0013)', () 
     expect((await run(c, 'vid'))[2]).toBe('a')
     expect((await run(c, 'vid2'))[0]).toBe('g1-prv')
     expect((await run(c, 'vid2'))[2]).toBe('a')
+  })
+})
+
+describe('with one screen on view', () => {
+  it('PRV only: Play playlist runs on PGM\'s group and player, nothing goes to PRV\'s group, and a notice says so', async () => {
+    view('prv')
+    open(0)
+    fireEvent.click(playButton())
+    await act(async () => {})
+    expect(playPlaylist).toHaveBeenCalledTimes(1)
+    const [group, , player, opts] = playPlaylist.mock.calls[0] as unknown as [string, string, string, Record<string, unknown>]
+    expect(group).toBe('g1')
+    expect(player).toBe('a')
+    expect(opts).toMatchObject({ program: true })
+    expect((playPlaylist.mock.calls as unknown[][]).some((x) => x[0] === 'g1-prv')).toBe(false)
+    expect(toastText()).toBe('Playing the playlist on PGM')
+  })
+
+  it('PRV only: a double-click on a playlist row starts from that row on PGM\'s group, with the same notice', async () => {
+    view('prv')
+    const c = open(0)
+    fireEvent.doubleClick(c.querySelector('.prow[data-index="1"] .thumb')!)
+    await act(async () => {})
+    expect(playPlaylist).toHaveBeenCalledTimes(1)
+    const [group, , player, opts] = playPlaylist.mock.calls[0] as unknown as [string, string, string, Record<string, unknown>]
+    expect(group).toBe('g1')
+    expect(player).toBe('a')
+    expect(opts).toMatchObject({ startIndex: 1, program: true })
+    expect(toastText()).toBe('Playing the playlist on PGM')
+  })
+
+  it('PGM only: Play playlist and a row double-click go to PGM with no notice', async () => {
+    view('pgm')
+    const c = open(0)
+    fireEvent.click(playButton())
+    await act(async () => {})
+    expect(playPlaylist.mock.calls.at(-1)![0]).toBe('g1')
+    fireEvent.doubleClick(c.querySelector('.prow[data-index="1"] .thumb')!)
+    await act(async () => {})
+    expect(playPlaylist.mock.calls.at(-1)![0]).toBe('g1')
+    expect(playPlaylist.mock.calls.at(-1)![3]).toMatchObject({ startIndex: 1 })
+    expect(toastText()).toBe('')
   })
 })

@@ -196,30 +196,55 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
     )
   }
 
-  // The + panel (#51): one open at a time, and at most one sliding shut. A panel is gone with its row (deleted, or filtered out).
-  const [panel, setPanel] = useState<{ open: string | null; closing: string | null }>({ open: null, closing: null })
-  const has = (id: string | null) => id !== null && rows.some((r) => r.id === id)
-  const openId = has(panel.open) ? panel.open : null
-  const closingId = has(panel.closing) && panel.closing !== openId ? panel.closing : null
+  // The + panel (#51) and Open all (#52). Without Open all one panel is open at a time; with it every row's is, and each row's + toggles only itself.
+  // Panels that are sliding shut are kept until their animation ends. A panel is gone with its row (deleted, or filtered out).
+  const [panel, setPanel] = useState<{ open: string[]; closing: string[]; all: boolean }>({ open: [], closing: [], all: false })
   const reduced = () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const ids = rows.map((r) => r.id)
+  const openIds = panel.open.filter((id) => ids.includes(id))
+  const closingIds = panel.closing.filter((id) => ids.includes(id) && !openIds.includes(id))
+  const isOpen = (id: string) => openIds.includes(id)
+  // Open all shows as on while at least one row is open under it; closing every row by hand ends it.
+  const allOn = panel.all && openIds.length > 0
+  const shut = (closing: string[], gone: string[]) => (reduced() ? closing.filter((id) => !gone.includes(id)) : [...new Set([...closing, ...gone])])
   const togglePanel = (c: Clip) =>
     setPanel((p) => {
-      const was = has(p.open) ? p.open : null
-      if (was === c.id) return { open: null, closing: reduced() ? null : c.id } // the same + again: slides shut
-      return { open: c.id, closing: was === null || reduced() ? null : was } // another row's +, or a panel that is still shutting: it opens at once
+      const open = p.open.filter((id) => ids.includes(id))
+      const on = p.all && open.length > 0
+      if (open.includes(c.id)) {
+        const left = open.filter((id) => id !== c.id)
+        return { open: left, closing: shut(p.closing, [c.id]), all: on && left.length > 0 } // the same + again: slides shut
+      }
+      if (on) return { open: [...open, c.id], closing: p.closing.filter((id) => id !== c.id), all: true } // Open all: the others stay as they are; a panel still shutting opens again at once
+      return { open: [c.id], closing: shut([], open), all: false } // one at a time: at most the one just left is shutting
     })
-  const closePanel = () => setPanel((p) => ({ open: null, closing: reduced() || p.open === null ? null : p.open }))
-  const goneClosing = (id: string) => setPanel((p) => (p.closing === id ? { ...p, closing: null } : p))
+  const closePanel = () => setPanel((p) => ({ open: [], closing: shut(p.closing, p.open.filter((id) => ids.includes(id))), all: false }))
+  const toggleAll = () =>
+    setPanel((p) => {
+      const open = p.open.filter((id) => ids.includes(id))
+      if (p.all && open.length > 0) return { open: [], closing: shut(p.closing, open), all: false }
+      return { open: ids, closing: p.closing.filter((id) => !ids.includes(id)), all: true }
+    })
+  const goneClosing = (id: string) => setPanel((p) => (p.closing.includes(id) ? { ...p, closing: p.closing.filter((x) => x !== id) } : p))
+  // The panel that opened alone is scrolled into view; Open all leaves the scroll where it is.
+  const lone = openIds.length === 1 ? (openIds[0] ?? null) : null
   useEffect(() => {
-    if (openId !== null) document.querySelector<HTMLElement>(`.cmore[data-for="${CSS.escape(openId)}"]`)?.scrollIntoView?.({ block: 'nearest' })
-  }, [openId])
-  // Esc slides the open panel shut. The page key handler skips Esc from a text field (the "+ Tag" field closes first) and while a menu or box is open,
+    if (lone !== null) document.querySelector<HTMLElement>(`.cmore[data-for="${CSS.escape(lone)}"]`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [lone])
+  // Esc slides every open panel shut. The page key handler skips Esc from a text field (the "+ Tag" field closes first) and while a menu or box is open,
   // and the map mounted last answers, so the open clip is not left. Without a panel the key is not taken.
-  usePageKeys(openId !== null ? { escape: () => closePanel() } : {})
+  usePageKeys(openIds.length > 0 ? { escape: () => closePanel() } : {})
 
   return (
     <>
-      <TagRow tags={ordered} total={clipping.clips.length} active={active} setFilter={setFilter} store={tags} />
+      <div className="tagbar">
+        <TagRow tags={ordered} total={clipping.clips.length} active={active} setFilter={setFilter} store={tags} />
+        {rows.length > 0 && (
+          <button type="button" className={`fold${allOn ? ' on' : ''}`} title={allOn ? 'Close all (Esc)' : "Open all: every clip's playlists and tags"} aria-label={allOn ? 'Close all' : 'Open all'} aria-pressed={allOn} onClick={toggleAll}>
+            <RpIcon name="chevDown" size={13} />
+          </button>
+        )}
+      </div>
       <div className="list">
         {clipping.clips.length === 0 && <div className="empty">No clips yet.</div>}
         {clipping.clips.length > 0 && rows.length === 0 && <div className="empty">No clips match.</div>}
@@ -227,7 +252,7 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
         const inPl = playlistNamesOf(c.id, playlists).join(', ')
         return (
           <Fragment key={c.id}>
-          <div className={`crow${c.id === selected ? ' sel' : ''}${c.id === openId || c.id === closingId ? ' open' : ''}`} data-clip={c.id} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
+          <div className={`crow${c.id === selected ? ' sel' : ''}${isOpen(c.id) || closingIds.includes(c.id) ? ' open' : ''}`} data-clip={c.id} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
             <div className="thumb" />
             <div className="mid">
               <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
@@ -246,7 +271,7 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
               <button type="button" className="more" data-a="play" title="Play" aria-label="Play" onClick={(e) => (e.stopPropagation(), void play(c))}>
                 <RpIcon name="play" />
               </button>
-              <button type="button" className={`more${c.id === openId ? ' on' : ''}`} data-a="add" title={c.id === openId ? 'Close (Esc)' : 'Add to a playlist, set tags'} aria-label={c.id === openId ? 'Close (Esc)' : 'Add to a playlist, set tags'} aria-expanded={c.id === openId} onClick={(e) => (e.stopPropagation(), togglePanel(c))}>
+              <button type="button" className={`more${isOpen(c.id) ? ' on' : ''}`} data-a="add" title={isOpen(c.id) ? 'Close (Esc)' : 'Add to a playlist, set tags'} aria-label={isOpen(c.id) ? 'Close (Esc)' : 'Add to a playlist, set tags'} aria-expanded={isOpen(c.id)} onClick={(e) => (e.stopPropagation(), togglePanel(c))}>
                 <RpIcon name="plus" />
               </button>
               <button type="button" className="more" data-a="del" title="Delete" aria-label="Delete" onClick={(e) => (e.stopPropagation(), del(c))}>
@@ -254,7 +279,7 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
               </button>
             </span>
           </div>
-          {(c.id === openId || c.id === closingId) && <ClipPanel clip={c} groupId={groupId} tags={tags} hooks={hooks} closing={c.id === closingId} onGone={() => goneClosing(c.id)} />}
+          {(isOpen(c.id) || closingIds.includes(c.id)) && <ClipPanel clip={c} groupId={groupId} tags={tags} hooks={hooks} closing={closingIds.includes(c.id)} onGone={() => goneClosing(c.id)} />}
           </Fragment>
         )
       })}
@@ -272,7 +297,7 @@ function TagRow({ tags, total, active, setFilter, store }: { tags: { name: strin
   })
   useEffect(() => {
     const el = row.current
-    const body = el?.parentElement
+    const body = el?.closest<HTMLElement>('#sideBody') ?? el?.parentElement // the tab body, not the `.tagbar` around the row
     if (!el || !body || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => fitChips(el))
     ro.observe(body)

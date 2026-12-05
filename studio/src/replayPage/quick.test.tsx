@@ -9,7 +9,6 @@ const saveClipAction = vi.fn()
 const renameClip = vi.fn()
 const setClipCamera = vi.fn()
 const addClipAngle = vi.fn()
-let cams: { streamId: string; label: string }[] | undefined
 vi.mock('../state/store', async () => {
   const { useSyncExternalStore } = await import('react')
   return {
@@ -59,7 +58,7 @@ function setup(v: ReplayView = viewWith(), speed = 1, d?: { screen: 'prv' | 'pgm
     ctl = clipping
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     cardRef.current = card
-    return <QuickPanel client={client} view={v} speed={speed} setSpeed={setSpeed} groupId="g1" streamId={() => 'cam-1'} cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id === 'cam-2' ? 'Camera 2' : undefined)} cameras={cams} card={card} clipping={clipping} drive={d} />
+    return <QuickPanel client={client} view={v} speed={speed} setSpeed={setSpeed} groupId="g1" streamId={() => 'cam-1'} cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id === 'cam-2' ? 'Camera 2' : undefined)} card={card} clipping={clipping} drive={d} />
   }
   const cardRef: { current: ReturnType<typeof useCardClip> | null } = { current: null }
   const r = render(<Host />)
@@ -74,7 +73,6 @@ beforeEach(() => {
   renameClip.mockReset()
   setClipCamera.mockReset()
   addClipAngle.mockReset()
-  cams = undefined
 })
 afterEach(() => {
   cleanup()
@@ -294,43 +292,31 @@ describe('PRV active (#41 part B)', () => {
   })
 })
 
-describe('the card\'s camera pill is the angle menu (#57)', () => {
-  const two = [
-    { streamId: 'cam-1', label: 'Camera 1' },
-    { streamId: 'cam-2', label: 'Camera 2' },
-  ]
-  const pill = () => document.querySelector<HTMLElement>('.lcm .angbtn')!
-  const items = () => [...screen.getByRole('menu').querySelectorAll<HTMLElement>('[role^="menuitem"]')]
+describe('the card\'s camera is plain text (#55)', () => {
+  const pill = () => document.querySelector<HTMLElement>('.lcm')!
 
-  it('stays plain text when the page gives no cameras', () => {
+  it('reads the camera, then the length, with no menu button', () => {
     setStored([mk(1, 0, 5)])
     setup()
-    expect(pill()).toBeNull()
-    expect(document.querySelector('.lcm .lcc')!.textContent).toBe('Camera 1')
+    const cam = pill().querySelector<HTMLElement>('span.cam.lcc')!
+    expect(cam.textContent).toBe('Camera 1')
+    expect(pill().querySelector('.mono')!.textContent).toBe('00:05')
+    expect(pill().querySelector('button')).toBeNull()
+    expect(pill().querySelector('[aria-haspopup]')).toBeNull()
+    expect(pill().querySelector('.angm, .angbtn')).toBeNull()
   })
-  it('opens with the cameras and + Add another angle, and picking changes the clip\'s camera', () => {
-    cams = two
+  it('clicking the camera opens nothing', () => {
     setStored([mk(1, 0, 5)])
     setup()
-    expect(pill().textContent).toBe('Camera 1▾')
-    fireEvent.click(pill())
-    expect(items().map((i) => i.textContent)).toEqual(['✓Camera 1', 'Camera 2', '+ Add another angle'])
-    fireEvent.click(items()[1]!)
-    expect(setClipCamera).toHaveBeenCalledWith('clip:1', 'cam-2')
+    fireEvent.click(pill().querySelector('.lcc')!)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(setClipCamera).not.toHaveBeenCalled()
   })
-  it('+ Add another angle makes the new clip the card\'s clip', async () => {
-    cams = two
-    setStored([mk(1, 0, 5)])
-    const made = mk(2, 0, 5, 'cam-2')
-    addClipAngle.mockImplementation(() => {
-      setStored([...stored, made])
-      return { clip: made, saved: Promise.resolve(made) }
-    })
+  it('a clip on cam-2 reads Camera 2, and the tooltip is the full name', () => {
+    setStored([mk(1, 0, 5, 'cam-2')])
     setup()
-    fireEvent.click(pill())
-    await act(async () => void fireEvent.click(items()[2]!))
-    expect(addClipAngle).toHaveBeenCalledWith('clip:1', 'cam-2')
-    expect(screen.getByText('Clip 2')).toBeTruthy()
-    expect(toasts()[0]).toBe('Saved Clip 2 from Camera 2')
+    const cam = pill().querySelector<HTMLElement>('.lcc')!
+    expect(cam.textContent).toBe('Camera 2')
+    expect(cam.title).toBe('Camera 2')
   })
 })

@@ -4,7 +4,6 @@
 .rp .angm .angbtn:hover,.rp .angm.open .angbtn{border-color:var(--line2);background:#ffffff0a}
 .rp .angm .angbtn .nm{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .rp .angm .angbtn .car{flex:none;font-size:.85em;opacity:.8}
-.rp .angm.card .angbtn{color:#bbb;font-size:12px}
 .rp .angmenu{position:fixed;z-index:60;min-width:180px;padding:4px;background:var(--panel);border:1px solid var(--line2);border-radius:8px;box-shadow:0 8px 24px #0009;font:500 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--text)}
 .rp .angmenu button{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border:0;border-radius:5px;background:none;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;text-align:left;white-space:nowrap;cursor:pointer}
 .rp .angmenu button:hover:not(:disabled){background:#ffffff12}

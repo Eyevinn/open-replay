@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { diffMs } from '../lib/replayV3/ns'
 import type { Clip, Playlist } from '../model'
@@ -19,6 +19,7 @@ import type { ReplayView } from '../lib/replayV3/types'
 import type { ClippingCtl } from './useClipping'
 import { AngleMenu } from './AngleMenu'
 import { nextCamera, type CameraChoice } from './angleMenuLogic'
+import { usePageKeys } from './pageKeys'
 import { MarksTab } from './MarksTab'
 import type { MarksCtl } from './useMarks'
 import './clipsTab.css'
@@ -195,7 +196,26 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
     )
   }
 
-  const openAdd = (c: Clip) => modal(({ close }) => <AddBox clipId={c.id} groupId={groupId} tags={tags} hooks={hooks} close={close} />)
+  // The + panel (#51): one open at a time, and at most one sliding shut. A panel is gone with its row (deleted, or filtered out).
+  const [panel, setPanel] = useState<{ open: string | null; closing: string | null }>({ open: null, closing: null })
+  const has = (id: string | null) => id !== null && rows.some((r) => r.id === id)
+  const openId = has(panel.open) ? panel.open : null
+  const closingId = has(panel.closing) && panel.closing !== openId ? panel.closing : null
+  const reduced = () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const togglePanel = (c: Clip) =>
+    setPanel((p) => {
+      const was = has(p.open) ? p.open : null
+      if (was === c.id) return { open: null, closing: reduced() ? null : c.id } // the same + again: slides shut
+      return { open: c.id, closing: was === null || reduced() ? null : was } // another row's +, or a panel that is still shutting: it opens at once
+    })
+  const closePanel = () => setPanel((p) => ({ open: null, closing: reduced() || p.open === null ? null : p.open }))
+  const goneClosing = (id: string) => setPanel((p) => (p.closing === id ? { ...p, closing: null } : p))
+  useEffect(() => {
+    if (openId !== null) document.querySelector<HTMLElement>(`.cmore[data-for="${CSS.escape(openId)}"]`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [openId])
+  // Esc slides the open panel shut. The page key handler skips Esc from a text field (the "+ Tag" field closes first) and while a menu or box is open,
+  // and the map mounted last answers, so the open clip is not left. Without a panel the key is not taken.
+  usePageKeys(openId !== null ? { escape: () => closePanel() } : {})
 
   return (
     <>
@@ -206,7 +226,8 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
       {rows.map((c) => {
         const inPl = playlistNamesOf(c.id, playlists).join(', ')
         return (
-          <div key={c.id} className={`crow${c.id === selected ? ' sel' : ''}`} data-clip={c.id} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
+          <Fragment key={c.id}>
+          <div className={`crow${c.id === selected ? ' sel' : ''}${c.id === openId || c.id === closingId ? ' open' : ''}`} data-clip={c.id} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
             <div className="thumb" />
             <div className="mid">
               <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
@@ -225,7 +246,7 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
               <button type="button" className="more" data-a="play" title="Play" aria-label="Play" onClick={(e) => (e.stopPropagation(), void play(c))}>
                 <RpIcon name="play" />
               </button>
-              <button type="button" className="more" data-a="add" title="Add to a playlist, set tags" aria-label="Add to a playlist, set tags" onClick={(e) => (e.stopPropagation(), openAdd(c))}>
+              <button type="button" className={`more${c.id === openId ? ' on' : ''}`} data-a="add" title={c.id === openId ? 'Close (Esc)' : 'Add to a playlist, set tags'} aria-label={c.id === openId ? 'Close (Esc)' : 'Add to a playlist, set tags'} aria-expanded={c.id === openId} onClick={(e) => (e.stopPropagation(), togglePanel(c))}>
                 <RpIcon name="plus" />
               </button>
               <button type="button" className="more" data-a="del" title="Delete" aria-label="Delete" onClick={(e) => (e.stopPropagation(), del(c))}>
@@ -233,6 +254,8 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
               </button>
             </span>
           </div>
+          {(c.id === openId || c.id === closingId) && <ClipPanel clip={c} groupId={groupId} tags={tags} hooks={hooks} closing={c.id === closingId} onGone={() => goneClosing(c.id)} />}
+          </Fragment>
         )
       })}
       </div>
@@ -307,25 +330,24 @@ function MoreTags({ store, active, pick }: { store: TagStore; active: string | n
   )
 }
 
-/** The + box: the Last clip card's two rows for this clip, Playlist first. Every tap applies at once; there is no OK. */
-function AddBox({ clipId, groupId, tags, hooks, close }: { clipId: string; groupId: string; tags: TagStore; hooks: CardRowHooks; close: () => void }) {
-  const { clips } = useData()
-  const clip = clips.find((c) => c.id === clipId)
+/** The panel under a clip row (#51): the Last clip card's two rows for this clip, Playlist first. Every tap applies at once; there is no OK. */
+function ClipPanel({ clip, groupId, tags, hooks, closing, onGone }: { clip: Clip; groupId: string; tags: TagStore; hooks: CardRowHooks; closing: boolean; onGone: () => void }) {
   const known = orderTags(useSyncExternalStore(tags.subscribe, tags.tags)).map((t) => t.name)
-  useEffect(() => {
-    if (!clip) close() // deleted from elsewhere while the box was open
-  }, [clip, close])
-  if (!clip) return null
   return (
-    <>
-      <div className="addh">
-        <b>{clip.name}</b>
-        <button type="button" className="bare x" data-close title="Close (Esc)" aria-label="Close (Esc)">
-          ×
-        </button>
+    <div
+      className={`cmore${closing ? ' closing' : ''}`}
+      data-for={clip.id}
+      // The shut animation ends on the panel itself (not on something inside it): then it goes.
+      onAnimationEnd={(e) => {
+        if (closing && e.target === e.currentTarget) onGone()
+      }}
+    >
+      <div className="cmore-in">
+        <div className="cmore-pad">
+          <CardRows clip={clip} groupId={groupId} tagStore={tags} fixed={known} onSaved={noop} hooks={hooks} playlistFirst />
+        </div>
       </div>
-      <CardRows clip={clip} groupId={groupId} tagStore={tags} fixed={known} onSaved={noop} hooks={hooks} playlistFirst />
-    </>
+    </div>
   )
 }
 const noop = () => {}

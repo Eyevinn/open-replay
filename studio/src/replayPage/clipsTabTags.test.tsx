@@ -1,6 +1,8 @@
-// The Clips tab, part B (#9): the tag filter row, the More tags box, "+" New tag, the tag menus, and the + box.
+// The Clips tab, part B (#9): the tag filter row, the More tags box, "+" New tag, the tag menus, and the + panel under a clip row (#51).
 // Runs the real store, the real tag store and the real library client against a small in-memory fake of the API
 // (`../lib/api`), so what is asserted on the wire is what the page would send.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -90,6 +92,7 @@ import { filterClips, liveFilter, orderTags } from './clipsTabLogic'
 import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
+import { usePageKeys } from './pageKeys'
 
 const T0 = 1_000_000_000_000_000_000n
 const ns = (s: number) => (T0 + BigInt(s) * 1_000_000_000n).toString()
@@ -99,7 +102,10 @@ const plDoc = (id: string, name: string, clips: string[] = [], groupId = 'g1'): 
 const hooks = { onPlaylistLeave: vi.fn(), onPlaylistJoin: vi.fn() } satisfies CardRowHooks
 let store: TagStore
 
-function setup() {
+/** Stands in for the viewer, which mounts before the side panel and leaves the open clip on Esc. */
+const Leave = ({ on }: { on: () => void }) => (usePageKeys({ escape: on }), null)
+
+function setup(leave?: () => void) {
   const { client } = fakeReplayClient()
   store = createTagStore('g1')
   const Host = () => {
@@ -107,6 +113,7 @@ function setup() {
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
+        {leave && <Leave on={leave} />}
         <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={() => 'Camera 1'} card={card} tagStore={store} hooks={hooks} />
         <OverlayHost />
       </>
@@ -399,142 +406,384 @@ describe('tag menus', () => {
   })
 })
 
-describe('the + box', () => {
-  const addBtn = (name: string) => screen.getByText(name).closest('.crow')!.querySelector<HTMLElement>('[data-a="add"]')!
-  const open = async (name = 'Clip 1') => {
-    setup()
-    await screen.findByText(name)
+describe('the + panel', () => {
+  const rowOf = (name: string) => screen.getByText(name).closest('.crow') as HTMLElement
+  const addBtn = (name: string) => rowOf(name).querySelector<HTMLElement>('[data-a="add"]')!
+  const panels = () => [...document.querySelectorAll<HTMLElement>('.cmore')]
+  const panelOf = (id: string) => document.querySelector<HTMLElement>(`.cmore[data-for="${id}"]`)
+  // jsdom runs no animations: the end of one is sent by hand. React listens under the prefixed name when jsdom's style lacks `animation`.
+  const ended = (el: HTMLElement) => {
+    fireEvent.animationEnd(el)
+    fireEvent(el, new Event('webkitAnimationEnd', { bubbles: true }))
+  }
+  const ready = async (leave?: () => void) => {
+    setup(leave)
+    await screen.findByText('Clip 1')
     await vi.waitFor(() => expect(chip('Goal')).toBeTruthy())
+  }
+  const open = async (name = 'Clip 1') => {
+    await ready()
     fireEvent.click(addBtn(name))
-    return screen.getByRole('dialog')
+    return document.querySelector<HTMLElement>('.cmore')!
   }
   const pv = (box: HTMLElement, label: string) => [...box.querySelectorAll('.pv')].find((r) => r.querySelector('.pvl')!.textContent === label) as HTMLElement
   const texts = (el: HTMLElement) => [...el.querySelectorAll('.pchip')].map((c) => c.textContent)
+  const reduceMotion = (on: boolean) =>
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: on && q.includes('prefers-reduced-motion'), media: q, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+  afterEach(() => vi.unstubAllGlobals())
 
-  it('shows the clip name, a close button, the Playlist row then the Tags row', async () => {
-    const box = await open()
-    expect(box.className).toContain('mbox')
-    expect(box.querySelector('.addh b')!.textContent).toBe('Clip 1')
-    expect(box.querySelector('.addh button')!.getAttribute('title')).toBe('Close (Esc)')
-    expect([...box.querySelectorAll('.pv .pvl')].map((l) => l.textContent)).toEqual(['Playlist', 'Tags'])
-    expect(texts(pv(box, 'Playlist'))).toEqual(['Highlights', 'Replays', '+ Playlist']) // the other group's list is not here
-    // every known tag, in the row's order, then "+ Tag"; this clip's own tags are on
-    expect(texts(pv(box, 'Tags'))).toEqual(['Goal', 'Save', 'Foul', 'Offside', 'Zed', '+ Tag'])
-    expect([...pv(box, 'Tags').querySelectorAll('.pchip.on')].map((c) => c.textContent)).toEqual(['Goal', 'Save'])
-  })
-  it('a tag the server list lacks but the clip has is still shown', async () => {
-    srv.clips[0]!.tags = ['Goal', 'Save']
-    const box = await open('Clip 3')
-    expect(texts(pv(box, 'Tags'))).not.toContain('Dive')
-    fireEvent.click(within(pv(box, 'Tags')).getByText('Zed'))
-    await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/clips/clip%3A3', json: { tags: ['Zed'] } }]))
-  })
-  it('a playlist tap applies at once: the clip goes in at entry speed 1, the box stays open, and #10 hears of it', async () => {
-    const box = await open()
-    fireEvent.click(within(pv(box, 'Playlist')).getByText('Highlights'))
-    await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { items: [{ clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }] } }]))
-    // a new entry is sent with Tracks 1 and 2 on, as the API's default is
-    await vi.waitFor(() => expect(within(pv(box, 'Playlist')).getByText('✓ Highlights')).toBeTruthy())
-    expect(hooks.onPlaylistJoin).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' }))
-    expect(screen.getByRole('dialog')).toBeTruthy()
-  })
-  it('a second tap takes the clip out and tells #10 to stop that playlist', async () => {
-    srv.playlists[0]!.items = [{ clipId: 'clip:1', speed: 1 }]
-    const box = await open()
-    fireEvent.click(within(pv(box, 'Playlist')).getByText('✓ Highlights'))
-    await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { items: [] } }]))
-    await vi.waitFor(() => expect(hooks.onPlaylistLeave).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' })))
-    expect(hooks.onPlaylistJoin).not.toHaveBeenCalled()
-  })
-  it('a tag tap puts the tag on or off at once', async () => {
-    const box = await open()
-    fireEvent.click(within(pv(box, 'Tags')).getByText('Foul'))
-    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
-    expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: '/clips/clip%3A1', json: { tags: ['Goal', 'Save', 'Foul'] } })
-    await vi.waitFor(() => expect(within(pv(box, 'Tags')).getByText('Foul').className).toContain('on'))
-    fireEvent.click(within(pv(box, 'Tags')).getByText('Goal'))
-    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(2))
-    expect(calls('PATCH')[1]!.json).toEqual({ tags: ['Save', 'Foul'] })
-    await vi.waitFor(() => expect(chips()).toContain('Foul 1')) // the counts follow
-  })
-  it('"+ Playlist" makes a new playlist in this group with Auto-play on and puts the clip in it', async () => {
-    const box = await open()
-    fireEvent.click(within(box).getByText('+ Playlist'))
-    const input = within(box).getByPlaceholderText('New playlist name')
-    expect(document.activeElement).toBe(input)
-    fireEvent.change(input, { target: { value: 'Best of' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
-    const [post] = calls('POST')
-    expect(post!.path).toBe('/playlists')
-    expect(post!.json).toMatchObject({ name: 'Best of', groupId: 'g1', autoPlay: true, items: [] })
-    const created = (post!.json as { id: string }).id
-    expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: `/playlists/${encodeURIComponent(created)}`, json: { items: [{ clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }] } })
-    expect(getOverlayState().toast.text).toBe('Clip 1 → Best of')
-  })
-  it('"+ Playlist" matches an existing name without regard to case: no new playlist', async () => {
-    const box = await open()
-    fireEvent.click(within(box).getByText('+ Playlist'))
-    const input = within(box).getByPlaceholderText('New playlist name')
-    fireEvent.change(input, { target: { value: 'rEpLaYs' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
-    expect(calls('POST')).toHaveLength(0)
-    expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: '/playlists/p2', json: { items: [{ clipId: 'clip:3', speed: 1, audioTracks: [true, true, false, false] }, { clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }] } })
-  })
-  it('"+ Playlist" does not match a playlist of another group', async () => {
-    const box = await open()
-    fireEvent.click(within(box).getByText('+ Playlist'))
-    const input = within(box).getByPlaceholderText('New playlist name')
-    fireEvent.change(input, { target: { value: 'other group' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-    await vi.waitFor(() => expect(calls('POST')).toHaveLength(1))
-    expect(calls('POST')[0]!.json).toMatchObject({ name: 'other group', groupId: 'g1' })
-  })
-  it('"+ Tag" makes the tag and puts it on the clip', async () => {
-    const box = await open()
-    fireEvent.click(within(box).getByText('+ Tag'))
-    const input = within(box).getByPlaceholderText('New or existing tag')
-    fireEvent.change(input, { target: { value: 'Dive' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
-    expect(calls('POST')).toEqual([{ method: 'POST', path: '/groups/g1/tags', json: { name: 'Dive' } }])
-    expect(calls('PATCH')[0]!.json).toEqual({ tags: ['Goal', 'Save', 'Dive'] })
-  })
-  it('right-click on a tag chip in the box offers the tag menu', async () => {
-    const box = await open()
-    fireEvent.contextMenu(within(pv(box, 'Tags')).getByText('Zed'))
-    expect(getOverlayState().menu!.items.map((i) => (i === '-' ? '-' : i.label))).toEqual(['Rename tag "Zed"', '-', 'Delete tag'])
+  describe('opening', () => {
+    it('opens the Playlist and Tags rows right under the row, with no dialog', async () => {
+      const box = await open()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(rowOf('Clip 1').nextElementSibling).toBe(box)
+      expect(box.dataset.for).toBe('clip:1')
+      expect(box.querySelector('.cmore-in > .cmore-pad')).toBeTruthy()
+      expect([...box.querySelectorAll('.pv .pvl')].map((l) => l.textContent)).toEqual(['Playlist', 'Tags'])
+      expect(rowOf('Clip 1').className).toContain('open')
+    })
+    it('the + turns into ×: on, tooltip Close (Esc), aria-expanded; back to + when closed', async () => {
+      const box = await open()
+      const b = addBtn('Clip 1')
+      expect(b.className).toContain('on')
+      expect(b.getAttribute('title')).toBe('Close (Esc)')
+      expect(b.getAttribute('aria-expanded')).toBe('true')
+      fireEvent.click(b)
+      ended(box)
+      expect(b.className).not.toContain('on')
+      expect(b.getAttribute('title')).toBe('Add to a playlist, set tags')
+      expect(b.getAttribute('aria-expanded')).toBe('false')
+    })
+    it('clicking + does not select the row', async () => {
+      await ready()
+      const sel = () => document.querySelector('.crow.sel')?.getAttribute('data-clip') ?? null
+      const before = sel()
+      fireEvent.click(addBtn('Clip 2'))
+      expect(panels()).toHaveLength(1)
+      expect(sel()).toBe(before)
+      expect(before).not.toBe('clip:2')
+    })
+    it('scrolls the panel into view, nearest', async () => {
+      const scroll = vi.fn()
+      Element.prototype.scrollIntoView = scroll
+      try {
+        const box = await open()
+        expect(scroll).toHaveBeenCalled()
+        expect(scroll.mock.contexts.at(-1)).toBe(box)
+        expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest' })
+      } finally {
+        // @ts-expect-error jsdom has none
+        delete Element.prototype.scrollIntoView
+      }
+    })
+    it('a selected row and its panel are both selected', async () => {
+      await ready()
+      fireEvent.click(rowOf('Clip 1'))
+      fireEvent.click(addBtn('Clip 1'))
+      expect(rowOf('Clip 1').className).toMatch(/sel/)
+      expect(rowOf('Clip 1').className).toMatch(/open/)
+      expect(rowOf('Clip 1').nextElementSibling).toBe(panelOf('clip:1')) // `.crow.open.sel+.cmore` colours it
+    })
   })
 
-  describe('closing', () => {
-    it('× closes', async () => {
+  describe('content', () => {
+    it('Playlist row first then Tags; every known tag, this clip\'s on', async () => {
       const box = await open()
-      fireEvent.click(within(box).getByText('×'))
-      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(texts(pv(box, 'Playlist'))).toEqual(['Highlights', 'Replays', '+ Playlist']) // the other group's list is not here
+      expect(texts(pv(box, 'Tags'))).toEqual(['Goal', 'Save', 'Foul', 'Offside', 'Zed', '+ Tag'])
+      expect([...pv(box, 'Tags').querySelectorAll('.pchip.on')].map((c) => c.textContent)).toEqual(['Goal', 'Save'])
     })
-    it('Esc closes', async () => {
-      await open()
-      press('Escape')
-      expect(screen.queryByRole('dialog')).toBeNull()
+    it('a tag the server list lacks but the clip has is still shown', async () => {
+      srv.clips[0]!.tags = ['Goal', 'Save']
+      const box = await open('Clip 3')
+      expect(texts(pv(box, 'Tags'))).not.toContain('Dive')
+      fireEvent.click(within(pv(box, 'Tags')).getByText('Zed'))
+      await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/clips/clip%3A3', json: { tags: ['Zed'] } }]))
     })
-    it('a click outside closes; a click inside does not', async () => {
+    it('a playlist tap applies at once: the clip goes in at entry speed 1, the panel stays open, and #10 hears of it', async () => {
       const box = await open()
-      fireEvent.click(box.querySelector('.addh b')!)
-      expect(screen.getByRole('dialog')).toBeTruthy()
-      fireEvent.click(box.parentElement!)
-      expect(screen.queryByRole('dialog')).toBeNull()
+      fireEvent.click(within(pv(box, 'Playlist')).getByText('Highlights'))
+      await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { items: [{ clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }] } }]))
+      await vi.waitFor(() => expect(within(pv(box, 'Playlist')).getByText('✓ Highlights')).toBeTruthy())
+      expect(hooks.onPlaylistJoin).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' }))
+      expect(panelOf('clip:1')).toBe(box)
     })
-    it('Esc in the add field closes only the field, the next Esc closes the box', async () => {
+    it('a second tap takes the clip out and tells #10 to stop that playlist', async () => {
+      srv.playlists[0]!.items = [{ clipId: 'clip:1', speed: 1 }]
+      const box = await open()
+      fireEvent.click(within(pv(box, 'Playlist')).getByText('✓ Highlights'))
+      await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { items: [] } }]))
+      await vi.waitFor(() => expect(hooks.onPlaylistLeave).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' })))
+      expect(hooks.onPlaylistJoin).not.toHaveBeenCalled()
+    })
+    it('a tag tap puts the tag on or off at once', async () => {
+      const box = await open()
+      fireEvent.click(within(pv(box, 'Tags')).getByText('Foul'))
+      await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+      expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: '/clips/clip%3A1', json: { tags: ['Goal', 'Save', 'Foul'] } })
+      await vi.waitFor(() => expect(within(pv(box, 'Tags')).getByText('Foul').className).toContain('on'))
+      fireEvent.click(within(pv(box, 'Tags')).getByText('Goal'))
+      await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(2))
+      expect(calls('PATCH')[1]!.json).toEqual({ tags: ['Save', 'Foul'] })
+      await vi.waitFor(() => expect(chips()).toContain('Foul 1')) // the counts follow
+    })
+    it('"+ Playlist" makes a new playlist in this group with Auto-play on and puts the clip in it', async () => {
+      const box = await open()
+      fireEvent.click(within(box).getByText('+ Playlist'))
+      const input = within(box).getByPlaceholderText('New playlist name')
+      expect(document.activeElement).toBe(input)
+      fireEvent.change(input, { target: { value: 'Best of' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+      const [post] = calls('POST')
+      expect(post!.path).toBe('/playlists')
+      expect(post!.json).toMatchObject({ name: 'Best of', groupId: 'g1', autoPlay: true, items: [] })
+      const created = (post!.json as { id: string }).id
+      expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: `/playlists/${encodeURIComponent(created)}`, json: { items: [{ clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }] } })
+      expect(getOverlayState().toast.text).toBe('Clip 1 → Best of')
+    })
+    it('"+ Playlist" matches an existing name without regard to case: no new playlist', async () => {
+      const box = await open()
+      fireEvent.click(within(box).getByText('+ Playlist'))
+      const input = within(box).getByPlaceholderText('New playlist name')
+      fireEvent.change(input, { target: { value: 'rEpLaYs' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+      expect(calls('POST')).toHaveLength(0)
+      expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: '/playlists/p2', json: { items: [{ clipId: 'clip:3', speed: 1, audioTracks: [true, true, false, false] }, { clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }] } })
+    })
+    it('"+ Playlist" does not match a playlist of another group', async () => {
+      const box = await open()
+      fireEvent.click(within(box).getByText('+ Playlist'))
+      const input = within(box).getByPlaceholderText('New playlist name')
+      fireEvent.change(input, { target: { value: 'other group' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await vi.waitFor(() => expect(calls('POST')).toHaveLength(1))
+      expect(calls('POST')[0]!.json).toMatchObject({ name: 'other group', groupId: 'g1' })
+    })
+    it('"+ Tag" makes the tag and puts it on the clip', async () => {
       const box = await open()
       fireEvent.click(within(box).getByText('+ Tag'))
       const input = within(box).getByPlaceholderText('New or existing tag')
-      fireEvent.keyDown(input, { key: 'Escape' })
+      fireEvent.change(input, { target: { value: 'Dive' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+      expect(calls('POST')).toEqual([{ method: 'POST', path: '/groups/g1/tags', json: { name: 'Dive' } }])
+      expect(calls('PATCH')[0]!.json).toEqual({ tags: ['Goal', 'Save', 'Dive'] })
+    })
+    it('right-click on a tag chip in the panel offers the tag menu', async () => {
+      const box = await open()
+      fireEvent.contextMenu(within(pv(box, 'Tags')).getByText('Zed'))
+      expect(getOverlayState().menu!.items.map((i) => (i === '-' ? '-' : i.label))).toEqual(['Rename tag "Zed"', '-', 'Delete tag'])
+    })
+  })
+
+  describe('closing', () => {
+    it('the same button again slides the panel shut: it stays drawn, closing, until the animation ends, and the row stays joined', async () => {
+      const box = await open()
+      fireEvent.click(addBtn('Clip 1'))
+      expect(panelOf('clip:1')).toBe(box)
+      expect(box.className).toContain('closing')
+      expect(rowOf('Clip 1').className).toContain('open')
+      expect(addBtn('Clip 1').getAttribute('aria-expanded')).toBe('false')
+      ended(box)
+      expect(panels()).toHaveLength(0)
+      expect(rowOf('Clip 1').className).not.toContain('open')
+    })
+    it('an animation ending inside the panel does not remove a closing panel early', async () => {
+      const box = await open()
+      fireEvent.click(addBtn('Clip 1'))
+      ended(box.querySelector('.pv')!)
+      expect(panels()).toHaveLength(1)
+    })
+    it('the opening animation ending does not close it', async () => {
+      const box = await open()
+      ended(box)
+      expect(panels()).toHaveLength(1)
+    })
+    it('Esc slides it shut', async () => {
+      const box = await open()
+      press('Escape')
+      expect(box.className).toContain('closing')
+      ended(box)
+      expect(panels()).toHaveLength(0)
+    })
+    it('Esc does not leave the open clip', async () => {
+      const leave = vi.fn()
+      await ready(leave)
+      fireEvent.click(addBtn('Clip 1'))
+      press('Escape')
+      expect(leave).not.toHaveBeenCalled()
+      expect(panels()[0]!.className).toContain('closing')
+    })
+    it('with no panel open, Esc is left to the viewer', async () => {
+      const leave = vi.fn()
+      await ready(leave)
+      press('Escape')
+      expect(leave).toHaveBeenCalledTimes(1)
+    })
+    it('Esc with a menu on top closes the menu first, not the panel, and does not leave the clip', async () => {
+      const leave = vi.fn()
+      await ready(leave)
+      fireEvent.click(addBtn('Clip 1'))
+      fireEvent.contextMenu(within(panelOf('clip:1')!).getByText('Zed'))
+      expect(getOverlayState().menu).toBeTruthy()
+      press('Escape')
+      expect(getOverlayState().menu).toBeNull()
+      expect(panels()[0]!.className).not.toContain('closing')
+      expect(addBtn('Clip 1').getAttribute('aria-expanded')).toBe('true')
+      expect(leave).not.toHaveBeenCalled()
+      press('Escape')
+      expect(panels()[0]!.className).toContain('closing')
+    })
+    it('Esc with a box on top closes the box first, not the panel', async () => {
+      await ready()
+      fireEvent.click(addBtn('Clip 1'))
+      fireEvent.click(document.querySelector('.pltabs .pt.add')!) // the New tag box
       expect(screen.getByRole('dialog')).toBeTruthy()
-      expect(within(box).queryByPlaceholderText('New or existing tag')).toBeNull()
-      expect(within(box).getByText('+ Tag')).toBeTruthy()
       press('Escape')
       expect(screen.queryByRole('dialog')).toBeNull()
+      expect(addBtn('Clip 1').getAttribute('aria-expanded')).toBe('true')
+    })
+    it('Esc in the add field closes only the field, the next Esc closes the panel', async () => {
+      const leave = vi.fn()
+      await ready(leave)
+      fireEvent.click(addBtn('Clip 1'))
+      const box = panelOf('clip:1')!
+      fireEvent.click(within(box).getByText('+ Tag'))
+      const input = within(box).getByPlaceholderText('New or existing tag')
+      fireEvent.keyDown(input, { key: 'Escape' })
+      expect(box.className).not.toContain('closing')
+      expect(within(box).queryByPlaceholderText('New or existing tag')).toBeNull()
+      expect(within(box).getByText('+ Tag')).toBeTruthy()
+      expect(leave).not.toHaveBeenCalled()
+      press('Escape')
+      expect(box.className).toContain('closing')
+    })
+    it('Esc in the "+ Playlist" field closes only the field', async () => {
+      const box = await open()
+      fireEvent.click(within(box).getByText('+ Playlist'))
+      const input = within(box).getByPlaceholderText('New playlist name')
+      fireEvent.keyDown(input, { key: 'Escape' })
+      expect(box.className).not.toContain('closing')
+      expect(within(box).queryByPlaceholderText('New playlist name')).toBeNull()
+    })
+    it('a click inside the panel keeps it open and does not select the row', async () => {
+      await ready()
+      const sel = () => document.querySelector('.crow.sel')?.getAttribute('data-clip') ?? null
+      const before = sel()
+      fireEvent.click(addBtn('Clip 2'))
+      const box = panelOf('clip:2')!
+      fireEvent.click(box.querySelector('.pvl')!)
+      fireEvent.click(box)
+      fireEvent.doubleClick(box)
+      expect(panels()).toHaveLength(1)
+      expect(box.className).not.toContain('closing')
+      expect(sel()).toBe(before)
+      expect(before).not.toBe('clip:2')
+    })
+    it('a click elsewhere does not close it', async () => {
+      const box = await open()
+      fireEvent.click(document.body)
+      fireEvent.click(rowOf('Clip 2'))
+      expect(box.className).not.toContain('closing')
+      expect(panels()).toHaveLength(1)
+    })
+  })
+
+  describe('one at a time', () => {
+    it('+ on another row slides the first shut and opens the new one; only the new icon is on', async () => {
+      await ready()
+      fireEvent.click(addBtn('Clip 1'))
+      fireEvent.click(addBtn('Clip 3'))
+      expect(panelOf('clip:1')!.className).toContain('closing')
+      expect(panelOf('clip:3')!.className).not.toContain('closing')
+      expect(addBtn('Clip 1').className).not.toContain('on')
+      expect(addBtn('Clip 3').className).toContain('on')
+      expect(addBtn('Clip 1').getAttribute('aria-expanded')).toBe('false')
+      ended(panelOf('clip:1')!)
+      expect(panels().map((p) => p.dataset.for)).toEqual(['clip:3'])
+    })
+    it('never two open, however fast: a third + drops the one still shutting', async () => {
+      await ready()
+      fireEvent.click(addBtn('Clip 1'))
+      fireEvent.click(addBtn('Clip 2'))
+      fireEvent.click(addBtn('Clip 3'))
+      expect(panels().map((p) => p.dataset.for).sort()).toEqual(['clip:2', 'clip:3'])
+      expect(panels().filter((p) => !p.className.includes('closing')).map((p) => p.dataset.for)).toEqual(['clip:3'])
+    })
+    it('+ while the panel slides shut reopens it, with one copy only', async () => {
+      const box = await open()
+      fireEvent.click(addBtn('Clip 1'))
+      expect(box.className).toContain('closing')
+      fireEvent.click(addBtn('Clip 1'))
+      expect(panels()).toHaveLength(1)
+      expect(panels()[0]!.className).not.toContain('closing')
+      expect(addBtn('Clip 1').getAttribute('aria-expanded')).toBe('true')
+      ended(panels()[0]!) // a stale end of the old animation does not remove it
+      expect(panels()).toHaveLength(1)
+    })
+    it('+ on the row whose panel is shutting, while another is open, leaves one open and one shutting at most', async () => {
+      await ready()
+      fireEvent.click(addBtn('Clip 1'))
+      fireEvent.click(addBtn('Clip 2')) // clip 1 shutting
+      fireEvent.click(addBtn('Clip 1')) // clip 1 reopens, clip 2 shuts
+      expect(panels().filter((p) => !p.className.includes('closing')).map((p) => p.dataset.for)).toEqual(['clip:1'])
+      expect(panels()).toHaveLength(2)
+    })
+  })
+
+  describe('a clip that goes', () => {
+    it('deleted while its panel is open: the panel goes with the row', async () => {
+      await ready()
+      fireEvent.click(addBtn('Clip 2'))
+      fireEvent.click(rowOf('Clip 2').querySelector('[data-a="del"]')!)
+      fireEvent.click(screen.getByText('Delete', { selector: 'button.ok' }))
+      await vi.waitFor(() => expect(rowNames()).toEqual(['Clip 3', 'Clip 1']))
+      expect(panels()).toHaveLength(0)
+    })
+  })
+
+  describe('reduced motion', () => {
+    it('closes at once with the same button', async () => {
+      reduceMotion(true)
+      await open()
+      fireEvent.click(addBtn('Clip 1'))
+      expect(panels()).toHaveLength(0)
+      expect(rowOf('Clip 1').className).not.toContain('open')
+    })
+    it('closes at once with Esc', async () => {
+      reduceMotion(true)
+      await open()
+      press('Escape')
+      expect(panels()).toHaveLength(0)
+    })
+    it('+ on another row swaps at once', async () => {
+      reduceMotion(true)
+      await ready()
+      fireEvent.click(addBtn('Clip 1'))
+      fireEvent.click(addBtn('Clip 3'))
+      expect(panels().map((p) => p.dataset.for)).toEqual(['clip:3'])
+    })
+    it('without the setting a close waits for the animation', async () => {
+      reduceMotion(false)
+      await open()
+      fireEvent.click(addBtn('Clip 1'))
+      expect(panels()).toHaveLength(1)
+    })
+  })
+
+  // Layout and pixel values are not checked here (studio/CLAUDE.md): the stylesheet carries them; this pins the rules the markup relies on.
+  describe('the stylesheet', () => {
+    const css = readFileSync(resolve(__dirname, 'clipsTab.css'), 'utf8')
+    it('has the slide times, the joined look and the reduced-motion rule', () => {
+      expect(css).toMatch(/\.cmore\{[^}]*margin:-4px 0 2px[^}]*animation:cmore-open \.2s ease-out/)
+      expect(css).toMatch(/\.cmore\.closing\{[^}]*grid-template-rows:0fr[^}]*animation:cmore-shut \.16s ease-in/)
+      expect(css).toMatch(/\.cmore-pad\{[^}]*row-gap:5px;padding:2px 8px 7px 8px/)
+      expect(css).toMatch(/\.pvl\{flex:0 0 52px;font-size:11px/)
+      expect(css).toMatch(/\.cmore \.pchip\{font-size:12px;padding:2px 10px/)
+      expect(css).toMatch(/\.more\.on \.ic\{transform:rotate\(45deg\)\}/)
+      expect(css).toMatch(/prefers-reduced-motion:reduce\)\{[^}]*animation:none/)
     })
   })
 })

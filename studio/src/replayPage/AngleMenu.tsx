@@ -16,8 +16,8 @@ export interface AngleMenuProps {
   onAdd?: () => void
   /** Whether the add item can be used (it needs another camera than the current one). Default true. */
   canAdd?: boolean
-  /** The look: the Clips tab's rows, the Playlist tab's or the Last clip card's pill. */
-  variant: 'clip' | 'entry' | 'card'
+  /** The look: the Clips tab's rows, or the Playlist tab's. */
+  variant: 'clip' | 'entry'
 }
 
 const zoomOf = (el: HTMLElement): number => {
@@ -72,7 +72,7 @@ export function AngleMenu({ cameras, streamId, name, onPick, onAdd, canAdd = tru
 
   if (cameras.length === 0) {
     return (
-      <span className={`cam angm-plain ${variant}${variant === 'card' ? ' lcc' : ''}`} title={cam.title}>
+      <span className={`cam angm-plain ${variant}`} title={cam.title}>
         {cam.text}
       </span>
     )

@@ -10,8 +10,7 @@ import { RpIcon, toast } from './overlays'
 import { isCued, LENGTHS, loadLength, mmss, rangeFromLive, replaySpeed, saveLength } from './quickLogic'
 import { saveClip, type ClippingCtl } from './useClipping'
 import type { CardCtl } from './useCardClip'
-import { AngleMenu } from './AngleMenu'
-import { nextCamera, type CameraChoice } from './angleMenuLogic'
+import { cameraText } from './cameraLabelLogic'
 import { setClipMode, startDraft, useClipMode } from './clipDraft' // Tag first (#65)
 import { DraftCard } from './DraftCard' // Tag first (#65)
 import './quick.css'
@@ -24,8 +23,6 @@ export interface QuickProps {
   streamId: () => string | null
   /** The camera's display name for the card's pill. */
   cameraName: (streamId: string) => string | undefined
-  /** The group's cameras in their key order, for the card's angle menu (#57). Without them the pill is plain text. */
-  cameras?: CameraChoice[]
   card: CardCtl
   clipping: ClippingCtl
   /** The group's tag list (default: one for this group, read from the server). */
@@ -42,7 +39,7 @@ const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel under the program viewer (#8): Replay, Clip and the length menu, then the Last clip card. */
-export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, cameraName, cameras, card, clipping, tagStore, hooks = NO_HOOKS, drive, cue }: QuickProps & { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; speed: number; setSpeed: (f: number) => void }) {
+export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, cameraName, card, clipping, tagStore, hooks = NO_HOOKS, drive, cue }: QuickProps & { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; speed: number; setSpeed: (f: number) => void }) {
   const tags = useMemo(() => tagStore ?? createTagStore(groupId), [tagStore, groupId])
   const { settings } = useData()
   const fixedTags = useChipOrder(tags, settings?.markTags ?? [])
@@ -147,7 +144,7 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
       <div className="lastc" id="lastC" ref={lastc}>
         {c ? (
           <>
-            <CardHeader key={c.id} clip={c} isLast={card.isLast} cameraName={cameraName} cameras={cameras ?? []} onAngle={card.pick} cued={isCued(view, c)} saved={showSaved} onSaved={flashSaved} onCue={() => {
+            <CardHeader key={c.id} clip={c} isLast={card.isLast} cameraName={cameraName} cued={isCued(view, c)} saved={showSaved} onSaved={flashSaved} onCue={() => {
               card.pick(c.id)
               void (cue ? Promise.resolve(cue(c)) : clipping.openClip(c).then(() => toast(`Cued ${c.name}. Space rolls it.`)))
             }} />
@@ -162,21 +159,10 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
   )
 }
 
-function CardHeader({ clip, isLast, cameraName, cameras, onAngle, cued, saved, onSaved, onCue }: { clip: Clip; isLast: boolean; cameraName: (id: string) => string | undefined; cameras: CameraChoice[]; onAngle: (clipId: string) => void; cued: boolean; saved: boolean; onSaved: () => void; onCue: () => void }) {
+function CardHeader({ clip, isLast, cameraName, cued, saved, onSaved, onCue }: { clip: Clip; isLast: boolean; cameraName: (id: string) => string | undefined; cued: boolean; saved: boolean; onSaved: () => void; onCue: () => void }) {
   const [editing, setEditing] = useState(false)
   const done = useRef(false)
-  // `+ Add another angle` from the card: the new clip is the card's clip, as after Clip.
-  const addAngle = () => {
-    const to = nextCamera(cameras, clip.streamId)
-    const made = to && actions.addClipAngle(clip.id, to.streamId)
-    if (!to || !made) return
-    onAngle(made.clip.id)
-    made.saved.then(
-      (saved) => toast(`Saved ${saved.name} from ${to.label}`),
-      (e: unknown) => toast(`Could not add the angle: ${why(e)}`),
-    )
-  }
-
+  const cam = cameraText(cameraName(clip.streamId), clip.streamId)
   const finish = (text: string, save: boolean) => {
     if (done.current) return
     done.current = true
@@ -213,7 +199,9 @@ function CardHeader({ clip, isLast, cameraName, cameras, onAngle, cued, saved, o
         </b>
       )}
       <span className="lcm">
-        <AngleMenu variant="card" cameras={cameras} streamId={clip.streamId} name={cameraName(clip.streamId)} canAdd={nextCamera(cameras, clip.streamId) !== null} onPick={(sid) => actions.setClipCamera(clip.id, sid)} onAdd={addAngle} />
+        <span className="cam lcc" title={cam.title}>
+          {cam.text}
+        </span>
         <i />
         <span className="mono">{mmss(diffMs(clip.outT, clip.inT))}</span>
       </span>

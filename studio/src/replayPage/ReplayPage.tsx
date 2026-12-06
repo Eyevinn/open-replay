@@ -25,6 +25,7 @@ import type { SideTab } from './clipsTabLogic'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { actions, useData } from '../state/store'
 import { stickyFor } from './stickyLogic'
+import { useWentLive } from './useWentLive'
 import { cueClip, cutToProgram, stopReplay, type ReplayStatus } from '../lib/replayApi'
 import { clipOnPlayer, clipRun, pickRun, playSpeed, type ClipRun } from './clipsTabLogic'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
@@ -237,6 +238,12 @@ export function ReplayPage({
     if (lastProgramPlayer.current !== null && lastProgramPlayer.current !== programPlayer) setPgmClipId(null)
     lastProgramPlayer.current = programPlayer
   }, [programPlayer])
+  // ... and when that player has itself gone back to live (the clip ended with Back to live, or the transport's Back to live): the clip is over (#66).
+  const pgmWentLive = useWentLive(pgmClipId, players.pgm.view.motion.live)
+  useEffect(() => {
+    if (pgmWentLive) setPgmClipId(null)
+  }, [pgmWentLive])
+  // PRV needs nothing here: its clip edit ends by itself when its player goes live (useClipping), so a click is then a plain PRV camera click.
   const playlistNow = output?.playlist?.now ?? null
   useEffect(() => {
     if (playlistNow !== null) setPgmClipId(null)

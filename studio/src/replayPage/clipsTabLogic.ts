@@ -1,6 +1,7 @@
 // The Clips tab (#9 part A): the rules that need no React. Times are nanosecond strings on the group's axis.
 import type { TagDoc } from '../lib/libraryApi'
 import type { Clip, Playlist } from '../model'
+import type { ReplayView } from '../lib/replayV3/types'
 
 export type SideTab = 'clips' | 'playlist' | 'marks'
 const TAB_KEY = 'open-replay.replay.sideTab'
@@ -60,3 +61,57 @@ export const filterClips = (clips: readonly Clip[], tag: string | null): Clip[] 
 
 /** The active tag if it is still in the list, else null (All): a deleted or renamed-away tag drops the filter. */
 export const liveFilter = (active: string | null, names: readonly string[]): string | null => (active !== null && names.includes(active) ? active : null)
+
+/** What a clip player does with a clip (#60): which clip it holds, whether it is rolling, and the Clips tab bar's three times (ms). */
+export interface ClipRun {
+  clipId: string
+  /** Rolling forward on the clip, not paused, held at the end or live. */
+  playing: boolean
+  totalMs: number
+  playedMs: number
+}
+
+const NS_PER_MS = 1_000_000n
+const msBetween = (to: string, from: string): number => Number((BigInt(to) - BigInt(from)) / NS_PER_MS)
+
+/**
+ * The clip a player holds: the one the page put there (`heldId`), or after a refresh the clip whose In is the player's cue In (the rule the
+ * API uses for a held clip). Compared as BigInt. Null when the player holds none.
+ */
+export function clipOnPlayer(view: Pick<ReplayView, 'motion'>, clips: readonly Clip[], heldId: string | null): Clip | null {
+  const cueIn = view.motion.cue?.in.t
+  if (!cueIn) return null
+  const held = heldId !== null ? clips.find((c) => c.id === heldId) : undefined
+  if (held && BigInt(held.inT) === BigInt(cueIn)) return held
+  return clips.find((c) => BigInt(c.inT) === BigInt(cueIn)) ?? null
+}
+
+/**
+ * The run of a clip on a player. `speed` is the speed the clip plays at: the player's while it is above 0, else `lastSpeed` (the last one
+ * above 0). Total = length / speed; Played = (cursor - cue In) / speed clamped to [0, Total] (which also covers the Seconds-after tail);
+ * never NaN.
+ */
+export function clipRun(view: Pick<ReplayView, 'motion'>, clip: Clip, lastSpeed: number): ClipRun {
+  const { speed: now, cue, cursor, live } = view.motion
+  const rolling = typeof now === 'number' && Number.isFinite(now) && now > 0
+  const f = rolling ? now : Number.isFinite(lastSpeed) && lastSpeed > 0 ? lastSpeed : 1
+  const lengthMs = Math.max(0, msBetween(clip.outT, clip.inT))
+  const totalMs = lengthMs / f
+  const at = cursor && cue ? msBetween(cursor.at.t, cue.in.t) : 0
+  const playedMs = Math.min(totalMs, Math.max(0, at / f))
+  const beforeOut = cursor && cue ? BigInt(cursor.at.t) < BigInt(cue.out.t) : false
+  return { clipId: clip.id, playing: rolling && live !== true && beforeOut, totalMs, playedMs }
+}
+
+/** Of the runs on the screens (the active screen's first): one that is playing, else the first that holds a clip. */
+export function pickRun(runs: readonly (ClipRun | null)[]): ClipRun | null {
+  const held = runs.filter((r): r is ClipRun => r !== null)
+  return held.find((r) => r.playing) ?? held[0] ?? null
+}
+
+/** The bar's times: the clip a player holds, else the selected clip's length with nothing played, else zeros. */
+export function barTimes(run: ClipRun | null, selected: Pick<Clip, 'inT' | 'outT'> | null): { total: number; played: number; left: number } {
+  if (run) return { total: run.totalMs, played: run.playedMs, left: Math.max(0, run.totalMs - run.playedMs) }
+  const total = selected ? Math.max(0, msBetween(selected.outT, selected.inT)) : 0
+  return { total, played: 0, left: total }
+}

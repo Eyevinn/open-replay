@@ -70,3 +70,8 @@
 @keyframes cmore-open{from{grid-template-rows:0fr;opacity:0;margin-bottom:-4px}to{grid-template-rows:1fr;opacity:1;margin-bottom:2px}}
 @keyframes cmore-shut{from{grid-template-rows:1fr;opacity:1;margin-bottom:2px}to{grid-template-rows:0fr;opacity:0;margin-bottom:-4px}}
 @media (prefers-reduced-motion:reduce){.rp .a-pl .cmore,.rp .a-pl .cmore.closing{animation:none}.rp .a-pl .crow .more[data-a="add"] .ic,.rp .a-pl .tagbar>.fold .ic{transition:none}}
+
+/* A clip that plays (#60): the page's on-air red, over the teal selected outline. */
+.rp .a-pl .crow.playing,.rp .a-pl .crow.playing.sel,.rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel{border-color:var(--red)}
+.rp .a-pl .crow.playing{background:#ef4b4b12}
+.rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel{border-bottom-color:transparent}

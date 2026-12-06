@@ -26,7 +26,7 @@ import type { PlaylistCtl } from './usePlaylistCtl'
 import { actions, useData } from '../state/store'
 import { stickyFor } from './stickyLogic'
 import { cueClip, cutToProgram, stopReplay, type ReplayStatus } from '../lib/replayApi'
-import { playSpeed } from './clipsTabLogic'
+import { clipOnPlayer, clipRun, pickRun, playSpeed, type ClipRun } from './clipsTabLogic'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
 import { ask, toast } from './overlays/overlayStore'
 import './replayPage.css'
@@ -241,6 +241,21 @@ export function ReplayPage({
   useEffect(() => {
     if (playlistNow !== null) setPgmClipId(null)
   }, [playlistNow])
+  // The clip that plays or is held on a screen's clip player (#60), for the Clips tab's red outline and Total / Played / Left. After a refresh the
+  // clip is found again by the cue's In. A playlist run is not a clip. The speed is the player's while above 0, else the last one above 0.
+  const lastSpeeds = useRef({ pgm: 0, prv: 0 })
+  for (const k of ['pgm', 'prv'] as const) {
+    const sp = players[k].view.motion.speed
+    if (typeof sp === 'number' && sp > 0) lastSpeeds.current[k] = sp
+  }
+  const runOn = (k: 'pgm' | 'prv', heldId: string | null, onClipPlayer: boolean): ClipRun | null => {
+    if (!onClipPlayer) return null
+    const clip = clipOnPlayer(players[k].view, allClips, heldId)
+    return clip ? clipRun(players[k].view, clip, lastSpeeds.current[k] || players[k].speed) : null
+  }
+  const pgmRun = runOn('pgm', pgmClipId, (pgmClipId !== null || programPlayer !== null) && playlistNow === null)
+  const prvRun = runOn('prv', prvClipId, prvClipId !== null || prvClip || prvClipping.open !== null)
+  const clipRunNow = pickRun(screens.active === 'prv' ? [prvRun, pgmRun] : [pgmRun, prvRun])
   const prvMarks = useMarks(prv?.groupId ?? '', players.prv.client, players.prv.view)
   const onPrv = drive.screen === 'prv'
   const [call, setCall] = useState<'stopping' | 'restarting' | null>(null)
@@ -341,7 +356,7 @@ export function ReplayPage({
       {prvAngles && <Angles {...prvAngles} sticky={sticky} screen={drive.screen} inactive={drive.screen !== 'prv'} />}</section>
   const libraryPanel = (
     <section className="rp-panel a-pl">
-      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} marks={activeMarks} marksTab={marksOn} {...side} />}
+      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} run={clipRunNow} marks={activeMarks} marksTab={marksOn} {...side} />}
     </section>
   )
   const outputPanel = (

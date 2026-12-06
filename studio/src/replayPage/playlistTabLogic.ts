@@ -10,9 +10,13 @@ export { plural as clips }
 /** The entry's clip, or undefined while the clip is not loaded. */
 export const clipOf = (clips: readonly Clip[], clipId: string): Clip | undefined => clips.find((c) => c.id === clipId)
 
-/** The sum of the entries' lengths, in ms. An entry whose clip is unknown counts 0. */
+/** One entry's length in ms of wall clock: the clip's length at the entry's speed. An unknown clip counts 0. */
+export const entryMs = (item: Pick<Playlist['items'][number], 'clipId' | 'speed'>, clips: readonly Clip[]): number =>
+  Math.round((clipOf(clips, item.clipId)?.durationMs ?? 0) / (item.speed > 0 ? item.speed : 1))
+
+/** The sum of the entries' lengths at their speeds, in ms. An entry whose clip is unknown counts 0. */
 export function totalMs(playlist: Pick<Playlist, 'items'>, clips: readonly Clip[]): number {
-  return playlist.items.reduce((sum, i) => sum + (clipOf(clips, i.clipId)?.durationMs ?? 0), 0)
+  return playlist.items.reduce((sum, i) => sum + entryMs(i, clips), 0)
 }
 
 /** The chip's tooltip: `<name> · <n> clips · <mm:ss>`. */
@@ -77,9 +81,13 @@ export function nowIndex(index: number | null | undefined, ids: readonly string[
   return best
 }
 
-/** Played: the whole entries before the one playing. The run status carries no playhead, so the part of the current entry is not in it. */
-export function playedMs(durations: readonly number[], now: number | null, finished: boolean): number {
+/**
+ * Played: the whole entries before the one playing (`durations`, at their speeds) plus how far into the playing one the
+ * playhead is (`elapsed`, ms; none when the run has no playhead yet). Not Total minus the playlist's remaining time: the
+ * runner adds the hold after the last Out to that. The caller clamps it to Total.
+ */
+export function playedMs(durations: readonly number[], now: number | null, finished: boolean, elapsed?: number | null): number {
   if (finished) return durations.reduce((a, b) => a + b, 0)
   if (now === null) return 0
-  return durations.slice(0, now).reduce((a, b) => a + b, 0)
+  return durations.slice(0, now).reduce((a, b) => a + b, 0) + Math.max(0, elapsed ?? 0)
 }

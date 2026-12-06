@@ -12,7 +12,7 @@
 .rp .a-pl .prow .num{font:500 14px var(--mono);color:var(--dim)}
 .rp .a-pl .prow .num.playing{color:var(--teal)}
 .rp .a-pl .prow .num .ic{width:14px;height:14px}
-.rp .a-pl .prow.now{border-color:var(--teal);background:#1ec8c816;box-shadow:inset 3px 0 0 var(--teal)}
+.rp .a-pl .prow.now{border-color:var(--red);background:#ef4b4b12;box-shadow:inset 3px 0 0 var(--red)}
 .rp .a-pl .prow.drop{border-top:2px solid var(--teal)}
 .rp .a-pl .prow.sel{border-color:#1ec8c866;background:#1ec8c80f}
 .rp .a-pl .prow .thumb{width:72px;height:40px;border-radius:5px;background:#000;outline:1px solid #ffffff14}
@@ -55,3 +55,6 @@
 .rp-ov .dlg .mbox .mrow .mdel{padding:2px 6px;color:var(--dim)}
 .rp-ov .dlg .mbox .mrow.sure .mdel{color:var(--red);font-weight:600}
 .rp .a-pl .failnote{margin-top:8px;padding:8px 10px;border-radius:6px;border:1px solid var(--red,#c0392b);color:var(--red,#e5604f);font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+
+/* The bar while the playlist plays (#65): the on-air red. */
+.rp .a-pl .times.playing{border-color:var(--red)}

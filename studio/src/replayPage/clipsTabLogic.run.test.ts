@@ -25,7 +25,7 @@ describe('clipOnPlayer', () => {
 describe('clipRun', () => {
   const c = clip('x', 10, 20)
   it('Total counts the speed, Played is the cursor from In over the speed', () => {
-    expect(clipRun(view(0.5, 14), c, 1)).toEqual({ clipId: 'x', playing: true, totalMs: 20000, playedMs: 8000 })
+    expect(clipRun(view(0.5, 14), c, 1)).toEqual({ clipId: 'x', screen: 'pgm', playing: true, totalMs: 20000, playedMs: 8000 })
   })
   it('paused uses the last speed above 0 and is not playing', () => {
     const r = clipRun(view(0, 14), c, 0.5)
@@ -45,7 +45,7 @@ describe('clipRun', () => {
 })
 
 describe('pickRun and barTimes', () => {
-  const r = (id: string, playing: boolean) => ({ clipId: id, playing, totalMs: 1000, playedMs: 0 })
+  const r = (id: string, playing: boolean) => ({ clipId: id, screen: 'pgm' as const, playing, totalMs: 1000, playedMs: 0 })
   it('picks a playing run over a held one, else the first held', () => {
     expect(pickRun([r('a', false), r('b', true)])?.clipId).toBe('b')
     expect(pickRun([null, r('b', false)])?.clipId).toBe('b')
@@ -54,6 +54,6 @@ describe('pickRun and barTimes', () => {
   it('falls back to the selected clip, then to zeros', () => {
     expect(barTimes(null, clip('x', 10, 14))).toEqual({ total: 4000, played: 0, left: 4000 })
     expect(barTimes(null, null)).toEqual({ total: 0, played: 0, left: 0 })
-    expect(barTimes({ clipId: 'x', playing: true, totalMs: 5000, playedMs: 2000 }, null)).toEqual({ total: 5000, played: 2000, left: 3000 })
+    expect(barTimes({ clipId: 'x', screen: 'pgm', playing: true, totalMs: 5000, playedMs: 2000 }, null)).toEqual({ total: 5000, played: 2000, left: 3000 })
   })
 })

@@ -191,7 +191,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
           </div>
         ))}
       </div>
-      <div className="times">
+      <div className={`times${running && now !== null ? ' playing' : ''}`}>
         <span>
           Total:<b>{mmss(total)}</b>
         </span>

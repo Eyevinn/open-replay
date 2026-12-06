@@ -1,7 +1,6 @@
 // #60: a playing clip's red outline and the Clips tab's Total / Played / Left bar.
-// (the mocks below are shared with prvClips.test.tsx)
-// #42 (original note): where a clip goes. A double-click loads it in PRV (PRV's own clip player), the Play button plays it on PGM, and a clip on
-// PRV never touches clip player A (the playlists). A fake client per screen: each test says which client got which command.
+// A playing clip's red outline and the Clips tab's Total / Played / Left bar: which screen's clip player is read, the speed, and a playlist
+// that takes over PGM. A fake client per screen; the page finds the clip again from the player's cue In.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Clip } from '../model'
@@ -37,6 +36,7 @@ import { fakeReplayClient, makeView } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
 import type { ReplayView } from '../lib/replayV3/types'
+import type { PlaylistCtl } from './usePlaylistCtl'
 
 class FakeResizeObserver {
   observe() {}
@@ -77,7 +77,7 @@ afterEach(() => {
 })
 
 /** `pgmView` is on PGM's clip player (program on a clip player); `prvView` on PRV's (loaded, as after a refresh). */
-function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView?: ReplayView } = {}) {
+function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView?: ReplayView; playlistNow?: number } = {}) {
   localStorage.setItem('open-replay.replay.view', o.mode ?? 'both')
   localStorage.setItem('open-replay.replay.sideTab', 'clips')
   const cam = fakeReplayClient(viewOf(1, 1800))
@@ -98,6 +98,7 @@ function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView
         quick={{ groupId: 'g1', streamId: () => 'cam-1', cameraName: (id) => id, card, clipping }}
         side={{ groupId: 'g1', card, cameraName: (id) => id }}
         prv={{ groupId: 'g1', flowGroupId: 'g1-prv', streamId: () => 'cam-3', angle: 'Camera 3' }}
+        output={o.playlistNow !== undefined ? { playlist: { open: null, isPlaying: () => true, now: o.playlistNow } as unknown as PlaylistCtl, tab: 'clips' } : undefined}
         prvPlayerId="a"
         pgmPlayerId="a"
       />
@@ -106,7 +107,9 @@ function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView
   const out = render(<Host />)
   const row = (name: string) => screen.getByText(name, { selector: '.crow .n' }).closest('.crow') as HTMLElement
   const bar = () => Array.from(out.container.querySelectorAll('.a-pl .times b')).map((e) => e.textContent)
-  return { row, bar, out }
+  const vid = (id: 'vid' | 'vid2') => out.container.querySelector<HTMLElement>(`#${id}`)!
+  const activate = (id: 'vid' | 'vid2') => fireEvent.pointerDown(vid(id))
+  return { row, bar, out, activate }
 }
 
 describe('a playing clip (#60)', () => {
@@ -147,6 +150,45 @@ describe('a playing clip (#60)', () => {
     const m = setup({ mode: 'pgm', pgmView: playerView(1, 202, 200, 203) })
     await act(async () => {})
     expect(m.row('Clip 2').className).toContain('playing') // PGM's own player
+  })
+
+  it('a playlist running on PGM is not a clip: no outline, the bar falls back to the selected clip', async () => {
+    // PGM's player rolls an entry whose In matches clip 1, but the run is the playlist's
+    const m = setup({ mode: 'pgm', pgmView: playerView(1, 102, 100, 110), playlistNow: 0 })
+    await act(async () => {})
+    expect(m.row('Clip 1').className).not.toContain('playing')
+    expect(m.row('Clip 2').className).not.toContain('playing')
+    expect(m.bar()).toEqual(['00:03', '00:00', '00:03']) // the newest clip is selected
+  })
+
+  it('a playlist on PGM with no clip selected: 00:00 throughout', async () => {
+    stored = [mk(1, 100, 110)]
+    const m = setup({ mode: 'pgm', pgmView: playerView(1, 102, 100, 110), playlistNow: 0 })
+    await act(async () => {})
+    expect(m.row('Clip 1').className).not.toContain('playing')
+    expect(m.bar()).toEqual(['00:10', '00:00', '00:10'])
+  })
+
+  it('PRV alone on view, Play to PGM (ADR-0013): the clip rolling on PGM\'s player has the outline and the times', async () => {
+    // PRV holds clip 1 paused; PGM rolls clip 2 at 50 %, 1 s in
+    const m = setup({ mode: 'prv', prvView: playerView(0, 100, 100, 110), pgmView: playerView(0.5, 201, 200, 203) })
+    await act(async () => {})
+    expect(m.row('Clip 2').className).toContain('playing')
+    expect(m.row('Clip 1').className).not.toContain('playing')
+    expect(m.bar()).toEqual(['00:06', '00:02', '00:04']) // 3 s at 50 %, 1 s in = 2 s played
+  })
+
+  it('both on view, a clip rolling on each: the bar and the outline follow the active screen', async () => {
+    const m = setup({ mode: 'both', prvView: playerView(1, 102, 100, 110), pgmView: playerView(1, 201, 200, 203) })
+    await act(async () => {})
+    m.activate('vid2')
+    expect(m.row('Clip 1').className).toContain('playing')
+    expect(m.row('Clip 2').className).not.toContain('playing')
+    expect(m.bar()).toEqual(['00:10', '00:02', '00:08'])
+    m.activate('vid')
+    expect(m.row('Clip 2').className).toContain('playing')
+    expect(m.row('Clip 1').className).not.toContain('playing')
+    expect(m.bar()).toEqual(['00:03', '00:01', '00:02'])
   })
 
   it('nothing on a player: the selected (newest) clip\'s length, Played 00:00', async () => {

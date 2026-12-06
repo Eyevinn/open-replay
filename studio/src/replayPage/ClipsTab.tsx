@@ -12,7 +12,7 @@ import { PlaylistTab } from './PlaylistTab'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { usePlaylistCtl } from './usePlaylistCtl'
 import { mmss } from './quickLogic'
-import { filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, type SideTab } from './clipsTabLogic'
+import { barTimes, filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, type ClipRun, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
 import type { ViewMode } from './viewerPrefs'
 import type { ReplayView } from '../lib/replayV3/types'
@@ -58,7 +58,7 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 /** The panel's tab row and body (#9): Clips and Playlist and the Playlist tab (#10). */
 const NO_CAMERAS: CameraChoice[] = []
 
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView }) {
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false, run = null }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView; run?: ClipRun | null }) {
   const [kept, setTab] = useState<SideTab>(loadTab)
   // The Marks tab (#64) is there only while its switch is on; off, a kept `marks` shows Clips.
   const marksOn = marksTab && marks !== undefined
@@ -116,7 +116,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
         )}
       </div>
       <div id="sideBody" className="sidebody">
-        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} />}
+        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} run={run} />}
         {tab === 'marks' && marks && <MarksTab marks={marks} />}
         {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} ctl={ctl} cue={cue} cuedView={cuedView} />}
       </div>
@@ -124,7 +124,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
   )
 }
 
-function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tags, hooks, filter, setFilter, playlists }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; playOn?: (clip: Clip) => Promise<boolean> | boolean; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
+function ClipList({ run = null, client, clipping, prv, playOn, mode, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tags, hooks, filter, setFilter, playlists }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { run?: ClipRun | null; client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; playOn?: (clip: Clip) => Promise<boolean> | boolean; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
   const tagDocs = useSyncExternalStore(tags.subscribe, tags.tags)
   const ordered = useMemo(() => orderTags(tagDocs), [tagDocs])
   const [loaded, setLoaded] = useState(false)
@@ -150,6 +150,7 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
   else frozen.current ??= live
   const rows = frozen.current ?? live
   const selected = card.clip?.id ?? null
+  const times = barTimes(run, clipping.clips.find((c) => c.id === selected) ?? null) // the playing clip's, else the selected clip's (#60)
 
   // One click only selects. A double-click loads the clip in PRV. Play follows the selected screen when both are on view and goes to PGM's
   // clip player, cut to program, otherwise (ADR-0013); on a replay without clip players it plays through the cameras' timeline.
@@ -252,7 +253,7 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
         const inPl = playlistNamesOf(c.id, playlists).join(', ')
         return (
           <Fragment key={c.id}>
-          <div className={`crow${c.id === selected ? ' sel' : ''}${isOpen(c.id) || closingIds.includes(c.id) ? ' open' : ''}`} data-clip={c.id} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
+          <div className={`crow${c.id === selected ? ' sel' : ''}${run?.playing && run.clipId === c.id ? ' playing' : ''}${isOpen(c.id) || closingIds.includes(c.id) ? ' open' : ''}`} data-clip={c.id} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
             <div className="thumb" />
             <div className="mid">
               <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
@@ -283,6 +284,19 @@ function ClipList({ client, clipping, prv, playOn, mode, speed, setSpeed, groupI
           </Fragment>
         )
       })}
+      </div>
+      <div className="times">
+        <span>
+          Total:<b>{mmss(times.total)}</b>
+        </span>
+        <i className="sep" />
+        <span>
+          Played:<b>{mmss(times.played)}</b>
+        </span>
+        <i className="sep" />
+        <span>
+          Left:<b>{mmss(times.left)}</b>
+        </span>
       </div>
     </>
   )

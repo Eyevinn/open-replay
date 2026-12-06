@@ -67,7 +67,7 @@ export function Shell() {
     <div className="shell">
       <nav className="rail" aria-label="Main">
         <a className="rail-mark" href={href('groups')} aria-label="Open Replay, replays" title="Open Replay">
-          OR
+          <img src="/favicon.svg" alt="" height={32} />
         </a>
         {NAV.map((n) => (
           <a key={n.path} className={`rail-item${active === n.path ? ' active' : ''}`} href={href(n.path)} title={n.label} aria-label={n.label} aria-current={active === n.path ? 'page' : undefined}>

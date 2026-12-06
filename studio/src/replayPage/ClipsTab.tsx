@@ -58,7 +58,7 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 /** The panel's tab row and body (#9): Clips and Playlist and the Playlist tab (#10). */
 const NO_CAMERAS: CameraChoice[] = []
 
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false, run = null }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView; run?: ClipRun | null }) {
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false, run = null, stopRun }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView; run?: ClipRun | null; stopRun?: (screen: 'pgm' | 'prv') => Promise<void> | void }) {
   const [kept, setTab] = useState<SideTab>(loadTab)
   // The Marks tab (#64) is there only while its switch is on; off, a kept `marks` shows Clips.
   const marksOn = marksTab && marks !== undefined
@@ -116,7 +116,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
         )}
       </div>
       <div id="sideBody" className="sidebody">
-        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} run={run} />}
+        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} run={run} stopRun={stopRun} />}
         {tab === 'marks' && marks && <MarksTab marks={marks} />}
         {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} ctl={ctl} cue={cue} cuedView={cuedView} />}
       </div>
@@ -124,7 +124,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
   )
 }
 
-function ClipList({ run = null, client, clipping, prv, playOn, mode, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tags, hooks, filter, setFilter, playlists }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { run?: ClipRun | null; client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; playOn?: (clip: Clip) => Promise<boolean> | boolean; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
+function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tags, hooks, filter, setFilter, playlists }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { run?: ClipRun | null; stopRun?: (screen: 'pgm' | 'prv') => Promise<void> | void; client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; playOn?: (clip: Clip) => Promise<boolean> | boolean; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
   const tagDocs = useSyncExternalStore(tags.subscribe, tags.tags)
   const ordered = useMemo(() => orderTags(tagDocs), [tagDocs])
   const [loaded, setLoaded] = useState(false)
@@ -269,9 +269,15 @@ function ClipList({ run = null, client, clipping, prv, playOn, mode, speed, setS
             </div>
             <span className="mono">{mmss(diffMs(c.outT, c.inT))}</span>
             <span className="btns" onDoubleClick={(e) => e.stopPropagation()}>
-              <button type="button" className="more" data-a="play" title="Play" aria-label="Play" onClick={(e) => (e.stopPropagation(), void play(c))}>
-                <RpIcon name="play" />
-              </button>
+              {run?.playing && run.clipId === c.id ? (
+                <button type="button" className="more" data-a="stop" title="Stop" aria-label="Stop" onClick={(e) => (e.stopPropagation(), void stopRun?.(run.screen))}>
+                  <RpIcon name="stop" />
+                </button>
+              ) : (
+                <button type="button" className="more" data-a="play" title="Play" aria-label="Play" onClick={(e) => (e.stopPropagation(), void play(c))}>
+                  <RpIcon name="play" />
+                </button>
+              )}
               <button type="button" className={`more${isOpen(c.id) ? ' on' : ''}`} data-a="add" title={isOpen(c.id) ? 'Close (Esc)' : 'Add to a playlist, set tags'} aria-label={isOpen(c.id) ? 'Close (Esc)' : 'Add to a playlist, set tags'} aria-expanded={isOpen(c.id)} onClick={(e) => (e.stopPropagation(), togglePanel(c))}>
                 <RpIcon name="plus" />
               </button>
@@ -285,7 +291,7 @@ function ClipList({ run = null, client, clipping, prv, playOn, mode, speed, setS
         )
       })}
       </div>
-      <div className="times">
+      <div className={`times${run?.playing ? ' playing' : ''}`}>
         <span>
           Total:<b>{mmss(times.total)}</b>
         </span>

@@ -77,12 +77,21 @@ afterEach(() => {
 })
 
 /** `pgmView` is on PGM's clip player (program on a clip player); `prvView` on PRV's (loaded, as after a refresh). */
+/** A fake client whose view can change: `set` swaps it and tells the page. */
+function liveClient(v: ReplayView) {
+  let cur = v
+  const subs = new Set<() => void>()
+  const f = fakeReplayClient(v)
+  const client = { subscribe: (l: () => void) => (subs.add(l), () => void subs.delete(l)), getView: () => cur, send: f.send } as unknown as typeof f.client
+  return { client, send: f.send, set: (n: ReplayView) => act(() => { cur = n; subs.forEach((l) => l()) }) }
+}
+
 function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView?: ReplayView; playlistNow?: number } = {}) {
   localStorage.setItem('open-replay.replay.view', o.mode ?? 'both')
   localStorage.setItem('open-replay.replay.sideTab', 'clips')
   const cam = fakeReplayClient(viewOf(1, 1800))
-  const a = o.pgmView ? fakeReplayClient(o.pgmView) : null
-  const b = fakeReplayClient(o.prvView ?? viewOf(0, 100, true))
+  const a = o.pgmView ? liveClient(o.pgmView) : null
+  const b = liveClient(o.prvView ?? viewOf(0, 100, true))
   const Host = () => {
     const clipping = useClipping('g1', cam.client, () => 'cam-1')
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
@@ -109,7 +118,7 @@ function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView
   const bar = () => Array.from(out.container.querySelectorAll('.a-pl .times b')).map((e) => e.textContent)
   const vid = (id: 'vid' | 'vid2') => out.container.querySelector<HTMLElement>(`#${id}`)!
   const activate = (id: 'vid' | 'vid2') => fireEvent.pointerDown(vid(id))
-  return { row, bar, out, activate }
+  return { row, bar, out, activate, a, b, cam }
 }
 
 describe('a playing clip (#60)', () => {
@@ -203,5 +212,88 @@ describe('a playing clip (#60)', () => {
     const m = setup()
     await act(async () => {})
     expect(m.bar()).toEqual(['00:00', '00:00', '00:00'])
+  })
+
+  describe('Stop (#65)', () => {
+    const btn = (m: ReturnType<typeof setup>, name: string, label: string) => m.row(name).querySelector<HTMLElement>(`button[aria-label="${label}"]`)
+    const bar = (m: ReturnType<typeof setup>) => m.out.container.querySelector('.a-pl .times')!
+
+    it('a playing clip shows Stop (square icon, title) and the others Play; after a refresh too (nothing held by the page)', async () => {
+      const m = setup({ prvView: playerView(1, 102) })
+      await act(async () => {})
+      const stop = btn(m, 'Clip 1', 'Stop')!
+      expect(stop.title).toBe('Stop')
+      expect(stop.querySelector('rect')).not.toBeNull()
+      expect(btn(m, 'Clip 1', 'Play')).toBeNull()
+      expect(btn(m, 'Clip 2', 'Play')).not.toBeNull()
+      expect(btn(m, 'Clip 2', 'Stop')).toBeNull()
+    })
+
+    it('Stop sends pause to the player the clip plays on and sends nothing else', async () => {
+      const m = setup({ prvView: playerView(1, 102) })
+      await act(async () => {})
+      fireEvent.click(btn(m, 'Clip 1', 'Stop')!)
+      expect(m.b.send).toHaveBeenCalledWith({ cmd: 'pause' })
+      expect(m.b.send).toHaveBeenCalledTimes(1)
+      expect(m.cam.send).not.toHaveBeenCalled()
+      await m.b.set(playerView(0, 103)) // the player paused
+      expect(btn(m, 'Clip 1', 'Play')).not.toBeNull()
+      expect(m.row('Clip 1').className).not.toContain('playing')
+    })
+
+    it('PRV alone on view, the clip plays on PGM: Stop pauses PGM\'s player, not PRV\'s', async () => {
+      const m = setup({ mode: 'prv', prvView: playerView(0, 100, 100, 110), pgmView: playerView(1, 201, 200, 203) })
+      await act(async () => {})
+      fireEvent.click(btn(m, 'Clip 2', 'Stop')!)
+      expect(m.a!.send).toHaveBeenCalledWith({ cmd: 'pause' })
+      expect(m.b.send).not.toHaveBeenCalled()
+    })
+
+    it('goes back to Play at the end (the cursor reaches Out), with no click', async () => {
+      const m = setup({ prvView: playerView(1, 102) })
+      await act(async () => {})
+      expect(btn(m, 'Clip 1', 'Stop')).not.toBeNull()
+      await m.b.set(playerView(1, 106, 100, 105)) // past the cue's Out
+      expect(btn(m, 'Clip 1', 'Play')).not.toBeNull()
+      expect(m.row('Clip 1').className).not.toContain('playing')
+    })
+
+    it('goes back to Play when the player goes back to live', async () => {
+      const m = setup({ prvView: playerView(1, 102) })
+      await act(async () => {})
+      const v = playerView(1, 102)
+      await m.b.set({ ...v, motion: { ...v.motion, live: true } })
+      expect(btn(m, 'Clip 1', 'Play')).not.toBeNull()
+    })
+
+    it('goes back to Play when another clip replaces it: Stop moves to that clip', async () => {
+      const m = setup({ prvView: playerView(1, 102) })
+      await act(async () => {})
+      await m.b.set(playerView(1, 201, 200, 203))
+      expect(btn(m, 'Clip 1', 'Play')).not.toBeNull()
+      expect(btn(m, 'Clip 2', 'Stop')).not.toBeNull()
+    })
+
+    it('a playlist taking over PGM: no clip shows Stop', async () => {
+      const m = setup({ mode: 'pgm', pgmView: playerView(1, 102, 100, 110), playlistNow: 0 })
+      await act(async () => {})
+      expect(btn(m, 'Clip 1', 'Stop')).toBeNull()
+    })
+
+    it('the Clips tab bar has the playing class while a clip plays, and not paused or with nothing playing', async () => {
+      const m = setup({ prvView: playerView(1, 102) })
+      await act(async () => {})
+      expect(bar(m).classList.contains('playing')).toBe(true)
+      await m.b.set(playerView(0, 103))
+      expect(bar(m).classList.contains('playing')).toBe(false)
+    })
+
+    it('the program cutting away from the clip on PGM ends its Stop', async () => {
+      const m = setup({ mode: 'pgm', pgmView: playerView(1, 202, 200, 203) })
+      await act(async () => {})
+      expect(btn(m, 'Clip 2', 'Stop')).not.toBeNull()
+      await m.a!.set(playerView(0, 202, 200, 203))
+      expect(btn(m, 'Clip 2', 'Play')).not.toBeNull()
+    })
   })
 })

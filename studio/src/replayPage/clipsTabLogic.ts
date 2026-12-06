@@ -65,6 +65,8 @@ export const liveFilter = (active: string | null, names: readonly string[]): str
 /** What a clip player does with a clip (#60): which clip it holds, whether it is rolling, and the Clips tab bar's three times (ms). */
 export interface ClipRun {
   clipId: string
+  /** The screen whose clip player holds the clip: Stop acts on that player, not on the selected screen (ADR-0013). */
+  screen: 'pgm' | 'prv'
   /** Rolling forward on the clip, not paused, held at the end or live. */
   playing: boolean
   totalMs: number
@@ -91,7 +93,7 @@ export function clipOnPlayer(view: Pick<ReplayView, 'motion'>, clips: readonly C
  * above 0). Total = length / speed; Played = (cursor - cue In) / speed clamped to [0, Total] (which also covers the Seconds-after tail);
  * never NaN.
  */
-export function clipRun(view: Pick<ReplayView, 'motion'>, clip: Clip, lastSpeed: number): ClipRun {
+export function clipRun(view: Pick<ReplayView, 'motion'>, clip: Clip, lastSpeed: number, screen: 'pgm' | 'prv' = 'pgm'): ClipRun {
   const { speed: now, cue, cursor, live } = view.motion
   const rolling = typeof now === 'number' && Number.isFinite(now) && now > 0
   const f = rolling ? now : Number.isFinite(lastSpeed) && lastSpeed > 0 ? lastSpeed : 1
@@ -100,7 +102,7 @@ export function clipRun(view: Pick<ReplayView, 'motion'>, clip: Clip, lastSpeed:
   const at = cursor && cue ? msBetween(cursor.at.t, cue.in.t) : 0
   const playedMs = Math.min(totalMs, Math.max(0, at / f))
   const beforeOut = cursor && cue ? BigInt(cursor.at.t) < BigInt(cue.out.t) : false
-  return { clipId: clip.id, playing: rolling && live !== true && beforeOut, totalMs, playedMs }
+  return { clipId: clip.id, screen, playing: rolling && live !== true && beforeOut, totalMs, playedMs }
 }
 
 /** Of the runs on the screens (the active screen's first): one that is playing, else the first that holds a clip. */

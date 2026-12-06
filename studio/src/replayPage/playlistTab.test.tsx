@@ -253,6 +253,25 @@ describe('playing a playlist (part B)', () => {
     expect(chip('Replays').querySelector('svg')).toBeNull()
     expect(nextText()).toBe('Next: Clip 3 (00:10)')
   })
+  it('the time bar has the playing class while the playlist plays and loses it when no entry plays (#65)', async () => {
+    run({ index: 1 })
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    expect(document.querySelector('.times')!.classList.contains('playing')).toBe(true)
+    cleanup()
+    srv.run = { running: false }
+    await setup()
+    await loaded()
+    expect(nowRows()).toEqual([])
+    expect(document.querySelector('.times')!.classList.contains('playing')).toBe(false)
+  })
+  it('a selected entry that does not play keeps sel, not now (#65)', async () => {
+    run({ index: 1 })
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    expect(rows()[1]!.classList.contains('sel')).toBe(false)
+    expect(rows()[1]!.querySelector('.num')!.classList.contains('playing')).toBe(true) // the marker stays
+  })
   it('after the last entry Next is empty; a run of another playlist marks nothing here', async () => {
     run({ index: 2 })
     await setup()

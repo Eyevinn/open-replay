@@ -251,10 +251,18 @@ export function ReplayPage({
   const runOn = (k: 'pgm' | 'prv', heldId: string | null, onClipPlayer: boolean): ClipRun | null => {
     if (!onClipPlayer) return null
     const clip = clipOnPlayer(players[k].view, allClips, heldId)
-    return clip ? clipRun(players[k].view, clip, lastSpeeds.current[k] || players[k].speed) : null
+    return clip ? clipRun(players[k].view, clip, lastSpeeds.current[k] || players[k].speed, k) : null
   }
   const pgmRun = runOn('pgm', pgmClipId, (pgmClipId !== null || programPlayer !== null) && playlistNow === null)
   const prvRun = runOn('prv', prvClipId, prvClipId !== null || prvClip || prvClipping.open !== null)
+  // Stop on a playing clip holds its frame on the player the clip plays on (the run's screen), not on the selected screen.
+  const stopRun = async (screenOf: 'pgm' | 'prv') => {
+    try {
+      await players[screenOf].client.send({ cmd: 'pause' })
+    } catch (e) {
+      toast(`Could not stop the clip: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
   const clipRunNow = pickRun(screens.active === 'prv' ? [prvRun, pgmRun] : [pgmRun, prvRun])
   const prvMarks = useMarks(prv?.groupId ?? '', players.prv.client, players.prv.view)
   const onPrv = drive.screen === 'prv'
@@ -356,7 +364,7 @@ export function ReplayPage({
       {prvAngles && <Angles {...prvAngles} sticky={sticky} screen={drive.screen} inactive={drive.screen !== 'prv'} />}</section>
   const libraryPanel = (
     <section className="rp-panel a-pl">
-      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} run={clipRunNow} marks={activeMarks} marksTab={marksOn} {...side} />}
+      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} run={clipRunNow} stopRun={stopRun} marks={activeMarks} marksTab={marksOn} {...side} />}
     </section>
   )
   const outputPanel = (

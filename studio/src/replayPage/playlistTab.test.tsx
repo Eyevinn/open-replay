@@ -279,6 +279,22 @@ describe('playing a playlist (part B)', () => {
     await loaded()
     expect(times()).toEqual(['01:20', '00:00', '01:20'])
   })
+  it('Played adds the playhead inside the playing entry, also paused or held, and falls back to whole entries without one', async () => {
+    // Clip 1 is 5 s, Clip 2 is 65 s, Clip 3 is 10 s (Total 01:20): 10 s into Clip 2 is 15 s played.
+    const head = (entryElapsedMs: number) => ({ entryElapsedMs, entryRemainingMs: 0, playlistRemainingMs: 0 })
+    for (const [over, want] of [
+      [{ playhead: head(10_000) }, ['01:20', '00:15', '01:05']],
+      [{ state: 'paused', playhead: head(15_000) }, ['01:20', '00:20', '01:00']],
+      [{ state: 'held', playhead: head(65_000) }, ['01:20', '01:10', '00:10']],
+      [{ playhead: null }, ['01:20', '00:05', '01:15']],
+      [{ playhead: head(999_000) }, ['01:20', '01:20', '00:00']], // clamped to Total
+    ] as const) {
+      cleanup()
+      run({ ...over })
+      await setup(undefined, true)
+      await vi.waitFor(() => expect(times()).toEqual(want))
+    }
+  })
   it('a run that finished shows everything played and no now row', async () => {
     run({ running: false, state: 'finished', index: 2 })
     await setup()
@@ -447,6 +463,14 @@ describe('logic', () => {
     expect(chipTitle(p, clips)).toBe('Show · 2 clips · 01:10')
     expect(chipTitle({ ...(p as object), items: [{ clipId: 'a' }] } as never, clips)).toBe('Show · 1 clip · 00:05')
     expect(chipTitle({ ...(p as object), items: [] } as never, clips)).toBe('Show · 0 clips · 00:00')
+  })
+  it('counts each entry at its speed in Total and in Played', () => {
+    const p = { items: [{ clipId: 'a', speed: 0.5 }, { clipId: 'b', speed: 1 }, { clipId: 'a', speed: 2 }] } as never
+    expect(totalMs(p, clips)).toBe(10_000 + 65_000 + 2500)
+    expect(playedMs([10_000, 65_000, 2500], 1, false, 4000)).toBe(14_000)
+    expect(playedMs([10_000, 65_000, 2500], 1, false, null)).toBe(10_000)
+    expect(playedMs([10_000, 65_000, 2500], null, false, 4000)).toBe(0)
+    expect(playedMs([10_000, 65_000, 2500], null, true, 4000)).toBe(77_500)
   })
   it('steps Next with wrap-around, from "none" too, and not at all in an empty list', () => {
     expect(stepNext(0, 1, 3)).toBe(1)

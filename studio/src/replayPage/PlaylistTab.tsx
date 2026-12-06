@@ -8,7 +8,7 @@ import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
-import { chipTitle, clipOf, clips as clipsText, NEW_PLAYLIST, playedMs, totalMs } from './playlistTabLogic'
+import { chipTitle, clipOf, clips as clipsText, entryMs, NEW_PLAYLIST, playedMs, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
 import { RowName } from './RowName'
 import type { CardCtl } from './useCardClip'
@@ -67,8 +67,8 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   const shownClip = now !== null ? (shownNext ? clipOf(clips, shownNext.clipId) : undefined) : nextClip
   const nextText = shownClip ? `Next: ${shownClip.name} (${mmss(shownClip.durationMs)})` : 'Next: –'
   const total = open ? totalMs(open, clips) : 0
-  const durations = items.map((i) => clipOf(clips, i.clipId)?.durationMs ?? 0)
-  const played = Math.min(total, playedMs(durations, now, ctl.finished))
+  const durations = items.map((i) => entryMs(i, clips))
+  const played = Math.min(total, Math.max(0, playedMs(durations, now, ctl.finished, ctl.elapsedMs)))
   const running = open ? ctl.isPlaying(open) : false
   // Only one row looks selected: the first entry of the selected clip, also when the playlist holds it twice.
   const selected = card.clip?.id ?? null

@@ -52,8 +52,8 @@ body.rp-lock{overflow:hidden}
 .rp .a-top.no-speed{grid-template-columns:minmax(0,1fr)}
 .rp .a-spd{grid-area:spd}
 .rp .a-snab{grid-area:snab}
-/* the strip is as tall as its tiles; the bottom row is 1fr and would stretch it over the room that is left */
-.rp .a-ang{grid-area:ang;align-self:start}
+/* the cameras panel is the left column's last panel, so on the desktop grid it stretches down to the bottom of the page, level with the Output box (panelsLogic.ts); the tiles stay at the top and are sized from the panel's width, so the room under them is panel background. A popped-out window and the phone layout keep it as tall as its content (below). */
+.rp .a-ang{grid-area:ang}
 .rp .a-pl{grid-area:pl;min-height:0;contain:size}
 .rp .a-ut{grid-area:ut}
 .rp .rp-panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}
@@ -68,6 +68,7 @@ body.rp-lock{overflow:hidden}
 .rp.solo .rp-head{padding:10px 10px 0}
 .rp.solo .rp-head h1{font-size:15px}
 .rp.solo main{display:flex;flex-direction:column;flex:1;min-height:0;padding:10px}
+.rp.solo .a-ang{align-self:start}
 .rp.solo main>.rp-panel{flex:1;min-height:0;contain:none;overflow:auto}
 .rp.solo #prog{display:flex;flex-direction:column;overflow:hidden}
 .rp.solo #prog .rp-viewer{flex:0 0 auto}
@@ -77,6 +78,7 @@ body.rp-lock{overflow:hidden}
   body.rp-lock{overflow:auto}
   .rp{height:auto}
   .rp main{grid-template-columns:1fr;grid-template-rows:auto;grid-template-areas:var(--rp-phone-areas,"top" "snab" "ang" "pl" "ut")}
+  .rp .a-ang{align-self:start}
   .rp .a-spd{grid-area:auto;min-height:260px}
   .rp .a-pl{contain:none}
 }

@@ -147,7 +147,9 @@ export type PlayerId = 'a'
 /** A playlist as the backend's runner is playing it. */
 export interface PlaylistRun {
   running: boolean
-  state?: 'running' | 'finished' | 'stopped' | 'failed'
+  state?: 'running' | 'paused' | 'held' | 'finished' | 'stopped' | 'failed'
+  /** Where the player is, in ms at the entry's speed (ADR-0005); null while Strom has no cursor. Only on a read. */
+  playhead?: { entryElapsedMs: number; entryRemainingMs: number; playlistRemainingMs: number } | null
   playlistId?: string
   /** The item playing, from 0. */
   index?: number | null

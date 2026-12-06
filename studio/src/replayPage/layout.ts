@@ -121,7 +121,7 @@ export function startFit(app: HTMLElement): () => void {
       const ut = app.querySelector('.a-ut')
       const utEnd = ut && ut.lastElementChild ? R(ut.lastElementChild).bottom : 0
       const low = lowestLeft(app)
-      const end = R(main).bottom - padB - 16 // the room under the left column's last panel counts: that panel is as tall as its content, not stretched
+      const end = R(main).bottom - padB - 16 // the room under the left column's last panel counts: that panel stretches to the bottom of the page, but the fit measures its content (the tiles), not the panel
       return Math.min(end - R(low.content).bottom, end - utEnd) // the left column's last panel must fit its content, and the Output panel
     }
     // In Both the screens are as wide as the left column allows, so room left under the panels is used by widening the

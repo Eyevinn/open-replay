@@ -32,6 +32,19 @@ describe('the side menu', () => {
   })
 })
 
+describe('the rail mark', () => {
+  it('shows the logo image, not the text OR, and still links to Replays', () => {
+    render(<Shell />)
+    const mark = screen.getByRole('link', { name: 'Open Replay, replays' })
+    expect(mark.getAttribute('title')).toBe('Open Replay')
+    expect(mark.getAttribute('href')).toBe('#/groups')
+    expect(mark.textContent).toBe('')
+    const img = mark.querySelector('img')
+    expect(img?.getAttribute('src')).toBe('/favicon.svg')
+    expect(img?.getAttribute('alt')).toBe('')
+  })
+})
+
 describe('the replay page', () => {
   it('keeps the side menu, so the other screens stay one click away', async () => {
     window.location.hash = '#/replay/g1'

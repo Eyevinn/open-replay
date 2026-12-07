@@ -25,10 +25,14 @@ function retention(v: string | undefined): number | undefined {
   return n;
 }
 
+/** How far behind the live edge a replay plays when `REPLAY_LIVE_MARGIN_MS` is not set. `auto` leaves it to Strom (ADR-0008). */
+export const DEFAULT_LIVE_MARGIN_MS = 2000;
+
 function liveMargin(v: string | undefined): number | undefined {
-  if (v === undefined) return undefined;
+  if (v === undefined) return DEFAULT_LIVE_MARGIN_MS;
+  if (v === 'auto') return undefined;
   const n = Number(v);
-  if (!Number.isInteger(n) || n < 0 || n > 10_000) throw new Error(`REPLAY_LIVE_MARGIN_MS must be a whole number of ms from 0 to 10000, got "${v}"`);
+  if (!Number.isInteger(n) || n < 0 || n > 10_000) throw new Error(`REPLAY_LIVE_MARGIN_MS must be a whole number of ms from 0 to 10000, or auto, got "${v}"`);
   return n;
 }
 

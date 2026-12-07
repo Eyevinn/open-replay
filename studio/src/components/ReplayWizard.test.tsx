@@ -137,6 +137,16 @@ describe('step 2', () => {
     expect(nextBtn().disabled).toBe(true)
   })
 
+  it('lets streams that are still being recorded through, even when one has only just started', () => {
+    const ahead = Date.now() + 5_000
+    h.streams = [stream('x', 'X', { startedAt: ahead - 1000, endedAt: null }), stream('y', 'Y', { startedAt: ahead, endedAt: null })]
+    open()
+    tick('X')
+    tick('Y')
+    expect(screen.queryByText('These were not recorded at the same time.')).toBeNull()
+    expect(nextBtn().disabled).toBe(false)
+  })
+
   it('disables Next above 14 sources, with the line', () => {
     h.streams = Array.from({ length: 15 }, (_, i) => stream(`s${i}`, `Src ${i}`))
     open()

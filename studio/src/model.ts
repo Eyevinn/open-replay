@@ -132,6 +132,8 @@ export interface Settings {
   clipEndAction?: EndAction
   /** Seconds after Out (#11), kept in whole frames at the group's frame rate. Absent until set: one second then. */
   framesAfter?: number
+  /** How far behind the live edge a replay started from this browser plays, in ms. Absent: the backend's default. */
+  liveMarginMs?: number
 }
 
 /** What the studio keeps between visits. */

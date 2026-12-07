@@ -303,6 +303,8 @@ export interface StartRequest {
   tams?: TamsClient;
   /** Where the program goes out; none: the flow has no SRT output. */
   srtUri?: string;
+  /** How far behind the live edge the replay plays, in ms; the backend's default when absent. */
+  liveMarginMs?: number;
   /** The cameras in mixer order: the TAMS flow, the name shown, and the camera key a clip keeps. */
   members: { streamId: string; label: string; key?: string }[];
 }
@@ -313,7 +315,8 @@ export interface StartRequest {
  * Throws when Strom cannot be reached or refuses; answers the PGM flow id and its status.
  */
 export async function startReplayFlow(services: Services, req: StartRequest, log: (msg: string) => void = () => undefined): Promise<{ flowId: string; status: Playback }> {
-  const { strom, oscAccessToken, encoderPreference, liveMarginMs } = services;
+  const { strom, oscAccessToken, encoderPreference } = services;
+  const liveMarginMs = req.liveMarginMs ?? services.liveMarginMs;
   const tams = req.tams ?? services.tams;
   if (!strom || !tams || !oscAccessToken) throw new Error('Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to run replays.');
   const before = await listFlows(strom);

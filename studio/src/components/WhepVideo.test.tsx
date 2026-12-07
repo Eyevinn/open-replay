@@ -134,3 +134,80 @@ describe('WhepVideo autoplay', () => {
     expect(remove.mock.calls.map((c) => c[0])).toContain('pointerdown')
   })
 })
+
+describe('WhepVideo loader and retries', () => {
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const calls = () => vi.mocked(connectWhep).mock.calls.length
+  const status = () => screen.queryByRole('status')?.textContent ?? null
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.mocked(connectWhep).mockReset()
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('shows a loader until the first picture plays, and none without a url', async () => {
+    vi.mocked(connectWhep).mockResolvedValue(() => {})
+    const { container, rerender } = render(<WhepVideo url={null} />)
+    expect(status()).toBeNull()
+    rerender(<WhepVideo url="http://x/whep" />)
+    await advance(0)
+    expect(status()).toBe('Connecting…')
+    fireEvent(container.querySelector('video')!, new Event('playing'))
+    expect(status()).toBeNull()
+  })
+
+  it('tries a refused connection again every 3 s, five times in all, and then says the signal is lost', async () => {
+    vi.mocked(connectWhep).mockRejectedValue(new Error('WHEP 503'))
+    render(<WhepVideo url="http://x/whep" />)
+    await advance(0)
+    expect(calls()).toBe(1)
+    expect(status()).toBe('Retrying in 3 s (try 2 of 5)')
+    await advance(1000)
+    expect(status()).toBe('Retrying in 2 s (try 2 of 5)')
+    await advance(2000)
+    expect(calls()).toBe(2)
+    await advance(3000 * 3)
+    expect(calls()).toBe(5)
+    expect(status()).toBe('Signal lost: WHEP 503. Trying again every 30 s.')
+    await advance(29_000)
+    expect(calls()).toBe(5)
+    await advance(1000)
+    expect(calls()).toBe(6)
+  })
+
+  it('tries again when a connection that was up is lost, and lets go of the old one', async () => {
+    const stops: ReturnType<typeof vi.fn>[] = []
+    let lost: () => void = () => {}
+    vi.mocked(connectWhep).mockImplementation(async (_u, _cb, onLost) => {
+      lost = onLost ?? lost
+      const stop = vi.fn()
+      stops.push(stop)
+      return stop
+    })
+    const { container } = render(<WhepVideo url="http://x/whep" />)
+    await advance(0)
+    fireEvent(container.querySelector('video')!, new Event('playing'))
+    expect(status()).toBeNull()
+    act(() => lost())
+    expect(stops[0]).toHaveBeenCalled()
+    expect(status()).toMatch(/^Retrying in 3 s/)
+    await advance(3000)
+    expect(calls()).toBe(2)
+  })
+
+  it('tries at once when the network is back, and not after it was taken down', async () => {
+    vi.mocked(connectWhep).mockRejectedValue(new Error('offline'))
+    const { unmount } = render(<WhepVideo url="http://x/whep" />)
+    await advance(0)
+    await advance(3000 * 4)
+    expect(status()).toMatch(/^Signal lost/)
+    const before = calls()
+    act(() => { window.dispatchEvent(new Event('online')) })
+    await advance(0)
+    expect(calls()).toBe(before + 1)
+    unmount()
+    act(() => { window.dispatchEvent(new Event('online')) })
+    await advance(60_000)
+    expect(calls()).toBe(before + 1)
+  })
+})

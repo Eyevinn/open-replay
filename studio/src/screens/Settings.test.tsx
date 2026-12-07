@@ -6,10 +6,14 @@ const h = vi.hoisted(() => ({
   addConnection: vi.fn(),
   testConnection: vi.fn(),
   removeConnection: vi.fn(),
+  updateSettings: vi.fn(),
+  settings: { markTags: ['Goal'] } as { markTags: string[]; liveMarginMs?: number },
+  config: { liveMarginMs: 2000 as number | null },
 }))
+vi.mock('../lib/api', () => ({ api: vi.fn(async () => h.config) }))
 vi.mock('../state/store', () => ({
-  useData: () => ({ settings: { markTags: ['Goal'] }, store: { status: 'ok', streams: [{}, {}] }, connections: h.connections, connectionId: 'default' }),
-  actions: { updateSettings: vi.fn(), clearStudioData: vi.fn(), addConnection: h.addConnection, testConnection: h.testConnection, removeConnection: h.removeConnection },
+  useData: () => ({ settings: h.settings, store: { status: 'ok', streams: [{}, {}] }, connections: h.connections, connectionId: 'default' }),
+  actions: { updateSettings: h.updateSettings, clearStudioData: vi.fn(), addConnection: h.addConnection, testConnection: h.testConnection, removeConnection: h.removeConnection },
 }))
 
 import { SettingsScreen } from './Settings'
@@ -19,6 +23,9 @@ const dev = { id: 'tamsconn-1', name: 'Dev store', gatewayUrl: 'https://b.eyevin
 
 beforeEach(() => {
   h.connections = [def, dev]
+  h.settings = { markTags: ['Goal'] }
+  h.config = { liveMarginMs: 2000 }
+  h.updateSettings.mockReset()
   h.addConnection.mockReset().mockResolvedValue(dev)
   h.testConnection.mockReset().mockResolvedValue({ ok: true, latencyMs: 43 })
   h.removeConnection.mockReset().mockResolvedValue(undefined)
@@ -32,6 +39,47 @@ describe('the settings screen', () => {
     expect(screen.getByText('Goal')).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Integrations' })).toBeNull()
     expect(screen.queryByText(/Link Open Live/)).toBeNull()
+  })
+})
+
+describe('the live margin setting', () => {
+  const field = () => screen.getByLabelText('Live margin (ms)') as HTMLInputElement
+
+  it('shows the backend default and the note on segment lengths', async () => {
+    render(<SettingsScreen />)
+    expect(screen.getByRole('heading', { name: 'Live margin' })).toBeTruthy()
+    await waitFor(() => expect(field().placeholder).toBe('2000'))
+    expect(screen.getByText(/as set where the backend runs/)).toBeTruthy()
+    expect(screen.getByText(/0\.5 s segments we do not recommend a margin under 800 ms, and with 1 s segments not under 1500 ms/)).toBeTruthy()
+  })
+
+  it('says Strom chooses when the backend sends no margin', async () => {
+    h.config = { liveMarginMs: null }
+    render(<SettingsScreen />)
+    await waitFor(() => expect(field().placeholder).toBe('Chosen by Strom'))
+  })
+
+  it('saves a margin typed in, and refuses one out of range or not a number', async () => {
+    render(<SettingsScreen />)
+    fireEvent.change(field(), { target: { value: '1500' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(h.updateSettings).toHaveBeenCalledWith({ liveMarginMs: 1500 })
+    h.updateSettings.mockClear()
+    for (const bad of ['20000', '-5', 'abc', '1.5']) {
+      fireEvent.change(field(), { target: { value: bad } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(screen.getByRole('alert').textContent).toMatch(/whole milliseconds, 0 to 10000/)
+    }
+    expect(h.updateSettings).not.toHaveBeenCalled()
+  })
+
+  it('goes back to the default', () => {
+    h.settings = { markTags: ['Goal'], liveMarginMs: 1200 }
+    render(<SettingsScreen />)
+    expect(field().value).toBe('1200')
+    fireEvent.click(screen.getByRole('button', { name: 'Use the default' }))
+    expect(h.updateSettings).toHaveBeenCalledWith({ liveMarginMs: undefined })
+    expect(field().value).toBe('')
   })
 })
 

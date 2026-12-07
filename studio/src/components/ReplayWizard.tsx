@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { go } from '../app/router'
-import { MAX_NAMED_STREAMS, overlapMs } from '../lib/productionTags'
+import { MAX_NAMED_STREAMS, neverTogether } from '../lib/productionTags'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
 import { displayName, frameRate, groupStreams, isProgram } from '../lib/sourceGroups'
 import { sourcesOf } from '../lib/sources'
@@ -54,7 +54,7 @@ export function ReplayWizard({ edit, onClose, onSaved }: { edit?: ReplaySet; onC
     .filter((x) => x.rows.length > 0)
   const picked = store.streams.filter((s) => picks.has(s.id))
   const tooMany = picks.size > MAX_NAMED_STREAMS
-  const noOverlap = !tooMany && picked.length > 1 && overlapMs(picked, Date.now()) === 0
+  const noOverlap = !tooMany && neverTogether(picked)
   const stepsError = tooMany ? `A replay has at most ${MAX_NAMED_STREAMS} sources.` : noOverlap ? 'These were not recorded at the same time.' : ''
   const uri = out.trim()
   const badUri = uri !== '' && !isSrt(uri)

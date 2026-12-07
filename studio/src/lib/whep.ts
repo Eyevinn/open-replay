@@ -4,13 +4,35 @@
 // a viewer that is dropped before it was ever needed is not opened at all.
 export const WHEP_CONNECT_DELAY_MS = 400
 
+// A connection that is only `disconnected` may come back by itself (a flaky network); one that stays so this long is given up.
+export const WHEP_DISCONNECT_GRACE_MS = 5000
+
 // Minimal WHEP client: POST an SDP offer, apply the SDP answer. Not yet tested against Strom.
 // The caller decides what to do with the stream, so a connection that has been cancelled (React
 // StrictMode mounts effects twice in dev) can never put its dying stream on the video element.
-export async function connectWhep(url: string, onStream: (stream: MediaStream) => void): Promise<() => void> {
+//
+// `onLost` is called once when a connection that was set up is lost: the browser says it failed, or it stayed disconnected for
+// WHEP_DISCONNECT_GRACE_MS. It is not called for a connection that was closed on purpose, or for one that never got set up (that throws).
+export async function connectWhep(url: string, onStream: (stream: MediaStream) => void, onLost?: () => void): Promise<() => void> {
   // A Strom behind NAT, such as the deployed one, is reached only through the TURN server it lists for browsers.
   const base = url.split('/whep/')[0] ?? ''
   const pc = new RTCPeerConnection(await iceConfig(base))
+  let closed = false
+  let lost: ReturnType<typeof setTimeout> | undefined
+  const giveUp = () => {
+    clearTimeout(lost)
+    if (closed) return
+    closed = true
+    onLost?.()
+  }
+  pc.onconnectionstatechange = () => {
+    if (closed) return
+    if (pc.connectionState === 'failed') giveUp()
+    else if (pc.connectionState === 'disconnected') {
+      clearTimeout(lost)
+      lost = setTimeout(giveUp, WHEP_DISCONNECT_GRACE_MS)
+    } else clearTimeout(lost)
+  }
   pc.addTransceiver('video', { direction: 'recvonly' })
   pc.addTransceiver('audio', { direction: 'recvonly' })
   pc.ontrack = (e) => {
@@ -35,6 +57,7 @@ export async function connectWhep(url: string, onStream: (stream: MediaStream) =
     body: pc.localDescription?.sdp ?? '',
   })
   if (!res.ok) {
+    closed = true
     pc.close()
     throw new Error(`WHEP ${res.status}`)
   }
@@ -43,6 +66,8 @@ export async function connectWhep(url: string, onStream: (stream: MediaStream) =
   const location = header && header.startsWith('/') && !header.startsWith(new URL(base, window.location.href).pathname + '/') ? `${base}${header}` : header
   await pc.setRemoteDescription({ type: 'answer', sdp: await res.text() })
   return () => {
+    closed = true
+    clearTimeout(lost)
     pc.close()
     if (location) void fetch(new URL(location, url), { method: 'DELETE' }).catch(() => {})
   }

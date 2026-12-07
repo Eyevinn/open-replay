@@ -46,7 +46,7 @@ store, never in the repo, a ticket or a chat.
 | `CORS_ORIGIN` | optional | no | | Only for a Studio served from another address than this API (local development). Not needed when the API serves the Studio |
 | `API_KEY` | optional | **yes** | | Shared secret for `/api/v1` (Bearer or `X-API-Key`). See Auth below |
 | `ENCODER_PREFERENCE` | optional | no | `auto` | `auto` (hardware first, then software), `hardware` or `software` |
-| `REPLAY_LIVE_MARGIN_MS` | optional | no | unset | Leave unset: Strom keeps or computes its own live margin (ADR-0008). Set it only to force one |
+| `REPLAY_LIVE_MARGIN_MS` | optional | no | `2000` | How far behind the live edge a replay plays, in ms (0 to 10000). `auto` sends none, so Strom keeps or computes its own: the live edge's step plus 400 ms, 800 to 3000 ms (ADR-0008) |
 | `TAMS_RETENTION_MINUTES` | optional | no | off | **Development stores only.** Every minute, delete the Default store's segments older than this (5 or more), for everyone who uses it, including footage that marks and clips point at. Will move into the TAMS gateway |
 
 On OSC's private "My Apps" route, OSC sets `PORT` and `APP_URL` itself; do not set them there.
@@ -134,7 +134,7 @@ is a browser app and never holds them: it calls this API, which reads the store,
 operator screen's WebSocket and video. Without `TAMS_GATEWAY_URL` and `OSC_ACCESS_TOKEN` the store routes answer 503;
 without `STROM_URL` the playback routes do.
 
-Going live: a new replay group starts paused at the first recorded segment (Strom 0.8.4 and later), so after starting a replay the backend waits for the group's live edge and sends Strom's `live` command itself, `REPLAY_LIVE_MARGIN_MS` behind the edge when that is set; when it is not (the default), `live` carries no margin and Strom keeps or computes its own, which follows the segment length (ADR-0008). A group that is already playing is left alone. No browser has to be attached. The playback status reports the margin (`liveMarginMs`, null when none is set), and the studio uses that value for its own `live` commands, so it is set in one place.
+Going live: a new replay group starts paused at the first recorded segment (Strom 0.8.4 and later), so after starting a replay the backend waits for the group's live edge and sends Strom's `live` command itself, `REPLAY_LIVE_MARGIN_MS` behind the edge (2000 ms by default); with `auto`, `live` carries no margin and Strom keeps or computes its own, which follows the segment length (ADR-0008). A group that is already playing is left alone. No browser has to be attached. The playback status reports the margin (`liveMarginMs`, null on `auto`), and the studio uses that value for its own `live` commands, so it is set in one place.
 
 Keeping a development store small: set `TAMS_RETENTION_MINUTES` (5 or more) and the backend asks the gateway, at start and then every minute, to delete the segments of every flow that end before that many minutes ago. It is off when unset. It removes footage that marks, clips and playlists point at, so use it only on a store you can lose. The gateway deletes in the background and frees the objects.
 

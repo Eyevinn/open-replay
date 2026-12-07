@@ -41,6 +41,12 @@ describe('loadConfig', () => {
     expect(loadConfig(env({ COUCHDB_USER: 'admin', COUCHDB_PASSWORD: 'pw' })).couchdbUrl).toBe('http://admin:pw@couch:5984');
   });
 
+  it('plays 2000 ms behind live unless told otherwise, and lets Strom choose on auto', () => {
+    expect(loadConfig(env({})).liveMarginMs).toBe(2000);
+    expect(loadConfig(env({ REPLAY_LIVE_MARGIN_MS: '1500' })).liveMarginMs).toBe(1500);
+    expect(loadConfig(env({ REPLAY_LIVE_MARGIN_MS: 'auto' })).liveMarginMs).toBeUndefined();
+  });
+
   it('refuses a bad margin, retention or encoder', () => {
     expect(() => loadConfig(env({ REPLAY_LIVE_MARGIN_MS: '-1' }))).toThrow(/REPLAY_LIVE_MARGIN_MS/);
     expect(() => loadConfig(env({ TAMS_RETENTION_MINUTES: '2' }))).toThrow(/TAMS_RETENTION_MINUTES/);

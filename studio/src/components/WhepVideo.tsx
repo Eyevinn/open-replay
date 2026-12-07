@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { connectWhep, WHEP_CONNECT_DELAY_MS } from '../lib/whep'
 
-/** One video over its own WebRTC connection. Reconnects when `url` changes; an empty `url` shows nothing. */
+/** As in Open Live: this many tries in a row, a few seconds apart, then one try every half minute, and at once when the network is back. */
+export const WHEP_MAX_TRIES = 5
+export const WHEP_RETRY_S = 3
+export const WHEP_BACKGROUND_RETRY_MS = 30_000
+
+/** What the viewer is told: connecting for the first time, trying again (in `seconds`), or no signal (still trying in the background). */
+type Phase = { kind: 'connecting' } | { kind: 'retrying'; attempt: number; seconds: number } | { kind: 'lost'; reason: string } | { kind: 'live' }
+
+/**
+ * One video over its own WebRTC connection. Reconnects when `url` changes; an empty `url` shows nothing. A loader shows until the first
+ * picture is there, and a failed or dropped connection is tried again (WHEP_MAX_TRIES, then in the background) with the state shown on it.
+ */
 export function WhepVideo({
   url,
   label,
@@ -24,10 +35,11 @@ export function WhepVideo({
 }) {
   const own = useRef<HTMLVideoElement>(null)
   const ref = videoRef ?? own
-  const [error, setError] = useState<string | null>(null)
+  const [phase, setPhase] = useState<Phase>({ kind: 'connecting' })
   const want = useRef({ muted, volume })
   want.current = { muted, volume }
   const retrySound = useRef<(() => void) | null>(null)
+  const onFrame = useRef<() => void>(() => {})
 
   const clearRetry = () => {
     retrySound.current?.()
@@ -73,42 +85,100 @@ export function WhepVideo({
   }
 
   useEffect(() => {
-    setError(null)
+    let kind: Phase['kind'] = 'connecting'
+    const show = (p: Phase) => {
+      kind = p.kind
+      setPhase(p)
+    }
+    show({ kind: 'connecting' })
     if (!url) {
       if (ref.current) ref.current.srcObject = null
       return
     }
     let stop: (() => void) | undefined
     let cancelled = false
-    let timer: ReturnType<typeof setTimeout>
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let ticker: ReturnType<typeof setInterval> | undefined
+    let tries = 0 // failures in a row; a picture on screen starts it again
+    let generation = 0 // an answer from a connection that has been replaced is dropped
+    const clearTimers = () => {
+      clearTimeout(timer)
+      clearInterval(ticker)
+      ticker = undefined
+    }
+    const drop = () => {
+      stop?.()
+      stop = undefined
+    }
+    const failed = (reason: string) => {
+      if (cancelled) return
+      drop()
+      clearTimers()
+      tries++
+      if (tries >= WHEP_MAX_TRIES) {
+        show({ kind: 'lost', reason })
+        // One try per cycle: the next failure comes straight back here instead of counting five again.
+        timer = setTimeout(() => {
+          tries = WHEP_MAX_TRIES - 1
+          connect()
+        }, WHEP_BACKGROUND_RETRY_MS)
+        return
+      }
+      let seconds = WHEP_RETRY_S
+      show({ kind: 'retrying', attempt: tries + 1, seconds })
+      ticker = setInterval(() => {
+        seconds = Math.max(0, seconds - 1)
+        show({ kind: 'retrying', attempt: tries + 1, seconds })
+      }, 1000)
+      timer = setTimeout(connect, WHEP_RETRY_S * 1000)
+    }
     // Strom's video endpoints come up a few seconds after a replay starts, so a refused connection is tried again.
-    const connect = (attempt: number) => {
-      connectWhep(url, (stream) => {
-        if (!cancelled && ref.current && ref.current.srcObject !== stream) {
-          ref.current.srcObject = stream
-          start(ref.current)
-        }
-      })
-        .then((s) => {
-          if (cancelled) s()
-          else {
-            stop = s
-            setError(null)
+    const connect = () => {
+      if (cancelled) return
+      clearTimers()
+      drop()
+      const mine = ++generation
+      if (tries === 0) show({ kind: 'connecting' })
+      else show({ kind: 'retrying', attempt: tries + 1, seconds: 0 })
+      connectWhep(
+        url,
+        (stream) => {
+          if (!cancelled && generation === mine && ref.current && ref.current.srcObject !== stream) {
+            ref.current.srcObject = stream
+            start(ref.current)
           }
+        },
+        () => {
+          if (generation === mine) failed('the connection was lost')
+        },
+      )
+        .then((s) => {
+          if (cancelled || generation !== mine) s()
+          else stop = s
         })
         .catch((e: Error) => {
-          if (cancelled) return
-          if (attempt >= 6) setError(e.message)
-          else timer = setTimeout(() => connect(attempt + 1), 2500)
+          if (generation === mine) failed(e.message)
         })
     }
+    onFrame.current = () => {
+      tries = 0
+      show({ kind: 'live' })
+    }
+    const online = () => {
+      if (cancelled || (kind !== 'retrying' && kind !== 'lost')) return
+      tries = WHEP_MAX_TRIES - 1 // one try now; if it fails the background cycle starts again
+      connect()
+    }
+    window.addEventListener('online', online)
     // Wait a moment first: a connection dropped before it was ever needed is not opened at all (see whep.ts).
-    timer = setTimeout(() => connect(0), WHEP_CONNECT_DELAY_MS)
+    timer = setTimeout(connect, WHEP_CONNECT_DELAY_MS)
     return () => {
       cancelled = true
-      clearTimeout(timer)
+      window.removeEventListener('online', online)
+      onFrame.current = () => {}
+      clearTimers()
       clearRetry()
-      stop?.()
+      drop()
     }
   }, [url])
 
@@ -128,8 +198,17 @@ export function WhepVideo({
 
   return (
     <div className={`mv-frame ${className ?? ''}`}>
-      <video ref={ref as RefObject<HTMLVideoElement>} autoPlay playsInline muted={muted} className="mv-video" aria-label={label} />
-      {error && <div className="mv-badge mv-badge-err">Cannot connect: {error}</div>}
+      <video ref={ref as RefObject<HTMLVideoElement>} autoPlay playsInline muted={muted} className="mv-video" aria-label={label} onPlaying={() => onFrame.current()} />
+      {url && phase.kind !== 'live' && (
+        <div className={`mv-loader ${phase.kind === 'lost' ? 'mv-loader-lost' : ''}`} role="status" aria-live="polite">
+          {phase.kind !== 'lost' && <span className="mv-spinner" aria-hidden="true" />}
+          <span className="mv-loader-text">
+            {phase.kind === 'connecting' && 'Connecting…'}
+            {phase.kind === 'retrying' && (phase.seconds > 0 ? `Retrying in ${phase.seconds} s (try ${phase.attempt} of ${WHEP_MAX_TRIES})` : `Retrying (try ${phase.attempt} of ${WHEP_MAX_TRIES})`)}
+            {phase.kind === 'lost' && `Signal lost: ${phase.reason}. Trying again every ${WHEP_BACKGROUND_RETRY_MS / 1000} s.`}
+          </span>
+        </div>
+      )}
     </div>
   )
 }

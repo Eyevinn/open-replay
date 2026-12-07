@@ -9,6 +9,7 @@ import {
 } from 'fastify-type-provider-zod';
 import type { Config } from './config.js';
 import type { Db } from './db/index.js';
+import { configRoutes } from './routes/config.js';
 import { healthRoutes } from './routes/health.js';
 import { libraryRoutes } from './routes/library.js';
 import { playlistPlayRoutes } from './routes/playlist-play.js';
@@ -55,6 +56,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
         }
       });
     }
+    await v1.register(configRoutes, { services });
     await v1.register(replayRoutes, { db });
     await v1.register(libraryRoutes, { db });
     const connections = new Connections(db, services);

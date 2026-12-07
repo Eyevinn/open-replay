@@ -1,5 +1,6 @@
 import type { CameraEdit, ReplaySet, Selector } from '../model'
 import { api, ApiError } from './api'
+import { chosenLiveMargin } from './liveMargin'
 import { replayStatus, type ReplayStatus } from './replayApi'
 
 // The replay sets of the Open Replay API (ADR-0006). The Studio keeps no stream ids: the backend finds a set's cameras
@@ -64,7 +65,7 @@ export const replaySetsApi = {
  */
 export async function startReplay(setId: string, srtUri?: string): Promise<ReplayStatus> {
   try {
-    await api(`/replay-sets/${encodeURIComponent(setId)}/playback`, { method: 'PUT', json: srtUri ? { srtUri } : {} })
+    await api(`/replay-sets/${encodeURIComponent(setId)}/playback`, { method: 'PUT', json: { ...(srtUri ? { srtUri } : {}), ...(chosenLiveMargin() !== undefined ? { liveMarginMs: chosenLiveMargin() } : {}) } })
   } catch (e) {
     if (e instanceof ApiError && e.status === 409 && e.body && typeof e.body === 'object' && 'report' in e.body) throw new StartRefused(e.message, (e.body as { report: SetReport }).report)
     throw e

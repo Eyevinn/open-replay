@@ -1,9 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
+import { goLiveWhenReady } from '../lib/replay-live.js';
 import type { Db } from '../db/index.js';
 import { checkCameras, checkSet, resolveCameras, STALE_AFTER_MS, type StoreReader } from '../lib/replay-set.js';
 import type { StromClient } from '../lib/strom.js';
 import type { TamsClient } from '../lib/tams.js';
 import { buildServer } from '../server.js';
+
+// The real goLiveWhenReady, watched: a test reads the margin it was given.
+vi.mock('../lib/replay-live.js', async (orig) => {
+  const m = await orig<typeof import('../lib/replay-live.js')>();
+  return { ...m, goLiveWhenReady: vi.fn(m.goLiveWhenReady) };
+});
 
 // ---- a TAMS store as a map of path -> answer; a path that is not in it answers 404, a value that is an Error is thrown ----
 
@@ -406,6 +413,27 @@ describe('a replay set keeps its output and can change its sources', () => {
     const built = calls.find((c) => c.path === '/api/flows' && c.method === 'POST')!.json as { blocks: { id: string }[] };
     expect(built.blocks.map((b) => b.id)).not.toContain('srt_air');
     expect(JSON.stringify(calls)).not.toContain('receiver.example.net');
+  });
+
+  it('goes live the margin the Studio sends, else the backend default, and refuses one out of range', async () => {
+    const marginOf = () => (vi.mocked(goLiveWhenReady).mock.calls.at(-1)![3] as { marginMs?: number }).marginMs;
+    const { strom } = fakeStrom();
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, oscAccessToken: 'tok', prvRetryMs: 0, liveMarginMs: 2000 }));
+    const set = (await make(app, {})).json();
+    const start = (payload: object) => app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload });
+    expect((await start({ liveMarginMs: 1200 })).statusCode).toBe(200);
+    expect(marginOf()).toBe(1200);
+    expect((await start({})).statusCode).toBe(200);
+    expect(marginOf()).toBe(2000);
+    expect((await start({ liveMarginMs: 20_000 })).statusCode).toBe(400);
+    expect((await start({ liveMarginMs: -1 })).statusCode).toBe(400);
+  });
+
+  it('tells the Studio the backend default margin, null when Strom chooses', async () => {
+    const withMargin = await buildServer(base, fakeDb(), { liveMarginMs: 2000 });
+    expect((await withMargin.inject('/api/v1/config')).json()).toEqual({ liveMarginMs: 2000 });
+    const auto = await buildServer(base, fakeDb(), {});
+    expect((await auto.inject('/api/v1/config')).json()).toEqual({ liveMarginMs: null });
   });
 
   it('lists, resolves and starts a set stored before outputUri existed, as before', async () => {

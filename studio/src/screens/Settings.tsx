@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Page } from '../app/Page'
 import { Icon } from '../app/icons'
 import { Pill } from '../components/Bits'
+import { api } from '../lib/api'
+import { LIVE_MARGIN_MAX_MS, LIVE_MARGIN_MIN_MS, parseLiveMargin } from '../lib/liveMargin'
 import { actions, useData } from '../state/store'
 
 export function SettingsScreen() {
@@ -51,6 +53,28 @@ export function SettingsScreen() {
   const [tag, setTag] = useState('')
   const [tagError, setTagError] = useState('')
   const [confirmReset, setConfirmReset] = useState(false)
+
+  // The live margin: what this browser chose, else what the backend runs with (REPLAY_LIVE_MARGIN_MS, 2000 ms when not set).
+  const [backendMargin, setBackendMargin] = useState<number | null | undefined>(undefined)
+  const [marginText, setMarginText] = useState(settings.liveMarginMs === undefined ? '' : String(settings.liveMarginMs))
+  const [marginError, setMarginError] = useState('')
+  useEffect(() => {
+    api<{ liveMarginMs: number | null }>('/config')
+      .then((c) => setBackendMargin(c.liveMarginMs))
+      .catch(() => setBackendMargin(undefined))
+  }, [])
+  const saveMargin = () => {
+    const text = marginText.trim()
+    if (text === '') {
+      actions.updateSettings({ liveMarginMs: undefined })
+      return setMarginError('')
+    }
+    const ms = parseLiveMargin(text)
+    if (ms === null) return setMarginError(`Type whole milliseconds, ${LIVE_MARGIN_MIN_MS} to ${LIVE_MARGIN_MAX_MS}.`)
+    actions.updateSettings({ liveMarginMs: ms })
+    setMarginError('')
+  }
+  const defaultMargin = backendMargin === undefined ? 2000 : backendMargin
 
   const addTag = () => {
     const t = tag.trim()
@@ -148,6 +172,49 @@ export function SettingsScreen() {
             {tagError}
           </p>
         )}
+      </section>
+
+      <section className="panel">
+        <h2>Live margin</h2>
+        <p className="muted">
+          How far behind the live edge a replay plays, so that the footage is there when it is shown. It is read when a replay starts: one that is already running keeps its margin until you start it again.
+        </p>
+        <div className="form-row">
+          <label className="field">
+            <span>Live margin (ms)</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={marginText}
+              placeholder={defaultMargin === null ? 'Chosen by Strom' : String(defaultMargin)}
+              aria-describedby="live-margin-note"
+              onChange={(e) => { setMarginText(e.target.value); setMarginError('') }}
+              onKeyDown={(e) => e.key === 'Enter' && saveMargin()}
+            />
+          </label>
+          <button className="primary" onClick={saveMargin}>
+            Save
+          </button>
+          <button
+            className="ghost"
+            disabled={settings.liveMarginMs === undefined && marginText === ''}
+            onClick={() => { setMarginText(''); setMarginError(''); actions.updateSettings({ liveMarginMs: undefined }) }}
+          >
+            Use the default
+          </button>
+        </div>
+        <p className="muted small">
+          {settings.liveMarginMs === undefined ? 'Using the default' : `Set to ${settings.liveMarginMs} ms`}
+          {defaultMargin === null ? ': Strom chooses the margin from the segment length.' : `: ${defaultMargin} ms, as set where the backend runs.`}
+        </p>
+        {marginError && (
+          <p className="error" role="alert">
+            {marginError}
+          </p>
+        )}
+        <p className="muted small" id="live-margin-note">
+          Note: with 0.5 s segments we do not recommend a margin under 800 ms, and with 1 s segments not under 1500 ms.
+        </p>
       </section>
 
       <section className="panel">

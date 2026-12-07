@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { DEFAULT_AUDIO_TRACKS, type CameraEdit, type Clip, type Mark, type Output, type Playlist, type ReplaySet, type Selector, type Settings, type Stream, type UserData } from '../model'
 import { createConnection, deleteConnection, fetchConnections, fetchStreams, renameConnection, testConnection, type Connection } from './tams'
 import { libraryApi, libraryId } from '../lib/libraryApi'
+import { setChosenLiveMargin } from '../lib/liveMargin'
 import { replaySetsApi } from '../lib/replaySetsApi'
 import { addMs } from '../lib/replayV3/ns'
 
@@ -79,8 +80,10 @@ let tally = false
 
 type Snapshot = UserData & { store: StoreState; library: LibraryState; tally: boolean; sets: ReplaySet[]; setsState: SetsState; connections: Connection[]; connectionId: string }
 let snapshot: Snapshot = { ...data, store, library, tally, sets, setsState, connections, connectionId }
+setChosenLiveMargin(data.settings?.liveMarginMs)
 const publish = () => {
   snapshot = { ...data, store, library, tally, sets, setsState, connections, connectionId }
+  setChosenLiveMargin(data.settings?.liveMarginMs)
   listeners.forEach((l) => l())
 }
 

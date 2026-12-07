@@ -127,7 +127,10 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
       tags: ['replay-sets'],
       description: 'Start the replay of a set, replacing one that is running. Without `srtUri` the flow has no SRT output: the program is only on the replay page. The cameras are found and checked first; when any camera fails, nothing is started and the answer is 409 with the report. Takes about 10 seconds to come up.',
       params: idParams,
-      body: z.object({ srtUri: z.string().regex(/^srt:\/\/\S+$/, 'An SRT address, such as srt://127.0.0.1:5031?mode=caller').optional() }),
+      body: z.object({
+        srtUri: z.string().regex(/^srt:\/\/\S+$/, 'An SRT address, such as srt://127.0.0.1:5031?mode=caller').optional(),
+        liveMarginMs: z.number().int().min(0).max(10_000).optional().describe('How far behind the live edge the replay plays, in ms. Without it the backend default (REPLAY_LIVE_MARGIN_MS) is used.'),
+      }),
       response: { 200: z.object({ flowId: z.string(), cameras: z.array(z.object({ key: z.string(), label: z.string(), flowId: z.string() })) }), 404: error, 409: z.object({ error: z.string(), report: setReport }), 502: error, 503: error },
     },
   }, async (req, reply) => {
@@ -146,7 +149,7 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
 
     const cameras = checked.resolved.cameras.map((c) => ({ key: c.key, label: c.label, flowId: c.flowId }));
     try {
-      const { flowId } = await startReplayFlow(opts.services, { groupId: set._id, name: set.name, tams, srtUri: req.body.srtUri, members: cameras.map((c) => ({ streamId: c.flowId, label: c.label, key: c.key })) }, (m) => req.log.info(m));
+      const { flowId } = await startReplayFlow(opts.services, { groupId: set._id, name: set.name, tams, srtUri: req.body.srtUri, liveMarginMs: req.body.liveMarginMs, members: cameras.map((c) => ({ streamId: c.flowId, label: c.label, key: c.key })) }, (m) => req.log.info(m));
       // Remember which camera key each running camera has, so the status can say it. A set edited meanwhile is read again.
       for (let attempt = 0; attempt < 2; attempt++) {
         const cur = (await load(set._id)) ?? set;

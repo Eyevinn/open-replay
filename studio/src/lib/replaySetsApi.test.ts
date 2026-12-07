@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setChosenLiveMargin } from './liveMargin'
 import { problemLines, replaySetsApi, startReplay, StartRefused, type SetReport } from './replaySetsApi'
 
 /** A fetch that answers from a table of `METHOD path` and remembers what it was asked. */
@@ -34,6 +35,23 @@ describe('startReplay', () => {
     })
     expect(await startReplay('rs-1', 'srt://127.0.0.1:5030?mode=caller')).toEqual({ running: false })
     expect(calls[0]).toEqual({ method: 'PUT', path: '/replay-sets/rs-1/playback', json: { srtUri: 'srt://127.0.0.1:5030?mode=caller' } })
+  })
+
+  it('sends the live margin chosen in Settings, and none when nothing is chosen', async () => {
+    const calls = fakeFetch({
+      'PUT /replay-sets/rs-1/playback': { body: { flowId: 'f1', cameras: [] } },
+      'GET /groups/rs-1/playback': { body: { running: false } },
+    })
+    try {
+      setChosenLiveMargin(1500)
+      await startReplay('rs-1')
+      expect(calls[0]!.json).toEqual({ liveMarginMs: 1500 })
+      setChosenLiveMargin(undefined)
+      await startReplay('rs-1', 'srt://h:1')
+      expect(calls.filter((c) => c.method === 'PUT')[1]!.json).toEqual({ srtUri: 'srt://h:1' })
+    } finally {
+      setChosenLiveMargin(undefined)
+    }
   })
 
   it('throws a StartRefused with the report when a camera failed the check, and asks nothing else', async () => {

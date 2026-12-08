@@ -120,10 +120,11 @@ describe('with one screen on view', () => {
     expect(toastText()).toBe('Playing the playlist on PGM')
   })
 
-  it('PRV only: a double-click on a playlist row starts from that row on PGM\'s group, with the same notice', async () => {
+  it('PRV only: Play playlist from a selected row starts from that row on PGM\'s group, with the same notice', async () => {
     view('prv')
     const c = open(0)
-    fireEvent.doubleClick(c.querySelector('.prow[data-index="1"] .thumb')!)
+    fireEvent.click(c.querySelector('.prow[data-index="1"] .thumb')!)
+    fireEvent.click(playButton())
     await act(async () => {})
     expect(playPlaylist).toHaveBeenCalledTimes(1)
     const [group, , player, opts] = playPlaylist.mock.calls[0] as unknown as [string, string, string, Record<string, unknown>]
@@ -133,13 +134,16 @@ describe('with one screen on view', () => {
     expect(toastText()).toBe('Playing the playlist on PGM')
   })
 
-  it('PGM only: Play playlist and a row double-click go to PGM with no notice', async () => {
+  it('PGM only: Play playlist, also from a selected row, goes to PGM with no notice', async () => {
     view('pgm')
     const c = open(0)
     fireEvent.click(playButton())
     await act(async () => {})
     expect(playPlaylist.mock.calls.at(-1)![0]).toBe('g1')
-    fireEvent.doubleClick(c.querySelector('.prow[data-index="1"] .thumb')!)
+    fireEvent.click(playButton()) // Stop
+    await act(async () => {})
+    fireEvent.click(c.querySelector('.prow[data-index="1"] .thumb')!)
+    fireEvent.click(playButton())
     await act(async () => {})
     expect(playPlaylist.mock.calls.at(-1)![0]).toBe('g1')
     expect(playPlaylist.mock.calls.at(-1)![3]).toMatchObject({ startIndex: 1 })

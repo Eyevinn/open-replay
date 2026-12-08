@@ -118,7 +118,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
       <div id="sideBody" className="sidebody">
         {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} run={run} stopRun={stopRun} />}
         {tab === 'marks' && marks && <MarksTab marks={marks} />}
-        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} ctl={ctl} cue={cue} cuedView={cuedView} />}
+        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} ctl={ctl} cue={cue} cuedView={cuedView} prv={prv} />}
       </div>
     </div>
   )

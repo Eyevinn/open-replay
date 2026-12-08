@@ -358,7 +358,7 @@ describe('a clip on PRV never touches clip player A', () => {
   })
 })
 
-describe('double-click on a playlist row plays from there (this page\'s own controller: the running page passes the selected screen\'s)', () => {
+describe('Play playlist starts from the selected row (this page\'s own controller: the running page passes the selected screen\'s)', () => {
   const T = [true, true, false, false]
   const withList = () => {
     lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audioTracks: T }, { clipId: 'clip:2', speed: 1, audioTracks: T }] }]
@@ -368,7 +368,8 @@ describe('double-click on a playlist row plays from there (this page\'s own cont
     const m = setup('both', 'playlist')
     fireEvent.pointerDown(m.vid(screenId === 'prv' ? 'vid2' : 'vid')!)
     expect(m.active()).toBe(screenId)
-    fireEvent.doubleClick(document.querySelector('.prow[data-index="1"] .thumb')!)
+    fireEvent.click(document.querySelector('.prow[data-index="1"] .thumb')!)
+    fireEvent.click(document.querySelector('#playPl')!)
     await settle()
     expect(playPlaylist).toHaveBeenCalledWith('g1', 'p1', 'a', expect.objectContaining({ startIndex: 1, program: true }))
     expect(m.active()).toBe(screenId)

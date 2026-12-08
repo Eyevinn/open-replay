@@ -13,7 +13,7 @@ export const PANEL_LABEL: Record<PanelId, { label: string; name: string }> = {
 }
 
 /** The header's layout button and the strip that slides out of it: one button per panel. Starts closed, and is not remembered. */
-export function PanelStrip({ shown, toggle, marksOn, toggleMarks, popOut }: { shown: Shown; toggle: (id: PanelId) => void; marksOn: boolean; toggleMarks: () => void; popOut?: (id: PanelId) => void }) {
+export function PanelStrip({ shown, toggle, marksOn, toggleMarks, hideMenu, toggleHideMenu, popOut }: { shown: Shown; toggle: (id: PanelId) => void; marksOn: boolean; toggleMarks: () => void; hideMenu: boolean; toggleHideMenu: () => void; popOut?: (id: PanelId) => void }) {
   const [open, setOpen] = useState(false)
   return (
     <div className={`rp-layout${open ? ' open' : ''}`} id="layout">
@@ -48,6 +48,9 @@ export function PanelStrip({ shown, toggle, marksOn, toggleMarks, popOut }: { sh
           ))}
           <button type="button" className={marksOn ? '' : 'off'} aria-pressed={marksOn} tabIndex={open ? 0 : -1} title={`${marksOn ? 'Hide' : 'Show'} the Marks tab on this page`} onClick={toggleMarks}>
             Marks
+          </button>
+          <button type="button" className={hideMenu ? '' : 'off'} aria-pressed={hideMenu} tabIndex={open ? 0 : -1} title={hideMenu ? 'Show the menu' : 'Hide the menu'} onClick={toggleHideMenu}>
+            Hide menu
           </button>
         </div>
       </div>

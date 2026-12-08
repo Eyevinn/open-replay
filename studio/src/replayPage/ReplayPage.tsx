@@ -123,7 +123,7 @@ export function ReplayPage({
   const app = useRef<HTMLDivElement>(null)
   // Which panels show (#46): kept in this browser; the header's strip changes it.
   const stored = usePanels()
-  const { toggle, marksOn, toggleMarks } = stored
+  const { toggle, marksOn, toggleMarks, hideMenu, toggleHideMenu } = stored
   // A popped-out window shows its one panel, whatever the browser has saved for the main page.
   const shown = panel ? onlyShown(panel) : stored.shown
   const shownKey = PANELS.filter((p) => shown[p]).join()
@@ -403,7 +403,7 @@ export function ReplayPage({
         <header className="rp-head">
           <h1>{title}</h1>
           <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} />
-          <PanelStrip shown={shown} toggle={toggle} marksOn={marksOn} toggleMarks={toggleMarks} popOut={popOut} />
+          <PanelStrip shown={shown} toggle={toggle} marksOn={marksOn} toggleMarks={toggleMarks} hideMenu={hideMenu} toggleHideMenu={toggleHideMenu} popOut={popOut} />
           <span className="sp" />
           {connected ? (
             <span className="rp-pill ok">

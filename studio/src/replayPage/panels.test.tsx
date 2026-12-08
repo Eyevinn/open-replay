@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReplayPage } from './ReplayPage'
 import { resetOverlays } from './overlays/overlayStore'
 import { fakeReplayClient } from './testView'
+import { reloadHideMenu } from './hideMenu'
 import { PANELS, type PanelId } from './panelsLogic'
 
 vi.mock('../components/WhepVideo', () => ({ WhepVideo: () => <div /> }))
@@ -12,6 +13,7 @@ class FakeResizeObserver {
 }
 beforeEach(() => {
   localStorage.clear()
+  reloadHideMenu()
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
 })
 afterEach(() => {
@@ -95,10 +97,20 @@ describe('the panel strip', () => {
     expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(['clip'])
   })
   const label = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('.rp-strip button')].find((b) => b.textContent === name)!
-  it('has the seven labels in order, Marks last, none with a badge on the layout button', () => {
+  it('has the eight labels in order, Hide menu last, none with a badge on the layout button', () => {
     const { container } = page()
-    expect([...container.querySelectorAll('.rp-strip button')].map((b) => b.textContent)).toEqual(['Screens', 'Speed', 'Clip', 'Cameras', 'Library', 'Output', 'Marks'])
+    expect([...container.querySelectorAll('.rp-strip button')].map((b) => b.textContent)).toEqual(['Screens', 'Speed', 'Clip', 'Cameras', 'Library', 'Output', 'Marks', 'Hide menu'])
     expect(container.querySelector('.rp-layout-btn')!.textContent).toBe('')
+  })
+  it('has Hide menu off by default, with a pressed state and a tooltip that follow the click, and no pop-out button', () => {
+    page()
+    expect(label('Hide menu').getAttribute('aria-pressed')).toBe('false')
+    expect(label('Hide menu').getAttribute('title')).toBe('Hide the menu')
+    fireEvent.click(label('Hide menu'))
+    expect(label('Hide menu').getAttribute('aria-pressed')).toBe('true')
+    expect(label('Hide menu').getAttribute('title')).toBe('Show the menu')
+    expect(localStorage.getItem('open-replay.replay.hideMenu')).toBe('1')
+    expect(label('Hide menu').nextElementSibling).toBeNull()
   })
   it('keeps the strip buttons out of the tab order while closed', () => {
     const { container } = page()

@@ -34,6 +34,14 @@ const MARKS_KEY = 'open-replay.replay.marksTab'
 export const loadMarksOn = (): boolean => read(MARKS_KEY) === '1'
 export const saveMarksOn = (on: boolean) => write(MARKS_KEY, on ? '1' : '0')
 
+/**
+ * The Hide menu switch (#72): the side menu is off the replay page. A flag of its own too, off when not stored, so a
+ * browser that saved its panel list before this change still shows the menu.
+ */
+const HIDE_MENU_KEY = 'open-replay.replay.hideMenu'
+export const loadHideMenu = (): boolean => read(HIDE_MENU_KEY) === '1'
+export const saveHideMenu = (on: boolean) => write(HIDE_MENU_KEY, on ? '1' : '0')
+
 export const saveShown = (shown: Shown) => write(KEY, JSON.stringify(PANELS.filter((p) => !shown[p])))
 
 /** Speed is a column of its own, the full height of the page, when the screens it sits beside are hidden. */

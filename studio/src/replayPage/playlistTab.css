@@ -58,3 +58,5 @@
 
 /* The bar while the playlist plays (#65): the on-air red. */
 .rp .a-pl .times.playing{border-color:var(--red)}
+.rp .a-pl .prow.edited{box-shadow:inset 3px 0 0 var(--teal)}
+.rp .a-pl .editnote{margin-top:8px;font-size:13px;color:var(--teal);line-height:1.35}

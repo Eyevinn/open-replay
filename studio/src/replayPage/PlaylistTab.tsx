@@ -8,9 +8,10 @@ import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
-import { chipTitle, clipOf, clips as clipsText, entryMs, NEW_PLAYLIST, playedMs, totalMs } from './playlistTabLogic'
+import { chipTitle, clipOf, clips as clipsText, entryMs, NEW_PLAYLIST, nextAfterMove, nextAfterRemove, playedMs, stepNext, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
 import { RowName } from './RowName'
+import type { PrvLoad } from './ClipsTab'
 import type { CardCtl } from './useCardClip'
 import type { ClippingCtl } from './useClipping'
 import { openOf, type PlaylistCtl } from './usePlaylistCtl'
@@ -32,7 +33,7 @@ interface Row {
  * the Next line, and Clear, Save as and Cue; part B adds Play playlist and Stop (the backend's runner, from entry 1), the
  * playing row and marker, and Played / Left from the run's `index`.
  */
-export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = NO_CAMERAS, card, ctl, cue: cueOn, cuedView }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; cameras?: CameraChoice[]; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip) => Promise<void> | void; cuedView?: ReplayView }) {
+export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = NO_CAMERAS, card, ctl, cue: cueOn, cuedView, prv }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; cameras?: CameraChoice[]; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip) => Promise<void> | void; cuedView?: ReplayView; prv?: PrvLoad }) {
   const clips = clipping.clips
   const clientView = useReplayView(client)
   // Whether the first entry is cued is read from the screen the clip was cued on, when the page says which.
@@ -70,11 +71,27 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   const durations = items.map((i) => entryMs(i, clips))
   const played = Math.min(total, Math.max(0, playedMs(durations, now, ctl.finished, ctl.elapsedMs)))
   const running = open ? ctl.isPlaying(open) : false
-  // Only one row looks selected: the first entry of the selected clip, also when the playlist holds it twice.
-  const selected = card.clip?.id ?? null
-  const selectedIndex = selected === null ? null : (rows.find((r) => r.clip.id === selected)?.index ?? null)
+  // The selection is an entry (a click on its row), also when the playlist holds the same clip twice. It belongs to the open playlist.
+  const [pick, setPick] = useState<{ pl: string; index: number } | null>(null)
+  const selIdx = open && pick?.pl === open.id && pick.index < items.length ? pick.index : null
+  const select = (index: number | null) => {
+    setPick(open && index !== null ? { pl: open.id, index } : null)
+    if (index !== null) ctl.setNext(index) // Next follows the selection
+  }
+  // The row whose clip was double-clicked into PRV's edit mode; it stays marked while that clip is on PRV.
+  const [editedAt, setEditedAt] = useState<{ pl: string; index: number } | null>(null)
+  const editedRow = open && editedAt?.pl === open.id ? rows.find((r) => r.index === editedAt.index) : undefined
+  const editedClip = editedRow && prv?.open?.id === editedRow.clip.id ? editedRow.clip : undefined
+  const editedIdx = editedClip ? editedRow!.index : null
+  const startEdit = (r: Row) => {
+    if (!prv) return
+    select(r.index)
+    if (open) setEditedAt({ pl: open.id, index: r.index })
+    void prv.load(r.clip)
+  }
+  const onRow = (e: { target: EventTarget }) => !(e.target as Element).closest('button, input, [role="menu"]')
 
-  const cueEntry = items[next ?? 0]
+  const cueEntry = items[selIdx ?? 0]
   const cueClip = cueEntry ? clipOf(clips, cueEntry.clipId) : undefined
   const cued = cueClip ? isCued(view, cueClip) : false
   const cue = () => {
@@ -118,14 +135,32 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     void actions.addItemAfter(open.id, r.index, made.clip.id)
     if (next !== null && next > r.index) ctl.setNext(next + 1) // Next stays on its entry
     card.pick(made.clip.id)
+    select(r.index + 1)
     setReveal(r.index + 1)
     made.saved.then(
       (saved) => toast(`Saved ${saved.name} from ${to.label}`),
       (e: unknown) => toast(`Could not add the angle: ${why(e)}`),
     )
   }
+  // The selection follows its entry through a move or a take-out, like Next.
+  const moveAbove = (from: number, target: number) => {
+    if (!items[from] || target === from || target === from + 1) return
+    const sel = selIdx !== null ? nextAfterMove(selIdx, from, from < target ? target - 1 : target, items.length) : null
+    ctl.moveAbove(from, target)
+    if (open && sel !== null) setPick({ pl: open.id, index: sel })
+    if (open && editedIdx !== null) setEditedAt({ pl: open.id, index: nextAfterMove(editedIdx, from, from < target ? target - 1 : target, items.length)! })
+  }
   const takeOut = (r: Row) =>
-    ask({ title: `Take "${r.clip.name}" out of the playlist?`, text: 'The clip stays under Clips.', ok: 'Take out' }, () => ctl.removeEntry(r.index))
+    ask({ title: `Take "${r.clip.name}" out of the playlist?`, text: 'The clip stays under Clips.', ok: 'Take out' }, () => {
+      const sel = selIdx === r.index ? null : selIdx !== null ? nextAfterRemove(selIdx, r.index, items.length - 1) : null
+      ctl.removeEntry(r.index)
+      if (open) setPick(sel === null ? null : { pl: open.id, index: sel })
+      setEditedAt(null)
+    })
+  const step = (by: -1 | 1) => {
+    ctl.step(by)
+    if (items.length) select(stepNext(next, by, items.length))
+  }
 
   return (
     <>
@@ -143,9 +178,10 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
         {rows.map((r) => (
           <div
             key={r.index}
-            className={`prow${r.index === now ? ' now' : r.index === selectedIndex ? ' sel' : ''}${dragFrom !== null && dropAt === r.index && dragFrom !== r.index ? ' drop' : ''}`}
+            className={`prow${r.index === now ? ' now' : r.index === selIdx ? ' sel' : ''}${r.index === editedIdx ? ' edited' : ''}${dragFrom !== null && dropAt === r.index && dragFrom !== r.index ? ' drop' : ''}`}
             data-index={r.index}
-            onDoubleClick={(e) => !(e.target as Element).closest('button, input') && ctl.play(r.index)} // the name's own double-click renames and stops here
+            onClick={(e) => onRow(e) && select(r.index)}
+            onDoubleClick={(e) => onRow(e) && startEdit(r)} // the name's own double-click renames and stops here
             draggable={editing !== r.index}
             onDragStart={(e) => {
               setDragFrom(r.index)
@@ -161,7 +197,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
             }}
             onDrop={(e) => {
               e.preventDefault()
-              if (dragFrom !== null) ctl.moveAbove(dragFrom, r.index)
+              if (dragFrom !== null) moveAbove(dragFrom, r.index)
               endDrag()
             }}
             onDragEnd={endDrag}
@@ -191,6 +227,11 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
           </div>
         ))}
       </div>
+      {editedClip && (
+        <div className="editnote" role="status">
+          Editing {editedClip.name}. Changes it everywhere it is used.
+        </div>
+      )}
       <div className={`times${running && now !== null ? ' playing' : ''}`}>
         <span>
           Total:<b>{mmss(total)}</b>
@@ -209,10 +250,10 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
           <RpIcon name="play" />
           <span>{nextText}</span>
         </div>
-        <button type="button" className="icon" title="Make the previous one next" aria-label="Make the previous one next" onClick={() => ctl.step(-1)}>
+        <button type="button" className="icon" title="Make the previous one next" aria-label="Make the previous one next" onClick={() => step(-1)}>
           <RpIcon name="chevUp" size={14} strokeWidth={2.6} />
         </button>
-        <button type="button" className="icon" title="Make the following one next" aria-label="Make the following one next" onClick={() => ctl.step(1)}>
+        <button type="button" className="icon" title="Make the following one next" aria-label="Make the following one next" onClick={() => step(1)}>
           <RpIcon name="chevDown" size={14} strokeWidth={2.6} />
         </button>
       </div>
@@ -227,7 +268,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
         <button type="button" id="cuePl" className={cued ? 'on' : ''} title="Park the output on the Next clip's first frame, ready to roll" onClick={cue}>
           <RpIcon name="cue" size={14} /> {cued ? 'Cued' : 'Cue'}
         </button>
-        <button type="button" id="playPl" className="teal" onClick={running ? () => void ctl.stop() : () => ctl.play()}>
+        <button type="button" id="playPl" className="teal" onClick={running ? () => void ctl.stop() : () => ctl.play(selIdx ?? undefined)}>
           {running ? (
             <>
               <RpIcon name="stop" /> Stop

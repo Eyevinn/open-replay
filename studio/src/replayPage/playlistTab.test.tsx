@@ -99,6 +99,7 @@ import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
 import type { CardRowHooks } from './CardRows'
+import type { PrvLoad } from './ClipsTab'
 
 const T0 = 1_000_000_000_000_000_000n
 const ns = (s: number) => (T0 + BigInt(s) * 1_000_000_000n).toString()
@@ -115,7 +116,7 @@ const cameraChoices = [
   { streamId: 'cam-3', label: 'Camera 3' },
 ]
 let program = 0
-async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | 'pgm'; inert: boolean }) {
+async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | 'pgm'; inert: boolean }, prv?: PrvLoad) {
   if (!keep) await prepare()
   const { client, send } = fakeReplayClient()
   const Host = () => {
@@ -123,7 +124,7 @@ async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | '
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
-        <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id]} cameras={cameraChoices} card={card} hooks={hooks} />
+        <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id]} cameras={cameraChoices} card={card} hooks={hooks} prv={prv} />
         <OverlayHost />
       </>
     )
@@ -162,22 +163,75 @@ describe('playing a playlist (part B)', () => {
       { method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', program: true, secondsAfter: 1 } },
     ])
   })
-  it('a double-click on row N starts from entry N (startIndex), cut to program; Play playlist sends none', async () => {
+  it('Play playlist starts from the selected entry (startIndex), also when the clip is there twice', async () => {
+    srv.playlists[0]!.items = [item(1), item(2), item(1)]
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    fireEvent.doubleClick(rows()[2]!.querySelector('.thumb')!)
+    fireEvent.click(rows()[2]!.querySelector('.thumb')!)
+    fireEvent.click(playBtn())
     await vi.waitFor(() => expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toHaveLength(1))
-    const puts = calls('PUT').filter((c) => c.path.includes('/playback/'))
-    expect(puts).toEqual([{ method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', program: true, secondsAfter: 1, startIndex: 2 } }])
+    expect(calls('PUT').find((c) => c.path.includes('/playback/'))!.json).toEqual({ playlistId: 'p1', program: true, secondsAfter: 1, startIndex: 2 })
   })
-  it('a double-click on row 0 leaves startIndex out', async () => {
+  it('Play playlist with nothing selected leaves startIndex out (entry 1)', async () => {
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    fireEvent.doubleClick(rows()[0]!.querySelector('.thumb')!)
+    fireEvent.click(playBtn())
     await vi.waitFor(() => expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toHaveLength(1))
     expect(calls('PUT').find((c) => c.path.includes('/playback/'))!.json).toEqual({ playlistId: 'p1', program: true, secondsAfter: 1 })
+  })
+  it('a click selects only the clicked row, also with the same clip twice, and Next follows it', async () => {
+    srv.playlists[0]!.items = [item(1), item(2), item(1)]
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    const sel = () => rows().flatMap((r, i) => (r.classList.contains('sel') ? [i] : []))
+    expect(sel()).toEqual([])
+    fireEvent.click(rows()[2]!.querySelector('.thumb')!)
+    expect(sel()).toEqual([2])
+    expect(nextText()).toBe('Next: Clip 1 (00:05)')
+    fireEvent.click(rows()[1]!)
+    expect(sel()).toEqual([1])
+    expect(nextText()).toBe('Next: Clip 2 (01:05)')
+    fireEvent.click(screen.getByLabelText('Make the following one next'))
+    expect(sel()).toEqual([2]) // the arrows move the selection too
+    fireEvent.click(rows()[0]!.querySelector('.more')!) // a button does not select
+    expect(sel()).toEqual([2])
+  })
+  it('a double-click on the thumbnail loads the clip on PRV, marks the row edited, shows the notice and plays nothing', async () => {
+    const load = vi.fn(() => Promise.resolve())
+    const holder: { open: PrvLoad['open'] } = { open: null }
+    const prv = { load, get open() { return holder.open }, leave: vi.fn() } as PrvLoad
+    await setup(undefined, false, undefined, prv)
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    fireEvent.doubleClick(rows()[1]!.querySelector('.thumb')!)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect((load.mock.calls[0] as unknown as [Doc])[0].id).toBe('clip:2')
+    expect(rows()[1]!.classList.contains('sel')).toBe(true)
+    await act(async () => {})
+    expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toEqual([])
+    expect(document.querySelector('.editnote')).toBeNull() // not until the clip is on PRV
+    holder.open = srv.clips[1] as never
+    fireEvent.click(rows()[1]!)
+    expect(document.querySelector('.editnote')!.textContent).toBe('Editing Clip 2. Changes it everywhere it is used.')
+    expect(rows()[1]!.classList.contains('edited')).toBe(true)
+    holder.open = null
+    fireEvent.click(rows()[1]!)
+    expect(document.querySelector('.editnote')).toBeNull()
+    expect(rows()[1]!.classList.contains('edited')).toBe(false)
+  })
+  it('the same clip on two rows: the new length shows on both once the clip is saved', async () => {
+    srv.playlists[0]!.items = [item(1), item(2), item(1)]
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    expect([0, 2].map((i) => rows()[i]!.querySelector('.mono')!.textContent)).toEqual(['00:05', '00:05'])
+    await act(async () => {
+      actions.updateClip('clip:1', { outT: ns(103) })
+    })
+    await vi.waitFor(() => expect([0, 2].map((i) => rows()[i]!.querySelector('.mono')!.textContent)).toEqual(['00:03', '00:03']))
   })
   it('a double-click on the name renames and does not play; on a button it does not play either', async () => {
     await setup()
@@ -890,21 +944,14 @@ describe('rows', () => {
     expect(rowNames()[0]).toBe('Header')
     expect(calls('PATCH')).toHaveLength(1)
   })
-  it('a single click or double-click on a row (not the name) does nothing in part A', async () => {
+  it('a single click or double-click on a row (not the name) sends nothing, without a PRV', async () => {
     const { send } = await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     fireEvent.click(rows()[0]!)
-    fireEvent.doubleClick(rows()[0]!)
+    fireEvent.doubleClick(rows()[0]!) // no PRV here: nothing to load
     expect(send).not.toHaveBeenCalled()
     expect(srv.calls).toEqual([])
-  })
-  it('marks the row of the Last clip card clip as selected', async () => {
-    await setup()
-    await loaded()
-    await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    // with no pick the card shows the newest clip
-    expect(rows().filter((r) => r.className.includes('sel')).map((r) => r.querySelector('.n')!.textContent)).toEqual(['Clip 3'])
   })
   it('shows the empty text, 00:00 totals and "Next: –" for an empty playlist', async () => {
     srv.playlists[0]!.items = []
@@ -1287,7 +1334,7 @@ describe('the angle menu on an entry (#57)', () => {
     expect(rows()[1]!.className).not.toContain('sel')
     fireEvent.doubleClick(screen.getByRole('menu'))
     fireEvent.doubleClick(camBtn(1))
-    expect(calls('PUT')).toEqual([]) // a double-click on a row plays the playlist
+    expect(calls('PUT')).toEqual([])
     fireEvent.click(menuItems()[1]!)
     expect(rows()[1]!.className).not.toContain('sel')
   })
@@ -1347,11 +1394,5 @@ describe('the angle menu on an entry (#57)', () => {
     fireEvent.click(menuItems()[3]!)
     await vi.waitFor(() => expect(calls('POST').some((c) => c.path === '/clips')).toBe(true))
     expect((calls('POST').find((c) => c.path === '/clips')!.json as { streamId: string }).streamId).toBe('cam-1')
-  })
-
-  it('only one row looks selected when a clip is in the playlist twice: the first entry of the selected clip', async () => {
-    srv.playlists[0]!.items = [item(1), item(3), item(2), item(3)] // the card shows the newest clip, Clip 3
-    await ready(4)
-    expect(rows().flatMap((r, i) => (r.className.includes('sel') ? [i] : []))).toEqual([1])
   })
 })

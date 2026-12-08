@@ -1,23 +1,36 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const h = vi.hoisted(() => ({ sets: [] as { id: string; name: string }[] }))
+const h = vi.hoisted(() => ({ sets: [] as { id: string; name: string }[], mounts: 0 }))
 vi.mock('../state/store', () => ({ useData: () => ({ sets: h.sets }) }))
 vi.mock('../screens/Groups', () => ({ Groups: ({ openNew }: { openNew?: boolean }) => <div>groups screen{openNew ? ' opening the wizard' : ''}</div> }))
 vi.mock('../screens/GroupDetail', () => ({ GroupDetail: () => <div>group detail</div> }))
 vi.mock('../screens/Streams', () => ({ Streams: () => <div>streams screen</div> }))
 vi.mock('../screens/Outputs', () => ({ Outputs: () => <div>outputs screen</div> }))
 vi.mock('../screens/Settings', () => ({ SettingsScreen: () => <div>settings screen</div> }))
-vi.mock('../screens/Replay', () => ({ Replay: ({ groupId, panel }: { groupId?: string; panel?: string }) => <div>replay page of {groupId}{panel ? ` panel ${panel}` : ''}</div> }))
+vi.mock('../screens/Replay', () => ({
+  Replay: ({ groupId, panel }: { groupId?: string; panel?: string }) => {
+    useEffect(() => {
+      h.mounts++
+    }, [])
+    return <div>replay page of {groupId}{panel ? ` panel ${panel}` : ''}</div>
+  },
+}))
 vi.mock('../screens/DevReplayV3', () => ({ DevReplayV3: () => <div>dev page</div> }))
 
+import { useEffect } from 'react'
+import { act } from '@testing-library/react'
+import { reloadHideMenu, setHideMenu } from '../replayPage/hideMenu'
 import { Shell, legacyTarget } from './Shell'
 
 const replay = (id: string) => ({ id, name: id })
 
 beforeEach(() => {
   h.sets = []
+  h.mounts = 0
   window.location.hash = '#/groups'
+  localStorage.clear()
+  reloadHideMenu()
 })
 afterEach(cleanup)
 
@@ -54,6 +67,45 @@ describe('the replay page', () => {
     expect(links.slice(1).map((a) => a.getAttribute('aria-label'))).toEqual(['Replays', 'Streams', 'Outputs', 'Settings'])
     // The replay belongs to Replays, so that entry is the current one.
     expect(screen.getByRole('link', { name: 'Replays' }).getAttribute('aria-current')).toBe('page')
+  })
+})
+
+describe('the Hide menu switch (#72)', () => {
+  const rail = () => screen.queryByRole('navigation', { name: 'Main' })
+  it('removes the rail on the replay page and makes the shell one column', async () => {
+    setHideMenu(true)
+    window.location.hash = '#/replay/g1'
+    const { container } = render(<Shell />)
+    expect(await screen.findByText('replay page of g1')).toBeTruthy()
+    expect(rail()).toBeNull()
+    expect(container.querySelector('.shell')!.classList.contains('no-rail')).toBe(true)
+  })
+  it.each(['settings', 'streams', 'groups', 'outputs'])('keeps the rail on #/%s with the flag on', async (page) => {
+    setHideMenu(true)
+    window.location.hash = `#/${page}`
+    render(<Shell />)
+    expect(await screen.findByText(`${page === 'groups' ? 'groups' : page} screen`)).toBeTruthy()
+    expect(rail()).toBeTruthy()
+  })
+  it('keeps the rail on the replay page with the flag off', async () => {
+    window.location.hash = '#/replay/g1'
+    render(<Shell />)
+    expect(await screen.findByText('replay page of g1')).toBeTruthy()
+    expect(rail()).toBeTruthy()
+  })
+  it('shows and hides at once on a toggle, without mounting the replay screen again', async () => {
+    window.location.hash = '#/replay/g1'
+    const { container } = render(<Shell />)
+    const text = await screen.findByText('replay page of g1')
+    const main = container.querySelector('main.content')
+    expect(h.mounts).toBe(1)
+    act(() => setHideMenu(true))
+    expect(rail()).toBeNull()
+    act(() => setHideMenu(false))
+    expect(rail()).toBeTruthy()
+    expect(h.mounts).toBe(1)
+    expect(container.querySelector('main.content')).toBe(main)
+    expect(screen.getByText('replay page of g1')).toBe(text)
   })
 })
 

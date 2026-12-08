@@ -13,6 +13,10 @@ const NEAR_LIVE_MS = 50
 /** How long J or L must be held with K before it plays in slow motion. */
 export const SLOW_HOLD_MS = 300
 const FRAME_FALLBACK_MS = 40
+/** The top J and L shuttle step, as a factor (4 is 400 %; 3 gives 300 %). The Speed fader stays at 200 %. */
+export const SHUTTLE_TOP = 4
+/** The shuttle steps, 1x up to the top: each press of the same key moves one step up and stays at the top. */
+export const SHUTTLE_STEPS: readonly number[] = [...new Set([1, 2, SHUTTLE_TOP].filter((x) => x <= SHUTTLE_TOP))]
 
 export interface TransportProps {
   client: Pick<ReplayV3Client, 'send'>
@@ -87,7 +91,9 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping }: Tra
   const shuttle = (dir: 1 | -1) => {
     if (dir > 0 && isLive) return toast('Already live')
     const cur = playing && !isLive ? (speed ?? 0) : 0
-    const next = Math.sign(cur) === dir && Math.abs(cur) >= 1 ? 2 * dir : dir
+    const more = Math.sign(cur) === dir && Math.abs(cur) >= 1
+    const up = more ? SHUTTLE_STEPS.find((x) => x > Math.abs(cur)) : undefined
+    const next = (more ? (up ?? SHUTTLE_TOP) : 1) * dir
     setResumeSpeed(next)
     send({ cmd: 'speed', speed: next })
     toast(`${dir > 0 ? '▶' : '◀'} ${Math.abs(next)}x`)

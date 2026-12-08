@@ -71,6 +71,23 @@ afterEach(() => {
 })
 
 describe('SpeedFader', () => {
+  it('cannot be dragged above 200 %, and draws its top with the readout 400% while the speed is 4x', () => {
+    const m = mount(PLAYING(1))
+    press(m.fader, m.y(100))
+    moveTo(m.fader, m.y(500)) // far above the travel
+    expect(m.readout().textContent).toBe('200%')
+    release(m.fader, m.y(500))
+    expect(m.send).toHaveBeenCalledTimes(1)
+    expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'ramp', to: 2 }))
+    expect(m.speed()).toBe(2)
+    const capAt200 = m.cap().style.top
+    cleanup()
+    const t = mount(PLAYING(4), 4) // set by L L L
+    expect(t.readout().textContent).toBe('400%')
+    expect(t.cap().style.top).toBe(capAt200)
+    expect(t.fader.querySelector<HTMLElement>('#fil')!.style.height).toBe('100%')
+    expect(t.send).not.toHaveBeenCalled()
+  })
   it('shows the labels, ticks and no Ramp button', () => {
     const m = mount(LIVE())
     expect(screen.getByText('0%')).toBeTruthy()

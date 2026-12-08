@@ -116,7 +116,7 @@ export const cameraReport = z.object({
   flowId: z.string(),
   ok: z.boolean(),
   /** Why the camera failed the check. */
-  reason: z.enum(['not_found', 'no_video', 'no_footage', 'format_mismatch', 'gateway_unreachable']).optional(),
+  reason: z.enum(['not_found', 'no_video', 'no_footage', 'gateway_unreachable']).optional(),
   message: z.string().optional(),
   width: z.number().int().optional(),
   height: z.number().int().optional(),

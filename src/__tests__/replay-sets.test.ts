@@ -160,21 +160,19 @@ describe('the overlap of the cameras', () => {
 describe('checkCameras', () => {
   const run = async (s: StoreReader) => checkCameras(s, await resolveCameras(s, productionSet), NOW);
 
-  it('passes cameras that exist, hold video and footage, and are the same size', async () => {
+  it('passes cameras that exist, hold video and footage', async () => {
     const report = await run(twoCameras());
     expect(report.ok).toBe(true);
     expect(report.cameras.map((c) => [c.key, c.ok, c.width, c.height])).toEqual([['video_in_0', true, 1280, 720], ['video_in_1', true, 1280, 720]]);
   });
 
-  it('refuses a camera of another size, saying both sizes', async () => {
+  it('passes cameras of different sizes and reports each size', async () => {
     const s = twoCameras();
     const orig = s.get;
-    s.get = (async (p: string) => (p === '/flows/f-b-v' ? member('f-b', 1920, 1080) : orig(p))) as typeof s.get;
+    s.get = (async (p: string) => (p === '/flows/f-b-v' ? member('f-b', 640, 360) : orig(p))) as typeof s.get;
     const report = await run(s);
-    expect(report.ok).toBe(false);
-    expect(report.cameras[1]).toMatchObject({ ok: false, reason: 'format_mismatch', width: 1920, height: 1080 });
-    expect(report.cameras[1]!.message).toMatch(/1920x1080.*1280x720/);
-    expect(report.cameras[0]!.ok).toBe(true);
+    expect(report.ok).toBe(true);
+    expect(report.cameras.map((c) => [c.key, c.ok, c.width, c.height])).toEqual([['video_in_0', true, 1280, 720], ['video_in_1', true, 640, 360]]);
   });
 
   it('refuses a camera with no recording', async () => {
@@ -476,13 +474,13 @@ describe('starting a replay from a set', () => {
   it('refuses the whole start, builds nothing, and reports each camera when one fails the check', async () => {
     const s = twoCameras();
     const orig = s.get;
-    s.get = (async (p: string) => (p === '/flows/f-b-v' ? member('f-b', 1920, 1080) : orig(p))) as typeof s.get;
+    s.get = (async (p: string) => (p === '/flows/f-b/segments?limit=1&reverse_order=true' ? [] : orig(p))) as typeof s.get;
     const { strom, calls } = fakeStrom();
     const app = await buildServer(base, fakeDb(), services(s, { strom, ...ready }));
     const set = (await create(app)).json();
     const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
     expect(res.statusCode).toBe(409);
-    expect(res.json().report).toMatchObject({ ok: false, cameras: [{ key: 'video_in_0', ok: true }, { key: 'video_in_1', ok: false, reason: 'format_mismatch' }] });
+    expect(res.json().report).toMatchObject({ ok: false, cameras: [{ key: 'video_in_0', ok: true }, { key: 'video_in_1', ok: false, reason: 'no_footage' }] });
     expect(calls).toEqual([]);
   });
 

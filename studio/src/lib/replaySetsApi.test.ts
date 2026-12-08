@@ -23,7 +23,7 @@ const failing: SetReport = {
   problems: [],
   cameras: [
     { key: 'video_in_0', label: 'Cam A', flowId: 'f-a', ok: true },
-    { key: 'video_in_1', label: 'Cam B', flowId: 'f-b', ok: false, reason: 'format_mismatch', message: '1920x1080, but the first camera is 1280x720.' },
+    { key: 'video_in_1', label: 'Cam B', flowId: 'f-b', ok: false, reason: 'no_footage', message: 'The stream has no recording yet.' },
   ],
 }
 
@@ -74,7 +74,7 @@ describe('problemLines', () => {
   it('names each failed camera with its reason, after the problems of the set', () => {
     expect(problemLines({ ...failing, problems: ['No recording of this production was found in the store.'] })).toEqual([
       'No recording of this production was found in the store.',
-      'Cam B: 1920x1080, but the first camera is 1280x720.',
+      'Cam B: The stream has no recording yet.',
     ])
   })
 })

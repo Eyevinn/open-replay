@@ -12,7 +12,7 @@ export interface CameraReport {
   flowId: string
   ok: boolean
   /** Why the camera failed the check. */
-  reason?: 'not_found' | 'no_video' | 'no_footage' | 'format_mismatch' | 'gateway_unreachable'
+  reason?: 'not_found' | 'no_video' | 'no_footage' | 'gateway_unreachable'
   message?: string
   width?: number
   height?: number

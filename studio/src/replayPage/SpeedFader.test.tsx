@@ -212,7 +212,7 @@ describe('the fader with Play, J / L and live', () => {
     const out = render(<Page client={client} view={v} />)
     return { send, again: (n: ReplayView) => out.rerender(<Page client={client} view={n} />), cap: () => screen.getByTestId('cap').textContent }
   }
-  it('Play resumes at the fader speed, and the angle text follows it while paused', () => {
+  it('the angle text follows the fader while paused, and Play then plays at 1x and moves the cap back to 100', () => {
     const p = page(PAUSED())
     const fader = document.querySelector('#fader') as HTMLElement
     fader.getBoundingClientRect = () => ({ top: 0, bottom: 1000, height: 1000, left: 0, right: 72, width: 72, x: 0, y: 0, toJSON: () => ({}) })
@@ -222,7 +222,8 @@ describe('the fader with Play, J / L and live', () => {
     expect(screen.getByText('Angle: Camera 2 – 0.50x')).toBeTruthy()
     p.send.mockClear()
     fireEvent.click(screen.getByLabelText('Play'))
-    expect(p.send).toHaveBeenCalledWith({ cmd: 'play', speed: 0.5 })
+    expect(p.send).toHaveBeenCalledWith({ cmd: 'play', speed: 1 })
+    expect(p.cap()).toBe('1')
   })
   it('Play with the fader at 0 moves the cap to 100 and plays at 1', () => {
     const p = page(PAUSED())

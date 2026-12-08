@@ -582,11 +582,11 @@ describe('chips', () => {
     await vi.waitFor(() => expect(chips()).toEqual(['New playlist 0']))
     expect(screen.getByText('The playlist is empty. Add clips from Clips.')).toBeTruthy()
   })
-  it('a new replay starts with one empty playlist called "New playlist"', async () => {
+  it('a new replay starts with one empty playlist called "Best tricks"', async () => {
     vi.spyOn(replaySetsApi, 'create').mockResolvedValue({ id: 'rs-9', name: 'Match', gateway: 'tams.test', selector: { kind: 'tags', tags: ['a=b'] }, cameras: {}, createdAt: '' })
     const id = await actions.createSet('Match', { kind: 'tags', tags: ['a=b'] })
     await vi.waitFor(() => expect(calls('POST').some((c) => c.path === '/playlists')).toBe(true))
-    expect(calls('POST').find((c) => c.path === '/playlists')!.json).toMatchObject({ name: 'New playlist', groupId: id, autoPlay: true })
+    expect(calls('POST').find((c) => c.path === '/playlists')!.json).toMatchObject({ name: 'Best tricks', groupId: id, autoPlay: true })
   })
 
   it('"+" asks for a name (selected, "New playlist"), Create makes it with Auto-play on, opens it and toasts', async () => {

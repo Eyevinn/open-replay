@@ -15,20 +15,20 @@ describe('a new replay starts with the tags in Settings', () => {
     const id = await actions.createSet('Match', { kind: 'tags', tags: ['a=b'] })
     expect(id).toBe('rs-1')
     await vi.waitFor(() => expect(created).toHaveLength(4))
-    expect(created).toEqual([[id, 'Goal'], [id, 'Foul'], [id, 'Offside'], [id, 'Save']])
+    expect(created).toEqual([[id, 'Trick'], [id, 'Grind'], [id, 'Air'], [id, 'Slam']])
   })
   it('a failure is logged and never blocks creating the replay or the other tags', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const created: string[] = []
     vi.spyOn(replaySetsApi, 'create').mockResolvedValue(made('rs-2'))
     vi.spyOn(libraryApi, 'createTag').mockImplementation(async (_g, n) => {
-      if (n === 'Foul') throw new Error('down')
+      if (n === 'Grind') throw new Error('down')
       created.push(n)
       return { name: n, count: 0 }
     })
     const id = await actions.createSet('Match 2', { kind: 'tags', tags: ['a=b'] })
     expect(id).toBe('rs-2')
-    await vi.waitFor(() => expect(created).toEqual(['Goal', 'Offside', 'Save']))
+    await vi.waitFor(() => expect(created).toEqual(['Trick', 'Air', 'Slam']))
     expect(warn).toHaveBeenCalled()
   })
   it('a set the API refuses is not made, and nothing is seeded', async () => {

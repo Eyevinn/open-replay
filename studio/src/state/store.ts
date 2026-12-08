@@ -9,7 +9,10 @@ import { addMs } from '../lib/replayV3/ns'
 /** v2: the earlier prototype kept demo groups under v1, which point at streams that do not exist. */
 const KEY = 'open-replay-studio.v2'
 
-export const DEFAULT_MARK_TAGS = ['Goal', 'Foul', 'Offside', 'Save']
+export const DEFAULT_MARK_TAGS = ['Trick', 'Grind', 'Air', 'Slam']
+
+/** The first playlist of a new replay. A replay with no playlist at all still gets NEW_PLAYLIST (usePlaylistCtl). */
+export const FIRST_PLAYLIST = 'Best tricks'
 
 /** Ready to choose from when starting a replay: the two replay slots of the local Open Live production. */
 export const DEFAULT_OUTPUTS: Output[] = [
@@ -349,7 +352,7 @@ export const actions = {
     const created = await replaySetsApi.create(name, selector, saved, onConnection, outputUri)
     sets = [created, ...sets.filter((x) => x.id !== created.id)]
     publish()
-    actions.createPlaylist('New playlist', created.id, { autoPlay: true }) // a replay always has at least one playlist (#10)
+    actions.createPlaylist(FIRST_PLAYLIST, created.id, { autoPlay: true }) // a replay always has at least one playlist (#10)
     void seedTags(created.id, data.settings.markTags) // a new replay's tag list starts as Settings' mark tags; the server does not seed
     return created.id
   },

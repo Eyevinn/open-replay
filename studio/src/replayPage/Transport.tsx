@@ -17,9 +17,9 @@ const FRAME_FALLBACK_MS = 40
 export interface TransportProps {
   client: Pick<ReplayV3Client, 'send'>
   view: ReplayView
-  /** The fader's set speed: where Play resumes (a factor, 1 is normal, negative after J). Page state. */
+  /** The fader's set speed (a factor, 1 is normal, negative after J). Page state. Play from pause ignores it and sets it back to 1. */
   resumeSpeed: number
-  /** Moves the fader's cap at once (J, L, Back to live, Play from 0). */
+  /** Moves the fader's cap at once (J, L, Back to live, Play from pause). */
   setResumeSpeed: (factor: number) => void
   /** The group's marks (#7): the ◀ ◆ ▶ group and the keys M, [ and ]. Without it neither is there. */
   marks?: MarksCtl
@@ -28,13 +28,12 @@ export interface TransportProps {
 }
 
 /** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). */
-export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, clipping }: TransportProps) {
+export function Transport({ client, view, setResumeSpeed, marks, clipping }: TransportProps) {
   const { live, speed } = view.motion
   const isLive = live === true
   const playing = isLive || (speed !== null && speed !== 0)
   const pos = positionOf(view)
-  // The fader's set speed is where Play resumes; J and L set it, Back to live puts it back, and 0 resumes at 1x.
-  const resume = resumeSpeed || 1
+  // Space (Play from pause) always plays forward at 1x, whatever J, K+J, L or the fader set before; the set speed goes back to 1.
   const kHeld = useRef(false)
   const jogKeys = useRef(new Set<string>()) // J / L presses that began while K was down
   const slow = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -69,8 +68,8 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, cl
   const togglePlay = () => {
     if (isScrubbing()) return
     if (playing) return send({ cmd: 'pause' })
-    if (!resumeSpeed) setResumeSpeed(1)
-    const play = () => send({ cmd: 'play', speed: resume })
+    setResumeSpeed(1)
+    const play = () => send({ cmd: 'play', speed: 1 })
     // Strom drops a cue when the playhead left In..Out: in edit mode it is cued again, back on the playhead, first.
     if (clipping?.open) void clipping.preparePlay(view.motion.cursor?.at.t ?? null).then(play)
     else play()

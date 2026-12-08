@@ -31,7 +31,12 @@ function setup(v: ReplayView, resumeSpeed = 1) {
   let current = v
   const Host = () => {
     const [sp, setSp] = useState(resumeSpeed)
-    return <Transport client={client} view={current} resumeSpeed={sp} setResumeSpeed={setSp} />
+    return (
+      <>
+        <Transport client={client} view={current} resumeSpeed={sp} setResumeSpeed={setSp} />
+        <output data-testid="set-speed">{sp}</output>
+      </>
+    )
   }
   const out = render(<Host />)
   const again = (next: ReplayView) => {
@@ -42,6 +47,7 @@ function setup(v: ReplayView, resumeSpeed = 1) {
 }
 const down = (key: string, init: KeyboardEventInit = {}, target: Element = document.body) => fireEvent.keyDown(target, { key, ...init })
 const up = (key: string, target: Element = document.body) => fireEvent.keyUp(target, { key })
+const setSpeedNow = () => screen.getByTestId('set-speed').textContent
 const toastText = () => getOverlayState().toast.text
 
 beforeEach(() => vi.useFakeTimers())
@@ -107,7 +113,7 @@ describe('buttons', () => {
     setup(PAUSED())
     expect(document.querySelector('#playBtn [data-icon]')!.getAttribute('data-icon')).toBe('play')
   })
-  it('play pauses at live or while playing, and plays at the resume speed while paused', () => {
+  it('play pauses at live or while playing, and plays at 1x while paused, whatever the set speed was', () => {
     const a = setup(LIVE())
     fireEvent.click(screen.getByTitle('Play / pause (Space)'))
     expect(a.send.mock.calls).toEqual([[{ cmd: 'pause' }]])
@@ -119,6 +125,11 @@ describe('buttons', () => {
     const c = setup(PAUSED(), 0) // a fader at 0 plays at 100 %
     fireEvent.click(screen.getByTitle('Play / pause (Space)'))
     expect(c.send.mock.calls).toEqual([[{ cmd: 'play', speed: 1 }]])
+    cleanup()
+    const d = setup(PAUSED(), 0.4) // a speed set with the fader is dropped too
+    fireEvent.click(screen.getByTitle('Play / pause (Space)'))
+    expect(d.send.mock.calls).toEqual([[{ cmd: 'play', speed: 1 }]])
+    expect(setSpeedNow()).toBe('1')
   })
   it('sends no transport command while a timeline drag is in progress', () => {
     const { send } = setup(PAUSED())
@@ -178,13 +189,42 @@ describe('keys', () => {
     expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: -2 })
     expect(toastText()).toBe('◀ 2x')
   })
-  it('after J, Play resumes backwards at that speed', () => {
+  it('L L, pause, Space plays forward at 1x and the set speed is 1', () => {
+    const { send, again } = setup(PAUSED())
+    down('l')
+    up('l')
+    again(PLAYING(1000, 1))
+    down('l')
+    up('l')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: 2 })
+    expect(setSpeedNow()).toBe('2')
+    again(PAUSED())
+    down(' ')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: 1 })
+    expect(setSpeedNow()).toBe('1')
+  })
+  it('J, pause, Space plays forward at 1x, not backwards, and the set speed is 1', () => {
     const { send, again } = setup(PAUSED())
     down('j')
     up('j')
+    expect(setSpeedNow()).toBe('-1')
     again(PAUSED())
-    fireEvent.click(screen.getByTitle('Play / pause (Space)'))
-    expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: -1 })
+    down(' ')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: 1 })
+    expect(setSpeedNow()).toBe('1')
+  })
+  it('K+J held into slow motion then released, Space plays at 1x and the set speed is 1', () => {
+    const { send } = setup(PAUSED())
+    down('k')
+    down('j')
+    act(() => void vi.advanceTimersByTime(SLOW_HOLD_MS))
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: -0.25 })
+    expect(setSpeedNow()).toBe('-0.25')
+    up('j')
+    up('k')
+    down(' ')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: 1 })
+    expect(setSpeedNow()).toBe('1')
   })
   it('K pauses, also from live', () => {
     const { send } = setup(LIVE())

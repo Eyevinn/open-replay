@@ -1,5 +1,5 @@
 import type { DocumentScope } from 'nano';
-import { counterId, defaultAudioTracks, markNameMax } from './library-types.js';
+import { counterId, markNameMax } from './library-types.js';
 
 type Doc = Record<string, unknown> & { _id: string; _rev?: string };
 
@@ -49,7 +49,7 @@ export async function migrateLibrary(docs: DocumentScope<any>): Promise<{ marks:
   const groupOfClip = new Map(clips.map((c) => [c._id, String(c['groupId'])]));
   for (const p of await find('playlist')) {
     const items = Array.isArray(p['items']) ? (p['items'] as Record<string, unknown>[]) : [];
-    const current = typeof p['groupId'] === 'string' && typeof p['autoPlay'] === 'boolean' && items.every((i) => Array.isArray(i['audioTracks']));
+    const current = typeof p['groupId'] === 'string' && typeof p['autoPlay'] === 'boolean' && items.every((i) => typeof i['audio'] === 'boolean' && !('audioTracks' in i));
     if (current) continue;
     const groupId = typeof p['groupId'] === 'string' ? p['groupId'] : items.map((i) => groupOfClip.get(String(i['clipId']))).find((g) => g !== undefined);
     if (!groupId) {
@@ -57,7 +57,11 @@ export async function migrateLibrary(docs: DocumentScope<any>): Promise<{ marks:
     } else {
       await docs.insert({
         ...p, groupId, autoPlay: p['autoPlay'] === true,
-        items: items.map((i) => ({ ...i, speed: typeof i['speed'] === 'number' ? i['speed'] : 1, audioTracks: Array.isArray(i['audioTracks']) ? i['audioTracks'] : defaultAudioTracks })),
+        items: items.map((i) => {
+          const { audioTracks, ...rest } = i;
+          const audio = typeof i['audio'] === 'boolean' ? i['audio'] : Array.isArray(audioTracks) ? audioTracks.some((t) => t === true) : true;
+          return { ...rest, speed: typeof i['speed'] === 'number' ? i['speed'] : 1, audio };
+        }),
       });
     }
     done.playlists++;

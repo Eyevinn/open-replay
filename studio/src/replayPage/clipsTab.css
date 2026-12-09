@@ -75,3 +75,4 @@
 .rp .a-pl .crow.playing,.rp .a-pl .crow.playing.sel,.rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel{border-color:var(--red)}
 .rp .a-pl .crow.playing{background:#ef4b4b12}
 .rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel{border-bottom-color:transparent}
+.rp .a-pl .crow .more[data-a="audio"]:not(.on){opacity:.45}

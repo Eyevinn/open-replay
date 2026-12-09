@@ -4,8 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeReplayClient } from '../replayPage/testView'
 
-const T = [true, true, false, false]
-const lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audioTracks: T }, { clipId: 'clip:2', speed: 1, audioTracks: T }] }]
+const lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audio: true }, { clipId: 'clip:2', speed: 1, audio: true }] }]
 const clips = [1, 2].map((n) => ({ id: `clip:${n}`, groupId: 'g1', number: n, name: `Clip ${n}`, streamId: 'cam-1', inT: '1000000000000', outT: '1005000000000', at: 0, durationMs: 5000, tags: [] }))
 
 vi.mock('../state/store', () => ({

@@ -49,7 +49,7 @@ const viewOf = (motion: Partial<ReplayView['motion']>, frameNs: number | null = 
 const cued = (frameNs?: number) => viewOf({ cue: { in: inst(10), out: inst(15), endAction: 'freeze' }, speed: 0, live: false, cursor: { at: inst(10), frame: null } }, frameNs)
 const playing = (speed = 1, frameNs?: number) => viewOf({ cue: { in: inst(10), out: inst(15), endAction: 'freeze' }, speed, live: false, cursor: { at: inst(11), frame: null } }, frameNs)
 
-const plDoc = (extra: Partial<Playlist> = {}): Playlist => ({ id: 'p1', name: 'List', groupId: 'g1', items: [{ clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }, { clipId: 'clip:2', speed: 1, audioTracks: [true, true, false, false] }], autoPlay: true, endAction: 'freeze', ...extra })
+const plDoc = (extra: Partial<Playlist> = {}): Playlist => ({ id: 'p1', name: 'List', groupId: 'g1', items: [{ clipId: 'clip:1', speed: 1, audio: true }, { clipId: 'clip:2', speed: 1, audio: true }], autoPlay: true, endAction: 'freeze', ...extra })
 const ctlOf = (open: Playlist | null, over: Partial<PlaylistCtl> = {}) => ({ open, isPlaying: () => false, now: null, ...over }) as unknown as PlaylistCtl
 
 function setup(v: ReplayView, { open = clip, playlist = null, tab = 'clips' }: { open?: Clip | null; playlist?: PlaylistCtl | null; tab?: 'clips' | 'playlist' } = {}) {

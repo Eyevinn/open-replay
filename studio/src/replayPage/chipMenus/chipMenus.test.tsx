@@ -31,7 +31,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const pl = (id: string, name: string, n = 2): Playlist => ({ id, name, groupId: 'g', items: Array.from({ length: n }, (_, i) => ({ clipId: `c${i}`, speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] })) })
+const pl = (id: string, name: string, n = 2): Playlist => ({ id, name, groupId: 'g', items: Array.from({ length: n }, (_, i) => ({ clipId: `c${i}`, speed: 1, audio: true })) })
 const fakeTags = (count = 4): TagActions => ({ clipCount: vi.fn(() => count), rename: vi.fn(), remove: vi.fn() })
 const fakePl = (list: Playlist[], playing = false): PlaylistActions => ({
   playlists: () => list,

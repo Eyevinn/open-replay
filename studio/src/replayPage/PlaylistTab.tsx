@@ -179,11 +179,9 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
             </div>
             <span className="mono">{mmss(diffMs(r.clip.outT, r.clip.inT))}</span>
             <div className="trks">
-              {r.item.audioTracks.map((on, t) => (
-                <button key={t} type="button" className={`ck${on ? ' on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Track ${t + 1}`} title={`Audio track ${t + 1}`} onClick={() => open && actions.setItemTrack(open.id, r.index, t, !on)}>
-                  {t + 1}
-                </button>
-              ))}
+              <button type="button" className={`ck${r.item.audio ? ' on' : ''}`} role="checkbox" aria-checked={r.item.audio} aria-label="Audio" title={r.item.audio ? 'Audio on: click to turn off' : 'Audio off: click to turn on'} onClick={() => open && actions.setItemAudio(open.id, r.index, !r.item.audio)}>
+                <RpIcon name="vol" size={15} />
+              </button>
             </div>
             <button type="button" className="more" title="Take out of the playlist" aria-label="Take out of the playlist" onClick={() => takeOut(r)}>
               <RpIcon name="more" />

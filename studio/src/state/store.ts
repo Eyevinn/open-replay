@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { DEFAULT_AUDIO_TRACKS, type CameraEdit, type Clip, type Mark, type Output, type Playlist, type ReplaySet, type Selector, type Settings, type Stream, type UserData } from '../model'
+import { type CameraEdit, type Clip, type Mark, type Output, type Playlist, type ReplaySet, type Selector, type Settings, type Stream, type UserData } from '../model'
 import { createConnection, deleteConnection, fetchConnections, fetchStreams, renameConnection, testConnection, type Connection } from './tams'
 import { libraryApi, libraryId } from '../lib/libraryApi'
 import { setChosenLiveMargin } from '../lib/liveMargin'
@@ -522,16 +522,16 @@ export const actions = {
   addItem(playlistId: string, clipId: string): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
     // A playlist entry starts at 100 % (ADR-0004): not the fader's speed, and a clip has none.
-    return editItems(playlistId, (items) => [...items, { clipId, speed: 1, audioTracks: [...DEFAULT_AUDIO_TRACKS] }])
+    return editItems(playlistId, (items) => [...items, { clipId, speed: 1, audio: true }])
   },
-  /** A new entry for `clipId` right below the entry at `index`, with that entry's speed and Track choices (#57). Nothing else moves. */
+  /** A new entry for `clipId` right below the entry at `index`, with that entry's speed and audio switch (#57). Nothing else moves. */
   addItemAfter(playlistId: string, index: number, clipId: string): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
     return editItems(playlistId, (items) => {
       const at = items[index]
       if (!at) return items
       const next = [...items]
-      next.splice(index + 1, 0, { clipId, speed: at.speed, audioTracks: [...at.audioTracks] })
+      next.splice(index + 1, 0, { clipId, speed: at.speed, audio: at.audio })
       return next
     })
   },
@@ -567,11 +567,16 @@ export const actions = {
   setItemCamera(playlistId: string, index: number, streamId: string) {
     editItems(playlistId, (items) => (items[index] && items[index]!.streamId !== streamId ? items.map((it, i) => (i === index ? { ...it, streamId } : it)) : items))
   },
-  /** Track 1 to 4 (`track` 0 to 3) of one entry. */
-  setItemTrack(playlistId: string, index: number, track: number, on: boolean) {
-    editItems(playlistId, (items) =>
-      items.map((it, i) => (i === index ? { ...it, audioTracks: it.audioTracks.map((v, t) => (t === track ? on : v)) as Playlist['items'][number]['audioTracks'] } : it)),
-    )
+  /** The audio switch of one entry (ADR-0015). */
+  setItemAudio(playlistId: string, index: number, on: boolean) {
+    editItems(playlistId, (items) => items.map((it, i) => (i === index && it.audio !== on ? { ...it, audio: on } : it)))
+  },
+  /** The audio switch of a clip, used when it is played on its own (ADR-0015): shows at once, then the API is told. */
+  setClipAudio(clipId: string, on: boolean) {
+    const cur = data.clips.find((c) => c.id === clipId)
+    if (!cur || (cur.audio ?? true) === on) return
+    update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, audio: on } : c)) }))
+    write(() => libraryApi.patchClip(clipId, { audio: on }))
   },
   /** Empty a playlist; the clips stay. */
   clearItems(playlistId: string) {

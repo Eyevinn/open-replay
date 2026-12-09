@@ -269,6 +269,9 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
             </div>
             <span className="mono">{mmss(diffMs(c.outT, c.inT))}</span>
             <span className="btns" onDoubleClick={(e) => e.stopPropagation()}>
+              <button type="button" className={`more${c.audio === false ? '' : ' on'}`} data-a="audio" role="checkbox" aria-checked={c.audio !== false} aria-label="Audio" title={c.audio === false ? 'Audio off when played on its own: click to turn on' : 'Audio on when played on its own: click to turn off'} onClick={(e) => (e.stopPropagation(), actions.setClipAudio(c.id, c.audio === false))}>
+                <RpIcon name="vol" />
+              </button>
               {run?.playing && run.clipId === c.id ? (
                 <button type="button" className="more" data-a="stop" title="Stop" aria-label="Stop" onClick={(e) => (e.stopPropagation(), void stopRun?.(run.screen))}>
                   <RpIcon name="stop" />

@@ -7,6 +7,8 @@ import { useViewScreens } from '../replayPage/viewScreens'
 import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import { prvGroupOf, type FlowStatus, type Mixer, type ReplayStatus } from '../lib/replayApi'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
+import type { ReplayView } from '../lib/replayV3/types'
+import { useProgramMeters } from '../lib/meters/useProgramMeters'
 import { actions, useData } from '../state/store'
 import { toast } from '../replayPage/overlays'
 import { usePlaylistCtl } from '../replayPage/usePlaylistCtl'
@@ -52,6 +54,9 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   const prv = useFlowPlayers(prvStatus, mixers.prv)
   const { client, programClient } = pgm
   const view = useReplayView(client)
+  const prvView = useReplayView(prv.client)
+  // The program meters (ADR-0015): one feed for PGM and PRV, opened again when the replay is started again (new flows).
+  const meterFrame = useProgramMeters(groupId, `${status.flowId}|${prvStatus.flowId}`)
   // The camera selected now is the one on program; the cameras are the running replay's own, in mixer input order (ADR-0006).
   const { outputs } = useData()
   const program = mixer.program
@@ -116,7 +121,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
     const id = flowIdOfSource(programView.angles[0]?.source)
     return (id ? indexOfStream(id) : null) ?? mixer.program
   }
-  const anglesOf = (flowGroupId: string, flow: FlowStatus, mixer: Mixer, onProgram: (p: number) => void, feeder: string | null, programView: { angles: { source?: string | null }[] }) => ({ groupId: flowGroupId, sources: flow.sources, strip: flow.strip, streamIdOf: (i: number) => cameras[i]?.flowId ?? null, indexOfStream, program: shownProgram(mixer, feeder, programView), onProgram })
+  const anglesOf = (flowGroupId: string, flow: FlowStatus, levels: ReplayView['audioLevels'], mixer: Mixer, onProgram: (p: number) => void, feeder: string | null, programView: { angles: { source?: string | null }[] }) => ({ groupId: flowGroupId, sources: flow.sources, strip: flow.strip, levels, streamIdOf: (i: number) => cameras[i]?.flowId ?? null, indexOfStream, program: shownProgram(mixer, feeder, programView), onProgram })
   return (
     <ReplayPage
       title={title}
@@ -146,8 +151,9 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
         angle: programLabel(prvStatus, mixers.prv),
         onSaved: (c) => cardRef.current?.saved(c),
       }}
-      angles={anglesOf(groupId, status, mixers.pgm, (p) => setMixers({ pgm: { program: p } }), pgm.feeder, programView)}
-      prvAngles={anglesOf(prvGroupId, prvStatus, mixers.prv, (p) => setMixers({ prv: { program: p } }), prv.feeder, prvProgramView)}
+      meterFrame={meterFrame}
+      angles={anglesOf(groupId, status, view.audioLevels, mixers.pgm, (p) => setMixers({ pgm: { program: p } }), pgm.feeder, programView)}
+      prvAngles={anglesOf(prvGroupId, prvStatus, prvView.audioLevels, mixers.prv, (p) => setMixers({ prv: { program: p } }), prv.feeder, prvProgramView)}
     />
   )
 }

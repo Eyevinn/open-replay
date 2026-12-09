@@ -74,12 +74,31 @@ describe('the picture and its tags', () => {
     const on = setup({ onAir: true })
     expect(on.container.querySelector('#vid')!.className).toContain('air')
   })
-  it('shows empty meters with the scale', () => {
+  it('shows an empty PGM and PRV meter with the scale, both at once', () => {
     const { container } = setup()
-    const bars = [...container.querySelectorAll<HTMLElement>('[data-meter]')]
-    expect(bars.map((b) => b.dataset.meter)).toEqual(['L', 'R'])
-    expect(bars.every((b) => b.style.height === '0px')).toBe(true)
-    expect([...container.querySelectorAll('.scale span')].map((s) => s.textContent)).toEqual(['0', '-6', '-12', '-18', '-24', '-30', '-36', '-40'])
+    const meters = screen.getAllByRole('meter')
+    expect(meters.map((m) => m.getAttribute('aria-label'))).toEqual(['PGM level', 'PRV level'])
+    expect(meters.every((m) => m.getAttribute('aria-valuenow') === '-60' && m.getAttribute('aria-valuetext') === 'silent')).toBe(true)
+    expect([...container.querySelectorAll('.scale span')].map((s) => s.textContent)).toEqual(['0', '-12', '-24', '-36', '-48', '-60'])
+    expect(container.querySelector('[data-meter]')).toBeNull()
+  })
+  it('drives the two meters from the feed, whichever screen is selected', () => {
+    const frame = { pgm: { peak: [-12, -20], rms: [-18, -26] }, prv: { peak: [-3, -40], rms: [-9, -46] } }
+    for (const active of ['pgm', 'prv'] as const) {
+      setup({ active, meters: { frame, muted: { pgm: false, prv: false } } })
+      const [pgm, prv] = screen.getAllByRole('meter')
+      expect(pgm!.getAttribute('aria-valuenow')).toBe('-12')
+      expect(prv!.getAttribute('aria-valuenow')).toBe('-3')
+      expect(prv!.getAttribute('aria-valuetext')).toBe('-3.0 dB')
+      expect(screen.queryByText('muted')).toBeNull()
+      cleanup()
+    }
+  })
+  it('says muted on a meter whose program is not at 1x, so a quiet meter is not read as broken', () => {
+    setup({ meters: { frame: {}, muted: { pgm: true, prv: false } } })
+    const flag = screen.getByText('muted')
+    expect(flag.closest('.mtr')!.getAttribute('data-screen')).toBe('pgm')
+    expect(flag.title).toContain('1x')
   })
 })
 

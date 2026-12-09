@@ -3,12 +3,14 @@
 .rp .rp-viewer{display:flex;position:relative}
 .rp .rp-vleft{width:96px;flex:0 0 auto;padding:10px;background:#0c0c0c;border-radius:8px 0 0 8px;display:flex;flex-direction:column;gap:8px}
 .rp .rp-mtr{display:flex;gap:14px;flex:1;min-height:70px;justify-content:flex-start}
-.rp .rp-mtr .bars{display:flex;gap:5px}
-.rp .rp-mtr .bars div{display:flex;flex-direction:column;align-items:center;gap:4px}
-.rp .rp-mtr .bars span{font-size:15px;font-weight:600}
-.rp .rp-mtr .bars i{flex:1;width:13px;background:#ffffff18;position:relative;overflow:hidden;border-radius:1px}
-.rp .rp-mtr .bars i b{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(to top,#22c55e 0%,#4ade80 45%,#facc15 80%,#ef4444 100%)}
-.rp .rp-mtr .scale{display:flex;flex-direction:column;justify-content:space-between;font-size:14px;color:#eee;padding:22px 0 2px;text-align:right;min-width:24px}
+.rp .rp-mtr .bars{display:flex;gap:6px}
+/* PGM's and PRV's program meters, side by side: a name, a muted flag, the L/R bars (LevelMeter) and the loudest peak */
+.rp .rp-mtr .mtr{display:flex;flex-direction:column;align-items:stretch;gap:2px;width:26px}
+.rp .rp-mtr .mtr .lvl{flex:1}
+.rp .rp-mtr .mtr-name{font-size:11px;line-height:12px;font-weight:600;text-align:center}
+.rp .rp-mtr .mtr-muted{font-size:9px;line-height:10px;color:#facc15;text-align:center;min-height:10px}
+.rp .rp-mtr .mtr-muted:empty{visibility:hidden}
+.rp .rp-mtr .scale{display:flex;flex-direction:column;justify-content:space-between;font-size:11px;color:#eee;padding:30px 0 17px;text-align:right;min-width:24px}
 .rp .rp-ljud{display:flex;align-items:center;gap:10px;font-size:15px}
 .rp .rp-vol{display:flex;align-items:center;gap:6px;font-size:12px;color:#ddd;white-space:nowrap}
 .rp .rp-ljud .ic,.rp .rp-vol .ic{width:20px;height:20px;flex:0 0 auto}
@@ -58,7 +60,5 @@
 .rp .rp-viewer.both{align-items:center}
 .rp .rp-viewer.both .rp-vleft{align-self:center;padding:8px;gap:6px;border-radius:6px 0 0 6px}
 .rp .rp-viewer.both .rp-mtr{min-height:0}
-.rp .rp-viewer.both .rp-mtr .bars span{font-size:12px}
-.rp .rp-viewer.both .rp-mtr .scale{font-size:11px;padding:18px 0 0}
-.rp .rp-viewer.both .rp-mtr .scale span:nth-child(even){visibility:hidden}
+.rp .rp-viewer.both .rp-mtr .scale{font-size:10px;padding:30px 0 17px}
 .rp .rp-viewer.both .rp-ljud .ic,.rp .rp-viewer.both .rp-vol .ic{width:16px;height:16px}

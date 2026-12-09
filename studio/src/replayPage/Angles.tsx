@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { LevelMeter } from '../components/LevelMeter'
 import { WhepVideo } from '../components/WhepVideo'
+import type { Level } from '../lib/meters/levels'
 import { cutToProgram, type ReplaySource, type Strip } from '../lib/replayApi'
 import { RpIcon, toast } from './overlays'
 import { cutsPicture, NO_STICKY, sticks, switchCamera, switchPrvClip, type Sticky } from './anglesLogic'
@@ -29,10 +31,12 @@ export interface AnglesProps {
   fill?: boolean
   /** The other flow's strip: kept mounted so its video connections stay open, but not shown and deaf to the number keys. */
   inactive?: boolean
+  /** The level of each camera's audio, keyed by player block id (`cam1`, `cam2`, ...) as Strom's replay state has it; a camera without one draws no bar. */
+  levels?: Record<string, Level>
 }
 
 /** The Angles strip (#6): one video of every camera side by side, a clickable tile over each camera, the one on program outlined in teal. */
-export function Angles({ groupId, sources, strip, program, onProgram, sticky = NO_STICKY, screen = 'pgm', fill = false, inactive = false }: AnglesProps) {
+export function Angles({ groupId, sources, strip, program, onProgram, sticky = NO_STICKY, screen = 'pgm', fill = false, inactive = false, levels }: AnglesProps) {
   const row = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [height, setHeight] = useState(0)
@@ -128,6 +132,7 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
               onClick={() => pick(s)}
             >
               <span className="nm">{s.label}</span>
+              {levels?.[`cam${s.index + 1}`] && <LevelMeter className="ang-lvl" orientation="horizontal" label={`${s.label} level`} peak={[Math.max(...levels[`cam${s.index + 1}`]!.peak)]} />}
               <span
                 className="spk"
                 role="button"

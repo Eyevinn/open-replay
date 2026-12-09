@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react'
+import { LevelMeter } from '../components/LevelMeter'
 import { WhepVideo } from '../components/WhepVideo'
+import type { MeterFrame } from '../lib/meters/levels'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { diffMs, timecodeOf } from '../lib/replayV3/ns'
 import type { Command, ReplayView } from '../lib/replayV3/types'
@@ -69,12 +71,14 @@ export interface ViewerProps {
   clipping?: ClippingCtl
   /** The screens (`#viewer`) are hidden (#46); the timeline and transport stay. */
   hideScreens?: boolean
+  /** The program level meters (ADR-0015): the latest level of PGM and PRV from the API's feed, and whether each is silent by design (not at 1x forward, where audio plays only). Left out: empty meters. */
+  meters?: { frame: MeterFrame; muted: Record<ScreenId, boolean> }
   /** What the timeline and transport follow: the active screen's player (#41). Without it they follow `client` and `view`. */
   driven?: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; resumeSpeed: number; setResumeSpeed: (factor: number) => void; marks?: MarksCtl; clipping?: ClippingCtl }
 }
 
 /** The "Live / program" panel body: sound controls and meters, the program picture with its tags, and full screen. */
-export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPgm, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false }: ViewerProps) {
+export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPgm, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false, meters }: ViewerProps) {
   const vid = useRef<HTMLDivElement>(null)
   const active = activeIn(mode, activeProp)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
@@ -216,21 +220,18 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
           <div className="rp-vleft">
             <div className="rp-mtr" data-source={active}>
               <div className="bars">
-                <div>
-                  <span>L</span>
-                  <i>
-                    <b data-meter="L" style={{ height: 0 }} />
-                  </i>
-                </div>
-                <div>
-                  <span>R</span>
-                  <i>
-                    <b data-meter="R" style={{ height: 0 }} />
-                  </i>
-                </div>
+                {(['pgm', 'prv'] as const).map((id) => (
+                  <div className="mtr" key={id} data-screen={id}>
+                    <span className="mtr-name">{id === 'pgm' ? 'PGM' : 'PRV'}</span>
+                    <span className="mtr-muted" title={meters?.muted[id] === true ? 'Audio plays only at 1x forward, so this meter is quiet by design' : undefined}>
+                      {meters?.muted[id] === true ? 'muted' : ''}
+                    </span>
+                    <LevelMeter label={`${id === 'pgm' ? 'PGM' : 'PRV'} level`} peak={meters?.frame[id]?.peak} readout muted={meters?.muted[id] === true} />
+                  </div>
+                ))}
               </div>
               <div className="scale">
-                {[0, -6, -12, -18, -24, -30, -36, -40].map((n) => (
+                {[0, -12, -24, -36, -48, -60].map((n) => (
                   <span key={n}>{n}</span>
                 ))}
               </div>

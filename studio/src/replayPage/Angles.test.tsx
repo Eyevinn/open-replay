@@ -209,3 +209,26 @@ describe('fill prop', () => {
     expect(b.container.querySelector('#angles')!.classList.contains('fill')).toBe(false)
   })
 })
+
+describe('the camera level bars', () => {
+  const showLevels = (levels?: Record<string, { peak: number[]; rms: number[] }>) => render(<Angles groupId="g" sources={sources} strip={stripFor(sources)} program={0} levels={levels} />)
+  it('puts a level bar on the tile of each camera that has a level, cam1 on the first tile', () => {
+    showLevels({ cam1: { peak: [-6, -9], rms: [-12, -15] }, cam3: { peak: [-30, -31], rms: [-40, -41] } })
+    expect(screen.getByTestId('angle-0').querySelector('[role=meter]')!.getAttribute('aria-label')).toBe('Camera 1 level')
+    expect(screen.getByTestId('angle-0').querySelector('[role=meter]')!.getAttribute('aria-valuenow')).toBe('-6')
+    expect(screen.getByTestId('angle-1').querySelector('[role=meter]')).toBeNull()
+    expect(screen.getByTestId('angle-2').querySelector('[role=meter]')!.getAttribute('aria-valuenow')).toBe('-30')
+  })
+  it('draws no bar when there are no levels', () => {
+    showLevels({})
+    expect(document.querySelectorAll('.ang [role=meter]')).toHaveLength(0)
+    cleanup()
+    showLevels()
+    expect(document.querySelectorAll('.ang [role=meter]')).toHaveLength(0)
+  })
+  it('does not take the click from the tile', () => {
+    showLevels({ cam3: { peak: [-6, -9], rms: [-12, -15] } })
+    fireEvent.click(screen.getByTestId('angle-2').querySelector('[role=meter]')!)
+    expect(calls).toEqual(['cut 2'])
+  })
+})

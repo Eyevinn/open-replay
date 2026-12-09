@@ -29,6 +29,7 @@ import { useWentLive } from './useWentLive'
 import { cueClip, cutToProgram, stopReplay, type ReplayStatus } from '../lib/replayApi'
 import { clipOnPlayer, clipRun, pickRun, playSpeed, type ClipRun } from './clipsTabLogic'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
+import type { MeterFrame } from '../lib/meters/levels'
 import { ask, toast } from './overlays/overlayStore'
 import './replayPage.css'
 import { PANEL_LABEL, PanelStrip } from './PanelStrip'
@@ -48,6 +49,9 @@ export interface ReplaySession {
  * The replay page of a running group: the header and five empty panels, filling the window (#1).
  * Later issues fill the panels. Every style is under `.rp`, so Studio's global rules stay out and the page's stay in.
  */
+/** Audio plays only at 1x forward (ADR-0015): at any other known speed a program is silent by design. An unknown speed says nothing. */
+const isMuted = (speed: number | null) => speed !== null && speed !== 1
+
 export function ReplayPage({
   title,
   client,
@@ -71,6 +75,7 @@ export function ReplayPage({
   screens: screensProp,
   prv,
   panel,
+  meterFrame,
   ...viewer
 }: {
   title: string
@@ -117,7 +122,7 @@ export function ReplayPage({
   prv?: { groupId: string; flowGroupId?: string; streamId: () => string | null; angle: string | null; onSaved?: (clip: Clip) => void }
   /** A popped-out window (#47): only this panel, under a small header with its panel name and a PRV / PGM switch. No rail, no zoom, nothing saved. */
   panel?: PanelId
-} & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>>) {
+} & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>> & { meterFrame?: MeterFrame }) {
   const { tally, clips: allClips, settings } = useData()
   const endAction = settings.clipEndAction === 'live' || settings.clipEndAction === 'loop' ? settings.clipEndAction : undefined // what a single clip does at its end (the Output panel's setting); holding the last frame is the default
   const app = useRef<HTMLDivElement>(null)
@@ -343,7 +348,7 @@ export function ReplayPage({
 
   const progPanel = (
     <section className="rp-panel" id="prog">
-              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} onSendToPgm={prv ? () => void sendToPgm() : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} onSendToPgm={prv ? () => void sendToPgm() : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
     </section>
   )
   const clipPanel = (

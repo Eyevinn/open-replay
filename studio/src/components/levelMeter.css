@@ -1,0 +1,22 @@
+/* A level meter (LevelMeter.tsx): Open Live's scale and colours, -60 to 0 dB. The bar is the full gradient with a dark cover over what is above the level. */
+.lvl{--lvl-green:#00bb44;--lvl-amber:#ffcc00;--lvl-red:#ff2020;display:flex;min-width:0;min-height:0}
+.lvl.muted .lvl-bars{opacity:.35}
+.lvl-bars{display:flex;gap:2px;flex:1;min-width:0;min-height:0}
+.lvl-ch{position:relative;flex:1;overflow:hidden;border:1px solid #222;background:var(--lvl-green)}
+.lvl.v{flex-direction:column;align-items:stretch;gap:3px}
+.lvl.v .lvl-ch{background:linear-gradient(to top,var(--lvl-green) 0%,var(--lvl-green) 70%,var(--lvl-amber) 70%,var(--lvl-amber) 90%,var(--lvl-red) 90%,var(--lvl-red) 100%)}
+.lvl.h{align-items:center;gap:4px}
+.lvl.h .lvl-bars{flex-direction:column;gap:1px}
+.lvl.h .lvl-ch{height:4px;flex:none;background:linear-gradient(to right,var(--lvl-green) 0%,var(--lvl-green) 70%,var(--lvl-amber) 70%,var(--lvl-amber) 90%,var(--lvl-red) 90%,var(--lvl-red) 100%)}
+.lvl-cover{position:absolute;background:#0a0a0a;transition:height 80ms linear,width 80ms linear}
+.lvl.v .lvl-cover{top:0;left:0;right:0}
+.lvl.h .lvl-cover{top:0;bottom:0;right:0}
+.lvl-hold{position:absolute;background:#ffffff88}
+.lvl-hold.amber{background:#ffe050}
+.lvl-hold.red{background:#ff4040}
+.lvl.v .lvl-hold{left:0;right:0;height:2px}
+.lvl.h .lvl-hold{top:0;bottom:0;width:2px}
+.lvl-read{font:10px/1 ui-monospace,monospace;white-space:nowrap;text-align:center;color:#00cc55}
+.lvl-read[data-zone=silent]{color:#777}
+.lvl-read[data-zone=amber]{color:#ffaa00}
+.lvl-read[data-zone=red]{color:#ff4040}

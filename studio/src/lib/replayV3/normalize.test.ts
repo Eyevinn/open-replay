@@ -102,3 +102,16 @@ describe('reading the ramp', () => {
     expect(view({}).motion).toMatchObject({ ramping: false, ramp: null })
   })
 })
+
+describe('audio_levels', () => {
+  it('is read per player block, in dB', () => {
+    const v = view({ audio_levels: { cam1: { peak: [-6, -7], rms: [-12, -13] }, clipA: { peak: [-120, -120], rms: [-120, -120] } } })
+    expect(v.audioLevels).toEqual({ cam1: { peak: [-6, -7], rms: [-12, -13] }, clipA: { peak: [-120, -120], rms: [-120, -120] } })
+  })
+  it('is empty when missing, empty or of the wrong kind, and drops a player that is not a level', () => {
+    expect(view({}).audioLevels).toEqual({})
+    expect(view({ audio_levels: {} }).audioLevels).toEqual({})
+    expect(view({ audio_levels: [1, 2] }).audioLevels).toEqual({})
+    expect(view({ audio_levels: { cam1: { peak: ['x'], rms: [-1] }, cam2: null, cam3: { peak: [-1, -2], rms: [-3, -4] } } }).audioLevels).toEqual({ cam3: { peak: [-1, -2], rms: [-3, -4] } })
+  })
+})

@@ -3,6 +3,8 @@
 // published yet: when they are, check every field name below against them. All parsing of Strom's JSON is in
 // normalize.ts, so a wrong name is fixed in one place.
 
+import type { Level } from '../meters/levels'
+
 /** Nanoseconds on the group's time axis, always a decimal string on the wire. Read it with BigInt. */
 export type Ns = string
 
@@ -74,6 +76,8 @@ export interface ReplayView {
   followLive: boolean | null
   jogGrid: 'source' | 'output' | null
   liveMargin: { ms: number | null; source: 'computed' | 'set' | null }
+  /** The level of each player of the group that has audio, keyed by its block id (`cam1`, `clipA`), in dBFS. Empty when none does (or Strom has no such field yet). */
+  audioLevels: Record<string, Level>
 }
 
 /** The result of a command: the group's motion afterwards, and for `mark` the stamped moment. */

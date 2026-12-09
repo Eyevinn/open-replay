@@ -75,10 +75,10 @@ export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderP
       block_definition_id: 'builtin.media_player',
       name: m.label,
       // 25 fps is what the strip switcher runs at. A 50 or 60 fps source would otherwise push frames it discards into every consumer.
-      properties: { mode: 'timeline', group, source: `tams+https://${tamsHost}/flows/${m.streamId}`, auth_mode: 'osc', output_framerate: '25/1', num_audio_tracks: 0 },
+      properties: { mode: 'timeline', group, source: `tams+https://${tamsHost}/flows/${m.streamId}`, auth_mode: 'osc', output_framerate: '25/1', audio: true },
       position: { x: 100, y: 80 + i * 160 },
     });
-    links.push({ from: `cam${i + 1}:video_out`, to: `${STRIP_BLOCK}:video_in_${i}` });
+    links.push({ from: `cam${i + 1}:video_out`, to: `${STRIP_BLOCK}:video_in_${i}` }, { from: `cam${i + 1}:audio_out`, to: `${STRIP_BLOCK}:audio_in_${i}` });
   });
   // The clip player. A new group starts paused, and a clip is cued onto it later, so the source here is only a place to start: the first camera.
   const first = req.members[0]!;
@@ -88,39 +88,46 @@ export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderP
       id,
       block_definition_id: 'builtin.media_player',
       name: 'Clip',
-      properties: { mode: 'timeline', group: clipGroupOf(req.groupId, p), source: `tams+https://${tamsHost}/flows/${first.streamId}`, auth_mode: 'osc', output_framerate: '25/1', num_audio_tracks: 0,
+      properties: { mode: 'timeline', group: clipGroupOf(req.groupId, p), source: `tams+https://${tamsHost}/flows/${first.streamId}`, auth_mode: 'osc', output_framerate: '25/1', audio: true,
         // A clip player is not live: with the default (true), forward play after an uncue or a seek out of the cue could pull its group to live. It starts paused.
         follow_live: false },
       position: { x: 100, y: 80 + n * 160 },
     });
-    links.push({ from: `${id}:video_out`, to: `${STRIP_BLOCK}:video_in_${clipInputOf(n, p)}` });
+    links.push({ from: `${id}:video_out`, to: `${STRIP_BLOCK}:video_in_${clipInputOf(n, p)}` }, { from: `${id}:audio_out`, to: `${STRIP_BLOCK}:audio_in_${clipInputOf(n, p)}` });
   });
   blocks.push(
     // The cameras are inputs 0..n-1 and in the strip; the clip player is input n, on program only. Input 0 is on program to start with.
     { id: STRIP_BLOCK, block_definition_id: 'builtin.strip_switcher', name: req.screen === 'prv' ? 'PRV strip' : 'Replay strip',
-      properties: { num_inputs: n + CLIP_PLAYERS.length, strip_inputs: n, columns: stripColumns(n), tile_width: TILE_WIDTH, tile_height: TILE_HEIGHT, program: 0, pgm_framerate: '25/1', pgm_resolution: '1280x720', strip_framerate: '25/1' },
+      properties: { num_inputs: n + CLIP_PLAYERS.length, strip_inputs: n, columns: stripColumns(n), tile_width: TILE_WIDTH, tile_height: TILE_HEIGHT, program: 0, pgm_framerate: '25/1', pgm_resolution: '1280x720', strip_framerate: '25/1', audio: true },
       position: { x: 400, y: 160 } },
     { id: 'enc_pgm', block_definition_id: 'builtin.videoenc', name: 'Enc program', properties: { encoder_preference: encoderPreference, bitrate: 3000 }, position: { x: 700, y: 500 } },
-    { id: 'whep_pgm', block_definition_id: 'builtin.whep_output', name: 'Program WHEP', properties: { num_audio_tracks: 0, endpoint_id: endpointOf(req.groupId, 'pgm') }, position: { x: 950, y: 500 } },
+    // Audio is on program only (ADR-0015): Opus for the browser, AAC for SRT. The strip is video only.
+    { id: 'aenc_pgm', block_definition_id: 'builtin.audioenc', name: 'Audio enc program', properties: { codec: 'opus' }, position: { x: 700, y: 560 } },
+    { id: 'whep_pgm', block_definition_id: 'builtin.whep_output', name: 'Program WHEP', properties: { num_audio_tracks: 1, endpoint_id: endpointOf(req.groupId, 'pgm') }, position: { x: 950, y: 500 } },
     // One encode for the whole strip, for the operator's browser: not one per camera.
     { id: 'enc_strip', block_definition_id: 'builtin.videoenc', name: 'Enc strip', properties: { encoder_preference: encoderPreference, bitrate: 6000 }, position: { x: 700, y: 120 } },
     { id: 'whep_strip', block_definition_id: 'builtin.whep_output', name: 'Strip WHEP', properties: { num_audio_tracks: 0, endpoint_id: endpointOf(req.groupId, 'strip') }, position: { x: 950, y: 120 } },
   );
   if (req.srtUri) {
     blocks.push(
+      { id: 'aenc_air', block_definition_id: 'builtin.audioenc', name: 'Audio enc air', properties: { codec: 'aac' }, position: { x: 700, y: 480 } },
       { id: 'enc_air', block_definition_id: 'builtin.videoenc', name: 'Enc air', properties: { bitrate: 10000, encoder_preference: encoderPreference, keyframe_interval: 50, quality_preset: 'medium', rate_control: 'cbr' }, position: { x: 700, y: 420 } },
-      { id: 'srt_air', block_definition_id: 'builtin.mpegtssrt_output', name: 'SRT out', properties: { latency: 200, num_audio_tracks: 0, num_video_tracks: 1, srt_uri: req.srtUri }, position: { x: 950, y: 420 } },
+      { id: 'srt_air', block_definition_id: 'builtin.mpegtssrt_output', name: 'SRT out', properties: { latency: 200, num_audio_tracks: 1, num_video_tracks: 1, srt_uri: req.srtUri }, position: { x: 950, y: 420 } },
     );
     links.push(
       { from: `${STRIP_BLOCK}:pgm_out`, to: 'q_air:sink' },
       { from: 'q_air:src', to: 'enc_air:video_in' },
       { from: 'enc_air:encoded_out', to: 'srt_air:video_in' },
+      { from: `${STRIP_BLOCK}:audio_pgm_out`, to: 'aenc_air:audio_in' },
+      { from: 'aenc_air:encoded_out', to: 'srt_air:audio_in_0' },
     );
   }
   links.push(
     // The same program picture for the browser, from its own lower-bitrate encoder: the SRT encoder is untouched.
     { from: `${STRIP_BLOCK}:pgm_out`, to: 'enc_pgm:video_in' },
     { from: 'enc_pgm:encoded_out', to: 'whep_pgm:video_in' },
+    { from: `${STRIP_BLOCK}:audio_pgm_out`, to: 'aenc_pgm:audio_in' },
+    { from: 'aenc_pgm:encoded_out', to: 'whep_pgm:audio_in' },
     { from: `${STRIP_BLOCK}:strip_out`, to: 'enc_strip:video_in' },
     { from: 'enc_strip:encoded_out', to: 'whep_strip:video_in' },
   );

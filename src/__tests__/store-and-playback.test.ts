@@ -113,10 +113,24 @@ describe('the PRV flow (ADR-0013)', () => {
     expect(group(pgm).some((g) => String(g).includes('-prv'))).toBe(false);
   });
   it('has the same blocks as PGM, no SRT output, and a WHEP output and strip of its own', () => {
-    expect(prv.blocks.map((b) => b['id'])).toEqual(pgm.blocks.map((b) => b['id']).filter((id) => id !== 'enc_air' && id !== 'srt_air'));
+    expect(prv.blocks.map((b) => b['id'])).toEqual(pgm.blocks.map((b) => b['id']).filter((id) => id !== 'enc_air' && id !== 'srt_air' && id !== 'aenc_air'));
     expect(prv.blocks.some((b) => b['id'] === 'srt_air')).toBe(false);
     const ep = (f: typeof pgm, id: string) => (f.blocks.find((b) => b['id'] === id)!['properties'] as Record<string, unknown>)['endpoint_id'];
     for (const id of ['whep_pgm', 'whep_strip']) expect(ep(prv, id)).not.toBe(ep(pgm, id));
+  });
+  it('carries audio on program only: every player into the switcher, out through an audio encoder to WHEP, never the strip', () => {
+    const links = (f: typeof pgm) => f.links.map((l) => `${l.from}>${l.to}`);
+    for (const f of [pgm, prv]) {
+      const l = links(f);
+      for (const b of f.blocks.filter((x) => x['block_definition_id'] === 'builtin.media_player')) {
+        expect(l.some((x) => x.startsWith(`${b['id']}:audio_out>ss:audio_in_`))).toBe(true);
+        expect((b['properties'] as Record<string, unknown>)['audio']).toBe(true);
+      }
+      expect(l).toContain('ss:audio_pgm_out>aenc_pgm:audio_in');
+      expect(l).toContain('aenc_pgm:encoded_out>whep_pgm:audio_in');
+      expect(l.some((x) => x.includes('whep_strip:audio') || x.includes('enc_strip:audio'))).toBe(false);
+    }
+    expect(links(pgm)).toContain('aenc_air:encoded_out>srt_air:audio_in_0');
   });
   it('is named after the replay, as PRV', () => {
     expect(prv.name).toBe('Open Replay: Second replay (PRV)');

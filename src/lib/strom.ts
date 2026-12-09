@@ -39,3 +39,14 @@ export class StromClient {
     return { ok: res.ok, status: res.status, body };
   }
 }
+
+/**
+ * The replay command that turns a clip player's audio on or off (ADR-0015). NOT final: the Strom side is being built, so
+ * this one line is where the JSON is decided.
+ */
+export const replayAudioCommand = (on: boolean): Record<string, unknown> => ({ cmd: 'audio', on });
+
+/** Turn the audio of a replay flow's group on or off. Answers Strom's reply; the caller decides what a refusal means. */
+export function setReplayAudio(strom: StromClient, flowId: string, group: string, on: boolean): Promise<StromReply> {
+  return strom.request(`/api/replay/${flowId}/${encodeURIComponent(group)}/command`, { method: 'POST', json: replayAudioCommand(on) });
+}

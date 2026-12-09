@@ -59,6 +59,8 @@ const MS = 1_000_000n;
 
 export class MockStrom {
   readonly commands: Record<string, unknown>[] = [];
+  /** The `audio` commands, in order. */
+  readonly audioCommands: Record<string, unknown>[] = [];
   /** `item_started` and `ended` as they happened, in order, whether or not they were sent. */
   readonly happened: string[] = [];
   /** The cuts of the strip switcher it saw, as `ss cut <input>`. */
@@ -179,7 +181,8 @@ export class MockStrom {
       let text = '';
       for await (const chunk of req) text += chunk;
       const cmd = JSON.parse(text) as Record<string, unknown>;
-      this.commands.push(cmd);
+      // `audio` (ADR-0015, not final) is kept apart, so the tests of the transport commands read as they did.
+      (cmd['cmd'] === 'audio' ? this.audioCommands : this.commands).push(cmd);
       const refused = this.apply(g, cmd);
       return refused ? send(refused.status, { error: refused.error, message: refused.message }) : send(200, this.state(g));
     }
@@ -277,6 +280,8 @@ export class MockStrom {
         this.halt(g);
         g.current = null;
         return null;
+      case 'audio': // ADR-0015, not final: recorded in `commands`, nothing else is simulated
+        return typeof cmd['on'] === 'boolean' ? null : { status: 400, error: 'invalid', message: 'on is required' };
       case 'follow': // the cameras group takes the clip group's playhead (recorded: nothing else is simulated)
       case 'unfollow':
         return null;

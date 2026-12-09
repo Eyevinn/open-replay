@@ -48,6 +48,8 @@ export interface ReplayLink {
   play(speed: number): Promise<void>;
   /** Add an item behind the current one. */
   queue(item: QueueItem): Promise<void>;
+  /** Audio on or off (ADR-0015). Optional: a player with no audio command is simply not told. */
+  setAudio?(on: boolean): Promise<void>;
   /** Hold the cursor where it is. Keeps the cue and the queue. */
   pause(): Promise<void>;
   /** Go live. Empties the queue. */
@@ -69,6 +71,8 @@ export interface RunnerItem {
   inT: string;
   outT: string;
   speed: number;
+  /** Audio on or off while this entry plays (ADR-0015). */
+  audio: boolean;
 }
 
 /** `paused` and `held` are active states: the run is still going, waiting on the operator. */
@@ -131,6 +135,8 @@ export class PlaylistRunner {
   private sent = 0;
   /** Highest `n` seen starting. */
   private startedN = -1;
+  /** The entry (`n`) whose audio was sent last. */
+  private audioN = -1;
   private state: RunnerState = 'running';
   private error?: string;
   private busy: Promise<unknown> = Promise.resolve();
@@ -173,6 +179,7 @@ export class PlaylistRunner {
       const first = this.itemAt(this.startIndex);
       await this.link.cue(first);
       await this.link.settle?.();
+      await this.applyAudio(this.startIndex);
       this.sent = this.startIndex + 1;
       await this.link.play(first.speed);
       this.startedN = this.startIndex; // playing now; its item_started event may or may not come first
@@ -228,6 +235,7 @@ export class PlaylistRunner {
       const it = this.itemAt(n + 1); // loop: the first entry again, whatever the start index was
       await this.link.cue(it);
       await this.link.settle?.();
+      await this.applyAudio(n + 1);
       this.sent = n + 2;
       await this.link.play(it.speed);
       this.startedN = n + 1;
@@ -344,8 +352,21 @@ export class PlaylistRunner {
     }
   }
 
+  /**
+   * Tell the player the audio of entry `n`. Best effort: a Strom that does not know the command yet must not stop the playlist.
+   * A queued entry cannot carry it, as that would change the audio of the one still playing, so it is sent as the entry starts.
+   */
+  private async applyAudio(n: number): Promise<void> {
+    if (n === this.audioN) return; // an entry's start can be seen twice: by its event and by the state
+    this.audioN = n;
+    await this.link.setAudio?.(this.items[n % this.items.length]!.audio).catch(() => undefined);
+  }
+
   private started(n: number): void {
-    if (n > this.startedN) this.startedN = n;
+    if (n > this.startedN) {
+      this.startedN = n;
+      void this.applyAudio(n);
+    }
     this.changed();
     void this.fill();
   }

@@ -170,7 +170,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     const playlist = await getDoc(req.body.playlistId, 'playlist');
     if (!playlist) return reply.code(404).send({ error: 'No such playlist.' });
     // The start index is checked against the stored entries before anything else is asked of Strom or the library.
-    const stored = (playlist['items'] as { clipId: string; streamId?: string; speed?: number }[] | undefined) ?? [];
+    const stored = (playlist['items'] as { clipId: string; streamId?: string; speed?: number; audio?: boolean }[] | undefined) ?? [];
     const { startIndex } = req.body;
     if (stored.length > 0 && startIndex >= stored.length) return reply.code(400).send({ error: `startIndex ${startIndex} is outside the playlist, which has ${stored.length} ${stored.length === 1 ? 'entry' : 'entries'} (0 to ${stored.length - 1}).` });
     const found = await clipPlayerOf(strom, groupId, player, true);
@@ -191,7 +191,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       }
       const streamId = it.streamId ?? String(clip['streamId']);
       playable.push({ name: String(clip['name']), streamId, inT: String(clip['inT']), outT: String(clip['outT']) });
-      items.push({ clipId: it.clipId, name: String(clip['name']), source: sourceOf(tams, streamId), inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? 1 });
+      items.push({ clipId: it.clipId, name: String(clip['name']), source: sourceOf(tams, streamId), inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? 1, audio: it.audio !== false });
     }
     if (items.length === 0) return reply.code(409).send({ error: 'The playlist has no clips to play.' });
     if (first >= items.length) return reply.code(409).send({ error: `No clip to play from entry ${startIndex} on: they are all gone.` });
@@ -324,6 +324,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: req.body.endAction, client_ref: `clip-${req.body.clipId}` });
         // The player shows its old source until the new one is decoded: cut to it and play only then, so the clip starts on its first frame.
         await link.settle();
+        // The clip's own audio switch (ADR-0015). Best effort: a Strom without the command still plays the clip.
+        await link.setAudio(clip['audio'] !== false).catch(() => undefined);
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
       if (req.body.program) await cutToInput(strom, found.flow, found.input);

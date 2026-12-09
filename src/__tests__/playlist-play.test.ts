@@ -106,6 +106,15 @@ describe('playing a playlist', () => {
     expect(cues.filter((c) => c['cmd'] === 'cue_next').map((c) => c['speed'])).toEqual([0.25, 1]);
   });
 
+  it('plays each entry with its own audio switch (ADR-0015)', async () => {
+    const { a, b } = await library();
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'Audio', autoPlay: true, items: [{ clipId: a, audio: false }, { clipId: b }, { clipId: a, audio: false }] })).json().id;
+    await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: pl } });
+    await until(async () => (await app.inject(url(''))).json().state === 'finished');
+    await until(async () => mock.audioCommands.length === 3);
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([false, true, false]);
+  });
+
   it('adds secondsAfter to the last entry\'s out only, 0 by default, and refuses more than 10', async () => {
     const { playlist } = await library();
     const run = async (payload: object) => {
@@ -355,6 +364,15 @@ describe('cueing one clip', () => {
     expect(mock.mixerCalls).toEqual([]); // cued only: the mixer is not touched without `program`
     expect(mock.commands).toHaveLength(1);
     expect(mock.commands[0]).toMatchObject({ cmd: 'cue', source: 'tams+https://gw.test/flows/cam-1', in: { t: sec(T0) }, out: { t: sec(T0 + 4) } });
+  });
+
+  it('sends the clip\'s own audio switch when it is cued, on by default', async () => {
+    const { a, b } = await library();
+    await app.inject({ method: 'PUT', url: clipUrl(), payload: { clipId: a } });
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([true]);
+    await app.inject({ method: 'PATCH', url: `/api/v1/clips/${b}`, payload: { audio: false } });
+    await app.inject({ method: 'PUT', url: clipUrl(), payload: { clipId: b } });
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([true, false]);
   });
 
   it('takes the speed from the request, 1 by default, and not from the clip', async () => {

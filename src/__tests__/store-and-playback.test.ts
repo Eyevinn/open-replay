@@ -126,11 +126,17 @@ describe('the PRV flow (ADR-0013)', () => {
         expect(l.some((x) => x.startsWith(`${b['id']}:audio_out>ss:audio_in_`))).toBe(true);
         expect((b['properties'] as Record<string, unknown>)['audio']).toBe(true);
       }
-      expect(l).toContain('ss:audio_pgm_out>aenc_pgm:audio_in');
+      expect(l).toContain('ss:audio_pgm_out>meter_pgm:audio_in');
+      expect(l).toContain('meter_pgm:audio_out>aenc_pgm:audio_in');
+      expect(l).not.toContain('ss:audio_pgm_out>aenc_pgm:audio_in');
+      const meter = f.blocks.find((b) => b['id'] === 'meter_pgm')!;
+      expect(meter['block_definition_id']).toBe('builtin.meter');
+      expect((meter['properties'] as Record<string, unknown>)['interval']).toBe(50);
       expect(l).toContain('aenc_pgm:encoded_out>whep_pgm:audio_in');
       expect(l.some((x) => x.includes('whep_strip:audio') || x.includes('enc_strip:audio'))).toBe(false);
     }
     expect(links(pgm)).toContain('aenc_air:encoded_out>srt_air:audio_in_0');
+    expect(links(pgm)).toContain('meter_pgm:audio_out>aenc_air:audio_in');
   });
   it('is named after the replay, as PRV', () => {
     expect(prv.name).toBe('Open Replay: Second replay (PRV)');

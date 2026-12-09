@@ -44,6 +44,10 @@ export const clipInputOf = (cameras: number, p: ClipPlayer) => cameras + CLIP_PL
 /** The most cameras a replay can have: the strip is 1 or 2 rows of up to 5 tiles. */
 export const MAX_CAMERAS = 10;
 
+/** The id of the level meter on the program's audio, and how often it reports, in ms. */
+export const METER_BLOCK = 'meter_pgm';
+export const METER_INTERVAL_MS = 50;
+
 /** The id of the strip switcher block, which the cut calls address. */
 export const STRIP_BLOCK = 'ss';
 
@@ -102,6 +106,8 @@ export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderP
       position: { x: 400, y: 160 } },
     { id: 'enc_pgm', block_definition_id: 'builtin.videoenc', name: 'Enc program', properties: { encoder_preference: encoderPreference, bitrate: 3000 }, position: { x: 700, y: 500 } },
     // Audio is on program only (ADR-0015): Opus for the browser, AAC for SRT. The strip is video only.
+    // The level meter of the program's audio (Strom's `builtin.meter`, inline). Its MeterData events carry this block id as `element_id`.
+    { id: METER_BLOCK, block_definition_id: 'builtin.meter', name: 'Program meter', properties: { interval: METER_INTERVAL_MS }, position: { x: 550, y: 560 } },
     { id: 'aenc_pgm', block_definition_id: 'builtin.audioenc', name: 'Audio enc program', properties: { codec: 'opus' }, position: { x: 700, y: 560 } },
     { id: 'whep_pgm', block_definition_id: 'builtin.whep_output', name: 'Program WHEP', properties: { num_audio_tracks: 1, endpoint_id: endpointOf(req.groupId, 'pgm') }, position: { x: 950, y: 500 } },
     // One encode for the whole strip, for the operator's browser: not one per camera.
@@ -118,7 +124,7 @@ export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderP
       { from: `${STRIP_BLOCK}:pgm_out`, to: 'q_air:sink' },
       { from: 'q_air:src', to: 'enc_air:video_in' },
       { from: 'enc_air:encoded_out', to: 'srt_air:video_in' },
-      { from: `${STRIP_BLOCK}:audio_pgm_out`, to: 'aenc_air:audio_in' },
+      { from: `${METER_BLOCK}:audio_out`, to: 'aenc_air:audio_in' },
       { from: 'aenc_air:encoded_out', to: 'srt_air:audio_in_0' },
     );
   }
@@ -126,7 +132,9 @@ export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderP
     // The same program picture for the browser, from its own lower-bitrate encoder: the SRT encoder is untouched.
     { from: `${STRIP_BLOCK}:pgm_out`, to: 'enc_pgm:video_in' },
     { from: 'enc_pgm:encoded_out', to: 'whep_pgm:video_in' },
-    { from: `${STRIP_BLOCK}:audio_pgm_out`, to: 'aenc_pgm:audio_in' },
+    // The program's audio goes through the level meter on its way to both encoders: the block is inline (audio_in to audio_out) and fans out like pgm_out.
+    { from: `${STRIP_BLOCK}:audio_pgm_out`, to: `${METER_BLOCK}:audio_in` },
+    { from: `${METER_BLOCK}:audio_out`, to: 'aenc_pgm:audio_in' },
     { from: 'aenc_pgm:encoded_out', to: 'whep_pgm:audio_in' },
     { from: `${STRIP_BLOCK}:strip_out`, to: 'enc_strip:video_in' },
     { from: 'enc_strip:encoded_out', to: 'whep_strip:video_in' },

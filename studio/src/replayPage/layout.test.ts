@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { appHeightFor, bothScreenWidth, meterOffset, SCREEN_GAP, shownScreen, soloPictureWidth, startSoloFit, zoomFor } from './layout'
+import { appHeightFor, bothScreenWidth, SCREEN_GAP, shownScreen, soloPictureWidth, startSoloFit, zoomFor } from './layout'
 
 describe('zoomFor', () => {
   it('is 1 at the design size', () => expect(zoomFor(1440, 880)).toBe(1))
@@ -21,14 +21,6 @@ describe('appHeightFor', () => {
     expect(appHeightFor(800, 1280 / 1440)).toBeCloseTo(900, 5)
     expect(appHeightFor(800, 1280 / 1440) * (1280 / 1440)).toBeCloseTo(800, 5)
   })
-})
-
-describe('meterOffset', () => {
-  it('centres the meter box and the picture as a pair', () => {
-    // the design size: 551 wide picture in a 727 wide viewer, 96 wide meters: 40 px each side of the pair
-    expect(meterOffset(727, 551, 96)).toBe(40)
-  })
-  it('is 0 when they do not fit', () => expect(meterOffset(600, 551, 96)).toBe(0))
 })
 
 describe('bothScreenWidth', () => {
@@ -63,14 +55,13 @@ describe('soloPictureWidth (#47)', () => {
 
 describe('startSoloFit (#47)', () => {
   it('sizes both screens to the window, leaving the height the timeline and transport need', async () => {
-    document.body.innerHTML = `<div class="rp"><main><section id="prog"><div id="viewer"><div class="rp-vleft"></div><div id="vid2"></div><div id="vid"></div></div><div class="rp-scrub"></div><div class="rp-transport"></div></section></main></div>`
+    document.body.innerHTML = `<div class="rp"><main><section id="prog"><div id="viewer"><div id="vid2"></div><div id="vid"></div></div><div class="rp-scrub"></div><div class="rp-transport"></div></section></main></div>`
     const q = (s: string) => document.querySelector<HTMLElement>(s)!
     const def = (el: HTMLElement, p: string, v: number) => Object.defineProperty(el, p, { configurable: true, value: v })
     def(q('#prog'), 'clientHeight', 420)
     def(q('#viewer'), 'clientWidth', 900)
     def(q('.rp-scrub'), 'offsetHeight', 60)
     def(q('.rp-transport'), 'offsetHeight', 60)
-    def(q('.rp-vleft'), 'offsetWidth', 96)
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
     vi.stubGlobal('requestAnimationFrame', (f: () => void) => (f(), 0))
     const stop = startSoloFit(q('.rp'))

@@ -222,10 +222,6 @@ describe('the screens', () => {
     expect(screen.getByTestId('whep-Program').dataset.muted).toBe('true')
     expect(screen.getByTestId('whep-Preview').dataset.muted).toBe('false')
   })
-  it('takes the meters from the active screen', () => {
-    const { container } = viewer({ active: 'prv' })
-    expect(container.querySelector('.rp-mtr')!.getAttribute('data-source')).toBe('prv')
-  })
   it('stays muted on every screen when the sound switch is off', () => {
     localStorage.setItem('open-replay.replay.sound', 'off')
     viewer()

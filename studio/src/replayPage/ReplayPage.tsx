@@ -4,7 +4,7 @@ import { href } from '../app/router'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { clippingFor, marksFor, useScreenPlayers } from './screens'
 import { useClipping } from './useClipping'
-import { playheadT, useMarks } from './useMarks'
+import { useMarks } from './useMarks'
 import type { Clip } from '../model'
 import { diffMs } from '../lib/replayV3/ns'
 import { startFit, startSoloFit } from './layout'
@@ -26,7 +26,7 @@ import type { PlaylistCtl } from './usePlaylistCtl'
 import { actions, useData } from '../state/store'
 import { stickyFor } from './stickyLogic'
 import { useWentLive } from './useWentLive'
-import { cueClip, cutToProgram, stopReplay, type ReplayStatus } from '../lib/replayApi'
+import { cueClip, stopReplay, type ReplayStatus } from '../lib/replayApi'
 import { clipOnPlayer, clipRun, pickRun, playSpeed, type ClipRun } from './clipsTabLogic'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
 import type { MeterFrame } from '../lib/meters/levels'
@@ -172,38 +172,15 @@ export function ReplayPage({
     else screens.activate('prv')
   }
   const prvLoad: PrvLoad = { load: loadInPrv, open: prvClipping.open, leave: prvClipping.leave }
-  // Send to PGM: PGM goes to what PRV shows, so that the operator who found a moment in PRV can put it on air. A clip on PRV is cued on PGM's
-  // clip player, held on its first frame (Space rolls it). A camera is cut to program and PGM's cameras are parked on PRV's frame. PRV is not touched.
-  const sendToPgm = async () => {
-    if (!prv) return
-    try {
-      const clip = prvClipping.open
-      if (clip && pgmPlayerId) {
-        await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, streamId: prv.streamId() ?? undefined, play: false, program: true, endAction, secondsAfter })
-        setPgmClipId(clip.id)
-        return void toast(`Cued ${clip.name} on PGM. Space rolls it.`)
-      }
-      const stream = prv.streamId()
-      const index = stream && angles?.indexOfStream ? angles.indexOfStream(stream) : null
-      const t = playheadT(players.prv.view)
-      if (index === null || index === undefined || !t) return void toast('PRV has no camera or clip to send yet')
-      await cutToProgram(prv.groupId, index)
-      angles?.onProgram?.(index)
-      await client.send({ cmd: 'seek', to: { t }, speed: 0 })
-      toast(`PGM is on ${prv.angle ?? 'the camera'} at the PRV frame. Space rolls it.`)
-    } catch (e) {
-      toast(`Could not send to PGM: ${e instanceof Error ? e.message : String(e)}`)
-    }
-  }
   // Cue goes where the operator is working, and always on a clip player, never on the cameras' group (that froze the tiles). With PRV
-  // selected the clip is held on its first frame on PRV's own flow, and Send to PGM puts it on air. With PGM selected it is held on its first
+  // selected the clip is held on its first frame on PRV's own flow. With PGM selected it is held on its first
   // frame on PGM's player, which is cut to program; PRV is not touched. A replay without clip players has no player to cue on, so it is cued
   // on the cameras as before.
   const cueHere = async (clip: Clip) => {
     if (screens.active === 'prv' && prv && clientB) {
       if (!prvCanLoad) return void toast('PRV has no clip player to cue on.')
       await loadInPrv(clip)
-      return void toast(`Cued ${clip.name} in PRV. Space rolls it, Send to PGM puts it on air.`)
+      return void toast(`Cued ${clip.name} in PRV. Space rolls it.`)
     }
     if (pgmPlayerId) {
       try {
@@ -348,7 +325,7 @@ export function ReplayPage({
 
   const progPanel = (
     <section className="rp-panel" id="prog">
-              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} onSendToPgm={prv ? () => void sendToPgm() : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
     </section>
   )
   const clipPanel = (

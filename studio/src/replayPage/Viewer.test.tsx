@@ -75,18 +75,17 @@ describe('the picture and its tags', () => {
     expect(on.container.querySelector('#vid')!.className).toContain('air')
   })
   it('shows an empty PGM and PRV meter with the scale, both at once', () => {
-    const { container } = setup()
+    const { container } = setup({ mode: 'both' })
     const meters = screen.getAllByRole('meter')
-    expect(meters.map((m) => m.getAttribute('aria-label'))).toEqual(['PGM level', 'PRV level'])
+    expect(meters.map((m) => m.getAttribute('aria-label'))).toEqual(['PRV level', 'PGM level']) // PRV's is left of the pictures, PGM's right
     expect(meters.every((m) => m.getAttribute('aria-valuenow') === '-60' && m.getAttribute('aria-valuetext') === 'silent')).toBe(true)
-    expect([...container.querySelectorAll('.scale span')].map((s) => s.textContent)).toEqual(['0', '-12', '-24', '-36', '-48', '-60'])
-    expect(container.querySelector('[data-meter]')).toBeNull()
+    expect([...container.querySelectorAll('.scale span')].map((s) => s.textContent)).toHaveLength(12) // each meter has its own scale
   })
   it('drives the two meters from the feed, whichever screen is selected', () => {
     const frame = { pgm: { peak: [-12, -20], rms: [-18, -26] }, prv: { peak: [-3, -40], rms: [-9, -46] } }
     for (const active of ['pgm', 'prv'] as const) {
-      setup({ active, meters: { frame, muted: { pgm: false, prv: false } } })
-      const [pgm, prv] = screen.getAllByRole('meter')
+      setup({ active, mode: 'both', meters: { frame, muted: { pgm: false, prv: false } } })
+      const [prv, pgm] = screen.getAllByRole('meter')
       expect(pgm!.getAttribute('aria-valuenow')).toBe('-12')
       expect(prv!.getAttribute('aria-valuenow')).toBe('-3')
       expect(prv!.getAttribute('aria-valuetext')).toBe('-3.0 dB')
@@ -95,7 +94,7 @@ describe('the picture and its tags', () => {
     }
   })
   it('says muted on a meter whose program is not at 1x, so a quiet meter is not read as broken', () => {
-    setup({ meters: { frame: {}, muted: { pgm: true, prv: false } } })
+    setup({ mode: 'both', meters: { frame: {}, muted: { pgm: true, prv: false } } })
     const flag = screen.getByText('muted')
     expect(flag.closest('.mtr')!.getAttribute('data-screen')).toBe('pgm')
     expect(flag.title).toContain('1x')
@@ -238,19 +237,5 @@ describe('the panel', () => {
   it('uses the shared switch style', () => {
     setup()
     expect(screen.getByTitle('Sound on/off').className).toContain('sw')
-  })
-})
-
-describe('Send to PGM', () => {
-  const prv = { view: makeView(), angle: 'Camera 3', resumeSpeed: 1, onClip: false, clip: null, onClose: () => {} }
-  it('shows a button on the PRV screen that calls onSendToPgm', () => {
-    const onSendToPgm = vi.fn()
-    setup({ prv, mode: 'both', active: 'prv', onSendToPgm })
-    fireEvent.click(screen.getByTitle('Put what PRV shows on PGM (Enter)'))
-    expect(onSendToPgm).toHaveBeenCalledTimes(1)
-  })
-  it('has no button without a handler', () => {
-    setup({ prv, mode: 'both', active: 'prv' })
-    expect(screen.queryByTitle('Put what PRV shows on PGM (Enter)')).toBeNull()
   })
 })

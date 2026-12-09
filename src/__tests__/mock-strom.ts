@@ -80,6 +80,11 @@ export class MockStrom {
   private readonly groups = new Map<string, Group>();
   private server?: Server;
   private wss?: WebSocketServer;
+  /** The sockets open on `/api/ws`, and the `authorization` header each connect carried, in order. */
+  readonly eventSockets = new Set<WebSocket>();
+  readonly eventAuth: string[] = [];
+  /** The flows `/api/flows` lists with a `meter_pgm` block, as a replay flow built since ADR-0015 has. */
+  readonly meterFlows = new Set<string>();
 
   constructor(opts: MockOptions = {}) {
     this.timeScale = opts.timeScale ?? 0.02;
@@ -97,7 +102,16 @@ export class MockStrom {
     this.server = createServer((req, res) => void this.handle(req, res));
     this.wss = new WebSocketServer({ noServer: true });
     this.server.on('upgrade', (req, socket, head) => {
-      const g = this.find(new URL(req.url ?? '/', 'http://x').pathname);
+      const pathname = new URL(req.url ?? '/', 'http://x').pathname;
+      if (pathname === '/api/ws') {
+        // Strom's event stream (`StromEvent` frames), which the API reads for the level meters.
+        return this.wss!.handleUpgrade(req, socket, head, (ws) => {
+          this.eventAuth.push(String(req.headers.authorization ?? ''));
+          this.eventSockets.add(ws);
+          ws.on('close', () => this.eventSockets.delete(ws));
+        });
+      }
+      const g = this.find(pathname);
       if (!g) return socket.destroy();
       this.wss!.handleUpgrade(req, socket, head, (ws) => {
         g.sockets.add(ws);
@@ -110,6 +124,7 @@ export class MockStrom {
   }
 
   async close(): Promise<void> {
+    for (const s of this.eventSockets) s.terminate();
     for (const g of this.groups.values()) {
       if (g.timer) clearTimeout(g.timer);
       for (const s of g.sockets) s.terminate();
@@ -117,6 +132,16 @@ export class MockStrom {
     this.wss?.close();
     this.server?.closeAllConnections();
     await new Promise<void>((resolve) => this.server?.close(() => resolve()) ?? resolve());
+  }
+
+  /** Send a frame on every `/api/ws` socket. */
+  sendEvent(event: unknown): void {
+    for (const s of this.eventSockets) s.send(JSON.stringify(event));
+  }
+
+  /** Drop every `/api/ws` socket, as a Strom restart does. */
+  dropEventSockets(): void {
+    for (const s of this.eventSockets) s.terminate();
   }
 
   /** Put a group (the cameras') at a position, live at 1x or paused on it, with no cue. `playing`: not live but playing at 1x behind the edge. */
@@ -156,6 +181,7 @@ export class MockStrom {
         const f = flows.get(g.flowId) ?? { id: g.flowId, gst_state: 'Playing', blocks: [] as unknown[] };
         const clip = /-([ab])$/.exec(g.name);
         f.blocks.push({ id: clip ? `clip${clip[1]!.toUpperCase()}` : 'cam1', block_definition_id: 'builtin.media_player', properties: { group: g.name, mode: 'timeline', ...(clip ? {} : { source: 'tams+https://gw.test/flows/cam-flow-1' }) } });
+        if (this.meterFlows.has(g.flowId) && !f.blocks.some((b) => (b as { id: string }).id === 'meter_pgm')) f.blocks.push({ id: 'meter_pgm', block_definition_id: 'builtin.meter', properties: { interval: 50 } });
         flows.set(g.flowId, f);
       }
       return send(200, { flows: [...flows.values()] });

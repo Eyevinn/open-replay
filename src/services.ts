@@ -1,5 +1,6 @@
 import type { Config } from './config.js';
 import { StromClient } from './lib/strom.js';
+import { StromEvents } from './lib/strom-events.js';
 import { DEFAULT_SERVICE_ID } from './lib/tams-connections.js';
 import { TamsClient } from './lib/tams.js';
 
@@ -7,6 +8,8 @@ import { TamsClient } from './lib/tams.js';
 export interface Services {
   tams?: TamsClient;
   strom?: StromClient;
+  /** Strom's event stream (one shared connection), for the replay's level meters. */
+  stromEvents?: StromEvents;
   /** OSC access token, handed to Strom so its media players can read the store. */
   oscAccessToken?: string;
   /** Encoder preference written into replay flows. */
@@ -16,11 +19,13 @@ export interface Services {
 }
 
 export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' | 'stromUrl' | 'stromAuthToken' | 'encoderPreference' | 'liveMarginMs'>): Services {
+  const strom = config.stromUrl ? new StromClient({ url: config.stromUrl, key: config.stromAuthToken }) : undefined;
   return {
     tams: config.tamsUrl && config.oscAccessToken
       ? new TamsClient({ url: config.tamsUrl, serviceId: DEFAULT_SERVICE_ID, accessToken: config.oscAccessToken })
       : undefined,
-    strom: config.stromUrl ? new StromClient({ url: config.stromUrl, key: config.stromAuthToken }) : undefined,
+    strom,
+    stromEvents: strom ? new StromEvents(strom) : undefined,
     oscAccessToken: config.oscAccessToken,
     encoderPreference: config.encoderPreference,
     liveMarginMs: config.liveMarginMs,

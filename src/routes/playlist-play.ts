@@ -69,7 +69,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   const error = z.object({ error: z.string() });
   const runners = new Map<string, Entry>();
   const keyOf = (groupId: string, player: string) => `${groupId}/${player}`;
-  const notConfigured = 'Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to play playlists and clips.';
+  const notConfigured = 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to play playlists and clips.';
 
   const statusOf = (e: Entry | undefined): Status => {
     if (!e) return { running: false };
@@ -128,7 +128,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     return null;
   };
 
-  const sourceOf = (client: TamsClient, streamId: string) => `tams+https://${client.host}/flows/${streamId}`;
+  const sourceOf = (client: TamsClient, streamId: string) => client.sourceOf(streamId);
   const busy = (groupId: string, player: string) => runners.get(keyOf(groupId, player))?.runner.status().state as RunnerStatus['state'] | undefined;
   const isBusy = (groupId: string, player: string) => { const st = busy(groupId, player); return st !== undefined && isActive(st); };
   /** A new clip or playlist replaces what the player is playing: a playlist run on it is stopped first, then the new one goes in. */

@@ -6,8 +6,20 @@ import { StromClient } from '../lib/strom.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
 import { buildServer } from '../server.js';
 
+import { TamsClient } from '../lib/tams.js';
+const osc = (host: string) => ({ authMode: 'osc' as const, sourceOf: (id: string) => `tams+https://${host}/flows/${id}` });
 const db = { server: { db: { get: async () => ({}) } }, docs: { config: { db: 'test' } } } as unknown as Db;
 const base = { apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' };
+
+describe('buildReplayFlow on a local gateway', () => {
+  it('uses tams+http and static auth for http://localhost:3500, and tams+https and osc for an OSC host', () => {
+    const local = new TamsClient({ url: 'http://localhost:3500', serviceId: 's' });
+    const members = [{ streamId: 'abc', label: 'A', key: 'a' }];
+    const props = (c: { authMode: 'osc' | 'static'; sourceOf(id: string): string }) => (buildReplayFlow({ groupId: 'g-1', name: 'R', members, screen: 'pgm' }, c).blocks as { properties: Record<string, unknown> }[]).map((b) => b.properties).filter((p) => p['mode'] === 'timeline');
+    for (const p of props(local)) expect(p).toMatchObject({ source: 'tams+http://localhost:3500/flows/abc', auth_mode: 'static' });
+    for (const p of props(osc('t.eyevinn-tams-gateway.auto.prod.osaas.io'))) expect(p).toMatchObject({ source: 'tams+https://t.eyevinn-tams-gateway.auto.prod.osaas.io/flows/abc', auth_mode: 'osc' });
+  });
+});
 
 describe('parseTimerange', () => {
   it('reads a range as epoch milliseconds', () => {
@@ -20,7 +32,7 @@ describe('parseTimerange', () => {
 
 describe('buildReplayFlow', () => {
   const req = { groupId: 'g-5696da24', name: 'Second replay', srtUri: 'srt://127.0.0.1:5031?mode=caller', members: [{ streamId: 'abc', label: 'Cam 1' }, { streamId: 'def', label: 'Cam 2' }] };
-  const flow = buildReplayFlow(req, 'tams.example');
+  const flow = buildReplayFlow(req, osc('tams.example'));
 
   it('has a player per stream, all in the group replay group, reading the store', () => {
     const players = flow.blocks.filter((b) => b['block_definition_id'] === 'builtin.media_player' && /^cam\d+$/.test(String(b['id'])));
@@ -81,7 +93,7 @@ describe('buildReplayFlow', () => {
     expect((out['properties'] as Record<string, unknown>)['srt_uri']).toBe(req.srtUri);
   });
   it('has no SRT output, no encoder for it and no queue when no output is given, and keeps the browser videos', () => {
-    const bare = buildReplayFlow({ ...req, srtUri: undefined }, 'tams.test', 'auto');
+    const bare = buildReplayFlow({ ...req, srtUri: undefined }, osc('tams.test'), 'auto');
     const ids = bare.blocks.map((b) => b['id']);
     expect(ids).not.toContain('srt_air');
     expect(ids).not.toContain('enc_air');
@@ -98,8 +110,8 @@ describe('buildReplayFlow', () => {
 
 describe('the PRV flow (ADR-0013)', () => {
   const members = [{ streamId: 'abc', label: 'Cam 1' }, { streamId: 'def', label: 'Cam 2' }];
-  const prv = buildReplayFlow({ groupId: prvGroupOf('g-5696da24'), name: 'Second replay', members, screen: 'prv' }, 'tams.example');
-  const pgm = buildReplayFlow({ groupId: 'g-5696da24', name: 'Second replay', srtUri: 'srt://127.0.0.1:5031?mode=caller', members }, 'tams.example');
+  const prv = buildReplayFlow({ groupId: prvGroupOf('g-5696da24'), name: 'Second replay', members, screen: 'prv' }, osc('tams.example'));
+  const pgm = buildReplayFlow({ groupId: 'g-5696da24', name: 'Second replay', srtUri: 'srt://127.0.0.1:5031?mode=caller', members }, osc('tams.example'));
   it('names its ids with the suffix, and the suffix comes off again', () => {
     expect(prvGroupOf('rs-1')).toBe('rs-1-prv');
     expect(isPrvGroup('rs-1-prv')).toBe(true);

@@ -29,7 +29,7 @@ export async function streamRoutes(app: FastifyInstance, opts: { services: Servi
     },
   }, async (req, reply) => {
     const tams = await opts.connections.clientFor(req.query.connection);
-    if (!tams) return reply.code(503).send({ error: req.query.connection ? 'That TAMS connection does not exist, or no OSC access token is set.' : 'Set TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to read a TAMS store.' });
+    if (!tams) return reply.code(503).send({ error: req.query.connection ? 'That TAMS connection does not exist, or it is an OSC gateway and no OSC access token is set.' : 'Set TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to read a TAMS store.' });
     try {
       return await listStreams(tams);
     } catch (err) {

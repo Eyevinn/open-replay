@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DocumentScope } from 'nano';
 import { isNotFound, type Db } from '../db/index.js';
 import type { Services } from '../services.js';
-import { TamsClient } from './tams.js';
+import { isOscHost, TamsClient } from './tams.js';
 
 /**
  * TAMS connections (ADR-0009): the stores Open Replay can read. The one the environment names is the Default connection, kept
@@ -34,6 +34,11 @@ export interface ConnectionView {
   createdAt: string | null;
 }
 
+/** A gateway on this machine or its network, where plain http is allowed (and no OSC token is sent). */
+function isLocalHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname.endsWith('.local');
+}
+
 /**
  * The normalised gateway URL when `raw` is an HTTPS address of an OSC gateway of `serviceId` (`<instance>.<service-id>.<region>.osaas.io`, any
  * region, no user info, query or fragment), else a reason it is refused. The backend sends its OSC token to this host, so any other host is refused.
@@ -45,10 +50,12 @@ export function gatewayUrlOf(raw: string, serviceId: string): { url: string } | 
   } catch {
     return { error: 'That is not a web address.' };
   }
-  if (u.protocol !== 'https:') return { error: 'The address must start with https://.' };
+  const local = u.protocol === 'http:' && isLocalHost(u.hostname);
+  if (u.protocol !== 'https:' && !local) return { error: 'The address must start with https://.' };
   if (u.username || u.password) return { error: 'The address must not hold a user name or password.' };
   if (u.search || u.hash) return { error: 'The address must not hold a query or a fragment.' };
   if (u.pathname !== '/' && u.pathname !== '') return { error: 'The address must be the gateway itself, without a path.' };
+  if (local) return { url: `${u.protocol}//${u.host}` };
   const labels = u.hostname.split('.');
   // <instance>.<service-id>.<at least one region label>.osaas.io
   const at = labels.indexOf(serviceId);
@@ -102,12 +109,13 @@ export class Connections {
   async clientFor(id: string | undefined): Promise<TamsClient | undefined> {
     if (!id || id === DEFAULT_CONNECTION_ID) return this.services.tams;
     const token = this.services.oscAccessToken;
-    if (!token) return undefined;
     const d = await this.load(id);
     if (!d) return undefined;
+    // An OSC gateway needs the OSC token; a local one does not.
+    if (!token && isOscHost(new URL(d.gatewayUrl).hostname)) return undefined;
     const cached = this.clients.get(id);
     if (cached && cached.url === d.gatewayUrl) return cached.client;
-    const client = new TamsClient({ url: d.gatewayUrl, serviceId: d.oscServiceId, accessToken: token });
+    const client = new TamsClient({ url: d.gatewayUrl, serviceId: d.oscServiceId, ...(token ? { accessToken: token } : {}) });
     this.clients.set(id, { url: d.gatewayUrl, client });
     return client;
   }

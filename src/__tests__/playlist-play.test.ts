@@ -63,7 +63,7 @@ async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (pa
   mockUrl = await mock.listen();
   const strom = new StromClient({ url: mockUrl, key: undefined });
   db = fakeDb();
-  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, tams: { host: 'gw.test', ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
+  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}`, ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
 }
 
 async function library(autoPlay = true) {
@@ -463,7 +463,7 @@ describe('a group with no running replay', () => {
   it('says to start it first', async () => {
     mock = new MockStrom();
     const strom = new StromClient({ url: await mock.listen(), key: undefined });
-    app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, fakeDb(), { strom, tams: { host: 'gw.test' } as TamsClient });
+    app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, fakeDb(), { strom, tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}` } as unknown as TamsClient });
     const { playlist } = await library();
     const res = await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } });
     expect(res.statusCode).toBe(409);

@@ -14,10 +14,10 @@ vi.mock('../lib/replay-live.js', async (orig) => {
 
 // ---- a TAMS store as a map of path -> answer; a path that is not in it answers 404, a value that is an Error is thrown ----
 
-const store = (answers: Record<string, unknown>): StoreReader & { host: string; calls: string[] } => {
+const store = (answers: Record<string, unknown>): StoreReader & { host: string; isOsc: boolean; authMode: string; sourceOf(id: string): string; calls: string[] } => {
   const calls: string[] = [];
   return {
-    host: 'tams.test',
+    host: 'tams.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://tams.test/flows/${id}`,
     calls,
     get: async <T,>(path: string): Promise<T> => {
       calls.push(path);

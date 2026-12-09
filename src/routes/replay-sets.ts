@@ -12,7 +12,7 @@ import { startReplayFlow } from './playback.js';
 
 const error = z.object({ error: z.string() });
 const idParams = z.object({ id: z.string().min(1) });
-const notReady = 'Set TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to read a TAMS store.';
+const notReady = 'Set TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to read a TAMS store.';
 
 function toApi(doc: ReplaySetDoc) {
   const { _id, _rev, type: _type, ...rest } = doc;
@@ -53,7 +53,7 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
     schema: { tags: ['replay-sets'], body: replaySetInput, response: { 201: replaySetSchema, 400: error, 503: error } },
   }, async (req, reply) => {
     const tams = await connections.clientFor(req.body.connectionId);
-    if (!tams) return reply.code(req.body.connectionId ? 400 : 503).send({ error: req.body.connectionId ? 'That TAMS connection does not exist, or no OSC access token is set.' : notReady });
+    if (!tams) return reply.code(req.body.connectionId ? 400 : 503).send({ error: req.body.connectionId ? 'That TAMS connection does not exist, or it is an OSC gateway and no OSC access token is set.' : notReady });
     const now = new Date().toISOString();
     const doc: ReplaySetDoc = { _id: `rs-${randomUUID().slice(0, 8)}`, type: 'replay-set', name: req.body.name, gateway: tams.host, selector: req.body.selector, cameras: req.body.cameras, ...(req.body.connectionId && req.body.connectionId !== 'default' ? { connectionId: req.body.connectionId } : {}), ...(req.body.outputUri ? { outputUri: req.body.outputUri } : {}), ...(req.body.saved ? {} : { saved: false }), createdAt: now, updatedAt: now };
     const saved = await docs.insert(doc);
@@ -134,11 +134,12 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
       response: { 200: z.object({ flowId: z.string(), cameras: z.array(z.object({ key: z.string(), label: z.string(), flowId: z.string() })) }), 404: error, 409: z.object({ error: z.string(), report: setReport }), 502: error, 503: error },
     },
   }, async (req, reply) => {
-    if (!strom || !oscAccessToken) return reply.code(503).send({ error: 'Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to run replays.' });
+    if (!strom) return reply.code(503).send({ error: 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to run replays.' });
     const set = await load(req.params.id);
     if (!set) return reply.code(404).send({ error: 'not found' });
     const tams = await storeOf(set);
-    if (!tams) return reply.code(503).send({ error: 'Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to run replays.' });
+    if (!tams) return reply.code(503).send({ error: 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to run replays.' });
+    if (tams.isOsc && !oscAccessToken) return reply.code(503).send({ error: 'Set OSC_ACCESS_TOKEN to run replays on an OSC gateway.' });
     let checked;
     try {
       checked = await checkSet(tams, set);

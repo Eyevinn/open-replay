@@ -220,7 +220,7 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
   const params = z.object({ groupId: z.string().min(1) });
   const error = z.object({ error: z.string() });
   const { strom, tams, oscAccessToken, encoderPreference, liveMarginMs } = opts.services;
-  const notReady = 'Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to run replays.';
+  const notReady = 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to run replays.';
   const failed = (err: unknown) => `Strom could not be reached: ${err instanceof Error ? err.message : String(err)}`;
 
   r.get('/groups/:groupId/playback', {
@@ -318,18 +318,18 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
   const { strom, oscAccessToken, encoderPreference } = services;
   const liveMarginMs = req.liveMarginMs ?? services.liveMarginMs;
   const tams = req.tams ?? services.tams;
-  if (!strom || !tams || !oscAccessToken) throw new Error('Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to run replays.');
+  if (!strom || !tams || (tams.isOsc && !oscAccessToken)) throw new Error('Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to run replays.');
   const before = await listFlows(strom);
   for (const id of [req.groupId, prvGroupOf(req.groupId)]) {
     const old = flowOf(before, id);
     if (old) await removeFlow(strom, old.id);
   }
   const start = async (groupId: string, screen: 'pgm' | 'prv', srtUri: string | undefined) => {
-    const flow = buildReplayFlow({ groupId, name: req.name, members: req.members, screen, ...(srtUri ? { srtUri } : {}) }, tams.host, encoderPreference);
+    const flow = buildReplayFlow({ groupId, name: req.name, members: req.members, screen, ...(srtUri ? { srtUri } : {}) }, tams, encoderPreference);
     const created = await strom.request('/api/flows', { method: 'POST', json: flow });
     const id = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
     if (!id) throw new Error(`Strom would not create the ${screen.toUpperCase()} replay: ${JSON.stringify(created.body).slice(0, 200)}`);
-    await strom.request(`/api/osc/pat/${id}`, { method: 'PUT', json: { pat: oscAccessToken } });
+    if (tams.isOsc) await strom.request(`/api/osc/pat/${id}`, { method: 'PUT', json: { pat: oscAccessToken } });
     const started = await strom.request(`/api/flows/${id}/start`, { method: 'POST' });
     if (!started.ok) throw new Error(`Strom would not start the ${screen.toUpperCase()} replay (${started.status}).`);
     // A new group starts paused at the first recorded segment. Put it on the live edge without waiting for a browser.

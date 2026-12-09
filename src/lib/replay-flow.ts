@@ -68,7 +68,7 @@ export const endpointOf = (groupId: string, kind: 'pgm' | 'strip') => `or-${grou
  */
 export type EncoderPreference = 'auto' | 'hardware' | 'software';
 
-export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderPreference: EncoderPreference = 'auto') {
+export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: string): string; authMode: 'osc' | 'static' }, encoderPreference: EncoderPreference = 'auto') {
   const group = replayGroupOf(req.groupId);
   const blocks: Record<string, unknown>[] = [];
   const links: { from: string; to: string }[] = [];
@@ -79,7 +79,7 @@ export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderP
       block_definition_id: 'builtin.media_player',
       name: m.label,
       // 25 fps is what the strip switcher runs at. A 50 or 60 fps source would otherwise push frames it discards into every consumer.
-      properties: { mode: 'timeline', group, source: `tams+https://${tamsHost}/flows/${m.streamId}`, auth_mode: 'osc', output_framerate: '25/1', audio: true },
+      properties: { mode: 'timeline', group, source: tams.sourceOf(m.streamId), auth_mode: tams.authMode, output_framerate: '25/1', audio: true },
       position: { x: 100, y: 80 + i * 160 },
     });
     links.push({ from: `cam${i + 1}:video_out`, to: `${STRIP_BLOCK}:video_in_${i}` }, { from: `cam${i + 1}:audio_out`, to: `${STRIP_BLOCK}:audio_in_${i}` });
@@ -92,7 +92,7 @@ export function buildReplayFlow(req: PlaybackRequest, tamsHost: string, encoderP
       id,
       block_definition_id: 'builtin.media_player',
       name: 'Clip',
-      properties: { mode: 'timeline', group: clipGroupOf(req.groupId, p), source: `tams+https://${tamsHost}/flows/${first.streamId}`, auth_mode: 'osc', output_framerate: '25/1', audio: true,
+      properties: { mode: 'timeline', group: clipGroupOf(req.groupId, p), source: tams.sourceOf(first.streamId), auth_mode: tams.authMode, output_framerate: '25/1', audio: true,
         // A clip player is not live: with the default (true), forward play after an uncue or a seek out of the cue could pull its group to live. It starts paused.
         follow_live: false },
       position: { x: 100, y: 80 + n * 160 },

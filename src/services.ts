@@ -2,7 +2,7 @@ import type { Config } from './config.js';
 import { StromClient } from './lib/strom.js';
 import { StromEvents } from './lib/strom-events.js';
 import { DEFAULT_SERVICE_ID } from './lib/tams-connections.js';
-import { TamsClient } from './lib/tams.js';
+import { isOscHost, TamsClient } from './lib/tams.js';
 
 /** What Open Replay talks to besides its own database. Each is optional; its routes answer 503 without it. */
 export interface Services {
@@ -21,8 +21,9 @@ export interface Services {
 export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' | 'stromUrl' | 'stromAuthToken' | 'encoderPreference' | 'liveMarginMs'>): Services {
   const strom = config.stromUrl ? new StromClient({ url: config.stromUrl, key: config.stromAuthToken }) : undefined;
   return {
-    tams: config.tamsUrl && config.oscAccessToken
-      ? new TamsClient({ url: config.tamsUrl, serviceId: DEFAULT_SERVICE_ID, accessToken: config.oscAccessToken })
+    // An OSC gateway needs the OSC token; a local one (http://localhost:3500) does not.
+    tams: config.tamsUrl && (config.oscAccessToken || !isOscHost(new URL(config.tamsUrl).hostname))
+      ? new TamsClient({ url: config.tamsUrl, serviceId: DEFAULT_SERVICE_ID, ...(config.oscAccessToken ? { accessToken: config.oscAccessToken } : {}) })
       : undefined,
     strom,
     stromEvents: strom ? new StromEvents(strom) : undefined,

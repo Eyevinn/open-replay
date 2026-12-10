@@ -178,7 +178,7 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping }: Tra
       <button type="button" onClick={() => jump(10_000)}>
         +10 s
       </button>
-      <button type="button" id="liveBtn" title="Back to live (Shift+Space)" disabled={isLive} onClick={goLive}>
+      <button type="button" id="liveBtn" className={isLive ? undefined : 'behind'} title="Back to live (Shift+Space)" disabled={isLive} onClick={goLive}>
         Back to live
       </button>
       {marks && (

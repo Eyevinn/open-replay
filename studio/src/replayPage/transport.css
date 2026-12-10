@@ -18,3 +18,6 @@
 .rp .rp-transport #markIn.set{background:var(--red);color:#fff}
 .rp .rp-transport #markOut{border-color:var(--teal);color:var(--teal);background:#1ec8c814}
 .rp .rp-transport #markOut:hover:not(:disabled){border-color:var(--teal)}
+/* Back to live (#84): amber frame, faint tint and text while behind live, like the "Paused" label on the window. */
+.rp .rp-transport #liveBtn.behind{border-color:var(--amber);color:var(--amber);background:#ffc53114}
+.rp .rp-transport #liveBtn.behind:hover:not(:disabled){border-color:var(--amber)}

@@ -103,6 +103,14 @@ describe('buttons', () => {
     expect(b.send).toHaveBeenCalledWith({ cmd: 'live' })
     expect(a.send).not.toHaveBeenCalled()
   })
+  it('Back to live carries the behind class only while behind live', () => {
+    const a = setup(LIVE())
+    expect(screen.getByText('Back to live').classList.contains('behind')).toBe(false)
+    a.again(PAUSED())
+    expect(screen.getByText('Back to live').classList.contains('behind')).toBe(true)
+    a.again(LIVE())
+    expect(screen.getByText('Back to live').classList.contains('behind')).toBe(false)
+  })
   it('play shows the pause icon while playing or live, the play icon while paused', () => {
     setup(LIVE())
     expect(document.querySelector('#playBtn [data-icon]')!.getAttribute('data-icon')).toBe('pause')

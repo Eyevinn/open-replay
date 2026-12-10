@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { replayStatus, type Mixer, type ReplayStatus } from './replayApi'
 
 type Running = Extract<ReplayStatus, { running: true }>
@@ -23,15 +23,25 @@ export interface Mixers {
 export function useMixerPoll(groupId: string, status: Running, everyMs = 3000): [Mixers, (m: Partial<Mixers>) => void] {
   const [mixers, setMixers] = useState<Mixers>({ pgm: status.mixer, prv: status.prv?.mixer ?? { program: null } })
   // A Take swaps which group each screen shows (ADR-0016): the screens' mixers are the other groups' now, so take them from the status at once.
+  // `epoch` counts what changes the mixers by itself (a Take, a cut of ours): a poll that began before it holds the old roles and is dropped.
+  const epoch = useRef(0)
   const onAir = status.onAir
   useEffect(() => {
+    epoch.current++
     setMixers({ pgm: status.mixer, prv: status.prv?.mixer ?? { program: null } })
   }, [onAir]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const id = setInterval(() => {
-      replayStatus(groupId).then((s) => s.running && setMixers({ pgm: s.mixer, prv: s.prv?.mixer ?? { program: null } }), () => {})
+      const began = epoch.current
+      replayStatus(groupId).then((s) => s.running && began === epoch.current && setMixers({ pgm: s.mixer, prv: s.prv?.mixer ?? { program: null } }), () => {})
     }, everyMs)
     return () => clearInterval(id)
   }, [groupId, everyMs])
-  return [mixers, (m) => setMixers((cur) => ({ ...cur, ...m }))]
+  return [
+    mixers,
+    (m) => {
+      epoch.current++
+      setMixers((cur) => ({ ...cur, ...m }))
+    },
+  ]
 }

@@ -5,7 +5,7 @@ import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
 import { flowIdOfSource, programFeeder, runPlayerFor } from '../replayPage/feeders'
 import { useViewScreens } from '../replayPage/viewScreens'
 import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
-import { prvGroupOf, replayStatus, type FlowStatus, type Mixer, type ReplayStatus } from '../lib/replayApi'
+import { prvGroupOf, replayStatus, type FlowStatus, type Mixer, type ReplayStatus, type Side } from '../lib/replayApi'
 import { moveStrip, takeReplay } from '../lib/replaySetsApi'
 import { guardedTake } from '../lib/takeGuard'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
@@ -32,12 +32,34 @@ export function RunningReplay({ groupId, title, panel, status, fallback, onStatu
 }
 
 /**
- * The players of one of a replay's flows (ADR-0013): the cameras' replay group, its clip player (in a group of its own), and
- * which of them feeds the flow's program now, from its strip switcher. PGM and PRV each have a set.
+ * The replay's four connections (ADR-0016), one per PHYSICAL group: the cameras of group a and of group b, and the clip player of each. They are
+ * made from the groups' own ids and live as long as the replay, so a Take (which only swaps which group each screen shows) creates, closes and
+ * reconnects nothing, and the group that becomes PGM or PRV already has its view. A screen picks its group's connections by its `side`.
  */
-function useFlowPlayers(flow: FlowStatus, mixer: Mixer) {
-  const client = useReplayClient({ baseUrl: flow.stromUrl, flowId: flow.flowId, group: flow.group })
-  const clientA = useOptionalReplayClient(flow.clipPlayers.some((c) => c.player === 'a') ? { baseUrl: flow.stromUrl, flowId: flow.flowId, group: `${flow.group}-a` } : null)
+function usePhysicalClients(pgm: FlowStatus, prv: FlowStatus) {
+  // A status without sides (a backend from before ADR-0016) has none to tell the groups apart by: PGM's flow is a, PRV's is b, as it always was.
+  const distinct = pgm.side !== prv.side
+  const sideOf = { pgm: distinct ? pgm.side : 'a', prv: distinct ? prv.side : 'b' } as Record<'pgm' | 'prv', Side>
+  const flows: Record<Side, FlowStatus> = { a: sideOf.pgm === 'a' ? pgm : prv, b: sideOf.pgm === 'b' ? pgm : prv }
+  const open = (f: FlowStatus, group: string) => ({ baseUrl: f.stromUrl, flowId: f.flowId, group })
+  const hasA = (f: FlowStatus) => f.clipPlayers.some((c) => c.player === 'a')
+  const cams = { a: useReplayClient(open(flows.a, flows.a.group)), b: useReplayClient(open(flows.b, flows.b.group)) }
+  const clips = {
+    a: useOptionalReplayClient(hasA(flows.a) ? open(flows.a, `${flows.a.group}-a`) : null),
+    b: useOptionalReplayClient(hasA(flows.b) ? open(flows.b, `${flows.b.group}-a`) : null),
+  }
+  return { sideOf, cams, clips }
+}
+type Physical = ReturnType<typeof usePhysicalClients>
+
+/**
+ * The players of one screen's flow (ADR-0013): the cameras' replay group, its clip player (in a group of its own), and which of them feeds the
+ * flow's program now, from its strip switcher. They are the connections of the group that holds the screen's role now, picked, not made.
+ */
+function screenPlayers(flow: FlowStatus, mixer: Mixer, phys: Physical, screen: 'pgm' | 'prv') {
+  const side = phys.sideOf[screen]
+  const client = phys.cams[side]
+  const clientA = phys.clips[side]
   const feeder = programFeeder(mixer, flow.clipPlayers)
   const clientFor = { cameras: client, a: clientA }
   const programClient = (feeder && clientFor[feeder]) || client
@@ -64,8 +86,9 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       { setBusy: setTaking, onError: (message) => toast(message) },
     )
   const mixer = mixers.pgm
-  const pgm = useFlowPlayers(status, mixers.pgm)
-  const prv = useFlowPlayers(prvStatus, mixers.prv)
+  const phys = usePhysicalClients(status, prvStatus)
+  const pgm = screenPlayers(status, mixers.pgm, phys, 'pgm')
+  const prv = screenPlayers(prvStatus, mixers.prv, phys, 'prv')
   const { client, programClient } = pgm
   const view = useReplayView(client)
   const prvView = useReplayView(prv.client)

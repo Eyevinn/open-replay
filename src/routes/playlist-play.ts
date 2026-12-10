@@ -220,7 +220,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     }
     // Straight to this screen's bus of the switcher, as a cut.
     // The cameras stay live: the clips play on the clip player while the strip shows the game.
-    if (req.body.program) await cutToInput(strom, found.flow, found.roles, found.input, { follow: false }).catch(() => undefined);
+    if (req.body.program) await cutToInput(strom, found.flow, found.roles, found.input, { follow: false }).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'playlist: could not cut the clip player to its screen'));
     const entry = { runner, playlistId: req.body.playlistId, skipped };
     runners.set(keyOf(groupId, player), entry);
     return statusOf(entry);
@@ -335,7 +335,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         await link.setAudio(clip['audio'] !== false).catch(() => undefined);
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
-      if (req.body.program) await cutToInput(strom, found.flow, found.roles, found.input);
+      // A cued clip is not shown yet: the strip stays live until it plays or is paused (Strom's `live_while_held`).
+      if (req.body.program) await cutToInput(strom, found.flow, found.roles, found.input, { liveWhileHeld: true });
       // A switched angle keeps playing by itself; a new cue starts here.
       if (play && !sameClip) await link.play(speed);
     } catch (err) {

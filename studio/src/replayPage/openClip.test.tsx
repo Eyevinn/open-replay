@@ -308,7 +308,7 @@ describe('closing', () => {
     send.mockClear()
     fireEvent.click(screen.getByText('Back to live'))
     await flush()
-    expect(cmds(send).map((c) => c.cmd)).toEqual(['uncue', 'live'])
+    expect(cmds(send).map((c) => c.cmd)).toEqual(['uncue', 'unfollow', 'live'])
     expect(handled!.open).toBeNull()
   })
   it('a mark more than 2 s outside leaves the clip, one inside keeps it', async () => {

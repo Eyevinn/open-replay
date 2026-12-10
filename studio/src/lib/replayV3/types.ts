@@ -38,6 +38,8 @@ export type Command =
   | { cmd: 'end' }
   | { cmd: 'mark'; label?: string; at?: Target }
   | { cmd: 'follow_live'; on: boolean }
+  /** Let go of the clip player this group follows. Refused (`conflict`) when it follows nothing, which is the state wanted. */
+  | { cmd: 'unfollow' }
 
 export type TimeDomain = 'tai' | 'unanchored' | 'unknown'
 export type Readiness = 'indexing' | 'warming' | 'ready'

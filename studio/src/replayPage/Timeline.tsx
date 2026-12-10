@@ -10,6 +10,7 @@ import { useOutputSettings } from './useOutputSettings'
 import { lenOf } from './viewerText'
 import { barWin, clockAt, flagSides, percentOf, timeAt, WINDOW_CHOICES, type ClipWindow } from './timelineMath'
 import { DEFAULT_LIVE_MARGIN_MS, positionOf, setScrubbing } from './position'
+import { TimeJump } from './TimeJump'
 import { loadWindow, saveWindow } from './timelinePrefs'
 import './timeline.css'
 
@@ -173,6 +174,17 @@ export function Timeline({ client, view, clip: clipProp = null, entry = null, ma
 
   return (
     <div className="rp-scrub">
+      <TimeJump
+        clock={known && start ? frameClock(start.utc, tMs, view.grid.outputFrameNs ? view.grid.outputFrameNs / 1e6 : 40) : '--:--:--:--'}
+        startUtc={start?.utc ?? null}
+        liveMs={liveMs}
+        known={known}
+        jump={(ms) => {
+          setHold({ ms, key: cursorKey }) // the knob stays on the jump until the cursor moves
+          seek(ms, 0) // the first frame of that second, paused
+        }}
+      />
+      <div className="rp-barcol">
       <span id="barL">{known && start ? clockAt(start.utc, w[0]) : '--:--:--'}</span>
       <div id="bar" className={`rp-bar${off ? ' off' : ''}`} ref={bar} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <div className="track" />
@@ -266,6 +278,7 @@ export function Timeline({ client, view, clip: clipProp = null, entry = null, ma
             })
           : null}
         <div className="head" style={{ left: `${pct}%` }} />
+      </div>
       </div>
       <span id="barR">{known && start ? clockAt(start.utc, w[1]) : '--:--:--'}</span>
       <select id="winSel" aria-label="Timeline window" title="How much time the timeline shows" value={winS} onChange={(e) => pick(e.target.value, e.target)}>

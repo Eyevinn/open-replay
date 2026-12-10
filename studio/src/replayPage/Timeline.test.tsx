@@ -161,3 +161,75 @@ describe('the window menu', () => {
     expect(document.activeElement).not.toBe(sel)
   })
 })
+
+describe('the playhead time field (#88)', () => {
+  const field = () => document.getElementById('barT') as HTMLInputElement
+  const type = (digits: string) => {
+    act(() => field().focus())
+    fireEvent.change(field(), { target: { value: digits } })
+  }
+  const shown = () => document.querySelector('.tj-text')!.textContent
+  const sends = (send: ReturnType<typeof vi.fn>) => send.mock.calls.map((c) => c[0])
+
+  it('shows the playhead as HH:MM:SS:FF and the window start as a small label', () => {
+    setup(viewAt(3600))
+    expect(shown()).toBe('13:00:00:00')
+    expect(document.getElementById('barL')!.textContent).toBe('12:50:00')
+  })
+  it('typing 1235 shows 12:35 and a grey :00; Enter seeks to 12:35:00 paused', () => {
+    const { send } = setup(viewAt(3600))
+    type('1235')
+    expect(document.querySelector('.tj .typed')!.textContent).toBe('12:35')
+    expect(document.querySelector('.tj .rest')!.textContent).toBe(':00')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(sends(send)).toEqual([{ cmd: 'seek', to: { t: ns(2100) }, speed: 0 }])
+  })
+  it('with seconds, 124510 jumps to the first frame of that second, paused', () => {
+    const { send } = setup(viewAt(3600))
+    type('124510') // 2710 s after the start
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(sends(send)).toEqual([{ cmd: 'seek', to: { t: ns(2710) }, speed: 0 }])
+    expect(document.querySelector('.tj.editing')).toBeNull()
+  })
+  it('hours and minutes only mean zero seconds', () => {
+    const { send } = setup(viewAt(3600))
+    type('1245')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(sends(send)).toEqual([{ cmd: 'seek', to: { t: ns(2700) }, speed: 0 }])
+  })
+  it('Esc and clicking outside cancel and send nothing', () => {
+    const { send } = setup(viewAt(3600))
+    type('1245')
+    fireEvent.keyDown(field(), { key: 'Escape' })
+    expect(document.querySelector('.tj.editing')).toBeNull()
+    expect(shown()).toBe('13:00:00:00')
+    type('1245')
+    fireEvent.blur(field())
+    expect(document.querySelector('.tj.editing')).toBeNull()
+    expect(send).not.toHaveBeenCalled()
+  })
+  it('a time before the start or after live sends nothing and shows Not recorded in edit mode', () => {
+    const { send } = setup(viewAt(3600))
+    type('1159') // before the start at 12:00:00
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(screen.getByText('Not recorded')).toBeTruthy()
+    expect(document.querySelector('.tj.bad.editing')).not.toBeNull()
+    type('1330') // after the live point at 13:00:00
+    expect(screen.queryByText('Not recorded')).toBeNull() // typing clears it
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(screen.getByText('Not recorded')).toBeTruthy()
+    expect(send).not.toHaveBeenCalled()
+  })
+  it('an impossible time shows the same error', () => {
+    const { send } = setup(viewAt(3600))
+    type('1275')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(screen.getByText('Not recorded')).toBeTruthy()
+    expect(send).not.toHaveBeenCalled()
+  })
+  it('takes digits only', () => {
+    setup(viewAt(3600))
+    type('12:4x5')
+    expect(document.querySelector('.tj .typed')!.textContent).toBe('12:45')
+  })
+})

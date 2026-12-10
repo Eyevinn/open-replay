@@ -94,3 +94,14 @@ body.rp-lock{overflow:hidden}
 .rp .a-pl #cuePl:not(.on){border-color:var(--rp-screen)}
 .rp .a-pl #playPl{background:var(--rp-screen);border-color:var(--rp-screen);color:var(--rp-screen-text)}
 .rp .a-pl .more[data-a="play"]{margin-left:14px}
+/* The timeline, the speed fader and the transport buttons carry the active screen's colour too (the screen the playhead belongs to). */
+.rp[data-screen] .rp-bar:not(.off) .fill{background:var(--rp-screen)}
+.rp[data-screen] #fader .fil{background:var(--rp-screen)}
+.rp[data-screen] #fader .fil.over{background:linear-gradient(to top,var(--rp-screen) 0 75%,var(--amber))}
+.rp[data-screen] #fader .tk.on{background:var(--rp-screen)}
+.rp[data-screen] #fader .tk.on span{color:var(--rp-screen)}
+.rp[data-screen] .rp-transport .play{background:var(--rp-screen);border-color:var(--rp-screen);color:var(--rp-screen-text)}
+.rp[data-screen] .rp-transport .play:hover:not(:disabled){border-color:var(--rp-screen)}
+.rp[data-screen] .rp-transport > button:not(.play){border-color:var(--rp-screen);color:var(--rp-screen)}
+.rp[data-screen] .rp-transport > button:not(.play):hover:not(:disabled){background:color-mix(in srgb,var(--rp-screen) 18%,transparent)}
+.rp[data-screen] .rp-transport > button:not(.play):disabled{border-color:var(--line,#3a3f47);color:inherit}

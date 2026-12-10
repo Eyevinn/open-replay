@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { SW, switcherInput } from './switcher.js';
+
+export { SW };
 
 /** The two groups of a replay flow (ADR-0016): `a` is the group named `studio-<id>`, `b` the one named `studio-<id>-prv`. Which of them is on air (PGM) is a role, kept by `onAir`. */
 export type Side = 'a' | 'b';
@@ -15,7 +18,7 @@ export interface PlaybackRequest {
   /** Where the program goes, an SRT address such as srt://127.0.0.1:5031?mode=caller. Without one the flow has no SRT output and no encoder for it. */
   srtUri?: string;
   members: PlaybackMember[];
-  /** The group on air to start with (ADR-0016): `busP` takes its program, `busV` the other's. `a` when left out. */
+  /** The group on air to start with (ADR-0016): the switcher's program starts on its first camera, preview on the other group's. `a` when left out. */
   onAir?: Side;
 }
 
@@ -41,29 +44,21 @@ export const groupIdOfSide = (baseId: string, side: Side) => (side === 'a' ? bas
  */
 export type ClipPlayer = 'a';
 export const CLIP_PLAYERS: ClipPlayer[] = ['a'];
-/** The block ids of one group: `cama1`, `cama2`, ... for its cameras (`camb1` for group b), `clipa`, `ssa`. */
+/** The block ids of one group: `cama1`, `cama2`, ... for its cameras (`camb1` for group b), `clipa`. */
 export const cameraBlockOf = (side: Side, index: number) => `cam${side}${index + 1}`;
 export const clipBlockOf = (side: Side) => `clip${side}`;
-export const stripBlockOf = (side: Side) => `ss${side}`;
-export const stripEncOf = (side: Side) => `enc_strip_${side}`;
-export const stripWhepOf = (side: Side) => `whep_strip_${side}`;
+/** The ONE switcher of the flow, its strip encoder and its strip WHEP (the strip follows the screen the Studio views, see `switcher.ts`). */
+export const STRIP_ENC = 'enc_strip';
+export const STRIP_WHEP = 'whep_strip';
 export const clipGroupOf = (groupId: string, p: ClipPlayer) => `${replayGroupOf(groupId)}-${p}`;
 /** A camera's block id. A replay of the older layouts (ADR-0013) had `cam1`, `cam2`, ...: still recognised, so a status can say it is outdated. The clip player is not a camera. */
 export const isCameraBlock = (id: string | undefined) => /^cam[ab]?\d+$/.test(id ?? '');
 /** The group a camera block belongs to, or null for one of the older layouts that has no letter. */
 export const sideOfCameraBlock = (id: string | undefined): Side | null => (/^cam([ab])\d+$/.exec(id ?? '')?.[1] as Side | undefined) ?? null;
-/** The strip switcher input of a clip player: after the N cameras. It is on program only: it is not in the strip. */
-export const clipInputOf = (cameras: number, p: ClipPlayer) => cameras + CLIP_PLAYERS.indexOf(p);
 /** The most cameras a replay can have: the strip is 1 or 2 rows of up to 5 tiles. */
 export const MAX_CAMERAS = 10;
 
-/** The final switches (ADR-0016): `busP` feeds the program (WHEP and SRT), `busV` the preview. Input 0 is group a's program, input 1 group b's. They are fixed: a Take changes what they select. */
-export const BUS_PGM = 'busP';
-export const BUS_PRV = 'busV';
 export type Screen = 'pgm' | 'prv';
-export const busOf = (screen: Screen) => (screen === 'pgm' ? BUS_PGM : BUS_PRV);
-/** The input of a bus that takes a group's program. */
-export const busInputOf = (side: Side) => (side === 'a' ? 0 : 1);
 
 /** The ids of the level meters on the program's and the preview's audio, and how often they report, in ms. */
 export const METER_PGM = 'meter_pgm';
@@ -76,16 +71,17 @@ export const TILE_WIDTH = 480;
 export const TILE_HEIGHT = 270;
 export const stripColumns = (cameras: number) => (cameras <= 4 ? cameras : cameras <= 8 ? 4 : 5);
 
-/** The WHEP endpoint of the replay's program (`pgm`, `busP`), of its preview (`prv`, `busV`), or of the strip of one group (`strip-a`, `strip-b`). `groupId` is the replay's id. */
-export type EndpointKind = 'pgm' | 'prv' | 'strip-a' | 'strip-b';
+/** The WHEP endpoint of the replay's program (`pgm`, the switcher's `pgm_out`), of its preview (`prv`, its `prv_out`) or of its one strip (`strip`). `groupId` is the replay's id. */
+export type EndpointKind = 'pgm' | 'prv' | 'strip';
 export const endpointOf = (groupId: string, kind: EndpointKind) => `or-${baseGroupOf(groupId).replace(/[^a-z0-9]/gi, '').slice(-10)}-${kind}`;
 
 /**
- * The Strom flow of a replay (ADR-0016): two groups, `a` and `b`, each with a media player per camera, one clip player and a strip switcher
- * (`ssa`, `ssb`) that tiles the cameras side by side into one strip picture (one WHEP video for the browser) and cuts one input to its program.
- * The clip player is an input of the program only, so a clip never shows in the strip. The two final switches `busP` and `busV` take both
- * groups' programs; `busP` goes out as WHEP video for the browser and, when `srtUri` is set, over SRT, `busV` as WHEP video for the preview.
- * Audio hangs off each bus's audio out (ADR-0015). `encoderPreference` is passed to every encoder.
+ * The Strom flow of a replay: ONE flow, ONE switcher `sw` (a `builtin.strip_switcher` with `buses: 2`, owner's layout of 2026-12-10).
+ * Inputs, in this order: the cameras of group a (0..N-1), the cameras of group b (N..2N-1), the clip player of a (2N), the clip player of b (2N+1).
+ * Each group has a media player per camera and one clip player; their `follow` wiring is per group. `sw` has two buses: `pgm_out` (program, to the
+ * program encoder, WHEP and SRT) and `prv_out` (preview, to its encoder and WHEP), and ONE strip (`strip_out`) of N tiles, with `strip_sets: 2`:
+ * set 0 shows the cameras of group a, set 1 those of group b, and the backend moves `strip_set` to follow the screen the Studio views.
+ * Audio hangs off `audio_pgm_out` and `audio_prv_out` (ADR-0015). `encoderPreference` is passed to every encoder.
  */
 export type EncoderPreference = 'auto' | 'hardware' | 'software';
 
@@ -99,23 +95,24 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
   SIDES.forEach((side, s) => {
     const groupId = groupIdOfSide(base, side);
     const group = replayGroupOf(groupId);
-    const ss = stripBlockOf(side);
     const y0 = s * 900;
     req.members.forEach((m, i) => {
       const id = cameraBlockOf(side, i);
+      const input = switcherInput(side, i, n)!;
       blocks.push({
         id,
         block_definition_id: 'builtin.media_player',
         name: m.label,
-        // 25 fps is what the strip switcher runs at. A 50 or 60 fps source would otherwise push frames it discards into every consumer.
+        // 25 fps is what the switcher runs at. A 50 or 60 fps source would otherwise push frames it discards into every consumer.
         properties: { mode: 'timeline', group, source: tams.sourceOf(m.streamId), auth_mode: tams.authMode, output_framerate: '25/1', audio: true },
         position: { x: 100, y: y0 + 80 + i * 160 },
       });
-      links.push({ from: `${id}:video_out`, to: `${ss}:video_in_${i}` }, { from: `${id}:audio_out`, to: `${ss}:audio_in_${i}` });
+      links.push({ from: `${id}:video_out`, to: `${SW}:video_in_${input}` }, { from: `${id}:audio_out`, to: `${SW}:audio_in_${input}` });
     });
     // The clip player. A new group starts paused, and a clip is cued onto it later, so the source here is only a place to start: the first camera.
     CLIP_PLAYERS.forEach((p) => {
       const id = clipBlockOf(side);
+      const input = switcherInput(side, n, n)!;
       blocks.push({
         id,
         block_definition_id: 'builtin.media_player',
@@ -125,30 +122,22 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
           follow_live: false },
         position: { x: 100, y: y0 + 80 + n * 160 },
       });
-      links.push({ from: `${id}:video_out`, to: `${ss}:video_in_${clipInputOf(n, p)}` }, { from: `${id}:audio_out`, to: `${ss}:audio_in_${clipInputOf(n, p)}` });
+      links.push({ from: `${id}:video_out`, to: `${SW}:video_in_${input}` }, { from: `${id}:audio_out`, to: `${SW}:audio_in_${input}` });
     });
-    blocks.push(
-      // The cameras are inputs 0..n-1 and in the strip; the clip player is input n, on program only. Input 0 is on program to start with.
-      { id: ss, block_definition_id: 'builtin.strip_switcher', name: `Strip ${side.toUpperCase()}`,
-        properties: { num_inputs: n + CLIP_PLAYERS.length, strip_inputs: n, columns: stripColumns(n), tile_width: TILE_WIDTH, tile_height: TILE_HEIGHT, program: 0, pgm_framerate: '25/1', pgm_resolution: '1280x720', strip_framerate: '25/1', audio: true },
-        position: { x: 400, y: y0 + 160 } },
-      // One encode for each group's whole strip, for the operator's browser: not one per camera.
-      { id: stripEncOf(side), block_definition_id: 'builtin.videoenc', name: `Enc strip ${side.toUpperCase()}`, properties: { encoder_preference: encoderPreference, bitrate: 6000 }, position: { x: 700, y: y0 + 120 } },
-      { id: stripWhepOf(side), block_definition_id: 'builtin.whep_output', name: `Strip ${side.toUpperCase()} WHEP`, properties: { num_audio_tracks: 0, endpoint_id: endpointOf(base, side === 'a' ? 'strip-a' : 'strip-b') }, position: { x: 950, y: y0 + 120 } },
-    );
-    links.push({ from: `${ss}:strip_out`, to: `${stripEncOf(side)}:video_in` }, { from: `${stripEncOf(side)}:encoded_out`, to: `${stripWhepOf(side)}:video_in` });
-    // Each group's program goes to both buses, with its audio.
-    for (const bus of [BUS_PGM, BUS_PRV]) {
-      links.push({ from: `${ss}:pgm_out`, to: `${bus}:video_in_${busInputOf(side)}` }, { from: `${ss}:audio_pgm_out`, to: `${bus}:audio_in_${busInputOf(side)}` });
-    }
   });
-  const busProps = (program: number) => ({ num_inputs: 2, strip_inputs: 2, columns: 2, tile_width: 160, tile_height: 90, program, pgm_framerate: '25/1', pgm_resolution: '1280x720', strip_framerate: '25/1', audio: true });
+  const other = onAir === 'a' ? 'b' : 'a';
   blocks.push(
-    // The final switches. `busP` starts on the group on air, `busV` on the other; the backend sets and checks them again once the flow plays.
-    { id: BUS_PGM, block_definition_id: 'builtin.strip_switcher', name: 'Program bus', properties: busProps(busInputOf(onAir)), position: { x: 1000, y: 300 } },
-    { id: BUS_PRV, block_definition_id: 'builtin.strip_switcher', name: 'Preview bus', properties: busProps(busInputOf(onAir === 'a' ? 'b' : 'a')), position: { x: 1000, y: 1200 } },
+    // The one switcher. Program starts on the first camera of the group on air, preview on the first camera of the other; the backend sets and checks them once the flow plays.
+    { id: SW, block_definition_id: 'builtin.strip_switcher', name: 'Switcher',
+      properties: { num_inputs: 2 * n + 2, strip_inputs: n, strip_sets: 2, buses: '2', columns: stripColumns(n), tile_width: TILE_WIDTH, tile_height: TILE_HEIGHT,
+        program: switcherInput(onAir, 0, n), preview: switcherInput(other, 0, n), strip_set: onAir === 'a' ? 0 : 1,
+        pgm_framerate: '25/1', pgm_resolution: '1280x720', strip_framerate: '25/1', audio: true },
+      position: { x: 400, y: 700 } },
+    // One encode of the strip for the operator's browser: not one per camera.
+    { id: STRIP_ENC, block_definition_id: 'builtin.videoenc', name: 'Enc strip', properties: { encoder_preference: encoderPreference, bitrate: 6000 }, position: { x: 700, y: 120 } },
+    { id: STRIP_WHEP, block_definition_id: 'builtin.whep_output', name: 'Strip WHEP', properties: { num_audio_tracks: 0, endpoint_id: endpointOf(base, 'strip') }, position: { x: 950, y: 120 } },
     { id: 'enc_pgm', block_definition_id: 'builtin.videoenc', name: 'Enc program', properties: { encoder_preference: encoderPreference, bitrate: 3000 }, position: { x: 1300, y: 500 } },
-    // Audio is on the buses only (ADR-0015, ADR-0016): Opus for the browser, AAC for SRT. The strips are video only.
+    // Audio is on the buses only (ADR-0015): Opus for the browser, AAC for SRT. The strip is video only.
     // The level meters (Strom's `builtin.meter`, inline). Their MeterData events carry the block id as `element_id`.
     { id: METER_PGM, block_definition_id: 'builtin.meter', name: 'Program meter', properties: { interval: METER_INTERVAL_MS }, position: { x: 1150, y: 560 } },
     { id: 'aenc_pgm', block_definition_id: 'builtin.audioenc', name: 'Audio enc program', properties: { codec: 'opus' }, position: { x: 1300, y: 560 } },
@@ -165,7 +154,7 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
       { id: 'srt_air', block_definition_id: 'builtin.mpegtssrt_output', name: 'SRT out', properties: { latency: 200, num_audio_tracks: 1, num_video_tracks: 1, srt_uri: req.srtUri }, position: { x: 1550, y: 420 } },
     );
     links.push(
-      { from: `${BUS_PGM}:pgm_out`, to: 'q_air:sink' },
+      { from: `${SW}:pgm_out`, to: 'q_air:sink' },
       { from: 'q_air:src', to: 'enc_air:video_in' },
       { from: 'enc_air:encoded_out', to: 'srt_air:video_in' },
       { from: `${METER_PGM}:audio_out`, to: 'aenc_air:audio_in' },
@@ -173,17 +162,20 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
     );
   }
   links.push(
+    // The one strip: the cameras of the group the Studio views (`strip_set`), one encode, one WHEP.
+    { from: `${SW}:strip_out`, to: `${STRIP_ENC}:video_in` },
+    { from: `${STRIP_ENC}:encoded_out`, to: `${STRIP_WHEP}:video_in` },
     // The same program picture for the browser, from its own lower-bitrate encoder: the SRT encoder is untouched.
-    { from: `${BUS_PGM}:pgm_out`, to: 'enc_pgm:video_in' },
+    { from: `${SW}:pgm_out`, to: 'enc_pgm:video_in' },
     { from: 'enc_pgm:encoded_out', to: 'whep_pgm:video_in' },
     // The program's audio goes through the level meter on its way to both encoders: the block is inline (audio_in to audio_out) and fans out like pgm_out.
-    { from: `${BUS_PGM}:audio_pgm_out`, to: `${METER_PGM}:audio_in` },
+    { from: `${SW}:audio_pgm_out`, to: `${METER_PGM}:audio_in` },
     { from: `${METER_PGM}:audio_out`, to: 'aenc_pgm:audio_in' },
     { from: 'aenc_pgm:encoded_out', to: 'whep_pgm:audio_in' },
     // The preview bus: its own encoders, WHEP and meter.
-    { from: `${BUS_PRV}:pgm_out`, to: 'enc_prv:video_in' },
+    { from: `${SW}:prv_out`, to: 'enc_prv:video_in' },
     { from: 'enc_prv:encoded_out', to: 'whep_prv:video_in' },
-    { from: `${BUS_PRV}:audio_pgm_out`, to: `${METER_PRV}:audio_in` },
+    { from: `${SW}:audio_prv_out`, to: `${METER_PRV}:audio_in` },
     { from: `${METER_PRV}:audio_out`, to: 'aenc_prv:audio_in' },
     { from: 'aenc_prv:encoded_out', to: 'whep_prv:audio_in' },
   );

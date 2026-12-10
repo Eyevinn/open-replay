@@ -1,11 +1,11 @@
-import { BUS_PGM, BUS_PRV, busInputOf, type Side } from './replay-flow.js';
-import { otherSide } from './roles.js';
-import type { StromClient } from './strom.js';
+import type { Side } from './replay-flow.js';
+import { limits, onAirOfProgram, readSwitcher, readSwitcherOrThrow, setSwitcher, stripSetOf, switcherInput, type SwitcherState } from './switcher.js';
+import { StromTimeoutError, type StromClient } from './strom.js';
 
 /**
- * The bus switches of a replay flow (ADR-0016). `busP` and `busV` are strip switchers with two inputs, input 0 the program of group a and
- * input 1 the program of group b. A cut is a `program` property set on the block. Strom has no call that sets two blocks at once, so a Take sends
- * the two calls together; the spike measured them 0.14 to 1.1 ms apart (3.3 ms at worst), inside one frame at 25 fps.
+ * Starting a replay and the Take, on the one switcher `sw` (see `switcher.ts` for the input order and for how `onAir` is derived). Every call to
+ * Strom here has a request timeout, and `serialised` has one for the work as a whole, so a Strom that hangs (a previous version deadlocked
+ * on its second Take) gives a 502 and leaves the replay usable.
  */
 
 export interface Timing {
@@ -17,44 +17,13 @@ export interface Timing {
 export const START_TIMING: Timing = { timeoutMs: 60_000, pollMs: 500 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const propsPath = (flowId: string, bus: string) => `/api/flows/${flowId}/blocks/${bus}/properties`;
-
-/** The input a bus has on program, or null when Strom would not say. */
-export async function readBus(strom: StromClient, flowId: string, bus: string): Promise<number | null> {
-  const r = await strom.request(propsPath(flowId, bus)).catch(() => null);
-  const program = (r?.body['properties'] as Record<string, unknown> | undefined)?.['program'];
-  return r?.ok && typeof program === 'number' ? program : null;
-}
-
-async function cutBus(strom: StromClient, flowId: string, bus: string, input: number): Promise<void> {
-  const r = await strom.request(propsPath(flowId, bus), { method: 'PATCH', json: { properties: { program: input } } });
-  if (!r.ok) throw new Error(`Strom would not cut ${bus} (${r.status}): ${JSON.stringify(r.body).slice(0, 160)}`);
-}
-
-/** Put the group `onAir` on `busP` and the other group on `busV`: the two calls go out together. Throws when either is refused; the other may have been done. */
-export async function setBuses(strom: StromClient, flowId: string, onAir: Side): Promise<void> {
-  const results = await Promise.allSettled([
-    cutBus(strom, flowId, BUS_PGM, busInputOf(onAir)),
-    cutBus(strom, flowId, BUS_PRV, busInputOf(otherSide(onAir))),
-  ]);
-  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-  if (failed) throw failed.reason instanceof Error ? failed.reason : new Error(String(failed.reason));
-}
-
-/** Which group each bus shows now, or null for a bus Strom would not answer for. */
-export async function readBuses(strom: StromClient, flowId: string): Promise<{ pgm: number | null; prv: number | null }> {
-  const [pgm, prv] = await Promise.all([readBus(strom, flowId, BUS_PGM), readBus(strom, flowId, BUS_PRV)]);
-  return { pgm, prv };
-}
-
-export const busesShow = (buses: { pgm: number | null; prv: number | null }, onAir: Side) => buses.pgm === busInputOf(onAir) && buses.prv === busInputOf(otherSide(onAir));
 
 /** Wait until the flow's pipeline is playing. Throws when it is not within the time. A property set before that does not stick (spike, 2026-12-10). */
 export async function waitPlaying(strom: StromClient, flowId: string, timing: Timing = START_TIMING): Promise<void> {
   const deadline = Date.now() + timing.timeoutMs;
   let last = 'not listed';
   for (;;) {
-    const r = await strom.request('/api/flows').catch(() => null);
+    const r = await strom.request('/api/flows', { timeoutMs: limits.requestMs }).catch(() => null);
     const flow = (r?.body['flows'] as { id: string; gst_state?: string }[] | undefined)?.find((f) => f.id === flowId);
     if (flow) {
       last = flow.gst_state ?? 'unknown';
@@ -65,44 +34,72 @@ export async function waitPlaying(strom: StromClient, flowId: string, timing: Ti
   }
 }
 
-/** Set the buses for the group on air and read them back, again until they show it: right after a start the first calls may not stick. Throws when they never do. */
-export async function settleBuses(strom: StromClient, flowId: string, onAir: Side, timing: Timing = START_TIMING): Promise<void> {
+/** What the switcher is put to at the start: the group on air's first camera on program, the other group's on preview, and the strip on the group on air. */
+export function startingSwitcher(onAir: Side, cameras: number): { program: number; preview: number; strip_set: number } {
+  const other: Side = onAir === 'a' ? 'b' : 'a';
+  return { program: switcherInput(onAir, 0, cameras)!, preview: switcherInput(other, 0, cameras)!, strip_set: stripSetOf(onAir) };
+}
+
+const shows = (state: SwitcherState | null, want: { program: number; preview: number; strip_set: number }) => state !== null && state.program === want.program && state.preview === want.preview && state.stripSet === want.strip_set;
+
+/**
+ * Set the switcher in one call and read it back, again until it shows what was asked: right after a start the first call may not stick. Throws
+ * when it never does within the time.
+ */
+export async function settleSwitcher(strom: StromClient, flowId: string, onAir: Side, cameras: number, timing: Timing = START_TIMING): Promise<void> {
+  const want = startingSwitcher(onAir, cameras);
   const deadline = Date.now() + timing.timeoutMs;
   for (;;) {
-    if (busesShow(await readBuses(strom, flowId), onAir)) return;
-    await setBuses(strom, flowId, onAir).catch(() => undefined);
-    if (busesShow(await readBuses(strom, flowId), onAir)) return;
-    if (Date.now() >= deadline) throw new Error('Strom would not set the program and preview buses of the replay.');
+    await setSwitcher(strom, flowId, want, limits.requestMs).catch(() => undefined);
+    if (shows(await readSwitcher(strom, flowId, limits.requestMs), want)) return;
+    if (Date.now() >= deadline) throw new Error('Strom would not set the program, preview and strip of the replay.');
     await sleep(timing.pollMs);
   }
 }
 
-/** Takes of one replay run one at a time: a second waits for the first (it is a real second Take, not merged into it). */
+/** Run `work`, but give up on waiting for it after `ms` (the work itself cannot be cancelled). */
+export function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new StromTimeoutError(`${what} did not finish within ${Math.round(ms / 1000)} s.`)), ms); });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Work on one replay (a Take, a strip move) runs one at a time: a second waits for the first. Each piece of work is cut off after `timeoutMs`
+ * (the time it runs, not the time it waits), so a hung one frees the queue for the next and is answered with an error.
+ */
 const queues = new Map<string, Promise<unknown>>();
-export function serialised<T>(key: string, work: () => Promise<T>): Promise<T> {
-  const run = (queues.get(key) ?? Promise.resolve()).then(work, work);
+export function serialised<T>(key: string, work: () => Promise<T>, timeoutMs = limits.workMs): Promise<T> {
+  const guarded = () => withTimeout(Promise.resolve().then(work), timeoutMs, 'The change');
+  const run = (queues.get(key) ?? Promise.resolve()).then(guarded, guarded);
   const tail = run.catch(() => undefined);
   queues.set(key, tail);
   void tail.then(() => { if (queues.get(key) === tail) queues.delete(key); });
   return run;
 }
 
+export interface TakeResult {
+  /** The group on air after the Take. */
+  onAir: Side;
+  state: SwitcherState;
+}
+
 /**
- * Swap the buses: `busP` to the group that was in preview, `busV` to the one that was on air (two calls at once). When only one is done the
- * other is retried once; when that fails too the done one is put back, so the buses never both show the same group. Throws then.
+ * Swap what the two buses show: ONE call on `sw` with `{program: <preview's input>, preview: <program's input>}`, and the group on air is the
+ * one that owns the input now on program. Reads the switcher first (to know both inputs) and checks Strom's answer. Every call is bounded by
+ * `limits.requestMs`. Throws when Strom refuses, times out or answers something else; nothing is changed then, or a refused swap was not applied.
  */
-export async function swapBuses(strom: StromClient, flowId: string, wasOnAir: Side): Promise<Side> {
-  const next = otherSide(wasOnAir);
-  try {
-    await setBuses(strom, flowId, next);
-    return next;
-  } catch (first) {
-    try {
-      await setBuses(strom, flowId, next);
-      return next;
-    } catch {
-      await setBuses(strom, flowId, wasOnAir).catch(() => undefined);
-      throw first;
-    }
-  }
+export async function swapBuses(strom: StromClient, flowId: string, cameras: number, was: Side): Promise<TakeResult> {
+  const now = await readSwitcherOrThrow(strom, flowId, limits.requestMs);
+  if (now.program === null || now.preview === null) throw new Error('Strom did not say what the switcher has on program and preview.');
+  const state = await setSwitcher(strom, flowId, { program: now.preview, preview: now.program }, limits.requestMs);
+  if (state.program !== now.preview || state.preview !== now.program) throw new Error(`Strom did not swap program and preview (program ${String(state.program)}, preview ${String(state.preview)}).`);
+  return { onAir: onAirOfProgram(state.program, cameras, was), state };
+}
+
+/** Move the strip to the cameras of a group (set 0 is group a, set 1 group b), in one bounded call. */
+export async function moveStrip(strom: StromClient, flowId: string, side: Side): Promise<number> {
+  const state = await setSwitcher(strom, flowId, { strip_set: stripSetOf(side) }, limits.requestMs);
+  if (state.stripSet !== stripSetOf(side)) throw new Error(`Strom did not move the strip (strip_set ${String(state.stripSet)}).`);
+  return stripSetOf(side);
 }

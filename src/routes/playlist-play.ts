@@ -5,14 +5,14 @@ import { z } from 'zod';
 import { isNotFound, type Db } from '../db/index.js';
 import { isActive, PlaylistRunner, RunnerStateError, type EndAction, type Playhead, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
 import { readQueueFeatures, StromReplayLink } from '../lib/replay-link.js';
-import { baseGroupOf, clipGroupOf, type ClipPlayer, type Side } from '../lib/replay-flow.js';
+import { baseGroupOf, clipGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
 import { resolveRoles, type Resolved } from '../lib/roles.js';
 import { streamExtentNs, streamLabel } from '../lib/streams.js';
 import type { StromClient } from '../lib/strom.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
-import { cameraInputOf, clipInputIn, cutToInput, flowOf, listFlows, programInput, setProgramInput, type StromFlow } from './playback.js';
+import { cameraInputOf, clipInputIn, cutToInput, flowOf, hasSwitcher, listFlows, programInput, setProgramInput, type StromFlow } from './playback.js';
 
 type Doc = Record<string, unknown> & { _id: string; type?: string };
 
@@ -50,7 +50,7 @@ const secondsAfter = z.number().min(0).max(10).default(0);
 /** `outT` (ns, decimal string) plus `seconds`, in BigInt so no precision is lost. */
 const later = (outT: string, seconds: number) => (BigInt(outT) + BigInt(Math.round(seconds * 1e9))).toString();
 
-type Found = { flow: StromFlow; flowId: string; group: string; input: number; side: Side } | { status: 409 | 502; error: string };
+type Found = { flow: StromFlow; flowId: string; group: string; input: number; roles: Resolved } | { status: 409 | 502; error: string };
 
 /**
  * Play a playlist, or cue one clip, on a clip player of a group's replay flow.
@@ -93,7 +93,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       const input = clipInputIn(flow, side, player as ClipPlayer);
       const there = input === null ? null : await s.request(`/api/replay/${flow.id}/${encodeURIComponent(group)}`);
       if (input === null || !there?.ok) return { status: 409, error: `This replay has no clip player ${player.toUpperCase()}. It was started before clip players existed: start it again.` };
-      return { flow, flowId: flow.id, group, input, side };
+      if (!hasSwitcher(flow)) return { status: 409, error: 'This replay was started before the one switcher: start it again.' };
+      return { flow, flowId: flow.id, group, input, roles };
     } catch (err) {
       return { status: 502, error: `Strom could not be reached: ${err instanceof Error ? err.message : String(err)}` };
     }
@@ -217,9 +218,9 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
-    // Straight to this flow's program, as a cut. The other flow is not touched.
+    // Straight to this screen's bus of the switcher, as a cut.
     // The cameras stay live: the clips play on the clip player while the strip shows the game.
-    if (req.body.program) await cutToInput(strom, found.flow, found.side, found.input, { follow: false }).catch(() => undefined);
+    if (req.body.program) await cutToInput(strom, found.flow, found.roles, found.input, { follow: false }).catch(() => undefined);
     const entry = { runner, playlistId: req.body.playlistId, skipped };
     runners.set(keyOf(groupId, player), entry);
     return statusOf(entry);
@@ -316,14 +317,14 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         // While the clip player is on program its source takes a moment to change and holds its last picture meanwhile. The cameras follow
         // the clip's playhead, in step with it, so the new angle's camera is already showing the same frame: cut to it for that moment
         // (a plain cut, the cameras keep following) and back to the clip player once the new source is in.
-        const cam = cameraInputOf(found.flow, found.side, streamId);
-        const bridge = cam !== null && (await programInput(strom, found.flow, found.side).catch(() => null)) === found.input;
-        if (bridge) await setProgramInput(strom, found.flow, found.side, cam);
+        const cam = cameraInputOf(found.flow, found.roles.side, streamId);
+        const bridge = cam !== null && (await programInput(strom, found.flow, found.roles).catch(() => null)) === found.input;
+        if (bridge) await setProgramInput(strom, found.flow, found.roles, cam);
         try {
           await link.switchSource(sourceOf(tams, streamId));
           if (bridge) await link.settle();
         } finally {
-          if (bridge) await setProgramInput(strom, found.flow, found.side, found.input).catch(() => undefined);
+          if (bridge) await setProgramInput(strom, found.flow, found.roles, found.input).catch(() => undefined);
         }
         play = (before.speed ?? 0) > 0;
       } else {
@@ -334,7 +335,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         await link.setAudio(clip['audio'] !== false).catch(() => undefined);
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
-      if (req.body.program) await cutToInput(strom, found.flow, found.side, found.input);
+      if (req.body.program) await cutToInput(strom, found.flow, found.roles, found.input);
       // A switched angle keeps playing by itself; a new cue starts here.
       if (play && !sameClip) await link.play(speed);
     } catch (err) {

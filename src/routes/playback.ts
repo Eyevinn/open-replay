@@ -4,10 +4,11 @@ import type { DocumentScope } from 'nano';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import type { ReplaySetDoc } from '../db/replay-set-types.js';
-import { baseGroupOf, BUS_PGM, BUS_PRV, buildReplayFlow, CLIP_PLAYERS, clipBlockOf, clipInputOf, endpointOf, groupIdOfSide, isCameraBlock, isPrvGroup, prvGroupOf, replayGroupOf, SIDES, sideOfCameraBlock, stripBlockOf, stripWhepOf, type ClipPlayer, type Side } from '../lib/replay-flow.js';
+import { baseGroupOf, buildReplayFlow, CLIP_PLAYERS, clipBlockOf, endpointOf, groupIdOfSide, isCameraBlock, isPrvGroup, prvGroupOf, replayGroupOf, SIDES, sideOfCameraBlock, STRIP_ENC, STRIP_WHEP, type ClipPlayer, type Screen, type Side } from '../lib/replay-flow.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
 import { resolveRoles, resolveScreen, type Resolved } from '../lib/roles.js';
-import { settleBuses, START_TIMING, waitPlaying, type Timing } from '../lib/take.js';
+import { limits, busProperty, localInput, readSwitcher, setSwitcher, SW, switcherInput } from '../lib/switcher.js';
+import { settleSwitcher, START_TIMING, waitPlaying, type Timing } from '../lib/take.js';
 import type { StromClient } from '../lib/strom.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
@@ -28,7 +29,7 @@ export interface StromFlow {
 }
 
 const mixerSchema = z.object({
-  /** Index of the input on air in this flow, from 0: the cameras, then the clip player. */
+  /** Index of the screen's input in its group, from 0: the cameras, then the clip player. PGM's is the switcher's program, PRV's its preview. Null when it is not in the group the screen shows. */
   program: z.number().int().nullable(),
 });
 
@@ -49,12 +50,10 @@ const playbackSchema = z.discriminatedUnion('running', [
     group: z.string(),
     /** Base path of Strom as this API serves it. */
     stromPath: z.string(),
-    /** The screen's picture as WHEP video: PGM's is the program bus (the same picture as the SRT output), PRV's the preview bus. They do not change on a Take. */
+    /** The screen's picture as WHEP video: PGM's is the switcher's program output (the same picture as the SRT output), PRV's its preview output. They do not change on a Take. */
     programPath: z.string(),
-    /** The strip of sources of the group this screen shows now, as one WHEP video: the cameras side by side, 1 or 2 rows. `tiles` are the rectangles of the cameras in it, in pixels of the strip, to turn a click into a camera. Null when the flow has none (it was started before the strip). */
+    /** The ONE strip of the flow, as one WHEP video: the cameras of the group the Studio views side by side, 1 or 2 rows (which group is moved with `PUT /replay-sets/:id/strip`). The same path for both screens. `tiles` are the rectangles of the cameras in it, in pixels of the strip, to turn a click into a camera. Null when the flow has none (it is of an older layout). */
     strip: stripSchema.nullable(),
-    /** The strip WHEP of each physical group, so a client can hold both and show the one of the screen's role: they do not change on a Take, `strip` above does. */
-    strips: z.object({ a: z.string(), b: z.string() }).nullable(),
     /** The group on air (ADR-0016): PGM is this one, PRV the other. */
     onAir: z.enum(['a', 'b']),
     /** The group this screen shows now (`strip`, `mixer`, `group` and the clip player are that group's). */
@@ -78,7 +77,7 @@ const playbackSchema = z.discriminatedUnion('running', [
 type Playback = z.infer<typeof playbackSchema>;
 
 export async function listFlows(strom: StromClient): Promise<StromFlow[]> {
-  const r = await strom.request('/api/flows');
+  const r = await strom.request('/api/flows', { timeoutMs: limits.requestMs });
   const flows = r.body['flows'] as StromFlow[] | undefined;
   if (!r.ok || !flows) throw new Error(`Strom answered ${r.status}`);
   return flows;
@@ -88,45 +87,53 @@ export async function listFlows(strom: StromClient): Promise<StromFlow[]> {
 export const flowOf = (flows: StromFlow[], groupId: string) =>
   flows.find((f) => f.blocks?.some((b) => b.properties?.['group'] === replayGroupOf(groupId) || b.properties?.['replay_group'] === replayGroupOf(groupId)));
 
-const stripPath = (flow: StromFlow, side: Side) => `/api/flows/${flow.id}/blocks/${stripBlockOf(side)}`;
+const swPath = (flow: StromFlow) => `/api/flows/${flow.id}/blocks/${SW}`;
 
 /** The camera players of one group of a flow. A flow of an older layout (no letter in its camera ids) has one group: all its cameras count. */
 export const camerasOf = (flow: StromFlow, side: Side): StromBlock[] =>
   (flow.blocks ?? []).filter((b) => b.block_definition_id === 'builtin.media_player' && isCameraBlock(b.id) && (sideOfCameraBlock(b.id) ?? side) === side);
 
-/** A replay started before ADR-0016: one flow per screen, or a flow without the two buses. It has to be started again. */
-export const hasBuses = (flow: StromFlow) => [BUS_PGM, BUS_PRV].every((bus) => (flow.blocks ?? []).some((b) => b.id === bus)) && SIDES.every((side) => (flow.blocks ?? []).some((b) => b.id === stripBlockOf(side)));
+/** How many cameras each group has: N in the switcher's input order (`switcher.ts`). */
+export const cameraCount = (flow: StromFlow) => camerasOf(flow, 'a').length;
 
-/** The cameras of one group of a flow, then its clip player: the inputs of its strip switcher. */
+/** A replay of the current layout: ONE switcher `sw` with two buses (and a strip encoder and WHEP). One started before (two flows, four switchers, or the first one-flow layout with `ssa`) has to be started again. */
+export const hasSwitcher = (flow: StromFlow) => {
+  const blocks = flow.blocks ?? [];
+  const sw = blocks.find((b) => b.id === SW && b.block_definition_id === 'builtin.strip_switcher');
+  return !!sw && String(sw.properties?.['buses']) === '2' && [STRIP_ENC, STRIP_WHEP].every((id) => blocks.some((b) => b.id === id)) && !blocks.some((b) => b.id === 'ssa' || b.id === 'busP');
+};
+
+/** The screen's group and which screen it is: what a cut needs. */
+export type Target = Pick<Resolved, 'side' | 'screen'>;
+
+/** The group-local inputs of one group: its cameras, then its clip player. */
 export const inputCount = (flow: StromFlow, side: Side) => camerasOf(flow, side).length + (flow.blocks ?? []).filter((b) => b.id === clipBlockOf(side)).length;
-/** The mixer input the group's clip player is on in this flow, or null when the flow has none (started before clip players existed). */
-export const clipInputIn = (flow: StromFlow, side: Side, p: ClipPlayer): number | null =>
-  (flow.blocks ?? []).some((b) => b.id === clipBlockOf(side)) ? clipInputOf(camerasOf(flow, side).length, p) : null;
+/** The group-local input the group's clip player is on in this flow, or null when the flow has none (started before clip players existed). */
+export const clipInputIn = (flow: StromFlow, side: Side, _p: ClipPlayer): number | null =>
+  (flow.blocks ?? []).some((b) => b.id === clipBlockOf(side)) ? camerasOf(flow, side).length : null;
 
-const num = (v: unknown) => (typeof v === 'number' ? v : null);
-
-/** Which input is on air in this flow: what its strip switcher has on program. A switcher that was never cut has input 0. */
-export async function programInput(strom: StromClient, flow: StromFlow, side: Side): Promise<number | null> {
-  const r = await strom.request(`${stripPath(flow, side)}/properties`);
-  if (!r.ok) return null;
-  const props = (r.body['properties'] as Record<string, unknown> | undefined) ?? {};
-  return num(props['program']) ?? 0;
+/** Which group-local input a screen has on its bus now: `program` for PGM, `preview` for PRV, mapped back by the group's offset. Null when Strom would not say or it is not in the screen's group. */
+export async function programInput(strom: StromClient, flow: StromFlow, target: Target): Promise<number | null> {
+  const state = await readSwitcher(strom, flow.id);
+  const input = state?.[busProperty(target.screen)] ?? null;
+  return input === null ? null : localInput(target.side, input, cameraCount(flow));
 }
 
-async function mixerState(strom: StromClient, flow: StromFlow, side: Side): Promise<z.infer<typeof mixerSchema>> {
-  return { program: await programInput(strom, flow, side) };
+async function mixerState(strom: StromClient, flow: StromFlow, target: Target): Promise<z.infer<typeof mixerSchema>> {
+  return { program: await programInput(strom, flow, target) };
 }
 
-/** The mixer input of the camera that plays this TAMS flow, or null when the flow has none of it. */
+/** The group-local input of the camera that plays this TAMS flow, or null when the flow has none of it. */
 export function cameraInputOf(flow: StromFlow, side: Side, streamId: string): number | null {
   const at = camerasOf(flow, side).findIndex((b) => flowIdOf(b) === streamId);
   return at >= 0 ? at : null;
 }
 
-/** Put an input on program with a plain cut, leaving the cameras' follow state as it is (`cutToInput` also changes that). */
-export async function setProgramInput(strom: StromClient, flow: StromFlow, side: Side, input: number): Promise<void> {
-  const cut = await strom.request(`${stripPath(flow, side)}/properties`, { method: 'PATCH', json: { properties: { program: input } } });
-  if (!cut.ok) throw new Error(`Strom would not cut: ${JSON.stringify(cut.body).slice(0, 160)}`);
+/** Put a group-local input on the screen's bus with a plain cut (`program` for PGM, `preview` for PRV), leaving the cameras' follow state as it is (`cutToInput` also changes that). */
+export async function setProgramInput(strom: StromClient, flow: StromFlow, target: Target, local: number): Promise<void> {
+  const input = switcherInput(target.side, local, cameraCount(flow));
+  if (input === null) throw new Error(`There is no input ${local + 1} in this group.`);
+  await setSwitcher(strom, flow.id, { [busProperty(target.screen)]: input });
 }
 
 /** The replay group of one group's cameras, and of its clip player, read from the flow's blocks. */
@@ -159,15 +166,12 @@ async function followProgram(strom: StromClient, flow: StromFlow, side: Side, in
 }
 
 /**
- * Cut an input straight to program, and let the strip follow the clip player when that is what goes on air (`follow`, on by default).
- * An input already on air is left as it is (and its follow state is still made right).
+ * Cut a group-local input straight to the screen's bus, and let the strip follow the clip player when that is what goes on air (`follow`, on by default).
+ * An input already there is left as it is (and its follow state is still made right).
  */
-export async function cutToInput(strom: StromClient, flow: StromFlow, side: Side, input: number, opts: { follow?: boolean; liveWhileHeld?: boolean } = {}): Promise<void> {
-  if ((await programInput(strom, flow, side)) !== input) {
-    const cut = await strom.request(`${stripPath(flow, side)}/properties`, { method: 'PATCH', json: { properties: { program: input } } });
-    if (!cut.ok) throw new Error(`Strom would not cut: ${JSON.stringify(cut.body).slice(0, 160)}`);
-  }
-  await followProgram(strom, flow, side, input, opts.follow ?? true, opts.liveWhileHeld ?? false);
+export async function cutToInput(strom: StromClient, flow: StromFlow, target: Target, local: number, opts: { follow?: boolean; liveWhileHeld?: boolean } = {}): Promise<void> {
+  if ((await programInput(strom, flow, target)) !== local) await setProgramInput(strom, flow, target, local);
+  await followProgram(strom, flow, target.side, local, opts.follow ?? true, opts.liveWhileHeld ?? false);
 }
 
 const flowIdOf = (b: StromBlock) => /\/flows\/([^/?#]+)/.exec(String(b.properties?.['source'] ?? ''))?.[1] ?? null;
@@ -185,14 +189,14 @@ async function runningKeys(db: Db | undefined, groupId: string, flow: StromFlow 
   }
 }
 
-/** The strip of one group of the flow: its WHEP video and where each camera's tile is in it, or null when the flow has no strip switcher or Strom would not say. */
-async function stripOf(strom: StromClient, flow: StromFlow, base: string, side: Side): Promise<z.infer<typeof stripSchema> | null> {
-  if (!(flow.blocks ?? []).some((b) => b.id === stripWhepOf(side))) return null;
-  const r = await strom.request(`${stripPath(flow, side)}/strip-layout`);
-  if (!r.ok) return null;
+/** The flow's one strip: its WHEP video and where each camera's tile is in it, or null when the flow has none or Strom would not say. */
+async function stripOf(strom: StromClient, flow: StromFlow, base: string): Promise<z.infer<typeof stripSchema> | null> {
+  if (!(flow.blocks ?? []).some((b) => b.id === STRIP_WHEP)) return null;
+  const r = await strom.request(`${swPath(flow)}/strip-layout`, { timeoutMs: limits.requestMs }).catch(() => null);
+  if (!r?.ok) return null;
   const b = r.body as { width?: number; height?: number; tiles?: { input: number; x: number; y: number; width: number; height: number }[] };
   if (typeof b.width !== 'number' || typeof b.height !== 'number' || !Array.isArray(b.tiles)) return null;
-  return { path: `${STROM_PROXY_PREFIX}/whep/${endpointOf(base, side === 'a' ? 'strip-a' : 'strip-b')}`, width: b.width, height: b.height, tiles: b.tiles.map((t) => ({ index: t.input, x: t.x, y: t.y, width: t.width, height: t.height })) };
+  return { path: `${STROM_PROXY_PREFIX}/whep/${endpointOf(base, 'strip')}`, width: b.width, height: b.height, tiles: b.tiles.map((t) => ({ index: t.input, x: t.x, y: t.y, width: t.width, height: t.height })) };
 }
 
 /**
@@ -204,12 +208,12 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, roles: 
   if (!flow) return { running: false };
   const { base, side, screen } = roles;
   const blocks = flow.blocks ?? [];
-  const buses = hasBuses(flow);
+  const current = hasSwitcher(flow);
   const players = camerasOf(flow, side);
-  // A flow of an older layout has no ssa and no ssb: its single strip switcher is not read, the status says it is outdated.
-  const mixer = buses ? await mixerState(strom, flow, side) : { program: null };
-  const clipPlayers = CLIP_PLAYERS.filter(() => blocks.some((b) => b.id === clipBlockOf(side))).map((p) => ({ player: p, index: clipInputOf(players.length, p), label: 'Clip' }));
-  const strip = buses ? await stripOf(strom, flow, base, side) : null;
+  // A flow of an older layout has no `sw`: nothing is read from its switchers, the status says it is outdated.
+  const mixer = current ? await mixerState(strom, flow, roles) : { program: null };
+  const clipPlayers = CLIP_PLAYERS.filter(() => blocks.some((b) => b.id === clipBlockOf(side))).map((p) => ({ player: p, index: players.length, label: 'Clip' }));
+  const strip = current ? await stripOf(strom, flow, base) : null;
   const sources = players.map((b, i) => ({ index: i, label: b.name ?? `Source ${i + 1}` }));
   const hasProgram = blocks.some((b) => b.id === 'whep_pgm');
   const srt = blocks.find((b) => b.block_definition_id === 'builtin.mpegtssrt_output')?.properties?.['srt_uri'];
@@ -221,7 +225,6 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, roles: 
     stromPath: STROM_PROXY_PREFIX,
     programPath: `${STROM_PROXY_PREFIX}/whep/${endpointOf(base, screen)}`,
     strip,
-    strips: buses ? { a: `${STROM_PROXY_PREFIX}/whep/${endpointOf(base, 'strip-a')}`, b: `${STROM_PROXY_PREFIX}/whep/${endpointOf(base, 'strip-b')}` } : null,
     onAir: roles.onAir,
     side,
     sources,
@@ -231,7 +234,7 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, roles: 
     liveMarginMs: liveMarginMs ?? null,
     srtUri: typeof srt === 'string' ? srt : null,
     // A flow from before the strip switcher, or from before a replay was one flow with two groups (ADR-0016), has to be started again.
-    outdated: players.length > 0 && (!buses || strip === null || !hasProgram),
+    outdated: players.length > 0 && (!current || strip === null || !hasProgram),
   };
 }
 
@@ -240,7 +243,7 @@ export async function removeFlow(strom: StromClient, id: string) {
   await strom.request(`/api/flows/${id}`, { method: 'DELETE' });
 }
 
-/** Run the replay of a group on Strom: one flow with two groups (ADR-0016), each with its cameras side by side in one strip, and two buses, program and preview; the program bus goes out over SRT. */
+/** Run the replay of a group on Strom: one flow with two groups and ONE switcher with a program and a preview bus and one strip; the program goes out over SRT. */
 export async function playbackRoutes(app: FastifyInstance, opts: { services: Services; db?: Db }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const params = z.object({ groupId: z.string().min(1) });
@@ -303,7 +306,7 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
   r.put('/groups/:groupId/playback/program', {
     schema: {
       tags: ['playback'],
-      description: "Cut a source of a screen's group straight to that group's program. `<id>` addresses the PGM screen and `<id>-prv` the PRV screen (ADR-0013); each is mapped to the group that holds the role now (ADR-0016). The other group is not touched.",
+      description: "Cut a source of a screen's group straight to that screen's bus of the one switcher: PGM's `program`, PRV's `preview`. `<id>` addresses the PGM screen and `<id>-prv` the PRV screen; each is mapped to the group that holds the role now (ADR-0016), and the group-local source to the switcher's input by the group's offset (`switcher.ts`).",
       params, body: z.object({ source: z.number().int().min(0) }),
       response: { 200: mixerSchema, 404: error, 409: error, 502: error, 503: error },
     },
@@ -312,10 +315,11 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
     try {
       const flow = flowOf(await listFlows(strom), req.params.groupId);
       if (!flow) return reply.code(404).send({ error: 'This group has no replay running.' });
-      const { side } = await resolveRoles(opts.db, req.params.groupId);
-      if (req.body.source >= inputCount(flow, side)) return reply.code(409).send({ error: `There is no source ${req.body.source + 1}.` });
-      await cutToInput(strom, flow, side, req.body.source);
-      return await mixerState(strom, flow, side);
+      if (!hasSwitcher(flow)) return reply.code(409).send({ error: 'This replay was started before the one switcher: start it again.' });
+      const roles = await resolveRoles(opts.db, req.params.groupId);
+      if (req.body.source >= inputCount(flow, roles.side)) return reply.code(409).send({ error: `There is no source ${req.body.source + 1}.` });
+      await cutToInput(strom, flow, roles, req.body.source);
+      return await mixerState(strom, flow, roles);
     } catch (err) {
       return reply.code(502).send({ error: failed(err) });
     }
@@ -334,7 +338,7 @@ export interface StartRequest {
   liveMarginMs?: number;
   /** The group on air to start with (ADR-0016); `a` when absent. */
   onAir?: Side;
-  /** How long to wait for the flow to play and the buses to take their programs; the defaults when absent. */
+  /** How long to wait for the flow to play and the switcher to take its values; the defaults when absent. */
   timing?: Timing;
   /** The cameras in mixer order: the TAMS flow, the name shown, and the camera key a clip keeps. */
   members: { streamId: string; label: string; key?: string }[];
@@ -342,8 +346,8 @@ export interface StartRequest {
 
 /**
  * Builds and starts the replay flow of a group, replacing the one that runs (or the two of a replay from before ADR-0016): one flow with two
- * groups, both put on the live edge once ready. Waits until the flow plays, then sets the buses (`busP` on the group on air, `busV` on the other)
- * and reads them back. When any step fails the flow is removed: there is no half-started replay.
+ * groups, both put on the live edge once ready. Waits until the flow plays, then sets the switcher (program on the group on air's first camera, preview on the other group's, the strip on the group on air)
+ * in one call and reads it back. When any step fails the flow is removed: there is no half-started replay.
  * Throws when Strom cannot be reached or refuses; answers the flow id and the status of the PGM screen.
  */
 export async function startReplayFlow(services: Services, req: StartRequest, log: (msg: string) => void = () => undefined): Promise<{ flowId: string; status: Playback }> {
@@ -363,10 +367,10 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
     if (tams.isOsc) await strom.request(`/api/osc/pat/${id}`, { method: 'PUT', json: { pat: oscAccessToken } });
     const started = await strom.request(`/api/flows/${id}/start`, { method: 'POST' });
     if (!started.ok) throw new Error(`Strom would not start the replay (${started.status}).`);
-    // A property set on a block right after the start does not stick: wait for the pipeline to play, then set the buses and read them back.
+    // A property set on a block right after the start does not stick: wait for the pipeline to play, then set the switcher and read it back.
     const timing = req.timing ?? services.startTiming ?? START_TIMING;
     await waitPlaying(strom, id, timing);
-    await settleBuses(strom, id, onAir, timing);
+    await settleSwitcher(strom, id, onAir, req.members.length, timing);
   } catch (err) {
     // One flow to start and stop: a failed start takes it down rather than leave it half there.
     await removeFlow(strom, id).catch(() => undefined);

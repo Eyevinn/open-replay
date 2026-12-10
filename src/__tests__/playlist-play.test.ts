@@ -481,7 +481,10 @@ describe('play with program: the player goes on air by a cut', () => {
     mock.mixerCalls.length = 0;
     const res = await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, program: true } });
     expect(res.statusCode).toBe(200);
-    expect(mock.mixerCalls).toContain(`ssa cut ${a}`);
+    // The mock has one camera per group: group a's clip player is the switcher's input 2N = 2, and it is the group-local input `a` (= N = 1).
+    expect(a).toBe(1);
+    expect(mock.mixerCalls).toEqual(['program 2']);
+    expect(mock.swPatches).toEqual([{ program: 2 }]);
     await app.inject({ method: 'DELETE', url: url('') });
   });
 });
@@ -509,7 +512,10 @@ describe('cue a clip with program: the player goes on air held on the first fram
     mock.mixerCalls.length = 0;
     const res = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId, program: true } });
     expect(res.statusCode).toBe(200);
-    expect(mock.mixerCalls).toContain(`ssa cut ${a}`);
+    // The mock has one camera per group: group a's clip player is the switcher's input 2N = 2, and it is the group-local input `a` (= N = 1).
+    expect(a).toBe(1);
+    expect(mock.mixerCalls).toEqual(['program 2']);
+    expect(mock.swPatches).toEqual([{ program: 2 }]);
     expect(mock.commands.some((c) => c['cmd'] === 'play')).toBe(false);
   });
 
@@ -571,7 +577,9 @@ describe('cue a clip with program: the player goes on air held on the first fram
     mock.pendingStates = 2; // the new source is not in yet when it is switched to
     const res = await put({ clipId, program: true, streamId: 'cam-flow-1', keepPosition: true });
     expect(res.statusCode).toBe(200);
-    expect(mock.mixerCalls).toEqual([`ssa cut ${cam2}`, `ssa cut ${clipInput}`]);
+    // Camera 0 of group a is input 0; its clip player is input 2: the bridge is two plain cuts of `program`.
+    expect([cam2, clipInput]).toEqual([0, 1]);
+    expect(mock.mixerCalls).toEqual(['program 0', 'program 2']);
     expect(mock.commands.map((c) => c['cmd'])).toEqual(['source', 'follow']); // the cameras keep following the clip: the bridge sends no unfollow
   });
 
@@ -618,7 +626,8 @@ describe('the PRV screen is the other group of the one flow (ADR-0016)', () => {
     expect(res.statusCode).toBe(200);
     expect(mock.playingRef('studio-g1-prv-a')).toBe(`clip-${a}`);
     expect(mock.playingRef('studio-g1-a')).toBeNull();
-    expect(mock.mixerCalls.some((c) => c.startsWith('ssb cut'))).toBe(true);
+    // PRV is group b while a is on air: its clip player is input 2N+1 = 3 and it goes on the PREVIEW bus; program is not touched.
+    expect(mock.mixerCalls).toEqual(['preview 3']);
   });
 
   it('runs a playlist on PRV and on PGM at the same time, each on its own player', async () => {
@@ -641,8 +650,8 @@ describe('the PRV screen is the other group of the one flow (ADR-0016)', () => {
     expect(pgm.statusCode).toBe(200);
     expect(mock.playingRef('studio-g1-prv-a')).toBe(`clip-${a}`);
     expect(mock.playingRef('studio-g1-a')).toBeNull();
-    // The clip went on its group's strip switcher (ssb), not on group a's.
-    expect(mock.mixerCalls.every((c) => c.startsWith('ssb cut'))).toBe(true);
+    // The PGM screen is group b now: its clip player (input 3) went on `program` of the one switcher.
+    expect(mock.mixerCalls).toEqual(['program 3']);
     // A playlist run on the PRV screen belongs to group a; asking the PGM screen about it finds nothing.
     const prv = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1-prv/playback/playlist?player=a', payload: { playlistId: playlist } });
     expect(prv.statusCode).toBe(200);

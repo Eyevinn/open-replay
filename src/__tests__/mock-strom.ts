@@ -63,15 +63,20 @@ export class MockStrom {
   readonly audioCommands: Record<string, unknown>[] = [];
   /** `item_started` and `ended` as they happened, in order, whether or not they were sent. */
   readonly happened: string[] = [];
-  /** The cuts of the groups' strip switchers it saw, as `ssa cut <input>` (`ssb` for group b: the group named `...-prv`). */
+  /** The cuts of the one switcher `sw` it saw, as `program <input>` or `preview <input>`, in order (one entry per property, so a Take is two). */
   readonly mixerCalls: string[] = [];
-  /** The cuts of the two buses it saw, in order, as `busP cut <input>` and `busV cut <input>` (ADR-0016). */
-  readonly busCalls: string[] = [];
+  /** The bodies (`properties`) of the PATCHes of `sw`, one per call, in order: a Take is ONE entry. */
+  readonly swPatches: Record<string, unknown>[] = [];
+  /** The strip layouts asked for, counted. */
+  swGets = 0;
   /** What the flow list reports as `gst_state`; set to `Paused` to see a flow that is not playing. */
   flowState = 'Playing';
-  /** Refuse the next PATCH of this bus (a status code), once. */
-  failBus: { bus: string; status: number } | null = null;
-  private readonly program = new Map<string, number>();
+  /** Refuse the next PATCH of `sw` (a status code), once. */
+  failSw: { status: number } | null = null;
+  /** Never answer the next PATCH of `sw` this many times (a hung Strom), then answer again. */
+  hangSw = 0;
+  /** What `sw` has: with one camera per group, inputs 0 (camera a), 1 (camera b), 2 (clip a), 3 (clip b). A switcher starts on program 0, preview 1, strip set 0. */
+  readonly sw: { program: number; preview: number; strip_set: number } = { program: 0, preview: 1, strip_set: 0 };
   dropEvents: boolean;
   private readonly timeScale: number;
   /** A source switch in progress: how many state reads still report `pending_source`. */
@@ -189,9 +194,10 @@ export class MockStrom {
         const clip = /-a$/.test(g.name);
         const side = /-prv(-a)?$/.test(g.name) ? 'b' : 'a';
         f.blocks.push({ id: clip ? `clip${side}` : `cam${side}1`, block_definition_id: 'builtin.media_player', properties: { group: g.name, mode: 'timeline', ...(clip ? {} : { source: 'tams+https://gw.test/flows/cam-flow-1' }) } });
-        if (!f.blocks.some((b) => (b as { id: string }).id === 'busP')) {
-          for (const id of ['ssa', 'ssb', 'busP', 'busV']) f.blocks.push({ id, block_definition_id: 'builtin.strip_switcher', properties: {} });
-          for (const id of ['whep_pgm', 'whep_prv', 'whep_strip_a', 'whep_strip_b']) f.blocks.push({ id, block_definition_id: 'builtin.whep_output', properties: {} });
+        if (!f.blocks.some((b) => (b as { id: string }).id === 'sw')) {
+          f.blocks.push({ id: 'sw', block_definition_id: 'builtin.strip_switcher', properties: { buses: '2', strip_sets: 2 } });
+          f.blocks.push({ id: 'enc_strip', block_definition_id: 'builtin.videoenc', properties: {} });
+          for (const id of ['whep_pgm', 'whep_prv', 'whep_strip']) f.blocks.push({ id, block_definition_id: 'builtin.whep_output', properties: {} });
         }
         if (this.meterFlows.has(g.flowId) && !f.blocks.some((b) => (b as { id: string }).id === 'meter_pgm')) {
           for (const id of ['meter_pgm', 'meter_prv']) f.blocks.push({ id, block_definition_id: 'builtin.meter', properties: { interval: 50 } });
@@ -200,27 +206,32 @@ export class MockStrom {
       }
       return send(200, { flows: [...flows.values()] });
     }
-    const strip = /^\/api\/flows\/[^/]+\/blocks\/(ssa|ssb|busP|busV)\/(properties|strip-layout)$/.exec(path);
-    if (strip) {
-      const block = strip[1]!;
-      if (strip[2] === 'strip-layout') return send(200, { width: 1920, height: 270, columns: 4, rows: 1, tiles: [0, 1, 2, 3].map((i) => ({ input: i, x: i * 480, y: 0, width: 480, height: 270 })) });
+    const sw = /^\/api\/flows\/[^/]+\/blocks\/sw\/(properties|strip-layout)$/.exec(path);
+    if (sw) {
+      if (sw[1] === 'strip-layout') { this.swGets++; return send(200, { width: 1920, height: 270, columns: 4, rows: 1, tiles: [0, 1, 2, 3].map((i) => ({ input: i, x: i * 480, y: 0, width: 480, height: 270 })) }); }
       if (req.method === 'PATCH') {
         let text = '';
         for await (const chunk of req) text += chunk;
-        const input = (JSON.parse(text) as { properties?: { program?: number } }).properties?.program;
-        const bus = block.startsWith('bus');
-        if (bus && this.failBus?.bus === block) {
-          const { status } = this.failBus;
-          this.failBus = null;
+        if (this.hangSw > 0) {
+          this.hangSw--;
+          return; // never answered: the caller's own timeout has to end the call
+        }
+        if (this.failSw) {
+          const { status } = this.failSw;
+          this.failSw = null;
           return send(status, { error: 'refused' });
         }
-        if (typeof input === 'number') {
-          (bus ? this.busCalls : this.mixerCalls).push(`${block} cut ${input}`);
-          this.program.set(block, input);
+        const set = (JSON.parse(text) as { properties?: Record<string, unknown> }).properties ?? {};
+        this.swPatches.push(set);
+        // In the order Strom applies them: program, preview, strip_set.
+        for (const k of ['program', 'preview', 'strip_set'] as const) {
+          const v = set[k];
+          if (typeof v !== 'number') continue;
+          if (k !== 'strip_set') this.mixerCalls.push(`${k} ${v}`);
+          this.sw[k] = v;
         }
       }
-      // A bus starts as the flow is built: busP on group a (0), busV on group b (1).
-      return send(200, { block_id: block, properties: { program: this.program.get(block) ?? (block === 'busV' ? 1 : 0) } });
+      return send(200, { block_id: 'sw', properties: { ...this.sw } });
     }
     const g = this.find(path);
     if (!g) return send(404, { error: 'no such group' });

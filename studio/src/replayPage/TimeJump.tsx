@@ -24,7 +24,7 @@ export function TimeJump({ clock, startUtc, liveMs, known, jump }: TimeJumpProps
     setBad(false)
   }
   const enter = (el: HTMLInputElement) => {
-    if (digits === '') return leave()
+    if (digits === '') return el.blur() // like Esc: blur runs leave() and frees the page keys
     const ms = known ? jumpTarget(digits, startUtc, liveMs) : null
     if (ms === null) return setBad(true) // stays in edit mode so the time can be corrected
     jump(ms)

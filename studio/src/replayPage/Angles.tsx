@@ -36,6 +36,9 @@ export interface AnglesProps {
 }
 
 /** The Angles strip (#6): the one video of the cameras of the active screen's group side by side, a clickable tile over each camera, the one on program outlined in teal. */
+/** The level of the camera at `index` in a group's levels: its player block is `cam<n>` in an old flow, `cama<n>` or `camb<n>` in the one flow with two groups (ADR-0016); a group's view holds only its own. */
+const levelOf = (levels: Record<string, { peak: number[] }> | undefined, index: number) => levels?.[`cam${index + 1}`] ?? levels?.[`cama${index + 1}`] ?? levels?.[`camb${index + 1}`]
+
 export function Angles({ groupId, sources, strip, program, onProgram, sticky = NO_STICKY, screen = 'pgm', fill = false, moving = false, levels }: AnglesProps) {
   const row = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
@@ -133,7 +136,7 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
               onClick={() => pick(s)}
             >
               <span className="nm">{s.label}</span>
-              {levels?.[`cam${s.index + 1}`] && <LevelMeter className="ang-lvl" orientation="horizontal" label={`${s.label} level`} peak={[Math.max(...levels[`cam${s.index + 1}`]!.peak)]} />}
+              {levelOf(levels, s.index) && <LevelMeter className="ang-lvl" orientation="horizontal" label={`${s.label} level`} peak={[Math.max(...levelOf(levels, s.index)!.peak)]} />}
               <span
                 className="spk"
                 role="button"

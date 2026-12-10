@@ -12,9 +12,9 @@
 .rp .rp-transport .mkgrp button+button{border-left:none}
 .rp .rp-transport .mkgrp .ic{width:12px;height:12px;vertical-align:-1px}
 .rp .rp-transport #mkAdd{font-size:11px}
-/* Mark In and Mark Out (#7): outlined red and teal, after the marks group. */
-.rp .rp-transport #markIn{border-color:var(--red);color:var(--red)}
-.rp .rp-transport #markIn:hover:not(:disabled){border-color:var(--red)}
-.rp .rp-transport #markIn.set{background:var(--red);color:#fff}
-.rp .rp-transport #markOut{border-color:var(--teal);color:var(--teal);background:#1ec8c814}
-.rp .rp-transport #markOut:hover:not(:disabled){border-color:var(--teal)}
+/* Mark In and Mark Out (#7): outlined yellow and orange, after the marks group. */
+.rp .rp-transport #markIn{border-color:var(--amber);color:var(--amber)}
+.rp .rp-transport #markIn:hover:not(:disabled){border-color:var(--amber)}
+.rp .rp-transport #markIn.set{background:var(--amber);color:#2a1d00}
+.rp .rp-transport #markOut{border-color:#ff8a1f;color:#ff8a1f;background:#ff8a1f14}
+.rp .rp-transport #markOut:hover:not(:disabled){border-color:#ff8a1f}

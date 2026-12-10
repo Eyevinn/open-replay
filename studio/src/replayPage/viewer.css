@@ -68,5 +68,5 @@
 .rp .rp-viewer.both .rp-mtr{align-self:stretch;min-height:0}
 .rp .rp-viewer.both .rp-mtr .scale{font-size:9px}
 .rp .rp-vctl.both .ic{width:16px;height:16px}
-.rp .rp-take{margin-left:4px;padding:6px 22px;font-weight:700;letter-spacing:.04em;border-radius:6px;border:1px solid var(--rp-line,#3a3f47);background:#b3261e;color:#fff;cursor:pointer}
+.rp .rp-take{margin-left:4px;padding:6px 22px;font-weight:700;letter-spacing:.04em;border-radius:6px;border:1px solid var(--red);background:var(--red);color:#fff;cursor:pointer}
 .rp .rp-take:disabled{opacity:.5;cursor:default}

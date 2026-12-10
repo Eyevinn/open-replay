@@ -47,7 +47,7 @@
 :is(.rp,.rp-ov) .pchip:hover{border-color:#666}
 :is(.rp,.rp-ov) .pchip.on{background:var(--teal);border-color:var(--teal);color:var(--tealText);font-weight:600}
 :is(.rp,.rp-ov) .pchip.pl{border-radius:7px}
-:is(.rp,.rp-ov) .pchip.pl.on{background:#1ec8c833;color:var(--text);border-color:var(--teal)}
+:is(.rp,.rp-ov) .pchip.pl.on{background:#d4d8de33;color:var(--text);border-color:var(--teal)}
 :is(.rp,.rp-ov) .pchip.add{border-style:dashed;background:none;color:var(--dim)}
 :is(.rp,.rp-ov) input.padd,:is(.rp,.rp-ov) input.padd:hover{width:150px;font-size:13px;padding:3px 9px;border-radius:999px;border-color:var(--teal)}
 

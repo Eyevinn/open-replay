@@ -4,7 +4,7 @@
 .rp,.rp-ov{
   --bg:#141414; --panel:#1e1e1e; --panel2:#262626; --line:#333; --line2:#444;
   --text:#ececec; --dim:#a0a0a0; --faint:#6b6b6b;
-  --teal:#1ec8c8; --tealText:#062a2a; --red:#ef4b4b; --green:#2bd46b; --amber:#ffc531; --lime:#b6e34a;
+  --teal:#d4d8de; --tealText:#15181c; --red:#ef4b4b; --green:#2bd46b; --amber:#ffc531; --lime:#b6e34a;
   --rp-prv:var(--green); --rp-pgm:var(--red); --rp-screen:var(--teal);
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }

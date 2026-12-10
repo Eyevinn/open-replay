@@ -10,7 +10,7 @@
 
 .rp .lastc{margin-top:0;min-width:0;display:flex;flex-direction:column;gap:7px;padding:8px 12px;border:1px solid var(--line2);border-radius:10px;background:#181818;min-height:40px}
 .rp .lastc.flash{animation:lcflash .9s ease-out}
-@keyframes lcflash{0%{border-color:var(--teal);box-shadow:0 0 0 3px #1ec8c855}100%{}}
+@keyframes lcflash{0%{border-color:var(--teal);box-shadow:0 0 0 3px #d4d8de55}100%{}}
 .rp .lastc .lcn{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--dim);cursor:default;min-width:0}
 .rp .lastc .lcn .lcl{font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint,#777)}
 .rp .lastc .lcn .lcm{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:6px;background:#ffffff0d;color:#bbb;font-size:12px;white-space:nowrap;min-width:0;max-width:100%}
@@ -33,6 +33,6 @@
 .rp .lastc .pchip:hover{border-color:#666}
 .rp .lastc .pchip.on{background:var(--teal);border-color:var(--teal);color:var(--tealText);font-weight:600}
 .rp .lastc .pchip.pl{border-radius:7px}
-.rp .lastc .pchip.pl.on{background:#1ec8c833;border-color:var(--teal);color:var(--text);font-weight:400}
+.rp .lastc .pchip.pl.on{background:#d4d8de33;border-color:var(--teal);color:var(--text);font-weight:400}
 .rp .lastc .pchip.add{border-style:dashed;background:none;color:var(--dim)}
 .rp .lastc .padd{width:150px;font-size:13px;padding:3px 9px;border-radius:999px;border-color:var(--teal)}

@@ -14,7 +14,7 @@
 .rp .a-pl .prow .num .ic{width:14px;height:14px}
 .rp .a-pl .prow.now{border-color:var(--red);background:#ef4b4b12;box-shadow:inset 3px 0 0 var(--red)}
 .rp .a-pl .prow.drop{border-top:2px solid var(--teal)}
-.rp .a-pl .prow.sel{border-color:#1ec8c866;background:#1ec8c80f}
+.rp .a-pl .prow.sel{border-color:#d4d8de66;background:#d4d8de0f}
 .rp .a-pl .prow .thumb{width:72px;height:40px;border-radius:5px;background:#000;outline:1px solid #ffffff14}
 .rp .a-pl .prow .mid{min-width:0;display:flex;flex-direction:column;gap:3px}
 .rp .a-pl .prow .n{font-weight:500;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -34,7 +34,7 @@
 .rp .a-pl .times b{font-weight:500;font-variant-numeric:tabular-nums;margin-left:10px;font-size:17px}
 .rp .a-pl .times .sep{width:1px;background:var(--line2)}
 .rp .a-pl .nextl{display:flex;gap:10px;align-items:center;margin-top:8px;flex:none}
-.rp .a-pl .nextl .box{flex:1;display:flex;gap:12px;align-items:center;border:1px solid #1ec8c866;border-radius:9px;padding:9px 16px;background:#1ec8c80d;font-size:16px}
+.rp .a-pl .nextl .box{flex:1;display:flex;gap:12px;align-items:center;border:1px solid #d4d8de66;border-radius:9px;padding:9px 16px;background:#d4d8de0d;font-size:16px}
 .rp .a-pl .nextl .box .ic{width:15px;height:15px}
 .rp .a-pl .nextl button.icon{width:42px;height:40px;padding:0;display:grid;place-items:center}
 .rp .a-pl .foot{display:flex;gap:8px;align-items:center;margin-top:14px;min-width:0;flex:none}

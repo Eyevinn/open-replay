@@ -12,10 +12,10 @@
 .rp .rp-transport .mkgrp button+button{border-left:none}
 .rp .rp-transport .mkgrp .ic{width:12px;height:12px;vertical-align:-1px}
 .rp .rp-transport #mkAdd{font-size:11px}
-/* Mark In and Mark Out (#7): outlined red and teal, after the marks group. */
-.rp .rp-transport #markIn{border-color:var(--red);color:var(--red)}
-.rp .rp-transport #markIn:hover:not(:disabled){border-color:var(--red)}
-.rp .rp-transport #markIn.set{background:var(--red);color:#fff}
+/* Mark In and Mark Out (#7): outlined violet and teal, after the marks group. */
+.rp .rp-transport #markIn{border-color:var(--violetFrame);color:var(--violet)}
+.rp .rp-transport #markIn:hover:not(:disabled){border-color:var(--violet)}
+.rp .rp-transport #markIn.set{background:var(--violetFill);border-color:var(--violetFill);color:#fff}
 .rp .rp-transport #markOut{border-color:var(--teal);color:var(--teal);background:#1ec8c814}
 .rp .rp-transport #markOut:hover:not(:disabled){border-color:var(--teal)}
 /* Back to live (#84): amber frame, faint tint and text while behind live, like the "Paused" label on the window. */

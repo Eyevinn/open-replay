@@ -4,7 +4,7 @@
 .rp,.rp-ov{
   --bg:#141414; --panel:#1e1e1e; --panel2:#262626; --line:#333; --line2:#444;
   --text:#ececec; --dim:#a0a0a0; --faint:#6b6b6b;
-  --teal:#1ec8c8; --tealText:#062a2a; --red:#ef4b4b; --green:#2bd46b; --amber:#ffc531; --lime:#b6e34a;
+  --teal:#1ec8c8; --tealText:#062a2a; --red:#ef4b4b; --prv:#22A55B; --violet:#b794f6; --violetFrame:#6b46c1; --violetFill:#7c4ddb; --green:#2bd46b; --amber:#ffc531; --lime:#b6e34a;
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
 .rp{
@@ -36,6 +36,9 @@ body.rp-lock{overflow:hidden}
 .rp .rp-vseg button{background:none;border:none;border-radius:0;color:var(--dim);font-size:13px;font-weight:600;padding:5px 11px}
 .rp .rp-vseg button+button{border-left:1px solid var(--line2)}
 .rp .rp-vseg button.on{background:var(--teal);color:var(--tealText)}
+/* PRV green, PGM red (#85): the screen segments only (ViewSwitch, ScreenPick); the Tag switch keeps teal */
+.rp .rp-vseg button.prv.on{background:var(--prv);color:#fff}
+.rp .rp-vseg button.pgm.on{background:var(--red);color:#fff}
 @keyframes rp-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
 .rp .rp-vseg button.shake{animation:rp-shake .3s ease}
 .rp .rp-vseg button:not(.on){color:var(--faint)}

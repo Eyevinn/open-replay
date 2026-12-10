@@ -39,6 +39,13 @@ describe('buildReplayFlow (ADR-0016: one flow, two groups, ONE switcher)', () =>
   const links = flow.links.map((l) => `${l.from}>${l.to}`);
   const ids = flow.blocks.map((b) => String(b['id']));
 
+  it('gives both clip players the live margin, so a group that goes live through its clip player keeps the cameras\' margin', () => {
+    const withMargin = buildReplayFlow({ ...req, liveMarginMs: 1500 }, osc('tams.example'));
+    const margin = (id: string) => (withMargin.blocks.find((b) => b['id'] === id)!['properties'] as Record<string, unknown>)['live_margin_ms'];
+    expect([margin('clipa'), margin('clipb')]).toEqual([1500, 1500]);
+    expect(props('clipa')).not.toHaveProperty('live_margin_ms');
+  });
+
   it('is one flow named after the replay, with a player per camera in each of two groups, and a clip player in each', () => {
     expect(flow.name).toBe('Open Replay: Second replay');
     const players = flow.blocks.filter((b) => b['block_definition_id'] === 'builtin.media_player');

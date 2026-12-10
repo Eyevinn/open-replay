@@ -20,6 +20,8 @@ export interface PlaybackRequest {
   members: PlaybackMember[];
   /** The group on air to start with (ADR-0016): the switcher's program starts on its first camera, preview on the other group's. `a` when left out. */
   onAir?: Side;
+  /** The live margin in ms. The clip players carry it too, so a group that goes live through its clip player keeps the cameras' margin (else Strom computes its own, about 600 ms less than 1500). */
+  liveMarginMs?: number;
 }
 
 /** The replay group of a studio group's media players. Unique per group, so two replays never share a timeline. */
@@ -119,7 +121,7 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
         name: 'Clip',
         properties: { mode: 'timeline', group: clipGroupOf(groupId, p), source: tams.sourceOf(first.streamId), auth_mode: tams.authMode, output_framerate: '25/1', audio: true,
           // A clip player is not live: with the default (true), forward play after an uncue or a seek out of the cue could pull its group to live. It starts paused.
-          follow_live: false },
+          follow_live: false, ...(req.liveMarginMs !== undefined ? { live_margin_ms: req.liveMarginMs } : {}) },
         position: { x: 100, y: y0 + 80 + n * 160 },
       });
       links.push({ from: `${id}:video_out`, to: `${SW}:video_in_${input}` }, { from: `${id}:audio_out`, to: `${SW}:audio_in_${input}` });

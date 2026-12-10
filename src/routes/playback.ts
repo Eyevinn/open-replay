@@ -359,7 +359,7 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
   const before = await listFlows(strom);
   const old = new Set([req.groupId, prvGroupOf(req.groupId)].flatMap((id) => { const f = flowOf(before, id); return f ? [f.id] : []; }));
   for (const id of old) await removeFlow(strom, id);
-  const flow = buildReplayFlow({ groupId: req.groupId, name: req.name, members: req.members, onAir, ...(req.srtUri ? { srtUri: req.srtUri } : {}) }, tams, encoderPreference);
+  const flow = buildReplayFlow({ groupId: req.groupId, name: req.name, members: req.members, onAir, ...(liveMarginMs !== undefined ? { liveMarginMs } : {}), ...(req.srtUri ? { srtUri: req.srtUri } : {}) }, tams, encoderPreference);
   const created = await strom.request('/api/flows', { method: 'POST', json: flow });
   const id = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
   if (!id) throw new Error(`Strom would not create the replay: ${JSON.stringify(created.body).slice(0, 200)}`);

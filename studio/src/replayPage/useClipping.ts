@@ -6,7 +6,6 @@ import type { Command, Ns, ReplayView } from '../lib/replayV3/types'
 import type { Clip } from '../model'
 import { actions, useData } from '../state/store'
 import { markOutAt, NO_MARKING, outsideClip, shownOut, trimRefusal, withIn, type Marking } from './clipsLogic'
-import { clipMode, dropDraft, startDraft } from './clipDraft'
 import { toast } from './overlays'
 import { outAfter } from './outputLogic'
 import { useOutputSettings } from './useOutputSettings'
@@ -20,9 +19,6 @@ export interface ClippingCtl {
   clips: Clip[]
   markIn: () => void
   markOut: () => void
-  /** Tag first (#65): sets In and Out at once (`Clip N s` draws its range) and clears them again (Discard, Done). */
-  setRange?: (inT: Ns, outT: Ns, inAt: number) => void
-  clearMarks?: () => void
   /** The clip open in edit mode (#7 part C), or null. Kept current as it is trimmed. */
   open: Clip | null
   /** Opens a clip in edit mode, cued on In. Shared: the clip bar, #8's Cue and #9's Clips call it. */
@@ -238,13 +234,9 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
       const at = await point()
       if (!at) return
       if (openRef.current) return trimTo('in', at.t)
-      dropDraft() // Tag first (#65): a new In starts a new range
       set(withIn(now.current, at.t, epochMs(at)))
     })()
   }, [point, set, trimTo])
-
-  const setRange = useCallback((inT: Ns, outT: Ns, inAt: number) => set({ inT, inAt, outT }), [set])
-  const clearMarks = useCallback(() => set(NO_MARKING), [set])
 
   const markOut = useCallback(() => {
     void (async () => {
@@ -255,11 +247,6 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
       if (!('save' in r)) {
         set(r.marking)
         return void toast('Set Mark In first')
-      }
-      if (clipMode() === 'first') {
-        // Tag first (#65): no save; the range waits on the draft card and In and Out stay set
-        set({ inT: r.save.inT, inAt: r.save.inAt, outT: r.save.outT })
-        return startDraft({ groupId, inT: r.save.inT, outT: r.save.outT, at: r.save.inAt, clearMarks })
       }
       const sid = streamRef.current()
       if (!sid) return void toast('Could not save the clip: no camera is selected')
@@ -272,7 +259,7 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
         toast(`Could not save the clip: ${e instanceof Error ? e.message : String(e)}`)
       }
     })()
-  }, [groupId, point, set, trimTo, clearMarks])
+  }, [groupId, point, set, trimTo])
 
-  return { inT: marking.inT, outT: shownOut(marking), clips, markIn, markOut, setRange, clearMarks, open, openClip, adopt, closeClip, leave, gotoMark, trim, preparePlay }
+  return { inT: marking.inT, outT: shownOut(marking), clips, markIn, markOut, open, openClip, adopt, closeClip, leave, gotoMark, trim, preparePlay }
 }

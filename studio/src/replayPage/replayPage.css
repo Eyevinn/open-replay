@@ -90,7 +90,7 @@ body.rp-lock{overflow:hidden}
 .rp[data-screen] .ang.on{border-color:var(--rp-screen);box-shadow:0 0 0 1px var(--rp-screen)}
 .rp .a-pl .more[data-a="play"]{border-color:var(--rp-screen);background:var(--rp-screen);color:var(--rp-screen-text)}
 .rp .a-pl .more[data-a="play"]:hover{filter:brightness(1.1)}
-.rp .lastc .lccue:not(.on):not(:disabled){border-color:var(--rp-screen)}
+.rp .lastc:not(.draft) .lccue:not(.on):not(:disabled){border-color:var(--rp-screen)}
 .rp .a-pl #cuePl:not(.on){border-color:var(--rp-screen)}
 .rp .a-pl #playPl{background:var(--rp-screen);border-color:var(--rp-screen);color:var(--rp-screen-text)}
 .rp .a-pl .more[data-a="play"]{margin-left:14px}

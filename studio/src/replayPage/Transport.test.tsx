@@ -359,3 +359,37 @@ describe('keys', () => {
     input.remove()
   })
 })
+
+describe('Take (#83)', () => {
+  const mk = (extra: Partial<React.ComponentProps<typeof Transport>>) => {
+    const { client } = fakeReplayClient(LIVE())
+    const clipping = { inT: null, markIn: vi.fn(), markOut: vi.fn(), leave: vi.fn() } as unknown as NonNullable<React.ComponentProps<typeof Transport>['clipping']>
+    return render(<Transport client={client} view={LIVE()} resumeSpeed={1} setResumeSpeed={() => {}} clipping={clipping} {...extra} />)
+  }
+  it('is labelled Take and sits right after Mark Out', () => {
+    const { container } = mk({ onTake: vi.fn() })
+    const out = screen.getByRole('button', { name: 'Mark Out' })
+    const take = screen.getByRole('button', { name: 'Take' })
+    expect(out.nextElementSibling).toBe(take)
+    expect(container.querySelector('.rp-transport')?.lastElementChild).toBe(take)
+  })
+  it('calls the action when enabled', () => {
+    const onTake = vi.fn()
+    mk({ onTake })
+    fireEvent.click(screen.getByRole('button', { name: 'Take' }))
+    expect(onTake).toHaveBeenCalledTimes(1)
+  })
+  it('is greyed with the hint, and does not act, when PRV is not on view', () => {
+    const onTake = vi.fn()
+    mk({ onTake, takeEnabled: false })
+    const take = screen.getByRole('button', { name: 'Take' }) as HTMLButtonElement
+    expect(take.disabled).toBe(true)
+    expect(take.title).toBe('Show PRV to use Take')
+    fireEvent.click(take)
+    expect(onTake).not.toHaveBeenCalled()
+  })
+  it('is not drawn without an action', () => {
+    mk({})
+    expect(screen.queryByRole('button', { name: 'Take' })).toBeNull()
+  })
+})

@@ -191,14 +191,14 @@ export function ReplayPage({
     }
   }
   // Cue goes where the operator is working, and always on a clip player, never on the cameras' group (that froze the tiles). With PRV
-  // selected the clip is held on its first frame on PRV's own flow, and Send to PGM puts it on air. With PGM selected it is held on its first
+  // selected the clip is held on its first frame on PRV's own flow, and Take puts it on air. With PGM selected it is held on its first
   // frame on PGM's player, which is cut to program; PRV is not touched. A replay without clip players has no player to cue on, so it is cued
   // on the cameras as before.
   const cueHere = async (clip: Clip) => {
     if (screens.active === 'prv' && prv && clientB) {
       if (!prvCanLoad) return void toast('PRV has no clip player to cue on.')
       await loadInPrv(clip)
-      return void toast(`Cued ${clip.name} in PRV. Space rolls it, Send to PGM puts it on air.`)
+      return void toast(`Cued ${clip.name} in PRV. Space rolls it, Take puts it on air.`)
     }
     if (pgmPlayerId) {
       try {

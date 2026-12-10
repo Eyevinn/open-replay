@@ -29,10 +29,14 @@ export interface TransportProps {
   marks?: MarksCtl
   /** Mark In and Mark Out (#7): the two buttons and the keys I and O. Without it neither is there. */
   clipping?: ClippingCtl
+  /** Take (#83): today's Send to PGM action. Without it there is no Take button. */
+  onTake?: () => void
+  /** False while PRV is not on view: Take stays in place, greyed out and not clickable. */
+  takeEnabled?: boolean
 }
 
 /** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). */
-export function Transport({ client, view, setResumeSpeed, marks, clipping }: TransportProps) {
+export function Transport({ client, view, setResumeSpeed, marks, clipping, onTake, takeEnabled = true }: TransportProps) {
   const { live, speed } = view.motion
   const isLive = live === true
   const playing = isLive || (speed !== null && speed !== 0)
@@ -207,6 +211,17 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping }: Tra
             Mark Out
           </button>
         </>
+      )}
+      {onTake && (
+        <button
+          type="button"
+          id="take"
+          title={takeEnabled ? 'Put what PRV shows on PGM (Enter)' : 'Show PRV to use Take'}
+          disabled={!takeEnabled}
+          onClick={() => takeEnabled && onTake()}
+        >
+          Take
+        </button>
       )}
     </div>
   )

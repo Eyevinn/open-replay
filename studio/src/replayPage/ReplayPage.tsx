@@ -415,7 +415,7 @@ export function ReplayPage({
     const solo = { screens: progPanel, speed: speedPanel, clip: clipPanel, cameras: camerasPanel, library: libraryPanel, output: outputPanel }[panel]
     return (
       <>
-        <div className="rp solo" ref={app}>
+        <div className="rp solo" data-screen={drive.screen} ref={app}>
           <header className="rp-head">
             <h1>{PANEL_LABEL[panel].name}</h1>
             {panel === 'screens' ? <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} /> : <ScreenPick active={screens.active} onPick={screens.setMode} />}
@@ -429,7 +429,7 @@ export function ReplayPage({
 
   return (
     <>
-      <div className="rp" ref={app}>
+      <div className="rp" data-screen={drive.screen} ref={app}>
         <header className="rp-head">
           <h1>{title}</h1>
           <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} />

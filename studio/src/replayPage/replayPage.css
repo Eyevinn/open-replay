@@ -5,6 +5,7 @@
   --bg:#141414; --panel:#1e1e1e; --panel2:#262626; --line:#333; --line2:#444;
   --text:#ececec; --dim:#a0a0a0; --faint:#6b6b6b;
   --teal:#1ec8c8; --tealText:#062a2a; --red:#ef4b4b; --green:#2bd46b; --amber:#ffc531; --lime:#b6e34a;
+  --rp-prv:var(--green); --rp-pgm:var(--red); --rp-screen:var(--teal);
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
 .rp{
@@ -82,3 +83,13 @@ body.rp-lock{overflow:hidden}
   .rp .a-spd{grid-area:auto;min-height:260px}
   .rp .a-pl{contain:none}
 }
+
+/* PRV is green, PGM is red: whatever is sent to a screen carries that screen's colour, following the active screen (data-screen on .rp). */
+.rp[data-screen="prv"]{--rp-screen:var(--rp-prv);--rp-screen-text:#04210f}
+.rp[data-screen="pgm"]{--rp-screen:var(--rp-pgm);--rp-screen-text:#fff}
+.rp #angles .strip{outline:3px solid var(--rp-screen);outline-offset:0}
+.rp .a-pl .more[data-a="play"]{border-color:var(--rp-screen);background:var(--rp-screen);color:var(--rp-screen-text)}
+.rp .a-pl .more[data-a="play"]:hover{filter:brightness(1.1)}
+.rp .lastc .lccue:not(.on):not(:disabled){border-color:var(--rp-screen)}
+.rp .a-pl #cuePl:not(.on){border-color:var(--rp-screen)}
+.rp .a-pl #playPl{background:var(--rp-screen);border-color:var(--rp-screen);color:var(--rp-screen-text)}

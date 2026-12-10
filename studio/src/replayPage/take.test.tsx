@@ -78,6 +78,13 @@ describe('the Take button', () => {
     fireEvent.click(button)
     expect(m.run).toHaveBeenCalledTimes(1)
   })
+  it('the page root carries the active screen, which colours what is sent to it (PRV green, PGM red)', () => {
+    page()
+    expect(document.querySelector('.rp')!.getAttribute('data-screen')).toBe('prv')
+    fireEvent.click(document.querySelector('#vid')!)
+    expect(document.querySelector('.rp')!.getAttribute('data-screen')).toBe('pgm')
+  })
+
   it('is not there without a Take (a replay with no PRV), nor while only one screen is on view', () => {
     page({ take: null })
     expect(screen.queryByRole('button', { name: 'Take' })).toBeNull()

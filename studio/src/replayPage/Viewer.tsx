@@ -160,7 +160,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
     const shownSpeed = speed ? speed : sh.resumeSpeed
     return (
       <div
-        className={`rp-vid${onAir ? ' air' : ''}${active === id ? ' act' : ''}`}
+        className={`rp-vid${onAir ? ' air' : ''}${active === id ? ' act' : ''} s-${pgm ? 'pgm' : 'prv'}`}
         id={pgm ? 'vid' : 'vid2'}
         ref={pgm ? vid : undefined}
         style={shown ? undefined : { display: 'none' }}

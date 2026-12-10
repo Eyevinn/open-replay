@@ -249,10 +249,24 @@ function fakeDb(): Db {
 const base = { apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' };
 const SRT = 'srt://127.0.0.1:5030?mode=caller';
 
-/** A Strom that records what it is asked, answers a flow list from what was created, and reports a moving group so the live call ends at once. */
-function fakeStrom() {
+/** What `fakeStrom` can be told to do. */
+interface FakeOptions {
+  /** The first n calls that set a bus `program` answer 200 and change nothing, as Strom did right after a start (spike, 2026-12-10). */
+  ignoreBusPatches?: number;
+  /** Report the flow as `Paused` for this many flow lists, then `Playing`. */
+  pausedLists?: number;
+  /** Never reaches Playing. */
+  neverPlaying?: boolean;
+  /** The buses start on 0 and 1 whatever they were built with, as if a property set before the flow plays were lost. */
+  forgetsBuild?: boolean;
+}
+
+/** A Strom that records what it is asked, answers a flow list from what was created, keeps the two buses' programs, and reports a moving group so the live call ends at once. */
+function fakeStrom(opts: FakeOptions = {}) {
   const calls: { path: string; method: string; json?: unknown }[] = [];
   const created: { id: string; blocks: unknown[] }[] = [];
+  const buses: Record<string, number> = { busP: 0, busV: 1 };
+  const state = { ignore: opts.ignoreBusPatches ?? 0, paused: opts.pausedLists ?? 0, inFlight: 0, maxInFlight: 0, failBus: null as null | { bus: string; times: number } };
   const strom = {
     url: 'http://strom.test',
     authHeaders: {},
@@ -260,16 +274,45 @@ function fakeStrom() {
       const method = init?.method ?? 'GET';
       calls.push({ path, method, json: init?.json });
       if (path === '/api/flows' && method === 'POST') {
-        const id = `flow-${created.length + 1}`;
-        created.push({ id, blocks: (init!.json as { blocks: unknown[] }).blocks });
+        const id = `flow-${calls.filter((c) => c.path === '/api/flows' && c.method === 'POST').length}`;
+        const flow = init!.json as { blocks: { id: string; properties: Record<string, unknown> }[] };
+        created.push({ id, blocks: flow.blocks });
+        // A flow starts with the programs it was built with.
+        for (const bus of ['busP', 'busV']) buses[bus] = opts.forgetsBuild ? (bus === 'busP' ? 0 : 1) : ((flow.blocks.find((b) => b.id === bus)?.properties['program'] as number | undefined) ?? buses[bus]!);
         return { ok: true, status: 200, body: { flow: { id } } };
       }
-      if (path === '/api/flows') return { ok: true, status: 200, body: { flows: created.map((f) => ({ id: f.id, gst_state: 'Playing', blocks: f.blocks })) } };
+      if (path === '/api/flows') {
+        const playing = !opts.neverPlaying && state.paused-- <= 0;
+        return { ok: true, status: 200, body: { flows: created.map((f) => ({ id: f.id, gst_state: playing ? 'Playing' : 'Paused', blocks: f.blocks })) } };
+      }
+      const del = /^\/api\/flows\/([^/]+)$/.exec(path);
+      if (del && method === 'DELETE') {
+        const at = created.findIndex((f) => f.id === del[1]);
+        if (at >= 0) created.splice(at, 1);
+        return { ok: true, status: 200, body: {} };
+      }
+      const bus = /\/blocks\/(busP|busV)\/properties$/.exec(path);
+      if (bus) {
+        if (method === 'PATCH') {
+          state.inFlight++;
+          state.maxInFlight = Math.max(state.maxInFlight, state.inFlight);
+          await new Promise((r) => setTimeout(r, 5));
+          state.inFlight--;
+          if (state.failBus?.bus === bus[1] && state.failBus.times > 0) {
+            state.failBus.times--;
+            return { ok: false, status: 500, body: { error: 'refused' } };
+          }
+          if (state.ignore > 0) state.ignore--;
+          else buses[bus[1]!] = (init!.json as { properties: { program: number } }).properties.program;
+          return { ok: true, status: 200, body: {} };
+        }
+        return { ok: true, status: 200, body: { block_id: bus[1], properties: { program: buses[bus[1]!] } } };
+      }
       if (path.endsWith('/strip-layout')) return { ok: true, status: 200, body: { width: 960, height: 270, columns: 2, rows: 1, tiles: [0, 1].map((i) => ({ input: i, x: i * 480, y: 0, width: 480, height: 270 })) } };
-      return { ok: true, status: 200, body: { program_input: 0, preview_input: 1, range: { start: { t: '1' }, live_edge: { t: '9' } }, motion: { speed: 1, live: true, cursor: { at: { t: '5' } } } } };
+      return { ok: true, status: 200, body: { program_input: 0, preview_input: 1, properties: { program: 0 }, range: { start: { t: '1' }, live_edge: { t: '9' } }, motion: { speed: 1, live: true, cursor: { at: { t: '5' } } } } };
     },
   } as unknown as StromClient;
-  return { strom, calls };
+  return { strom, calls, buses, state, created };
 }
 
 const services = (tams: StoreReader & { host: string }, extra: object = {}) => ({ tams: tams as unknown as TamsClient, ...extra });
@@ -404,7 +447,7 @@ describe('a replay set keeps its output and can change its sources', () => {
 
   it('starts without an output when no srtUri is sent (an empty body), even when the set has an outputUri', async () => {
     const { strom, calls } = fakeStrom();
-    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, oscAccessToken: 'tok', prvRetryMs: 0 }));
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, oscAccessToken: 'tok', startTiming: { timeoutMs: 300, pollMs: 2 } }));
     const set = (await make(app, { outputUri: OUT })).json();
     const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: {} });
     expect(res.statusCode).toBe(200);
@@ -416,7 +459,7 @@ describe('a replay set keeps its output and can change its sources', () => {
   it('goes live the margin the Studio sends, else the backend default, and refuses one out of range', async () => {
     const marginOf = () => (vi.mocked(goLiveWhenReady).mock.calls.at(-1)![3] as { marginMs?: number }).marginMs;
     const { strom } = fakeStrom();
-    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, oscAccessToken: 'tok', prvRetryMs: 0, liveMarginMs: 2000 }));
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, oscAccessToken: 'tok', startTiming: { timeoutMs: 300, pollMs: 2 }, liveMarginMs: 2000 }));
     const set = (await make(app, {})).json();
     const start = (payload: object) => app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload });
     expect((await start({ liveMarginMs: 1200 })).statusCode).toBe(200);
@@ -438,7 +481,7 @@ describe('a replay set keeps its output and can change its sources', () => {
     const db = fakeDb();
     await (db.docs as unknown as { insert: (d: object) => Promise<unknown> }).insert({ _id: 'rs-old', type: 'replay-set', name: 'Old', gateway: 'tams.test', selector: { kind: 'tags', tags: [`production=${PRODUCTION}`] }, cameras: {}, createdAt: 'x', updatedAt: 'x' });
     const { strom, calls } = fakeStrom();
-    const app = await buildServer(base, db, services(twoCameras(), { strom, oscAccessToken: 'tok', prvRetryMs: 0 }));
+    const app = await buildServer(base, db, services(twoCameras(), { strom, oscAccessToken: 'tok', startTiming: { timeoutMs: 300, pollMs: 2 } }));
     const listed = (await app.inject('/api/v1/replay-sets')).json();
     expect(listed).toHaveLength(1);
     expect(listed[0]).not.toHaveProperty('outputUri');
@@ -463,7 +506,7 @@ describe('a replay that is not kept', () => {
 });
 
 describe('starting a replay from a set', () => {
-  const ready = { oscAccessToken: 'tok' };
+  const ready = { oscAccessToken: 'tok', startTiming: { timeoutMs: 300, pollMs: 2 } };
 
   it('answers 503 without Strom', async () => {
     const app = await buildServer(base, fakeDb(), services(twoCameras()));
@@ -493,9 +536,9 @@ describe('starting a replay from a set', () => {
     expect(res.json()).toMatchObject({ flowId: 'flow-1', cameras: [{ key: 'video_in_0', label: 'Cam A', flowId: 'f-a' }, { key: 'video_in_1', label: 'Cam B', flowId: 'f-b' }] });
 
     const built = calls.find((c) => c.path === '/api/flows' && c.method === 'POST')!.json as { blocks: { id: string; properties: Record<string, unknown> }[] };
-    expect(built.blocks.find((b) => b.id === 'cam1')!.properties['source']).toBe('tams+https://tams.test/flows/f-a');
-    expect(built.blocks.find((b) => b.id === 'cam2')!.properties['source']).toBe('tams+https://tams.test/flows/f-b');
-    expect(built.blocks.find((b) => b.id === 'cam1')!.properties['group']).toBe(`studio-${set.id}`);
+    expect(built.blocks.find((b) => b.id === 'cama1')!.properties['source']).toBe('tams+https://tams.test/flows/f-a');
+    expect(built.blocks.find((b) => b.id === 'cama2')!.properties['source']).toBe('tams+https://tams.test/flows/f-b');
+    expect(built.blocks.find((b) => b.id === 'cama1')!.properties['group']).toBe(`studio-${set.id}`);
     expect(calls.some((c) => c.path === '/api/osc/pat/flow-1' && c.method === 'PUT')).toBe(true);
 
     const status = (await app.inject(`/api/v1/groups/${set.id}/playback`)).json();
@@ -535,47 +578,97 @@ describe('starting a replay from a set', () => {
       const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${made.id}/playback`, payload: {} });
       expect(res.statusCode).toBe(200);
       const built = calls.find((c) => c.path === '/api/flows' && c.method === 'POST')!.json as { blocks: { id: string; properties: Record<string, unknown> }[] };
-      expect(built.blocks.find((b) => b.id === 'cam1')!.properties['source']).toBe(`tams+https://${new URL(OTHER).host}/flows/f-a`);
+      expect(built.blocks.find((b) => b.id === 'cama1')!.properties['source']).toBe(`tams+https://${new URL(OTHER).host}/flows/f-a`);
     } finally {
       globalThis.fetch = realFetch;
     }
   });
 
-  it('starts a PRV flow too: the same cameras in a replay group of its own, and no SRT output', async () => {
-    const { strom, calls } = fakeStrom();
+  it('starts ONE flow with two groups, waits until it plays, sets the buses, and answers the status of either screen from it', async () => {
+    const { strom, calls, buses } = fakeStrom({ pausedLists: 3 });
     const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
     const set = (await create(app)).json();
-    expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } })).statusCode).toBe(200);
-    const built = calls.filter((c) => c.path === '/api/flows' && c.method === 'POST').map((c) => c.json as { name: string; blocks: { id: string; properties: Record<string, unknown> }[] });
-    expect(built.map((f) => f.name)).toEqual(['Open Replay: Cup final', 'Open Replay: Cup final (PRV)']);
-    const prv = built[1]!;
-    expect(prv.blocks.find((b) => b.id === 'cam2')!.properties['source']).toBe('tams+https://tams.test/flows/f-b');
-    expect(prv.blocks.find((b) => b.id === 'cam1')!.properties['group']).toBe(`studio-${set.id}-prv`);
-    expect(prv.blocks.map((b) => b.id)).not.toContain('srt_air');
-    expect(calls.some((c) => c.path === '/api/flows/flow-2/start' && c.method === 'POST')).toBe(true);
-    // Both flows can be asked about by group id: PRV's by the id with the suffix, with the same camera keys.
+    const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
+    expect(res.statusCode).toBe(200);
+    const posts = calls.filter((c) => c.path === '/api/flows' && c.method === 'POST');
+    expect(posts).toHaveLength(1);
+    const built = posts[0]!.json as { name: string; blocks: { id: string; properties: Record<string, unknown> }[] };
+    expect(built.name).toBe('Open Replay: Cup final');
+    expect(built.blocks.find((b) => b.id === 'camb1')!.properties['group']).toBe(`studio-${set.id}-prv`);
+    expect(built.blocks.find((b) => b.id === 'camb2')!.properties['source']).toBe('tams+https://tams.test/flows/f-b');
+    expect(built.blocks.map((b) => b.id)).toEqual(expect.arrayContaining(['srt_air', 'busP', 'busV', 'whep_prv']));
+    expect(calls.filter((c) => /\/api\/flows\/[^/]+\/start$/.test(c.path)).map((c) => c.path)).toEqual(['/api/flows/flow-1/start']);
+    expect(buses).toEqual({ busP: 0, busV: 1 });
+    // Both screens are asked about by their ids and answered from the one flow, with the same camera keys.
     const status = (await app.inject(`/api/v1/groups/${set.id}-prv/playback`)).json();
-    expect(status).toMatchObject({ running: true, flowId: 'flow-2', srtUri: null, outdated: false });
+    expect(status).toMatchObject({ running: true, flowId: 'flow-1', srtUri: SRT, outdated: false, side: 'b', onAir: 'a' });
     expect(status.cameras.map((c: { key: string | null }) => c.key)).toEqual(['video_in_0', 'video_in_1']);
   });
 
-  it('takes the PGM flow down again when the PRV flow cannot be started', async () => {
+  it('does not set the buses before the flow plays, and sets them again when the first call does not stick', async () => {
+    // The set was left with group b on air; the flow starts with that, and the first two bus calls are ignored by Strom.
+    const { strom, calls, buses } = fakeStrom({ pausedLists: 2, ignoreBusPatches: 2, forgetsBuild: true });
+    const db = fakeDb();
+    const app = await buildServer(base, db, services(twoCameras(), { strom, ...ready }));
+    const set = (await create(app)).json();
+    await db.docs.insert({ ...(await db.docs.get(set.id)), onAir: 'b' } as never);
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: {} })).statusCode).toBe(200);
+    const firstCut = calls.findIndex((c) => /\/blocks\/bus[PV]\/properties$/.test(c.path) && c.method === 'PATCH');
+    const lists = calls.map((c, i) => ({ c, i })).filter((x) => x.c.path === '/api/flows' && x.c.method === 'GET');
+    expect(lists.length).toBeGreaterThanOrEqual(3);
+    expect(lists.filter((x) => x.i < firstCut).length).toBeGreaterThanOrEqual(3);
+    expect(buses).toEqual({ busP: 1, busV: 0 });
+  });
+
+  it('takes the single flow down when it does not play, or the buses do not take, and answers an error', async () => {
+    const never = fakeStrom({ neverPlaying: true });
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom: never.strom, ...ready }));
+    const set = (await create(app)).json();
+    const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error).toMatch(/did not reach playing/);
+    expect(never.calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/api/flows/flow-1']);
+
+    const db = fakeDb();
+    const stuck = fakeStrom({ ignoreBusPatches: 1000, forgetsBuild: true });
+    const app2 = await buildServer(base, db, services(twoCameras(), { strom: stuck.strom, ...ready }));
+    const set2 = (await create(app2)).json();
+    await db.docs.insert({ ...(await db.docs.get(set2.id)), onAir: 'b' } as never);
+    const res2 = await app2.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set2.id}/playback`, payload: {} });
+    expect(res2.statusCode).toBe(502);
+    expect(res2.json().error).toMatch(/would not set the program and preview buses/);
+    expect(stuck.calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/api/flows/flow-1']);
+  });
+
+  it('removes the one flow when the start is refused, and never builds a second', async () => {
     const { strom, calls } = fakeStrom();
     const real = strom.request.bind(strom);
-    (strom as unknown as { request: typeof strom.request }).request = async (path, init) => (path === '/api/flows/flow-2/start' ? { ok: false, status: 500, body: {} } : real(path, init));
+    (strom as unknown as { request: typeof strom.request }).request = async (path, init) => (path === '/api/flows/flow-1/start' ? { ok: false, status: 500, body: {} } : real(path, init));
     const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
     const set = (await create(app)).json();
     expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } })).statusCode).toBeGreaterThanOrEqual(500);
-    expect(calls.some((c) => c.path === '/api/flows/flow-1' && c.method === 'DELETE')).toBe(true);
+    expect(calls.filter((c) => c.path === '/api/flows' && c.method === 'POST')).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/api/flows/flow-1']);
   });
 
-  it('stops both flows when the replay is stopped, from either id', async () => {
+  it('replaces the running flow, and the two flows of a replay from before ADR-0016, when it is started again', async () => {
+    const { strom, calls, created } = fakeStrom();
+    const cam = (id: string, group: string) => ({ id, block_definition_id: 'builtin.media_player', properties: { group } });
+    created.push({ id: 'old-pgm', blocks: [cam('cam1', 'studio-RS')] }, { id: 'old-prv', blocks: [cam('cam1', 'studio-RS-prv')] });
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
+    const set = (await create(app)).json();
+    for (const c of created) c.blocks = [cam('cam1', c.id === 'old-pgm' ? `studio-${set.id}` : `studio-${set.id}-prv`)];
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: {} })).statusCode).toBe(200);
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path).sort()).toEqual(['/api/flows/old-pgm', '/api/flows/old-prv']);
+  });
+
+  it('stops the replay\'s flow when it is stopped, from either id', async () => {
     const { strom, calls } = fakeStrom();
     const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
     const set = (await create(app)).json();
     await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
-    expect((await app.inject({ method: 'DELETE', url: `/api/v1/groups/${set.id}/playback` })).statusCode).toBe(200);
-    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path).sort()).toEqual(['/api/flows/flow-1', '/api/flows/flow-2']);
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/groups/${set.id}-prv/playback` })).statusCode).toBe(200);
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/api/flows/flow-1']);
   });
 
   it('gives no camera keys once the running flow is not the one the set started', async () => {
@@ -596,5 +689,122 @@ describe('starting a replay from a set', () => {
     const set = (await create(app)).json();
     expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: 'http://h' } })).statusCode).toBe(400);
     expect((await app.inject({ method: 'PUT', url: '/api/v1/replay-sets/rs-nope/playback', payload: { srtUri: SRT } })).statusCode).toBe(404);
+  });
+});
+
+describe('Take (ADR-0016)', () => {
+  const ready = { oscAccessToken: 'tok', startTiming: { timeoutMs: 300, pollMs: 2 } };
+  async function running(opts: FakeOptions = {}) {
+    const fake = fakeStrom(opts);
+    const db = fakeDb();
+    const app = await buildServer(base, db, services(twoCameras(), { strom: fake.strom, ...ready }));
+    const set = (await create(app)).json();
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } })).statusCode).toBe(200);
+    const take = () => app.inject({ method: 'POST', url: `/api/v1/replay-sets/${set.id}/take` });
+    const cuts = () => fake.calls.filter((c) => /\/blocks\/bus[PV]\/properties$/.test(c.path) && c.method === 'PATCH').map((c) => `${/bus[PV]/.exec(c.path)![0]}=${(c.json as { properties: { program: number } }).properties.program}`);
+    return { ...fake, app, db, set, take, cuts };
+  }
+
+  it('sets busP to the other group and busV to the one that was on air, two calls at once, and flips and keeps onAir', async () => {
+    const t = await running();
+    expect((await t.app.inject(`/api/v1/replay-sets/${t.set.id}`)).json().onAir).toBe('a');
+    const before = t.cuts().length;
+    const res = await t.take();
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ onAir: 'b', roles: { pgm: 'b', prv: 'a' } });
+    expect(t.cuts().slice(before).sort()).toEqual(['busP=1', 'busV=0']);
+    expect(t.state.maxInFlight).toBe(2); // not one after the other
+    expect(t.buses).toEqual({ busP: 1, busV: 0 });
+    expect((await t.app.inject(`/api/v1/replay-sets/${t.set.id}`)).json().onAir).toBe('b');
+    // And back again.
+    expect((await t.take()).json()).toEqual({ onAir: 'a', roles: { pgm: 'a', prv: 'b' } });
+    expect(t.buses).toEqual({ busP: 0, busV: 1 });
+  });
+
+  it('re-cues nothing: no command goes to either group, only the two buses are touched', async () => {
+    const t = await running();
+    const from = t.calls.length;
+    await t.take();
+    const sent = t.calls.slice(from).filter((c) => c.method !== 'GET').map((c) => c.path.replace(/^\/api\/flows\/[^/]+/, ''));
+    expect(sent.sort()).toEqual(['/blocks/busP/properties', '/blocks/busV/properties']);
+  });
+
+  it('maps the screens to the other groups once it is done', async () => {
+    const t = await running();
+    await t.take();
+    const pgm = (await t.app.inject(`/api/v1/groups/${t.set.id}/playback`)).json();
+    const prv = (await t.app.inject(`/api/v1/groups/${t.set.id}-prv/playback`)).json();
+    expect(pgm).toMatchObject({ onAir: 'b', side: 'b', group: `studio-${t.set.id}-prv` });
+    expect(prv).toMatchObject({ onAir: 'b', side: 'a', group: `studio-${t.set.id}` });
+    expect(pgm.programPath).not.toBe(prv.programPath);
+  });
+
+  it('runs Takes of one replay one after the other, so three Takes end on b', async () => {
+    const t = await running();
+    const all = await Promise.all([t.take(), t.take(), t.take()]);
+    expect(all.map((r) => r.statusCode)).toEqual([200, 200, 200]);
+    expect(all.map((r) => r.json().onAir)).toEqual(['b', 'a', 'b']);
+    expect(t.state.maxInFlight).toBe(2); // two calls of one Take, never the calls of two Takes
+    expect(t.buses).toEqual({ busP: 1, busV: 0 });
+  });
+
+  it('answers 409 when the replay is not running, from before ADR-0016, or its flow is not playing, and 404 for an unknown set', async () => {
+    const idle = fakeStrom();
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom: idle.strom, ...ready }));
+    const set = (await create(app)).json();
+    const none = await app.inject({ method: 'POST', url: `/api/v1/replay-sets/${set.id}/take` });
+    expect(none.statusCode).toBe(409);
+    expect(none.json().error).toMatch(/not running/);
+    expect((await app.inject({ method: 'POST', url: '/api/v1/replay-sets/rs-nope/take' })).statusCode).toBe(404);
+    // A flow of the old layout: camera players but no buses.
+    idle.created.push({ id: 'old', blocks: [{ id: 'cam1', block_definition_id: 'builtin.media_player', properties: { group: `studio-${set.id}` } }] });
+    const old = await app.inject({ method: 'POST', url: `/api/v1/replay-sets/${set.id}/take` });
+    expect(old.statusCode).toBe(409);
+    expect(old.json().error).toMatch(/start it again/);
+    expect(idle.calls.some((c) => c.method === 'PATCH')).toBe(false);
+
+    const t = await running();
+    t.created[0] = { ...t.created[0]!, blocks: t.created[0]!.blocks };
+    const real = t.strom.request.bind(t.strom);
+    (t.strom as unknown as { request: typeof t.strom.request }).request = async (path, init) => {
+      const out = await real(path, init);
+      if (path === '/api/flows' && !init?.method) for (const f of (out.body['flows'] as { gst_state: string }[])) f.gst_state = 'Paused';
+      return out;
+    };
+    const from = t.cuts().length;
+    const paused = await t.take();
+    expect(paused.statusCode).toBe(409);
+    expect(paused.json().error).toMatch(/not playing/);
+    expect(t.cuts().length).toBe(from);
+    expect((await t.app.inject(`/api/v1/replay-sets/${t.set.id}`)).json().onAir).toBe('a');
+  });
+
+  it('retries a refused bus once, and when it is refused again puts the other back and keeps onAir', async () => {
+    const t = await running();
+    t.state.failBus = { bus: 'busV', times: 1 };
+    expect((await t.take()).statusCode).toBe(200);
+    expect(t.buses).toEqual({ busP: 1, busV: 0 });
+    t.state.failBus = { bus: 'busV', times: 5 };
+    const res = await t.take();
+    expect(res.statusCode).toBe(502);
+    expect(t.buses.busP).toBe(1); // put back to what it was before this Take
+    expect((await t.app.inject(`/api/v1/replay-sets/${t.set.id}`)).json().onAir).toBe('b');
+  });
+
+  it('puts the buses back when the new roles cannot be kept', async () => {
+    const t = await running();
+    const docs = t.db.docs as unknown as { insert: (d: unknown) => Promise<unknown> };
+    const real = docs.insert.bind(docs);
+    let fail = false;
+    docs.insert = async (d) => { if (fail) throw new Error('couch is down'); return real(d); };
+    fail = true;
+    const res = await t.take();
+    expect(res.statusCode).toBe(502);
+    expect(t.buses).toEqual({ busP: 0, busV: 1 });
+  });
+
+  it('answers 503 without a Strom', async () => {
+    const app = await buildServer(base, fakeDb(), services(twoCameras()));
+    expect((await app.inject({ method: 'POST', url: '/api/v1/replay-sets/rs-1/take' })).statusCode).toBe(503);
   });
 });

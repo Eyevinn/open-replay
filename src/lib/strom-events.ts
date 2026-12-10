@@ -1,5 +1,5 @@
 import WebSocket from 'ws';
-import { METER_BLOCK } from './replay-flow.js';
+import { meterOf, type Screen } from './replay-flow.js';
 import type { StromClient } from './strom.js';
 
 /** A frame of Strom's `/api/ws` event stream: `{ type, data }`. Only the tags this API reads are typed. */
@@ -15,7 +15,7 @@ export interface Level {
 }
 
 /** What a meter feed sends the Studio: the latest level of each screen's program. A screen is left out until its first frame. */
-export type MeterFrame = Partial<Record<'pgm' | 'prv', Level>>;
+export type MeterFrame = Partial<Record<Screen, Level>>;
 
 /** The floor of the scale, in dB: what silence and anything unreadable becomes (Strom's `audio_levels` floor too). */
 export const FLOOR_DB = -120;
@@ -91,21 +91,21 @@ export class StromEvents {
 const db = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(FLOOR_DB, v) : FLOOR_DB);
 const levels = (v: unknown): number[] | null => (Array.isArray(v) && v.length > 0 ? v.map(db) : null);
 
-/** The meter reading in a `MeterData` event of the given flow's program meter, or null for any other event. dB, floored. */
-export function programLevel(event: StromEvent, flowId: string): Level | null {
+/** The meter reading in a `MeterData` event of the given flow's meter block (`meter_pgm` on the program bus, `meter_prv` on the preview bus), or null for any other event. dB, floored. */
+export function programLevel(event: StromEvent, flowId: string, meterBlock: string): Level | null {
   if (event.type !== 'MeterData' || !event.data) return null;
-  if (event.data['flow_id'] !== flowId || event.data['element_id'] !== METER_BLOCK) return null;
+  if (event.data['flow_id'] !== flowId || event.data['element_id'] !== meterBlock) return null;
   const peak = levels(event.data['peak']);
   const rms = levels(event.data['rms']);
   return peak && rms ? { peak, rms } : null;
 }
 
 /**
- * The program meters of a replay's flows as a feed: each `MeterData` of `meter_pgm` in one of `flows` (and no other flow, so
- * only flows this API built for the replay) is kept, and `onFrame` gets the latest of each about 15 times a second, only while
- * something changed. Returns the function that stops the feed.
+ * The meters of a replay as a feed (ADR-0016): the replay is one flow, and the program bus's `meter_pgm` and the preview bus's `meter_prv` report
+ * as the two screens. Each `MeterData` of those blocks in the flow (and no other flow, so only the flow this API built) is kept, and `onFrame`
+ * gets the latest of each about 15 times a second, only while something changed. `screens` says which meters the flow has. Returns the function that stops the feed.
  */
-export function meterFeed(events: StromEvents, flows: Partial<Record<'pgm' | 'prv', string>>, onFrame: (frame: MeterFrame) => void, everyMs = METER_FEED_MS): () => void {
+export function meterFeed(events: StromEvents, flowId: string, screens: Screen[], onFrame: (frame: MeterFrame) => void, everyMs = METER_FEED_MS): () => void {
   let pending: MeterFrame | null = null;
   const latest: MeterFrame = {};
   const timer = setInterval(() => {
@@ -114,9 +114,8 @@ export function meterFeed(events: StromEvents, flows: Partial<Record<'pgm' | 'pr
     onFrame({ ...latest });
   }, everyMs);
   const off = events.subscribe((event) => {
-    for (const screen of ['pgm', 'prv'] as const) {
-      const id = flows[screen];
-      const level = id ? programLevel(event, id) : null;
+    for (const screen of screens) {
+      const level = programLevel(event, flowId, meterOf(screen));
       if (level) {
         latest[screen] = level;
         pending = latest;

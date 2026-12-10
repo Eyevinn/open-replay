@@ -15,7 +15,7 @@ describe('buildReplayFlow on a local gateway', () => {
   it('uses tams+http and static auth for http://localhost:3500, and tams+https and osc for an OSC host', () => {
     const local = new TamsClient({ url: 'http://localhost:3500', serviceId: 's' });
     const members = [{ streamId: 'abc', label: 'A', key: 'a' }];
-    const props = (c: { authMode: 'osc' | 'static'; sourceOf(id: string): string }) => (buildReplayFlow({ groupId: 'g-1', name: 'R', members, screen: 'pgm' }, c).blocks as { properties: Record<string, unknown> }[]).map((b) => b.properties).filter((p) => p['mode'] === 'timeline');
+    const props = (c: { authMode: 'osc' | 'static'; sourceOf(id: string): string }) => (buildReplayFlow({ groupId: 'g-1', name: 'R', members }, c).blocks as { properties: Record<string, unknown> }[]).map((b) => b.properties).filter((p) => p['mode'] === 'timeline');
     for (const p of props(local)) expect(p).toMatchObject({ source: 'tams+http://localhost:3500/flows/abc', auth_mode: 'static' });
     for (const p of props(osc('t.eyevinn-tams-gateway.auto.prod.osaas.io'))) expect(p).toMatchObject({ source: 'tams+https://t.eyevinn-tams-gateway.auto.prod.osaas.io/flows/abc', auth_mode: 'osc' });
   });
@@ -30,129 +30,118 @@ describe('parseTimerange', () => {
   });
 });
 
-describe('buildReplayFlow', () => {
-  const req = { groupId: 'g-5696da24', name: 'Second replay', srtUri: 'srt://127.0.0.1:5031?mode=caller', members: [{ streamId: 'abc', label: 'Cam 1' }, { streamId: 'def', label: 'Cam 2' }] };
+describe('buildReplayFlow (ADR-0016: one flow, two groups, two buses)', () => {
+  const members = [{ streamId: 'abc', label: 'Cam 1' }, { streamId: 'def', label: 'Cam 2' }];
+  const req = { groupId: 'g-5696da24', name: 'Second replay', srtUri: 'srt://127.0.0.1:5031?mode=caller', members };
   const flow = buildReplayFlow(req, osc('tams.example'));
+  const byId = (id: string) => flow.blocks.find((b) => b['id'] === id)!;
+  const props = (id: string) => byId(id)['properties'] as Record<string, unknown>;
+  const links = flow.links.map((l) => `${l.from}>${l.to}`);
+  const ids = flow.blocks.map((b) => String(b['id']));
 
-  it('has a player per stream, all in the group replay group, reading the store', () => {
-    const players = flow.blocks.filter((b) => b['block_definition_id'] === 'builtin.media_player' && /^cam\d+$/.test(String(b['id'])));
-    expect(players).toHaveLength(2);
-    for (const p of players) expect((p['properties'] as Record<string, unknown>)['group']).toBe(replayGroupOf('g-5696da24'));
-    expect((players[0]!['properties'] as Record<string, unknown>)['source']).toBe('tams+https://tams.example/flows/abc');
+  it('is one flow named after the replay, with a player per camera in each of two groups, and a clip player in each', () => {
+    expect(flow.name).toBe('Open Replay: Second replay');
+    const players = flow.blocks.filter((b) => b['block_definition_id'] === 'builtin.media_player');
+    expect(players.map((b) => b['id'])).toEqual(['cama1', 'cama2', 'clipa', 'camb1', 'camb2', 'clipb']);
+    expect(['cama1', 'cama2'].map((id) => props(id)['group'])).toEqual(['studio-g-5696da24', 'studio-g-5696da24']);
+    expect(['camb1', 'camb2'].map((id) => props(id)['group'])).toEqual(['studio-g-5696da24-prv', 'studio-g-5696da24-prv']);
+    expect(props('clipa')).toMatchObject({ mode: 'timeline', group: 'studio-g-5696da24-a', auth_mode: 'osc', output_framerate: '25/1', source: 'tams+https://tams.example/flows/abc', follow_live: false });
+    expect(props('clipb')).toMatchObject({ group: 'studio-g-5696da24-prv-a', follow_live: false });
+    expect(props('cama1')['source']).toBe('tams+https://tams.example/flows/abc');
+    expect(props('camb2')['source']).toBe('tams+https://tams.example/flows/def');
+    for (const p of players) expect(props(String(p['id']))).toMatchObject({ output_framerate: '25/1', audio: true });
   });
-  it('adds one clip player in a group of its own, after the cameras, on the program of the strip switcher only', () => {
-    const byId = (id: string) => flow.blocks.find((b) => b['id'] === id)!;
-    const props = byId('clipA')['properties'] as Record<string, unknown>;
-    expect(props).toMatchObject({ mode: 'timeline', group: 'studio-g-5696da24-a', auth_mode: 'osc', output_framerate: '25/1', source: 'tams+https://tams.example/flows/abc' });
-    expect(flow.links).toEqual(expect.arrayContaining([{ from: 'clipA:video_out', to: 'ss:video_in_2' }]));
-    expect(flow.blocks.some((b) => b['id'] === 'clipB')).toBe(false);
-    // The cameras are in the strip; the clip player is an input after them, so it is not.
-    expect(byId('ss')['block_definition_id']).toBe('builtin.strip_switcher');
-    expect(byId('ss')['properties']).toMatchObject({ num_inputs: 3, strip_inputs: 2, columns: 2, program: 0 });
-  });
-  it('does not give the clip player a video of their own: the flow\'s program shows it', () => {
-    const ids = flow.blocks.map((b) => b['id']);
-    expect(ids).not.toContain('whep_clipA');
-    expect(ids).not.toContain('enc_clipA');
-  });
-  it('has one strip video for all the cameras, not an encode per camera, and no vision mixer', () => {
-    const ids = flow.blocks.map((b) => b['id']);
-    expect(ids).toEqual(expect.arrayContaining(['whep_strip', 'enc_strip']));
-    expect(ids.filter((id) => String(id).startsWith('whep_') || String(id).startsWith('enc_cam'))).toEqual(['whep_pgm', 'whep_strip']);
+  it('gives each group a strip switcher with the cameras in the strip and the clip player on program only', () => {
+    for (const g of ['a', 'b']) {
+      expect(byId(`ss${g}`)['block_definition_id']).toBe('builtin.strip_switcher');
+      expect(props(`ss${g}`)).toMatchObject({ num_inputs: 3, strip_inputs: 2, columns: 2, program: 0, audio: true });
+      expect(links).toEqual(expect.arrayContaining([
+        `cam${g}1:video_out>ss${g}:video_in_0`, `cam${g}2:video_out>ss${g}:video_in_1`, `clip${g}:video_out>ss${g}:video_in_2`,
+        `cam${g}1:audio_out>ss${g}:audio_in_0`, `clip${g}:audio_out>ss${g}:audio_in_2`,
+        // One strip encode and WHEP per group, not per camera.
+        `ss${g}:strip_out>enc_strip_${g}:video_in`, `enc_strip_${g}:encoded_out>whep_strip_${g}:video_in`,
+      ]));
+    }
+    expect(ids.filter((id) => id.startsWith('whep_'))).toEqual(['whep_strip_a', 'whep_strip_b', 'whep_pgm', 'whep_prv']);
+    expect(ids.some((id) => id.startsWith('enc_cam') || id.includes('whep_clip'))).toBe(false);
     expect(flow.blocks.some((b) => b['block_definition_id'] === 'builtin.vision_mixer')).toBe(false);
-    expect(flow.links).toEqual(expect.arrayContaining([{ from: 'cam1:video_out', to: 'ss:video_in_0' }, { from: 'cam2:video_out', to: 'ss:video_in_1' }, { from: 'ss:strip_out', to: 'enc_strip:video_in' }, { from: 'enc_strip:encoded_out', to: 'whep_strip:video_in' }]));
+  });
+  it('has two final switches with two inputs each, and both groups\' program and audio into both', () => {
+    for (const bus of ['busP', 'busV']) {
+      expect(byId(bus)['block_definition_id']).toBe('builtin.strip_switcher');
+      expect(props(bus)).toMatchObject({ num_inputs: 2, audio: true, pgm_resolution: '1280x720', pgm_framerate: '25/1' });
+      expect(links).toEqual(expect.arrayContaining([
+        `ssa:pgm_out>${bus}:video_in_0`, `ssb:pgm_out>${bus}:video_in_1`, `ssa:audio_pgm_out>${bus}:audio_in_0`, `ssb:audio_pgm_out>${bus}:audio_in_1`,
+      ]));
+      // The strip of a bus is not used.
+      expect(links.some((l) => l.startsWith(`${bus}:strip_out`))).toBe(false);
+    }
+    // Every pad is linked once: no two links into one pad.
+    const targets = flow.links.map((l) => l.to);
+    expect(new Set(targets).size).toBe(targets.length);
+  });
+  it('starts busP on group a and busV on group b, or the other way round when group b is on air', () => {
+    expect([props('busP')['program'], props('busV')['program']]).toEqual([0, 1]);
+    const b = buildReplayFlow({ ...req, onAir: 'b' }, osc('tams.example'));
+    const program = (id: string) => (b.blocks.find((x) => x['id'] === id)!['properties'] as Record<string, unknown>)['program'];
+    expect([program('busP'), program('busV')]).toEqual([1, 0]);
+  });
+  it('feeds the program encoder, WHEP and SRT from busP, and the preview encoder and WHEP from busV', () => {
+    expect(links).toEqual(expect.arrayContaining([
+      'busP:pgm_out>enc_pgm:video_in', 'enc_pgm:encoded_out>whep_pgm:video_in', 'busP:pgm_out>q_air:sink', 'q_air:src>enc_air:video_in', 'enc_air:encoded_out>srt_air:video_in',
+      'busV:pgm_out>enc_prv:video_in', 'enc_prv:encoded_out>whep_prv:video_in',
+    ]));
+    expect(links.some((l) => l.startsWith('busV:pgm_out>') && /q_air|enc_air|enc_pgm/.test(l))).toBe(false);
+    expect(props('whep_pgm')['endpoint_id']).toBe(endpointOf('g-5696da24', 'pgm'));
+    expect(props('whep_prv')['endpoint_id']).toBe(endpointOf('g-5696da24', 'prv'));
+    expect(props('whep_strip_a')['endpoint_id']).toBe(endpointOf('g-5696da24', 'strip-a'));
+    expect(props('whep_strip_b')['endpoint_id']).toBe(endpointOf('g-5696da24', 'strip-b'));
+    // All four are different, and the endpoint ids do not depend on which suffix of the replay id was used.
+    expect(new Set(['pgm', 'prv', 'strip-a', 'strip-b'].map((k) => endpointOf('g-5696da24', k as 'pgm'))).size).toBe(4);
+    expect(endpointOf('g-5696da24-prv', 'pgm')).toBe(endpointOf('g-5696da24', 'pgm'));
+  });
+  it('carries the audio of each bus out of its audio out, through its level meter, to its own encoders (ADR-0015)', () => {
+    expect(links).toEqual(expect.arrayContaining([
+      'busP:audio_pgm_out>meter_pgm:audio_in', 'meter_pgm:audio_out>aenc_pgm:audio_in', 'aenc_pgm:encoded_out>whep_pgm:audio_in',
+      'meter_pgm:audio_out>aenc_air:audio_in', 'aenc_air:encoded_out>srt_air:audio_in_0',
+      'busV:audio_pgm_out>meter_prv:audio_in', 'meter_prv:audio_out>aenc_prv:audio_in', 'aenc_prv:encoded_out>whep_prv:audio_in',
+    ]));
+    for (const m of ['meter_pgm', 'meter_prv']) {
+      expect(byId(m)['block_definition_id']).toBe('builtin.meter');
+      expect(props(m)['interval']).toBe(50);
+    }
+    expect(links.some((l) => l.includes('whep_strip') && l.includes('audio'))).toBe(false);
+    expect(links.some((l) => /^ss[ab]:audio_pgm_out>(aenc|meter)/.test(l))).toBe(false);
   });
   it('lays 4 cameras in one row, 5 to 8 in two rows of 4, and 9 or 10 in two rows of 5', () => {
     expect([1, 2, 4, 5, 8, 9, 10].map(stripColumns)).toEqual([1, 2, 4, 4, 4, 5, 5]);
   });
-  it('has no preview mixer: PGM and PRV are two flows (ADR-0013)', () => {
-    const ids = flow.blocks.map((b) => b['id']);
-    for (const gone of ['pvw', 'enc_pvw', 'whep_pvw']) expect(ids).not.toContain(gone);
-    expect(flow.links.some((l) => l.to.startsWith('pvw') || l.from.startsWith('pvw'))).toBe(false);
-  });
-  it('has a program WHEP video fed by the program bus, next to the unchanged SRT output', () => {
-    const whep = flow.blocks.find((b) => b['id'] === 'whep_pgm')!;
-    expect(whep['block_definition_id']).toBe('builtin.whep_output');
-    expect((whep['properties'] as Record<string, unknown>)['endpoint_id']).toBe(endpointOf('g-5696da24', 'pgm'));
-    expect(endpointOf('g-5696da24', 'pgm')).not.toBe(endpointOf(prvGroupOf('g-5696da24'), 'pgm'));
-    expect(flow.links).toEqual(expect.arrayContaining([
-      { from: 'ss:pgm_out', to: 'enc_pgm:video_in' }, { from: 'enc_pgm:encoded_out', to: 'whep_pgm:video_in' },
-      { from: 'ss:pgm_out', to: 'q_air:sink' }, { from: 'enc_air:encoded_out', to: 'srt_air:video_in' },
-    ]));
-  });
-  it('lets Strom pick hardware encoders when it has them', () => {
+  it('has the 25 fps, encoder preference and SRT address it is given', () => {
     const encoders = flow.blocks.filter((b) => b['block_definition_id'] === 'builtin.videoenc');
     expect(encoders.length).toBeGreaterThan(0);
     for (const e of encoders) expect((e['properties'] as Record<string, unknown>)['encoder_preference']).toBe('auto');
-  });
-  it('plays every source at the 25 fps the strip switcher runs at', () => {
-    for (const p of flow.blocks.filter((b) => b['block_definition_id'] === 'builtin.media_player')) expect((p['properties'] as Record<string, unknown>)['output_framerate']).toBe('25/1');
-  });
-  it('sends the program to the SRT address', () => {
-    const out = flow.blocks.find((b) => b['id'] === 'srt_air')!;
-    expect((out['properties'] as Record<string, unknown>)['srt_uri']).toBe(req.srtUri);
+    expect(props('srt_air')['srt_uri']).toBe(req.srtUri);
+    expect(props('enc_pgm')['encoder_preference']).toBe('auto');
   });
   it('has no SRT output, no encoder for it and no queue when no output is given, and keeps the browser videos', () => {
-    const bare = buildReplayFlow({ ...req, srtUri: undefined }, osc('tams.test'), 'auto');
-    const ids = bare.blocks.map((b) => b['id']);
-    expect(ids).not.toContain('srt_air');
-    expect(ids).not.toContain('enc_air');
+    const bare = buildReplayFlow({ ...req, srtUri: undefined }, osc('tams.test'), 'software');
+    const bareIds = bare.blocks.map((b) => b['id']);
+    for (const gone of ['srt_air', 'enc_air', 'aenc_air']) expect(bareIds).not.toContain(gone);
     expect(bare.elements).toEqual([]);
     expect(bare.links.some((l) => l.from.startsWith('q_air') || l.to.startsWith('q_air') || l.to.startsWith('srt_air'))).toBe(false);
-    expect(ids).toEqual(expect.arrayContaining(['whep_pgm', 'enc_pgm', 'whep_strip', 'enc_strip']));
-    expect(bare.links).toEqual(expect.arrayContaining([{ from: 'ss:pgm_out', to: 'enc_pgm:video_in' }]));
+    expect(bareIds).toEqual(expect.arrayContaining(['whep_pgm', 'enc_pgm', 'whep_prv', 'enc_prv', 'whep_strip_a', 'whep_strip_b']));
+    expect(bare.links).toEqual(expect.arrayContaining([{ from: 'busP:pgm_out', to: 'enc_pgm:video_in' }]));
   });
-  it('gives two groups different groups and endpoints', () => {
+  it('names its groups and endpoints so that two replays never share one', () => {
     expect(replayGroupOf('a')).not.toBe(replayGroupOf('b'));
     expect(endpointOf('g-aaaaaaaa', 'pgm')).not.toBe(endpointOf('g-bbbbbbbb', 'pgm'));
   });
-});
-
-describe('the PRV flow (ADR-0013)', () => {
-  const members = [{ streamId: 'abc', label: 'Cam 1' }, { streamId: 'def', label: 'Cam 2' }];
-  const prv = buildReplayFlow({ groupId: prvGroupOf('g-5696da24'), name: 'Second replay', members, screen: 'prv' }, osc('tams.example'));
-  const pgm = buildReplayFlow({ groupId: 'g-5696da24', name: 'Second replay', srtUri: 'srt://127.0.0.1:5031?mode=caller', members }, osc('tams.example'));
   it('names its ids with the suffix, and the suffix comes off again', () => {
     expect(prvGroupOf('rs-1')).toBe('rs-1-prv');
     expect(isPrvGroup('rs-1-prv')).toBe(true);
     expect(isPrvGroup('rs-1')).toBe(false);
     expect(baseGroupOf('rs-1-prv')).toBe('rs-1');
     expect(baseGroupOf('rs-1')).toBe('rs-1');
-  });
-  it('plays the same cameras in a replay group of its own, so scrubbing it never moves PGM', () => {
-    const group = (f: typeof pgm) => f.blocks.filter((b) => /^(cam\d+|clipA)$/.test(String(b['id']))).map((b) => (b['properties'] as Record<string, unknown>)['group']);
-    expect(group(prv)).toEqual(['studio-g-5696da24-prv', 'studio-g-5696da24-prv', 'studio-g-5696da24-prv-a']);
-    expect(group(pgm).some((g) => String(g).includes('-prv'))).toBe(false);
-  });
-  it('has the same blocks as PGM, no SRT output, and a WHEP output and strip of its own', () => {
-    expect(prv.blocks.map((b) => b['id'])).toEqual(pgm.blocks.map((b) => b['id']).filter((id) => id !== 'enc_air' && id !== 'srt_air' && id !== 'aenc_air'));
-    expect(prv.blocks.some((b) => b['id'] === 'srt_air')).toBe(false);
-    const ep = (f: typeof pgm, id: string) => (f.blocks.find((b) => b['id'] === id)!['properties'] as Record<string, unknown>)['endpoint_id'];
-    for (const id of ['whep_pgm', 'whep_strip']) expect(ep(prv, id)).not.toBe(ep(pgm, id));
-  });
-  it('carries audio on program only: every player into the switcher, out through an audio encoder to WHEP, never the strip', () => {
-    const links = (f: typeof pgm) => f.links.map((l) => `${l.from}>${l.to}`);
-    for (const f of [pgm, prv]) {
-      const l = links(f);
-      for (const b of f.blocks.filter((x) => x['block_definition_id'] === 'builtin.media_player')) {
-        expect(l.some((x) => x.startsWith(`${b['id']}:audio_out>ss:audio_in_`))).toBe(true);
-        expect((b['properties'] as Record<string, unknown>)['audio']).toBe(true);
-      }
-      expect(l).toContain('ss:audio_pgm_out>meter_pgm:audio_in');
-      expect(l).toContain('meter_pgm:audio_out>aenc_pgm:audio_in');
-      expect(l).not.toContain('ss:audio_pgm_out>aenc_pgm:audio_in');
-      const meter = f.blocks.find((b) => b['id'] === 'meter_pgm')!;
-      expect(meter['block_definition_id']).toBe('builtin.meter');
-      expect((meter['properties'] as Record<string, unknown>)['interval']).toBe(50);
-      expect(l).toContain('aenc_pgm:encoded_out>whep_pgm:audio_in');
-      expect(l.some((x) => x.includes('whep_strip:audio') || x.includes('enc_strip:audio'))).toBe(false);
-    }
-    expect(links(pgm)).toContain('aenc_air:encoded_out>srt_air:audio_in_0');
-    expect(links(pgm)).toContain('meter_pgm:audio_out>aenc_air:audio_in');
-  });
-  it('is named after the replay, as PRV', () => {
-    expect(prv.name).toBe('Open Replay: Second replay (PRV)');
-    expect(pgm.name).toBe('Open Replay: Second replay');
   });
 });
 
@@ -209,59 +198,90 @@ describe('a replay that has source videos but no program video', () => {
 
 describe('the strip and the program video in the status', () => {
   const layout = { width: 960, height: 270, columns: 2, rows: 1, tiles: [{ input: 0, x: 0, y: 0, width: 480, height: 270 }, { input: 1, x: 480, y: 0, width: 480, height: 270 }] };
+  const player = (id: string, name: string, group: string) => ({ id, block_definition_id: 'builtin.media_player', name, properties: { group } });
+  const blk = (id: string, def: string) => ({ id, block_definition_id: def, properties: {} });
   const current = [
-    { id: 'cam1', block_definition_id: 'builtin.media_player', name: 'A', properties: { group: 'studio-g-1' } },
-    { id: 'clipA', block_definition_id: 'builtin.media_player', name: 'Clip', properties: { group: 'studio-g-1-a' } },
-    { id: 'ss', block_definition_id: 'builtin.strip_switcher', properties: {} },
-    { id: 'whep_strip', block_definition_id: 'builtin.whep_output', properties: {} },
-    { id: 'whep_pgm', block_definition_id: 'builtin.whep_output', properties: {} },
+    player('cama1', 'A', 'studio-g-1'), player('clipa', 'Clip', 'studio-g-1-a'),
+    player('camb1', 'A', 'studio-g-1-prv'), player('camb2', 'B', 'studio-g-1-prv'), player('clipb', 'Clip', 'studio-g-1-prv-a'),
+    blk('ssa', 'builtin.strip_switcher'), blk('ssb', 'builtin.strip_switcher'), blk('busP', 'builtin.strip_switcher'), blk('busV', 'builtin.strip_switcher'),
+    blk('whep_strip_a', 'builtin.whep_output'), blk('whep_strip_b', 'builtin.whep_output'), blk('whep_pgm', 'builtin.whep_output'), blk('whep_prv', 'builtin.whep_output'),
   ];
-  const status = async (b: object[]) => {
+  const status = async (b: object[], id = 'g-1', onAir?: 'a' | 'b') => {
     const flows = { flows: [{ id: 'f1', blocks: b }] };
     const real = globalThis.fetch;
+    const asked: string[] = [];
     globalThis.fetch = (async (url: string) => {
       const u = String(url);
-      return new Response(JSON.stringify(u.endsWith('/strip-layout') ? layout : u.endsWith('/properties') ? { block_id: 'ss', properties: { program: 1 } } : flows), { status: 200 });
+      asked.push(u);
+      return new Response(JSON.stringify(u.endsWith('/strip-layout') ? layout : u.endsWith('/properties') ? { block_id: 'x', properties: { program: 1 } } : flows), { status: 200 });
     }) as unknown as typeof fetch;
     try {
-      const app = await buildServer(base, db, { strom: new StromClient({ url: 'http://strom.test', key: undefined }) });
-      return (await app.inject('/api/v1/groups/g-1/playback')).json();
+      const docs = { config: { db: 'test' }, get: async () => ({ _id: 'g-1', type: 'replay-set', ...(onAir ? { onAir } : {}) }) };
+      const app = await buildServer(base, onAir ? ({ server: { db: { get: async () => ({}) } }, docs } as unknown as Db) : db, { strom: new StromClient({ url: 'http://strom.test', key: undefined }) });
+      return { body: (await app.inject(`/api/v1/groups/${id}/playback`)).json(), asked };
     } finally {
       globalThis.fetch = real;
     }
   };
   it('returns the strip video, where each camera is in it, and the program video, through the Strom proxy', async () => {
-    const body = await status(current);
+    const { body } = await status(current);
     expect(body.programPath).toBe(`/api/v1/strom/whep/${endpointOf('g-1', 'pgm')}`);
-    expect(body.strip).toEqual({ path: `/api/v1/strom/whep/${endpointOf('g-1', 'strip')}`, width: 960, height: 270, tiles: [{ index: 0, x: 0, y: 0, width: 480, height: 270 }, { index: 1, x: 480, y: 0, width: 480, height: 270 }] });
+    expect(body.strip).toEqual({ path: `/api/v1/strom/whep/${endpointOf('g-1', 'strip-a')}`, width: 960, height: 270, tiles: [{ index: 0, x: 0, y: 0, width: 480, height: 270 }, { index: 1, x: 480, y: 0, width: 480, height: 270 }] });
+    expect(body.strips).toEqual({ a: `/api/v1/strom/whep/${endpointOf('g-1', 'strip-a')}`, b: `/api/v1/strom/whep/${endpointOf('g-1', 'strip-b')}` });
+    expect(body).toMatchObject({ onAir: 'a', side: 'a', group: 'studio-g-1' });
     expect(body.sources).toEqual([{ index: 0, label: 'A' }]);
     expect(body.clipPlayers).toEqual([{ player: 'a', index: 1, label: 'Clip' }]);
     expect(body.mixer).toEqual({ program: 1 });
     expect(body.outdated).toBe(false);
   });
+  it('answers the PRV screen with the preview bus and the other group\'s strip, state and cameras', async () => {
+    const { body, asked } = await status(current, 'g-1-prv');
+    expect(body.programPath).toBe(`/api/v1/strom/whep/${endpointOf('g-1', 'prv')}`);
+    expect(body.strip.path).toBe(`/api/v1/strom/whep/${endpointOf('g-1', 'strip-b')}`);
+    expect(body).toMatchObject({ onAir: 'a', side: 'b', group: 'studio-g-1-prv' });
+    expect(body.sources).toEqual([{ index: 0, label: 'A' }, { index: 1, label: 'B' }]);
+    expect(asked.some((u) => u.endsWith('/blocks/ssb/properties'))).toBe(true);
+    expect(asked.some((u) => u.endsWith('/blocks/ssa/properties'))).toBe(false);
+  });
+  it('swaps what the screens show when group b is on air, and keeps the program and preview videos where they are', async () => {
+    const pgm = (await status(current, 'g-1', 'b')).body;
+    const prv = (await status(current, 'g-1-prv', 'b')).body;
+    expect(pgm).toMatchObject({ onAir: 'b', side: 'b', group: 'studio-g-1-prv' });
+    expect(pgm.strip.path).toBe(`/api/v1/strom/whep/${endpointOf('g-1', 'strip-b')}`);
+    expect(pgm.programPath).toBe(`/api/v1/strom/whep/${endpointOf('g-1', 'pgm')}`);
+    expect(prv).toMatchObject({ onAir: 'b', side: 'a', group: 'studio-g-1' });
+    expect(prv.strip.path).toBe(`/api/v1/strom/whep/${endpointOf('g-1', 'strip-a')}`);
+    expect(prv.programPath).toBe(`/api/v1/strom/whep/${endpointOf('g-1', 'prv')}`);
+  });
   it('reports a flow from before the strip switcher (one WHEP video per camera) as outdated', async () => {
-    const body = await status([
-      { id: 'cam1', block_definition_id: 'builtin.media_player', name: 'A', properties: { group: 'studio-g-1' } },
-      { id: 'whep_cam1', block_definition_id: 'builtin.whep_output', properties: {} },
-      { id: 'whep_pgm', block_definition_id: 'builtin.whep_output', properties: {} },
+    const { body } = await status([
+      player('cam1', 'A', 'studio-g-1'),
+      blk('whep_cam1', 'builtin.whep_output'),
+      blk('whep_pgm', 'builtin.whep_output'),
     ]);
     expect(body.outdated).toBe(true);
     expect(body.strip).toBeNull();
   });
+  it('reports a replay of two flows (ADR-0013) as outdated: one `ss` and no buses, and its PRV flow is outdated too', async () => {
+    const old = [player('cam1', 'A', 'studio-g-1'), player('clipA', 'Clip', 'studio-g-1-a'), blk('ss', 'builtin.strip_switcher'), blk('whep_strip', 'builtin.whep_output'), blk('whep_pgm', 'builtin.whep_output')];
+    expect((await status(old)).body).toMatchObject({ running: true, outdated: true, strip: null, strips: null });
+    const oldPrv = [player('cam1', 'A', 'studio-g-1-prv'), blk('ss', 'builtin.strip_switcher'), blk('whep_strip', 'builtin.whep_output'), blk('whep_pgm', 'builtin.whep_output')];
+    expect((await status(oldPrv, 'g-1-prv')).body).toMatchObject({ running: true, outdated: true });
+  });
   it('reports a flow without a program WHEP video as outdated', async () => {
-    expect((await status(current.filter((b) => (b as { id: string }).id !== 'whep_pgm'))).outdated).toBe(true);
+    expect((await status(current.filter((b) => (b as { id: string }).id !== 'whep_pgm'))).body.outdated).toBe(true);
   });
 });
 
 describe('the groups that are running', () => {
   const cam = (id: string, group: string) => ({ id, block_definition_id: 'builtin.media_player', properties: { group } });
-  it('lists the group of every PGM flow with camera players in one call, and leaves clip players, PRV flows and other flows out', async () => {
+  it('lists each replay once, from the camera players of its flow, and leaves clip players, group b, old PRV flows and other flows out', async () => {
     const strom = new StromClient({ url: 'http://strom.test', key: undefined });
     const real = globalThis.fetch;
     const flows = [
-      { id: 'f1', blocks: [cam('cam1', 'studio-rs-1'), cam('cam2', 'studio-rs-1'), cam('clipA', 'studio-rs-1-a')] },
+      { id: 'f1', blocks: [cam('cama1', 'studio-rs-1'), cam('cama2', 'studio-rs-1'), cam('clipa', 'studio-rs-1-a'), cam('camb1', 'studio-rs-1-prv'), cam('camb2', 'studio-rs-1-prv'), cam('clipb', 'studio-rs-1-prv-a')] },
       { id: 'f2', blocks: [cam('cam1', 'studio-rs-2')] },
-      { id: 'f2p', blocks: [cam('cam1', 'studio-rs-2-prv'), cam('clipA', 'studio-rs-2-prv-a')] },
+      { id: 'f2p', blocks: [cam('cam1', 'studio-rs-2-prv'), cam('clipA', 'studio-rs-2-prv-a')] }, // a PRV flow from before ADR-0016
       { id: 'f3', blocks: [{ id: 'mixer', block_definition_id: 'builtin.vision_mixer', properties: {} }] },
     ];
     globalThis.fetch = (async () => new Response(JSON.stringify({ flows }), { status: 200 })) as unknown as typeof fetch;

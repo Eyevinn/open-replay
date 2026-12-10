@@ -30,12 +30,15 @@ async function setup(key = 'secret-key') {
 
 describe('programLevel', () => {
   it('reads the meter of the flow, floors silence, and ignores the rest', () => {
-    expect(programLevel(meter('f1', [-3.5, -4]), 'f1')).toEqual({ peak: [-3.5, -4], rms: [-9.5, -10] });
-    expect(programLevel({ type: 'MeterData', data: { flow_id: 'f1', element_id: 'meter_pgm', rms: [null, -200], peak: [-1e9, 'x'] } }, 'f1')).toEqual({ peak: [-120, -120], rms: [-120, -120] });
-    expect(programLevel(meter('f2', [-3]), 'f1')).toBeNull();
-    expect(programLevel(meter('f1', [-3], 'other'), 'f1')).toBeNull();
-    expect(programLevel({ type: 'flow_started', data: { flow_id: 'f1' } }, 'f1')).toBeNull();
-    expect(programLevel({ type: 'MeterData', data: { flow_id: 'f1', element_id: 'meter_pgm', rms: [], peak: [] } }, 'f1')).toBeNull();
+    expect(programLevel(meter('f1', [-3.5, -4]), 'f1', 'meter_pgm')).toEqual({ peak: [-3.5, -4], rms: [-9.5, -10] });
+    expect(programLevel({ type: 'MeterData', data: { flow_id: 'f1', element_id: 'meter_pgm', rms: [null, -200], peak: [-1e9, 'x'] } }, 'f1', 'meter_pgm')).toEqual({ peak: [-120, -120], rms: [-120, -120] });
+    expect(programLevel(meter('f2', [-3]), 'f1', 'meter_pgm')).toBeNull();
+    // The preview bus has its own meter block on the same flow.
+    expect(programLevel(meter('f1', [-3], 'meter_prv'), 'f1', 'meter_pgm')).toBeNull();
+    expect(programLevel(meter('f1', [-3], 'meter_prv'), 'f1', 'meter_prv')).toEqual({ peak: [-3], rms: [-9] });
+    expect(programLevel(meter('f1', [-3], 'other'), 'f1', 'meter_pgm')).toBeNull();
+    expect(programLevel({ type: 'flow_started', data: { flow_id: 'f1' } }, 'f1', 'meter_pgm')).toBeNull();
+    expect(programLevel({ type: 'MeterData', data: { flow_id: 'f1', element_id: 'meter_pgm', rms: [], peak: [] } }, 'f1', 'meter_pgm')).toBeNull();
   });
 });
 
@@ -93,15 +96,15 @@ describe('StromEvents', () => {
 });
 
 describe('meterFeed', () => {
-  it('keeps only the meters of the replay flows and sends the latest of each, throttled', async () => {
+  it('keeps only the meters of the replay flow (the program bus is PGM, the preview bus PRV) and sends the latest of each, throttled', async () => {
     await setup();
     const frames: MeterFrame[] = [];
-    const stop = meterFeed(events, { pgm: 'f-pgm', prv: 'f-prv' }, (f) => frames.push(f), 60);
+    const stop = meterFeed(events, 'f1', ['pgm', 'prv'], (f) => frames.push(f), 60);
     await until(() => mock.eventSockets.size === 1);
     mock.sendEvent(meter('f-other', [-1, -1]));
-    mock.sendEvent(meter('f-pgm', [-30, -31]));
-    mock.sendEvent(meter('f-pgm', [-20, -21]));
-    mock.sendEvent(meter('f-prv', [-10, -11]));
+    mock.sendEvent(meter('f1', [-30, -31]));
+    mock.sendEvent(meter('f1', [-20, -21]));
+    mock.sendEvent(meter('f1', [-10, -11], 'meter_prv'));
     await until(() => frames.length >= 1);
     expect(frames[0]).toEqual({ pgm: { peak: [-20, -21], rms: [-26, -27] }, prv: { peak: [-10, -11], rms: [-16, -17] } });
     expect(JSON.stringify(frames)).not.toContain('f-other');
@@ -112,13 +115,13 @@ describe('meterFeed', () => {
     expect(events.connected).toBe(false);
   });
 
-  it('sends no screen that has no flow', async () => {
+  it('sends no screen that the flow has no meter for', async () => {
     await setup();
     const frames: MeterFrame[] = [];
-    const stop = meterFeed(events, { pgm: 'f-pgm' }, (f) => frames.push(f), 20);
+    const stop = meterFeed(events, 'f1', ['pgm'], (f) => frames.push(f), 20);
     await until(() => mock.eventSockets.size === 1);
-    mock.sendEvent(meter('f-prv', [-5, -5]));
-    mock.sendEvent(meter('f-pgm', [-8, -8]));
+    mock.sendEvent(meter('f1', [-5, -5], 'meter_prv'));
+    mock.sendEvent(meter('f1', [-8, -8]));
     await until(() => frames.length >= 1);
     expect(Object.keys(frames[0]!)).toEqual(['pgm']);
     stop();
@@ -131,10 +134,10 @@ describe('GET /groups/:groupId/meters', () => {
 
   async function serve(withMeters: boolean) {
     const { strom } = await setup();
-    mock.addGroup('f-pgm', 'studio-g1');
-    mock.addGroup('f-prv', 'studio-g1-prv');
+    mock.addGroup('f-g1', 'studio-g1');
+    mock.addGroup('f-g1', 'studio-g1-prv');
     mock.addGroup('f-else', 'studio-g2');
-    if (withMeters) for (const f of ['f-pgm', 'f-prv', 'f-else']) mock.meterFlows.add(f);
+    if (withMeters) for (const f of ['f-g1', 'f-else']) mock.meterFlows.add(f);
     const app = await buildServer(base, db, { strom, stromEvents: events });
     const url = await app.listen({ port: 0, host: '127.0.0.1' });
     return { app, url };
@@ -151,8 +154,8 @@ describe('GET /groups/:groupId/meters', () => {
     const dec = new TextDecoder();
     let text = '';
     const send = setInterval(() => {
-      mock.sendEvent(meter('f-pgm', [-12, -13]));
-      mock.sendEvent(meter('f-prv', [-40, -41]));
+      mock.sendEvent(meter('f-g1', [-12, -13]));
+      mock.sendEvent(meter('f-g1', [-40, -41], 'meter_prv'));
       mock.sendEvent(meter('f-else', [-1, -1]));
     }, 20);
     while (!text.includes('"prv"')) {

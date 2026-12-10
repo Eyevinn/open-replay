@@ -16,6 +16,8 @@ export interface Services {
   encoderPreference?: 'auto' | 'hardware' | 'software';
   /** How far behind the live edge a started replay plays, in ms. */
   liveMarginMs?: number;
+  /** How long a started replay waits for its flow to play and its buses to be set, in ms; one minute when absent. Tests make it short. */
+  startTiming?: { timeoutMs: number; pollMs: number };
 }
 
 export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' | 'stromUrl' | 'stromAuthToken' | 'encoderPreference' | 'liveMarginMs'>): Services {

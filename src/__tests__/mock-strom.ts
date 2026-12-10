@@ -63,8 +63,14 @@ export class MockStrom {
   readonly audioCommands: Record<string, unknown>[] = [];
   /** `item_started` and `ended` as they happened, in order, whether or not they were sent. */
   readonly happened: string[] = [];
-  /** The cuts of the strip switcher it saw, as `ss cut <input>`. */
+  /** The cuts of the groups' strip switchers it saw, as `ssa cut <input>` (`ssb` for group b: the group named `...-prv`). */
   readonly mixerCalls: string[] = [];
+  /** The cuts of the two buses it saw, in order, as `busP cut <input>` and `busV cut <input>` (ADR-0016). */
+  readonly busCalls: string[] = [];
+  /** What the flow list reports as `gst_state`; set to `Paused` to see a flow that is not playing. */
+  flowState = 'Playing';
+  /** Refuse the next PATCH of this bus (a status code), once. */
+  failBus: { bus: string; status: number } | null = null;
   private readonly program = new Map<string, number>();
   dropEvents: boolean;
   private readonly timeScale: number;
@@ -178,27 +184,43 @@ export class MockStrom {
     if (path === '/api/flows') {
       const flows = new Map<string, { id: string; gst_state: string; blocks: unknown[] }>();
       for (const g of this.groups.values()) {
-        const f = flows.get(g.flowId) ?? { id: g.flowId, gst_state: 'Playing', blocks: [] as unknown[] };
-        const clip = /-([ab])$/.exec(g.name);
-        f.blocks.push({ id: clip ? `clip${clip[1]!.toUpperCase()}` : 'cam1', block_definition_id: 'builtin.media_player', properties: { group: g.name, mode: 'timeline', ...(clip ? {} : { source: 'tams+https://gw.test/flows/cam-flow-1' }) } });
-        if (this.meterFlows.has(g.flowId) && !f.blocks.some((b) => (b as { id: string }).id === 'meter_pgm')) f.blocks.push({ id: 'meter_pgm', block_definition_id: 'builtin.meter', properties: { interval: 50 } });
+        const f = flows.get(g.flowId) ?? { id: g.flowId, gst_state: this.flowState, blocks: [] as unknown[] };
+        // A flow is one flow with two groups (ADR-0016): group `studio-x` is a, `studio-x-prv` is b, and each has `-a` appended for its clip player.
+        const clip = /-a$/.test(g.name);
+        const side = /-prv(-a)?$/.test(g.name) ? 'b' : 'a';
+        f.blocks.push({ id: clip ? `clip${side}` : `cam${side}1`, block_definition_id: 'builtin.media_player', properties: { group: g.name, mode: 'timeline', ...(clip ? {} : { source: 'tams+https://gw.test/flows/cam-flow-1' }) } });
+        if (!f.blocks.some((b) => (b as { id: string }).id === 'busP')) {
+          for (const id of ['ssa', 'ssb', 'busP', 'busV']) f.blocks.push({ id, block_definition_id: 'builtin.strip_switcher', properties: {} });
+          for (const id of ['whep_pgm', 'whep_prv', 'whep_strip_a', 'whep_strip_b']) f.blocks.push({ id, block_definition_id: 'builtin.whep_output', properties: {} });
+        }
+        if (this.meterFlows.has(g.flowId) && !f.blocks.some((b) => (b as { id: string }).id === 'meter_pgm')) {
+          for (const id of ['meter_pgm', 'meter_prv']) f.blocks.push({ id, block_definition_id: 'builtin.meter', properties: { interval: 50 } });
+        }
         flows.set(g.flowId, f);
       }
       return send(200, { flows: [...flows.values()] });
     }
-    const strip = /^\/api\/flows\/[^/]+\/blocks\/ss\/(properties|strip-layout)$/.exec(path);
+    const strip = /^\/api\/flows\/[^/]+\/blocks\/(ssa|ssb|busP|busV)\/(properties|strip-layout)$/.exec(path);
     if (strip) {
-      if (strip[1] === 'strip-layout') return send(200, { width: 1920, height: 270, columns: 4, rows: 1, tiles: [0, 1, 2, 3].map((i) => ({ input: i, x: i * 480, y: 0, width: 480, height: 270 })) });
+      const block = strip[1]!;
+      if (strip[2] === 'strip-layout') return send(200, { width: 1920, height: 270, columns: 4, rows: 1, tiles: [0, 1, 2, 3].map((i) => ({ input: i, x: i * 480, y: 0, width: 480, height: 270 })) });
       if (req.method === 'PATCH') {
         let text = '';
         for await (const chunk of req) text += chunk;
         const input = (JSON.parse(text) as { properties?: { program?: number } }).properties?.program;
+        const bus = block.startsWith('bus');
+        if (bus && this.failBus?.bus === block) {
+          const { status } = this.failBus;
+          this.failBus = null;
+          return send(status, { error: 'refused' });
+        }
         if (typeof input === 'number') {
-          this.mixerCalls.push(`ss cut ${input}`);
-          this.program.set('ss', input);
+          (bus ? this.busCalls : this.mixerCalls).push(`${block} cut ${input}`);
+          this.program.set(block, input);
         }
       }
-      return send(200, { block_id: 'ss', properties: { program: this.program.get('ss') ?? 0 } });
+      // A bus starts as the flow is built: busP on group a (0), busV on group b (1).
+      return send(200, { block_id: block, properties: { program: this.program.get(block) ?? (block === 'busV' ? 1 : 0) } });
     }
     const g = this.find(path);
     if (!g) return send(404, { error: 'no such group' });

@@ -481,7 +481,7 @@ describe('play with program: the player goes on air by a cut', () => {
     mock.mixerCalls.length = 0;
     const res = await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, program: true } });
     expect(res.statusCode).toBe(200);
-    expect(mock.mixerCalls).toContain(`ss cut ${a}`);
+    expect(mock.mixerCalls).toContain(`ssa cut ${a}`);
     await app.inject({ method: 'DELETE', url: url('') });
   });
 });
@@ -509,7 +509,7 @@ describe('cue a clip with program: the player goes on air held on the first fram
     mock.mixerCalls.length = 0;
     const res = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId, program: true } });
     expect(res.statusCode).toBe(200);
-    expect(mock.mixerCalls).toContain(`ss cut ${a}`);
+    expect(mock.mixerCalls).toContain(`ssa cut ${a}`);
     expect(mock.commands.some((c) => c['cmd'] === 'play')).toBe(false);
   });
 
@@ -571,7 +571,7 @@ describe('cue a clip with program: the player goes on air held on the first fram
     mock.pendingStates = 2; // the new source is not in yet when it is switched to
     const res = await put({ clipId, program: true, streamId: 'cam-flow-1', keepPosition: true });
     expect(res.statusCode).toBe(200);
-    expect(mock.mixerCalls).toEqual([`ss cut ${cam2}`, `ss cut ${clipInput}`]);
+    expect(mock.mixerCalls).toEqual([`ssa cut ${cam2}`, `ssa cut ${clipInput}`]);
     expect(mock.commands.map((c) => c['cmd'])).toEqual(['source', 'follow']); // the cameras keep following the clip: the bridge sends no unfollow
   });
 
@@ -605,10 +605,10 @@ describe('cue a clip with program: the player goes on air held on the first fram
   });
 });
 
-describe('the PRV flow is a replay of its own (ADR-0013)', () => {
+describe('the PRV screen is the other group of the one flow (ADR-0016)', () => {
   beforeEach(async () => {
     await setup(true);
-    for (const g of ['studio-g1-prv', 'studio-g1-prv-a']) mock.addGroup('f2', g);
+    for (const g of ['studio-g1-prv', 'studio-g1-prv-a']) mock.addGroup('f1', g);
   });
   const prvClip = (q = '') => `/api/v1/groups/g1-prv/playback/clip${q}`;
 
@@ -617,8 +617,8 @@ describe('the PRV flow is a replay of its own (ADR-0013)', () => {
     const res = await app.inject({ method: 'PUT', url: prvClip('?player=a'), payload: { clipId: a, program: true } });
     expect(res.statusCode).toBe(200);
     expect(mock.playingRef('studio-g1-prv-a')).toBe(`clip-${a}`);
-        expect(mock.playingRef('studio-g1-a')).toBeNull();
-    expect(mock.mixerCalls.some((c) => c.startsWith('ss cut'))).toBe(true);
+    expect(mock.playingRef('studio-g1-a')).toBeNull();
+    expect(mock.mixerCalls.some((c) => c.startsWith('ssb cut'))).toBe(true);
   });
 
   it('runs a playlist on PRV and on PGM at the same time, each on its own player', async () => {
@@ -632,6 +632,33 @@ describe('the PRV flow is a replay of its own (ADR-0013)', () => {
     await app.inject({ method: 'DELETE', url: '/api/v1/groups/g1-prv/playback/playlist?player=a' });
     expect((await app.inject('/api/v1/groups/g1/playback/playlist?player=a')).json().running).toBe(true);
     await app.inject({ method: 'DELETE', url: url('') });
+  });
+
+  it('maps the screens to the groups by `onAir`: after a Take the PGM screen plays on group b and PRV on group a', async () => {
+    await (db.docs as any).insert({ _id: 'g1', type: 'replay-set', onAir: 'b' });
+    const { a, playlist } = await library();
+    const pgm = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId: a, program: true } });
+    expect(pgm.statusCode).toBe(200);
+    expect(mock.playingRef('studio-g1-prv-a')).toBe(`clip-${a}`);
+    expect(mock.playingRef('studio-g1-a')).toBeNull();
+    // The clip went on its group's strip switcher (ssb), not on group a's.
+    expect(mock.mixerCalls.every((c) => c.startsWith('ssb cut'))).toBe(true);
+    // A playlist run on the PRV screen belongs to group a; asking the PGM screen about it finds nothing.
+    const prv = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1-prv/playback/playlist?player=a', payload: { playlistId: playlist } });
+    expect(prv.statusCode).toBe(200);
+    expect((await app.inject('/api/v1/groups/g1/playback/playlist?player=a')).json().running).toBe(false);
+    expect((await app.inject('/api/v1/groups/g1-prv/playback/playlist?player=a')).json().running).toBe(true);
+    await app.inject({ method: 'DELETE', url: '/api/v1/groups/g1-prv/playback/playlist?player=a' });
+  });
+
+  it('keeps a runner on its group through a Take: its screen changes, it does not', async () => {
+    const { playlist } = await library();
+    await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } });
+    expect((await app.inject('/api/v1/groups/g1/playback/playlist?player=a')).json().running).toBe(true);
+    await (db.docs as any).insert({ _id: 'g1', type: 'replay-set', onAir: 'b' });
+    expect((await app.inject('/api/v1/groups/g1/playback/playlist?player=a')).json().running).toBe(false);
+    expect((await app.inject('/api/v1/groups/g1-prv/playback/playlist?player=a')).json().running).toBe(true);
+    await app.inject({ method: 'DELETE', url: '/api/v1/groups/g1-prv/playback/playlist?player=a' });
   });
 
   it('answers 409 for a replay with no PRV flow, and does not fall back to PGM', async () => {

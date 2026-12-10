@@ -8,7 +8,9 @@ import { readSelector, replaySetInput, replaySetPatch, replaySetSchema, selector
 import { checkSet } from '../lib/replay-set.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { Services } from '../services.js';
-import { startReplayFlow } from './playback.js';
+import { serialised, swapBuses } from '../lib/take.js';
+import type { Side } from '../lib/replay-flow.js';
+import { flowOf, hasBuses, listFlows, startReplayFlow } from './playback.js';
 
 const error = z.object({ error: z.string() });
 const idParams = z.object({ id: z.string().min(1) });
@@ -16,7 +18,7 @@ const notReady = 'Set TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is
 
 function toApi(doc: ReplaySetDoc) {
   const { _id, _rev, type: _type, ...rest } = doc;
-  return { ...rest, selector: readSelector(rest.selector), saved: rest.saved !== false, id: _id, rev: _rev ?? '' };
+  return { ...rest, selector: readSelector(rest.selector), saved: rest.saved !== false, onAir: rest.onAir === 'b' ? ('b' as const) : ('a' as const), id: _id, rev: _rev ?? '' };
 }
 
 /**
@@ -150,7 +152,7 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
 
     const cameras = checked.resolved.cameras.map((c) => ({ key: c.key, label: c.label, flowId: c.flowId }));
     try {
-      const { flowId } = await startReplayFlow(opts.services, { groupId: set._id, name: set.name, tams, srtUri: req.body.srtUri, liveMarginMs: req.body.liveMarginMs, members: cameras.map((c) => ({ streamId: c.flowId, label: c.label, key: c.key })) }, (m) => req.log.info(m));
+      const { flowId } = await startReplayFlow(opts.services, { groupId: set._id, name: set.name, onAir: set.onAir === 'b' ? 'b' : 'a', tams, srtUri: req.body.srtUri, liveMarginMs: req.body.liveMarginMs, members: cameras.map((c) => ({ streamId: c.flowId, label: c.label, key: c.key })) }, (m) => req.log.info(m));
       // Remember which camera key each running camera has, so the status can say it. A set edited meanwhile is read again.
       for (let attempt = 0; attempt < 2; attempt++) {
         const cur = (await load(set._id)) ?? set;
@@ -165,5 +167,59 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
+  });
+
+  const takeReply = z.object({
+    /** The group on air now (PGM), and the one in preview. */
+    onAir: z.enum(['a', 'b']),
+    /** Which group holds each screen's role now. */
+    roles: z.object({ pgm: z.enum(['a', 'b']), prv: z.enum(['a', 'b']) }),
+  });
+  const rolesOf = (onAir: Side) => ({ pgm: onAir, prv: onAir === 'a' ? ('b' as const) : ('a' as const) });
+
+  r.post('/replay-sets/:id/take', {
+    schema: {
+      tags: ['replay-sets'],
+      description: 'Take (ADR-0016): swap what is on program and in preview. The program bus and the preview bus of the replay flow are set to each other\'s group, two calls at once, and `onAir` is flipped and kept. A cut only; nothing is re-cued, and the group that left air keeps doing what it was doing. Takes of one replay run one at a time. 409 when the replay is not running, is from before ADR-0016, or its flow is not playing.',
+      params: idParams,
+      response: { 200: takeReply, 404: error, 409: error, 502: error, 503: error },
+    },
+  }, async (req, reply) => {
+    if (!strom) return reply.code(503).send({ error: 'Set STROM_URL to run replays.' });
+    const id = req.params.id;
+    type Outcome = { ok: true; onAir: Side } | { ok: false; status: 404 | 409 | 502; error: string };
+    const outcome = await serialised<Outcome>(id, async () => {
+      const set = await load(id);
+      if (!set) return { ok: false, status: 404, error: 'not found' };
+      try {
+        const flow = flowOf(await listFlows(strom), id);
+        if (!flow) return { ok: false, status: 409, error: 'This replay is not running.' };
+        if (!hasBuses(flow)) return { ok: false, status: 409, error: 'This replay was started before the Take existed (ADR-0016): start it again.' };
+        if (!/^playing$/i.test(flow.gst_state ?? '')) return { ok: false, status: 409, error: `The replay flow is not playing (${flow.gst_state ?? 'unknown'}).` };
+        // `onAir` in the document is the truth the screens are mapped by; the buses in Strom are made to agree with it before they are swapped.
+        const was: Side = set.onAir === 'b' ? 'b' : 'a';
+        const next = await swapBuses(strom, flow.id, was);
+        try {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const cur = (await load(id)) ?? set;
+            try {
+              await docs.insert({ ...cur, onAir: next });
+              break;
+            } catch (err) {
+              if (!isConflict(err) || attempt === 2) throw err;
+            }
+          }
+        } catch (err) {
+          // The roles could not be kept: put the buses back, so what Strom shows and what the screens are mapped by still agree.
+          await swapBuses(strom, flow.id, next).catch(() => undefined);
+          throw err;
+        }
+        return { ok: true, onAir: next };
+      } catch (err) {
+        return { ok: false, status: 502, error: err instanceof Error ? err.message : String(err) };
+      }
+    });
+    if (!outcome.ok) return reply.code(outcome.status).send({ error: outcome.error });
+    return { onAir: outcome.onAir, roles: rolesOf(outcome.onAir) };
   });
 }

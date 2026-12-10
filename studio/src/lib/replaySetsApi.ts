@@ -60,6 +60,12 @@ export const replaySetsApi = {
 }
 
 /**
+ * Take (ADR-0016): swap what is on PGM and what is on PRV. A cut: the two final switches of the replay's flow change, nothing is re-cued.
+ * Answers the group on air after the swap; the caller reads the replay's status again.
+ */
+export const takeReplay = (setId: string) => api<{ onAir: 'a' | 'b'; roles: { pgm: 'a' | 'b'; prv: 'a' | 'b' } }>(`/replay-sets/${encodeURIComponent(setId)}/take`, { method: 'POST' })
+
+/**
  * Start (or restart) the replay of a set, the program going out over SRT to `srtUri`. The backend finds the cameras again
  * and checks them first; when one fails nothing starts and this throws a `StartRefused` with the report.
  */

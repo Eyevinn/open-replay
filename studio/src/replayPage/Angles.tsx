@@ -10,8 +10,10 @@ import { usePageKeys, type KeyMap } from './pageKeys'
 import './angles.css'
 
 export interface AnglesProps {
-  /** The group id that addresses the flow the strip belongs to: the replay's for PGM, `prvGroupOf` of it for PRV (ADR-0013). */
+  /** The id that addresses the screen this strip is under: the replay's for PGM, `prvGroupOf` of it for PRV (ADR-0013). The backend maps it to the group that holds the role (ADR-0016). */
   groupId: string
+  /** The physical group (`a` or `b`) whose strip this is. The page keeps one Angles per group, in a fixed order, so a Take only changes which screen it serves and no strip video reconnects. */
+  side?: 'a' | 'b'
   /** The flow's cameras, in strip order. */
   sources: ReplaySource[]
   /** The flow's own strip: one video of all its cameras side by side, and where each camera is in it. With PRV selected it is PRV's. Null: the flow has none and has to be started again. */

@@ -69,6 +69,8 @@ export interface ViewerProps {
   clipping?: ClippingCtl
   /** The screens (`#viewer`) are hidden (#46); the timeline and transport stay. */
   hideScreens?: boolean
+  /** Take (ADR-0016): swaps PGM and PRV. The button is under the two screens, and only while both are on view. */
+  take?: { run: () => void | Promise<void>; busy: boolean }
   /** The program level meters (ADR-0015): the latest level of PGM and PRV from the API's feed, and whether each is silent by design (not at 1x forward, where audio plays only). Left out: empty meters. */
   meters?: { frame: MeterFrame; muted: Record<ScreenId, boolean> }
   /** What the timeline and transport follow: the active screen's player (#41). Without it they follow `client` and `view`. */
@@ -76,7 +78,7 @@ export interface ViewerProps {
 }
 
 /** The "Live / program" panel body: the two screens with their tags and level meters, full screen, and under them the sound controls. */
-export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false, meters }: ViewerProps) {
+export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false, meters, take }: ViewerProps) {
   const vid = useRef<HTMLDivElement>(null)
   const active = activeIn(mode, activeProp)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
@@ -241,6 +243,11 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
       )}
       {!hideScreens && (
         <div className="rp-vctl">
+          {take && mode === 'both' && (
+            <button type="button" className="rp-take" title="Take: swap PGM and PRV (T)" aria-label="Take" disabled={take.busy} onClick={() => void take.run()}>
+              Take
+            </button>
+          )}
           <div className="rp-ljud">
             <RpIcon name="vol" />
             <button type="button" role="switch" aria-checked={prefs.on} aria-label="Sound" className={`sw${prefs.on ? ' on' : ''}`} title="Sound on/off" onClick={toggleSound} />

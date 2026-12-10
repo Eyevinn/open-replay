@@ -79,6 +79,7 @@ export function Replay({ groupId, panel }: { groupId?: string; panel?: PanelId }
           setStatusRaw(next)
           setLost(what === 'stopped' ? 'stopped' : null)
           if (what === 'restarted') toast('The replay was restarted. The page is now on the new one.')
+          if (what === 'taken') toast('PGM and PRV were swapped by a Take from somewhere else.')
         },
         () => {},
       )

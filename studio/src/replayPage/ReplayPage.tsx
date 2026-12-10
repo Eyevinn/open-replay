@@ -13,6 +13,7 @@ import { usePanels } from './usePanels'
 import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
 import { Angles, type AnglesProps } from './Angles'
+import { usePageKeys } from './pageKeys'
 import { useOutputSettings } from './useOutputSettings'
 import { useViewScreens, type ViewScreens } from './viewScreens'
 import { ViewSwitch } from './ViewSwitch'
@@ -76,6 +77,7 @@ export function ReplayPage({
   prv,
   panel,
   meterFrame,
+  take,
   ...viewer
 }: {
   title: string
@@ -122,6 +124,12 @@ export function ReplayPage({
   prv?: { groupId: string; flowGroupId?: string; streamId: () => string | null; angle: string | null; onSaved?: (clip: Clip) => void }
   /** A popped-out window (#47): only this panel, under a small header with its panel name and a PRV / PGM switch. No rail, no zoom, nothing saved. */
   panel?: PanelId
+  /**
+   * Take (ADR-0016): swap PGM and PRV. `run` calls the API and reads the status again, `busy` while it does, `onAir` is the group on air:
+   * when it changes the screens show the other groups, and what the page remembers per screen (the clip held on each) goes with them.
+   * Without it there is no Take button and no T key (the replay has no PRV).
+   */
+  take?: { run: () => void | Promise<void>; busy: boolean; onAir: 'a' | 'b' }
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>> & { meterFrame?: MeterFrame }) {
   const { tally, clips: allClips, settings } = useData()
   const endAction = settings.clipEndAction === 'live' || settings.clipEndAction === 'loop' ? settings.clipEndAction : undefined // what a single clip does at its end (the Output panel's setting); holding the last frame is the default
@@ -142,6 +150,17 @@ export function ReplayPage({
   // leaves the picture alone, since a player on program is never cued again (ADR-0002).
   const [pgmClipId, setPgmClipId] = useState<string | null>(null)
   // A clip loaded in PRV by a double-click makes its clip player PRV's player at once, before the status says that player is on PRV's program.
+  // The key T takes. Not while a Take is running: a second one would swap them back.
+  usePageKeys(take ? { t: () => (take.busy ? undefined : void take.run()) } : {})
+  // After a Take the clip held on each screen's clip player is the other screen's: the page's own notes of them go with the groups.
+  const lastOnAir = useRef(take?.onAir)
+  useEffect(() => {
+    if (!take || lastOnAir.current === take.onAir) return
+    lastOnAir.current = take.onAir
+    const pgmHeld = pgmClipId
+    setPgmClipId(prvClipId)
+    setPrvClipId(pgmHeld)
+  }, [take?.onAir]) // eslint-disable-line react-hooks/exhaustive-deps
   const prvPlayer = prvClipId !== null ? clientB : prvClient !== undefined ? prvClient : prvClip ? clientB : null
   const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active })
   const { view, speed, setSpeed } = players.pgm
@@ -325,7 +344,7 @@ export function ReplayPage({
 
   const progPanel = (
     <section className="rp-panel" id="prog">
-              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} take={take ? { run: take.run, busy: take.busy } : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
     </section>
   )
   const clipPanel = (
@@ -349,8 +368,19 @@ export function ReplayPage({
           recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true, keepPosition: true, endAction, secondsAfter }),
         })
       : undefined
-  const camerasPanel = <section className="rp-panel a-ang">{angles && <Angles {...angles} sticky={sticky} screen={drive.screen} inactive={drive.screen === 'prv' && !!prvAngles} />}
-      {prvAngles && <Angles {...prvAngles} sticky={sticky} screen={drive.screen} inactive={drive.screen !== 'prv'} />}</section>
+  // One strip per physical group, in a fixed order (a, then b), keyed by the group: a Take changes which screen each one serves, but its video stays
+  // mounted where it was, so no connection is rebuilt and no video element moves (ADR-0016).
+  const strips = [
+    ...(angles ? [{ props: angles, screen: 'pgm' as const, inactive: drive.screen === 'prv' && !!prvAngles }] : []),
+    ...(prvAngles ? [{ props: prvAngles, screen: 'prv' as const, inactive: drive.screen !== 'prv' }] : []),
+  ].sort((x, y) => (x.props.side ?? (x.screen === 'pgm' ? 'a' : 'b')).localeCompare(y.props.side ?? (y.screen === 'pgm' ? 'a' : 'b')))
+  const camerasPanel = (
+    <section className="rp-panel a-ang">
+      {strips.map(({ props, screen, inactive }) => (
+        <Angles key={props.side ?? screen} {...props} sticky={sticky} screen={drive.screen} inactive={inactive} />
+      ))}
+    </section>
+  )
   const libraryPanel = (
     <section className="rp-panel a-pl">
       {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} run={clipRunNow} stopRun={stopRun} marks={activeMarks} marksTab={marksOn} {...side} />}

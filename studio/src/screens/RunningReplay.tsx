@@ -5,7 +5,8 @@ import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
 import { flowIdOfSource, programFeeder, runPlayerFor } from '../replayPage/feeders'
 import { useViewScreens } from '../replayPage/viewScreens'
 import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
-import { prvGroupOf, type FlowStatus, type Mixer, type ReplayStatus } from '../lib/replayApi'
+import { prvGroupOf, replayStatus, type FlowStatus, type Mixer, type ReplayStatus } from '../lib/replayApi'
+import { takeReplay } from '../lib/replaySetsApi'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import type { ReplayView } from '../lib/replayV3/types'
 import { useProgramMeters } from '../lib/meters/useProgramMeters'
@@ -49,6 +50,20 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   const prvStatus = status.prv!
   const prvGroupId = prvGroupOf(groupId)
   const [mixers, setMixers] = useMixerPoll(groupId, status)
+  // Take (ADR-0016): the API swaps the two buses and the roles; the status is read again, so each screen shows the group that holds its role now.
+  // The program and preview videos are the buses': they keep their connections. Only the controllers and the strips follow the new groups.
+  const [taking, setTaking] = useState(false)
+  const take = async () => {
+    setTaking(true)
+    try {
+      await takeReplay(groupId)
+      onStatus(await replayStatus(groupId))
+    } catch (e) {
+      toast(`Could not Take: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setTaking(false)
+    }
+  }
   const mixer = mixers.pgm
   const pgm = useFlowPlayers(status, mixers.pgm)
   const prv = useFlowPlayers(prvStatus, mixers.prv)
@@ -121,7 +136,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
     const id = flowIdOfSource(programView.angles[0]?.source)
     return (id ? indexOfStream(id) : null) ?? mixer.program
   }
-  const anglesOf = (flowGroupId: string, flow: FlowStatus, levels: ReplayView['audioLevels'], mixer: Mixer, onProgram: (p: number) => void, feeder: string | null, programView: { angles: { source?: string | null }[] }) => ({ groupId: flowGroupId, sources: flow.sources, strip: flow.strip, levels, streamIdOf: (i: number) => cameras[i]?.flowId ?? null, indexOfStream, program: shownProgram(mixer, feeder, programView), onProgram })
+  const anglesOf = (flowGroupId: string, flow: FlowStatus, levels: ReplayView['audioLevels'], mixer: Mixer, onProgram: (p: number) => void, feeder: string | null, programView: { angles: { source?: string | null }[] }) => ({ groupId: flowGroupId, side: flow.side, sources: flow.sources, strip: flow.strip, levels, streamIdOf: (i: number) => cameras[i]?.flowId ?? null, indexOfStream, program: shownProgram(mixer, feeder, programView), onProgram })
   return (
     <ReplayPage
       title={title}
@@ -152,6 +167,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
         onSaved: (c) => cardRef.current?.saved(c),
       }}
       meterFrame={meterFrame}
+      take={{ run: take, busy: taking, onAir: status.onAir }}
       angles={anglesOf(groupId, status, view.audioLevels, mixers.pgm, (p) => setMixers({ pgm: { program: p } }), pgm.feeder, programView)}
       prvAngles={anglesOf(prvGroupId, prvStatus, prvView.audioLevels, mixers.prv, (p) => setMixers({ prv: { program: p } }), prv.feeder, prvProgramView)}
     />

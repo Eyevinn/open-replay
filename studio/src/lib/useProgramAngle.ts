@@ -22,6 +22,11 @@ export interface Mixers {
  */
 export function useMixerPoll(groupId: string, status: Running, everyMs = 3000): [Mixers, (m: Partial<Mixers>) => void] {
   const [mixers, setMixers] = useState<Mixers>({ pgm: status.mixer, prv: status.prv?.mixer ?? { program: null } })
+  // A Take swaps which group each screen shows (ADR-0016): the screens' mixers are the other groups' now, so take them from the status at once.
+  const onAir = status.onAir
+  useEffect(() => {
+    setMixers({ pgm: status.mixer, prv: status.prv?.mixer ?? { program: null } })
+  }, [onAir]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const id = setInterval(() => {
       replayStatus(groupId).then((s) => s.running && setMixers({ pgm: s.mixer, prv: s.prv?.mixer ?? { program: null } }), () => {})

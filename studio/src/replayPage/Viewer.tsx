@@ -233,21 +233,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
   return (
     <>
       {!hideScreens && (
-        <div className={`rp-viewer${mode === 'both' ? ' both' : ''}`} id="viewer" data-view={mode}>
-          {/* A screen that is not shown keeps its video, so the connection is not rebuilt when it comes back. */}
-          {mode !== 'pgm' && meter('prv')}
-          {screen('prv', mode !== 'pgm')}
-          {screen('pgm', mode !== 'prv')}
-          {mode !== 'prv' && meter('pgm')}
-        </div>
-      )}
-      {!hideScreens && (
-        <div className="rp-vctl">
-          {take && mode === 'both' && (
-            <button type="button" className="rp-take" title="Take: swap PGM and PRV (T)" aria-label="Take" disabled={take.busy} onClick={() => void take.run()}>
-              Take
-            </button>
-          )}
+        <div className={`rp-vctl${mode === 'both' ? ' both' : ''}`}>
           <div className="rp-ljud">
             <RpIcon name="vol" />
             <button type="button" role="switch" aria-checked={prefs.on} aria-label="Sound" className={`sw${prefs.on ? ' on' : ''}`} title="Sound on/off" onClick={toggleSound} />
@@ -265,6 +251,20 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
               onChange={(e) => setVolume(Number(e.target.value))}
             />
           </div>
+          {take && mode === 'both' && (
+            <button type="button" className="rp-take" title="Take: swap PGM and PRV (T)" aria-label="Take" disabled={take.busy} onClick={() => void take.run()}>
+              Take
+            </button>
+          )}
+        </div>
+      )}
+      {!hideScreens && (
+        <div className={`rp-viewer${mode === 'both' ? ' both' : ''}`} id="viewer" data-view={mode}>
+          {/* A screen that is not shown keeps its video, so the connection is not rebuilt when it comes back. */}
+          {mode !== 'pgm' && meter('prv')}
+          {screen('prv', mode !== 'pgm')}
+          {screen('pgm', mode !== 'prv')}
+          {mode !== 'prv' && meter('pgm')}
         </div>
       )}
       <Timeline client={ctl.client} view={ctl.view} clip={clipWindow} marks={ctl.marks} clipping={ctl.clipping} />

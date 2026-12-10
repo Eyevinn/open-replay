@@ -67,14 +67,14 @@ function page(over: { take?: { run: () => void; busy: boolean; onAir: 'a' | 'b' 
 }
 
 describe('the Take button', () => {
-  it('is under the two screens, labelled Take, and calls take', () => {
+  it('is top right above the two screens, labelled Take, and calls take', () => {
     const m = page()
     const button = screen.getByRole('button', { name: 'Take' })
     expect(button.textContent).toBe('Take')
     expect(button.closest('.rp-vctl')).toBeTruthy()
-    // The screens come first in the page, then the row with the button under them.
+    // The row with the button comes first in the page, above the screens.
     const viewer = document.querySelector('#viewer')!
-    expect(viewer.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(button.compareDocumentPosition(viewer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     fireEvent.click(button)
     expect(m.run).toHaveBeenCalledTimes(1)
   })

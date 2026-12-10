@@ -70,14 +70,14 @@ describe('the viewer row', () => {
 })
 
 describe('the controls row', () => {
-  it('has the sound switch and the headphone volume after the screens in DOM order, outside the screen row', () => {
+  it('has the sound switch and the headphone volume before the screens in DOM order, outside the screen row', () => {
     const { container } = viewer()
     const follows = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
     const sw = screen.getByLabelText('Sound')
     const vol = screen.getByLabelText('Headphone volume')
     for (const id of ['#vid2', '#vid', '[data-meter="pgm"]']) {
-      expect(follows(container.querySelector(id)!, sw)).toBe(true)
-      expect(follows(container.querySelector(id)!, vol)).toBe(true)
+      expect(follows(sw, container.querySelector(id)!)).toBe(true)
+      expect(follows(vol, container.querySelector(id)!)).toBe(true)
     }
     expect(container.querySelector('#viewer')!.contains(sw)).toBe(false)
     expect(container.querySelector('.rp-vctl')!.contains(sw)).toBe(true)

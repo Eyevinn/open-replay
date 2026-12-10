@@ -81,7 +81,7 @@ describe('the Take button', () => {
   it('the page root carries the active screen, which colours what is sent to it (PRV green, PGM red)', () => {
     page()
     expect(document.querySelector('.rp')!.getAttribute('data-screen')).toBe('prv')
-    fireEvent.click(document.querySelector('#vid')!)
+    fireEvent.pointerDown(document.querySelector('#vid')!)
     expect(document.querySelector('.rp')!.getAttribute('data-screen')).toBe('pgm')
   })
 

@@ -37,7 +37,7 @@ export function ViewSwitch({ mode, onChange, onActivate }: { mode: ViewMode; onC
       {SCREENS.map((s) => {
         const on = shows(mode, s)
         const title = !on ? `Show ${LABEL[s]}` : mode === 'both' ? `Hide ${LABEL[s]}` : `${LABEL[s]} is the only screen showing`
-        const cls = [on ? 'on' : '', shaking === s ? 'shake' : ''].filter(Boolean).join(' ')
+        const cls = [s, on ? 'on' : '', shaking === s ? 'shake' : ''].filter(Boolean).join(' ')
         return (
           <button key={s} type="button" className={cls} aria-pressed={on} title={title} onClick={() => click(s)} onAnimationEnd={() => setShaking(null)}>
             {LABEL[s]}

@@ -11,7 +11,7 @@ export function ScreenPick({ active, onPick }: { active: ScreenId; onPick: (scre
   return (
     <div className="rp-vseg" role="group" aria-label="Which screen the controls drive" title="Which screen the controls drive">
       {SCREENS.map((s) => (
-        <button key={s} type="button" className={active === s ? 'on' : ''} aria-pressed={active === s} title={`Drive ${LABEL[s]}`} onClick={() => onPick(s)}>
+        <button key={s} type="button" className={active === s ? `${s} on` : s} aria-pressed={active === s} title={`Drive ${LABEL[s]}`} onClick={() => onPick(s)}>
           {LABEL[s]}
         </button>
       ))}

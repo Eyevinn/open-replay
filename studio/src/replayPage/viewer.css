@@ -16,7 +16,9 @@
 
 /* the picture: 16:9, its width is set by the fit (layout.ts), which also centres the meters-and-picture pair */
 .rp .rp-vid{cursor:pointer}
-.rp .rp-vid.act{outline:3px solid var(--teal);outline-offset:3px}
+/* a 2 px frame per window, in its mode colour: PRV green, PGM red (#85) */
+.rp .rp-vid#vid2{outline:2px solid var(--prv);outline-offset:3px}
+.rp .rp-vid#vid{outline:2px solid var(--red);outline-offset:3px}
 .rp .rp-vid{position:relative;flex:0 0 auto;align-self:center;margin:0;border-radius:0;overflow:hidden;background:#000}
 /* WhepVideo's .mv-frame (styles.css) draws a border, a radius and its own aspect ratio: the picture fills #vid instead */
 .rp .rp-vid .mv-frame{position:absolute;inset:0;border:0;border-radius:0;aspect-ratio:auto}
@@ -34,9 +36,10 @@
 .rp .rp-vid::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 4px var(--red);opacity:0;transition:opacity .12s;pointer-events:none;z-index:2}
 .rp .rp-vid.air::after{opacity:1}
 
-/* the PRV / PGM label; the active screen's is teal */
+/* the PRV / PGM label: green on PRV, red on PGM */
 .rp .rp-mon{position:absolute;left:14px;top:14px;font:700 13px var(--mono);letter-spacing:.06em;padding:3px 9px;border-radius:5px;background:#000a;color:#fff;border:1px solid #fff8;z-index:3}
-.rp .rp-vid.act .rp-mon{background:var(--teal);border-color:var(--teal);color:var(--tealText)}
+.rp .rp-vid#vid2 .rp-mon{background:var(--prv);border-color:var(--prv);color:#fff}
+.rp .rp-vid#vid .rp-mon{background:var(--red);border-color:var(--red);color:#fff}
 
 /* Both: two smaller screens, 6 px apart (room for the active frame); the meter box keeps the viewer's full height */
 .rp .rp-viewer.both #vid2+#vid{margin-left:6px}

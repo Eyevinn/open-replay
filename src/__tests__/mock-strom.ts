@@ -195,7 +195,7 @@ export class MockStrom {
         const side = /-prv(-a)?$/.test(g.name) ? 'b' : 'a';
         f.blocks.push({ id: clip ? `clip${side}` : `cam${side}1`, block_definition_id: 'builtin.media_player', properties: { group: g.name, mode: 'timeline', ...(clip ? {} : { source: 'tams+https://gw.test/flows/cam-flow-1' }) } });
         if (!f.blocks.some((b) => (b as { id: string }).id === 'sw')) {
-          f.blocks.push({ id: 'sw', block_definition_id: 'builtin.strip_switcher', properties: { buses: '2', strip_sets: 2 } });
+          f.blocks.push({ id: 'sw', block_definition_id: 'builtin.strip_switcher', properties: { buses: 2, strip_sets: 2 } });
           f.blocks.push({ id: 'enc_strip', block_definition_id: 'builtin.videoenc', properties: {} });
           for (const id of ['whep_pgm', 'whep_prv', 'whep_strip']) f.blocks.push({ id, block_definition_id: 'builtin.whep_output', properties: {} });
         }

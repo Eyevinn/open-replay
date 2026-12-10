@@ -129,7 +129,7 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
   blocks.push(
     // The one switcher. Program starts on the first camera of the group on air, preview on the first camera of the other; the backend sets and checks them once the flow plays.
     { id: SW, block_definition_id: 'builtin.strip_switcher', name: 'Switcher',
-      properties: { num_inputs: 2 * n + 2, strip_inputs: n, strip_sets: 2, buses: '2', columns: stripColumns(n), tile_width: TILE_WIDTH, tile_height: TILE_HEIGHT,
+      properties: { num_inputs: 2 * n + 2, strip_inputs: n, strip_sets: 2, buses: 2, columns: stripColumns(n), tile_width: TILE_WIDTH, tile_height: TILE_HEIGHT,
         program: switcherInput(onAir, 0, n), preview: switcherInput(other, 0, n), strip_set: onAir === 'a' ? 0 : 1,
         pgm_framerate: '25/1', pgm_resolution: '1280x720', strip_framerate: '25/1', audio: true },
       position: { x: 400, y: 700 } },

@@ -57,7 +57,7 @@ describe('buildReplayFlow (ADR-0016: one flow, two groups, ONE switcher)', () =>
     expect(flow.blocks.some((b) => b['block_definition_id'] === 'builtin.vision_mixer')).toBe(false);
   });
   it('gives `sw` 2N+2 inputs, N strip tiles in 2 sets, 2 buses, audio, and program on a, preview on b', () => {
-    expect(props('sw')).toMatchObject({ num_inputs: 6, strip_inputs: 2, strip_sets: 2, buses: '2', columns: 2, audio: true, program: 0, preview: 2, strip_set: 0, pgm_resolution: '1280x720', pgm_framerate: '25/1', strip_framerate: '25/1' });
+    expect(props('sw')).toMatchObject({ num_inputs: 6, strip_inputs: 2, strip_sets: 2, buses: 2, columns: 2, audio: true, program: 0, preview: 2, strip_set: 0, pgm_resolution: '1280x720', pgm_framerate: '25/1', strip_framerate: '25/1' });
   });
   it('starts on group b when it is on air: program on its first camera, preview on a\'s, the strip on b', () => {
     const b = buildReplayFlow({ ...req, onAir: 'b' }, osc('tams.example'));
@@ -196,7 +196,7 @@ describe('the strip and the program video in the status', () => {
   const current = [
     player('cama1', 'A', 'studio-g-1'), player('cama2', 'B', 'studio-g-1'), player('clipa', 'Clip', 'studio-g-1-a'),
     player('camb1', 'A', 'studio-g-1-prv'), player('camb2', 'B', 'studio-g-1-prv'), player('clipb', 'Clip', 'studio-g-1-prv-a'),
-    blk('sw', 'builtin.strip_switcher', { buses: '2', strip_sets: 2 }), blk('enc_strip', 'builtin.videoenc'),
+    blk('sw', 'builtin.strip_switcher', { buses: 2, strip_sets: 2 }), blk('enc_strip', 'builtin.videoenc'),
     blk('whep_strip', 'builtin.whep_output'), blk('whep_pgm', 'builtin.whep_output'), blk('whep_prv', 'builtin.whep_output'),
   ];
   const status = async (b: object[], id = 'g-1', onAir?: 'a' | 'b', sw = { program: 1, preview: 3, strip_set: 0 }) => {

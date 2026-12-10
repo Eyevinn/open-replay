@@ -93,4 +93,13 @@ describe('Enter in a text field', () => {
     expect(onSendToPgm).not.toHaveBeenCalled()
     expect(screen.queryByLabelText('Clip name')).toBeNull()
   })
+  it('in the playhead time field jumps and does not send to PGM (#88)', () => {
+    const { onSendToPgm } = setup()
+    const field = document.getElementById('barT') as HTMLInputElement
+    expect(field).not.toBeNull()
+    fireEvent.focus(field)
+    fireEvent.change(field, { target: { value: '1200' } })
+    enter({}, field)
+    expect(onSendToPgm).not.toHaveBeenCalled()
+  })
 })

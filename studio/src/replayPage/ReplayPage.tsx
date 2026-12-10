@@ -78,6 +78,7 @@ export function ReplayPage({
   panel,
   meterFrame,
   take,
+  onStrip,
   ...viewer
 }: {
   title: string
@@ -129,7 +130,12 @@ export function ReplayPage({
    * when it changes the screens show the other groups, and what the page remembers per screen (the clip held on each) goes with them.
    * Without it there is no Take button and no T key (the replay has no PRV).
    */
-  take?: { run: () => void | Promise<void>; busy: boolean; onAir: 'a' | 'b' }
+  take?: { run: () => unknown; busy: boolean; onAir: 'a' | 'b' }
+  /**
+   * Ask the backend to move the one strip to the cameras of a screen's group. Called when the active screen changes and after a Take (the roles moved);
+   * while it runs the strip's tiles are dimmed. Left out: the strip is not moved.
+   */
+  onStrip?: (screen: 'pgm' | 'prv') => Promise<unknown>
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>> & { meterFrame?: MeterFrame }) {
   const { tally, clips: allClips, settings } = useData()
   const endAction = settings.clipEndAction === 'live' || settings.clipEndAction === 'loop' ? settings.clipEndAction : undefined // what a single clip does at its end (the Output panel's setting); holding the last frame is the default
@@ -167,6 +173,22 @@ export function ReplayPage({
   const outputSettings = useOutputSettings(view.grid.outputFrameNs)
   const secondsAfter = Math.min(10, outputSettings.seconds) // what a single clip runs past its Out (the Output panel's setting); the API takes up to 10 s
   const drive = players.active
+  // The strip follows the active screen: move it when the screen changes, and after a Take, which moves the roles (ADR-0016). Only the last request counts.
+  const [stripMoving, setStripMoving] = useState(false)
+  const stripAsk = useRef(0)
+  useEffect(() => {
+    if (!onStrip) return
+    const ask = ++stripAsk.current
+    setStripMoving(true)
+    onStrip(drive.screen).then(
+      () => ask === stripAsk.current && setStripMoving(false),
+      (e: unknown) => {
+        if (ask !== stripAsk.current) return
+        setStripMoving(false)
+        toast(`Could not move the strip: ${e instanceof Error ? e.message : String(e)}`)
+      },
+    )
+  }, [drive.screen, take?.onAir]) // eslint-disable-line react-hooks/exhaustive-deps
   const { connected } = view
   // PRV's own Mark In / Out and marks go through PRV's client: on a camera that sends nothing, so nothing moves PGM.
   const prvStream = prv?.streamId ?? (() => null)
@@ -368,17 +390,13 @@ export function ReplayPage({
           recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true, keepPosition: true, endAction, secondsAfter }),
         })
       : undefined
-  // One strip per physical group, in a fixed order (a, then b), keyed by the group: a Take changes which screen each one serves, but its video stays
-  // mounted where it was, so no connection is rebuilt and no video element moves (ADR-0016).
-  const strips = [
-    ...(angles ? [{ props: angles, screen: 'pgm' as const, inactive: drive.screen === 'prv' && !!prvAngles }] : []),
-    ...(prvAngles ? [{ props: prvAngles, screen: 'prv' as const, inactive: drive.screen !== 'prv' }] : []),
-  ].sort((x, y) => (x.props.side ?? (x.screen === 'pgm' ? 'a' : 'b')).localeCompare(y.props.side ?? (y.screen === 'pgm' ? 'a' : 'b')))
+  // ONE strip video (ADR-0016, one switcher): the same stream under whichever screen is active. The backend moves it to the cameras of the group that holds the
+  // active screen's role (`onStrip`, below), and the tiles and the outline are the active screen's: its group, its program. The one <Angles> stays mounted,
+  // so switching screens or a Take never reconnects the video.
+  const stripAngles = drive.screen === 'prv' && prvAngles ? prvAngles : angles
   const camerasPanel = (
     <section className="rp-panel a-ang">
-      {strips.map(({ props, screen, inactive }) => (
-        <Angles key={props.side ?? screen} {...props} sticky={sticky} screen={drive.screen} inactive={inactive} />
-      ))}
+      {stripAngles && <Angles key="strip" {...stripAngles} sticky={sticky} screen={drive.screen} moving={stripMoving} />}
     </section>
   )
   const libraryPanel = (

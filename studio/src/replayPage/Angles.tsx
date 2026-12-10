@@ -12,8 +12,6 @@ import './angles.css'
 export interface AnglesProps {
   /** The id that addresses the screen this strip is under: the replay's for PGM, `prvGroupOf` of it for PRV (ADR-0013). The backend maps it to the group that holds the role (ADR-0016). */
   groupId: string
-  /** The physical group (`a` or `b`) whose strip this is. The page keeps one Angles per group, in a fixed order, so a Take only changes which screen it serves and no strip video reconnects. */
-  side?: 'a' | 'b'
   /** The flow's cameras, in strip order. */
   sources: ReplaySource[]
   /** The flow's own strip: one video of all its cameras side by side, and where each camera is in it. With PRV selected it is PRV's. Null: the flow has none and has to be started again. */
@@ -31,14 +29,14 @@ export interface AnglesProps {
   screen?: ScreenId
   /** Both screens show: the strip is sized to the panel's height too, so it does not push the page taller. */
   fill?: boolean
-  /** The other flow's strip: kept mounted so its video connections stay open, but not shown and deaf to the number keys. */
-  inactive?: boolean
+  /** The strip is being moved to another group's cameras (the active screen changed or a Take happened): the tiles are dimmed and do not take clicks or keys until it is there. */
+  moving?: boolean
   /** The level of each camera's audio, keyed by player block id (`cam1`, `cam2`, ...) as Strom's replay state has it; a camera without one draws no bar. */
   levels?: Record<string, Level>
 }
 
-/** The Angles strip (#6): one video of every camera side by side, a clickable tile over each camera, the one on program outlined in teal. */
-export function Angles({ groupId, sources, strip, program, onProgram, sticky = NO_STICKY, screen = 'pgm', fill = false, inactive = false, levels }: AnglesProps) {
+/** The Angles strip (#6): the one video of the cameras of the active screen's group side by side, a clickable tile over each camera, the one on program outlined in teal. */
+export function Angles({ groupId, sources, strip, program, onProgram, sticky = NO_STICKY, screen = 'pgm', fill = false, moving = false, levels }: AnglesProps) {
   const row = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [height, setHeight] = useState(0)
@@ -76,6 +74,7 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
   const stripWidth = !strip ? 0 : fill && height > 0 && width > 0 ? Math.min(width, (height * strip.width) / strip.height) : width
 
   const pick = (s: ReplaySource) => {
+    if (moving) return // the tiles are still the other group's cameras
     if (screen === 'prv') {
       const clip = sticky.clip
       if (clip?.where === 'prv') {
@@ -116,12 +115,12 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
       return undefined
     }
   })
-  usePageKeys(inactive ? {} : keys)
+  usePageKeys(moving ? {} : keys)
 
   const hearing = heard ?? on
   const tiles = strip ? strip.tiles.flatMap((t) => { const s = sources.find((x) => x.index === t.index); return s ? [{ t, s }] : [] }) : []
   return (
-    <div id="angles" ref={row} className={fill ? 'fill' : undefined} style={inactive ? { display: 'none' } : undefined}>
+    <div id="angles" ref={row} className={`${fill ? 'fill' : ''}${moving ? ' moving' : ''}`.trim() || undefined}>
       {strip && (
         <div className="strip" data-testid="strip" style={{ aspectRatio: `${strip.width} / ${strip.height}`, width: stripWidth > 0 ? stripWidth : '100%' }}>
           <WhepVideo url={strip.url} label="Cameras" />

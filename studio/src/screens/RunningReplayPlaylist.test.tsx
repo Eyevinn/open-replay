@@ -12,6 +12,7 @@ vi.mock('../state/store', () => ({
   loadLibrary: vi.fn(),
   useData: () => ({ clips, marks: [], playlists: lists, tally: false, library: { status: 'loading' }, settings: { markTags: [] }, outputs: [] }),
 }))
+vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), moveStrip: vi.fn().mockResolvedValue({}) }))
 vi.mock('../lib/libraryApi', () => ({ libraryApi: { listTags: vi.fn(async () => []) } }))
 vi.mock('../components/WhepVideo', () => ({ WhepVideo: () => <div /> }))
 vi.mock('../lib/replayV3/useReplayV3', async () => {

@@ -20,3 +20,6 @@
 /* a camera's level: a thin bar along the bottom edge of its tile */
 .rp .ang .ang-lvl{position:absolute;left:3px;right:3px;bottom:2px;pointer-events:none}
 .rp .ang .ang-lvl .lvl-bars{flex:1}
+
+/* The strip is being moved to the other group's cameras: dim the tiles until it is there (ADR-0016). */
+.rp #angles.moving .ang { opacity: 0.45; pointer-events: none; }

@@ -30,7 +30,7 @@ vi.mock('../lib/replayApi', () => ({
   stopReplay: vi.fn(),
   playlistRun: vi.fn().mockResolvedValue({ running: false }),
 }))
-vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: vi.fn(), takeReplay: vi.fn() }))
+vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: vi.fn(), takeReplay: vi.fn(), moveStrip: vi.fn().mockResolvedValue({ screen: 'pgm', side: 'a', stripSet: 0 }) }))
 vi.mock('../lib/replayV3/useReplayV3', () => {
   // One client with one view, as the real hook gives: a new object on every render would resubscribe every screen on every render.
   const view = { connected: true, motion: { speed: null, live: null, cue: null, ramping: false, ramp: null, cursor: null }, onAir: { behindLiveMs: null, behindLiveEstimateMs: null, ageMs: null }, range: { start: null, liveEdge: null, liveEdgeEstimate: null, end: null }, liveMargin: { ms: null, source: null }, grid: { outputFrameNs: null, sourceFrameNs: null } }
@@ -50,7 +50,7 @@ vi.mock('../state/store', () => ({
 import { resetOverlays } from '../replayPage/overlays/overlayStore'
 import { Replay } from './Replay'
 import { replayStatus, stopReplay } from '../lib/replayApi'
-import { StartRefused, startReplay, takeReplay } from '../lib/replaySetsApi'
+import { StartRefused, moveStrip, startReplay, takeReplay } from '../lib/replaySetsApi'
 
 class FakeResizeObserver {
   observe() {}
@@ -244,6 +244,22 @@ describe('the output of a stopped replay', () => {
   })
 })
 
+describe('the strip follows the active screen (ADR-0016)', () => {
+  it('asks the API to move the one strip to the screen on view, on opening and after a Take', async () => {
+    vi.mocked(replayStatus).mockResolvedValue(running)
+    vi.mocked(moveStrip).mockClear()
+    vi.mocked(takeReplay).mockResolvedValue({ onAir: 'b', roles: { pgm: 'b', prv: 'a' } })
+    render(<Replay groupId="g1" />)
+    expect(await screen.findByText('Connected')).toBeTruthy()
+    await waitFor(() => expect(moveStrip).toHaveBeenCalledWith('g1', 'prv')) // the page opens on PRV
+    const opened = vi.mocked(moveStrip).mock.calls.length
+    vi.mocked(replayStatus).mockResolvedValue({ ...running, onAir: 'b' as const })
+    fireEvent.click(screen.getByRole('button', { name: 'Take' }))
+    await waitFor(() => expect(vi.mocked(moveStrip).mock.calls.length).toBeGreaterThan(opened))
+    expect(vi.mocked(moveStrip).mock.calls.at(-1)).toEqual(['g1', 'prv'])
+  })
+})
+
 describe('Take (ADR-0016)', () => {
   const swapped = { ...running, onAir: 'b' as const, side: 'b' as const, group: 'g1-prv', prv: { ...running.prv, onAir: 'b' as const, side: 'a' as const, group: 'g1' } }
   // Braces: a hook that returns a function has it called as its cleanup.
@@ -278,6 +294,8 @@ describe('Take (ADR-0016)', () => {
     await waitFor(() => expect(takeReplay).toHaveBeenCalled())
     expect(await screen.findByText(/Could not Take/)).toBeTruthy()
     expect(vi.mocked(replayStatus).mock.calls.length).toBe(before)
+    // The button is back after the failure, so the operator can try again.
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Take' }) as HTMLButtonElement).disabled).toBe(false))
   })
 
   it('is taken by the key T too, once, and not again while it runs', async () => {

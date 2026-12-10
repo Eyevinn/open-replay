@@ -8,7 +8,7 @@ import { fakeReplayClient } from './testView'
 import { stripFor } from './testStrip'
 
 const mounts = vi.hoisted(() => ({ added: [] as string[], removed: [] as string[] }))
-// A video that says when it was built and when it went: a Take must not rebuild any of the four.
+// A video that says when it was built and when it went: a Take or a change of screen must not rebuild any of the three.
 vi.mock('../components/WhepVideo', () => ({
   WhepVideo: ({ url }: { url: string | null }) => {
     useEffect(() => {
@@ -28,7 +28,8 @@ const sources = [
   { index: 0, label: 'Camera 1' },
   { index: 1, label: 'Camera 2' },
 ]
-const stripOf = (side: 'a' | 'b') => ({ ...stripFor(sources), url: `strip-${side}` })
+// ONE strip stream for both screens (one switcher).
+const oneStrip = { ...stripFor(sources), url: 'strip' }
 
 beforeEach(() => {
   localStorage.clear()
@@ -42,14 +43,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function page(over: { take?: { run: () => void; busy: boolean; onAir: 'a' | 'b' } | null; mode?: 'both' | 'pgm' | 'prv'; onAir?: 'a' | 'b' } = {}) {
+function page(over: { take?: { run: () => void; busy: boolean; onAir: 'a' | 'b' } | null; mode?: 'both' | 'pgm' | 'prv'; onAir?: 'a' | 'b'; onStrip?: (screen: 'pgm' | 'prv') => Promise<unknown> } = {}) {
   localStorage.setItem('open-replay.replay.view', over.mode ?? 'both')
   const onAir = over.onAir ?? 'a'
   const client = fakeReplayClient().client
   const run = vi.fn()
   const take = over.take === null ? undefined : (over.take ?? { run, busy: false, onAir })
-  // The PGM screen's strip is the strip of the group on air; PRV's is the other group's.
-  const ui = (a: 'a' | 'b') => (
+    const ui = (a: 'a' | 'b') => (
     <ReplayPage
       title="G"
       client={client}
@@ -57,8 +57,9 @@ function page(over: { take?: { run: () => void; busy: boolean; onAir: 'a' | 'b' 
       previewUrl="preview-bus"
       angle={null}
       take={take ? { ...take, onAir: a } : undefined}
-      angles={{ groupId: 'g1', side: a, sources, strip: stripOf(a), program: 0 }}
-      prvAngles={{ groupId: 'g1-prv', side: a === 'a' ? 'b' : 'a', sources, strip: stripOf(a === 'a' ? 'b' : 'a'), program: 1 }}
+      onStrip={over.onStrip}
+      angles={{ groupId: 'g1', sources, strip: oneStrip, program: 0 }}
+      prvAngles={{ groupId: 'g1-prv', sources, strip: oneStrip, program: 1 }}
     />
   )
   const out = render(ui(onAir))
@@ -125,30 +126,57 @@ describe('the key T', () => {
   })
 })
 
-describe('when the roles swap', () => {
-  const order = () => [...document.querySelectorAll('#angles')].map((el) => el.querySelector('[data-testid="whep"]')!.getAttribute('data-url'))
+describe('the one strip', () => {
+  const strips = () => [...document.querySelectorAll('#angles')]
+  const tilesOn = () => [...document.querySelectorAll('.ang.on')].map((e) => e.getAttribute('data-testid'))
 
-  it('keeps all four videos connected: the program and preview buses, and the two strips', () => {
+  it('is ONE strip video, mounted once, and a Take or a change of screen never rebuilds any video', () => {
     const m = page()
-    expect(mounts.added.sort()).toEqual(['preview-bus', 'program-bus', 'strip-a', 'strip-b'])
-    m.rerender(m.ui('b')) // a Take: group b is on air, so PGM's strip is now strip-b
+    expect(strips()).toHaveLength(1)
+    expect(mounts.added.sort()).toEqual(['preview-bus', 'program-bus', 'strip'])
+    m.rerender(m.ui('b')) // a Take
+    fireEvent.pointerDown(document.querySelector('#vid')!) // PGM screen
+    fireEvent.pointerDown(document.querySelector('#vid2')!) // PRV screen
     expect(mounts.removed).toEqual([])
-    expect(mounts.added).toHaveLength(4)
+    expect(mounts.added).toHaveLength(3)
+    expect(strips()).toHaveLength(1)
   })
-  it('keeps the strips in the order of their groups, whichever screen each serves', () => {
-    const m = page()
-    expect(order()).toEqual(['strip-a', 'strip-b'])
-    m.rerender(m.ui('b'))
-    expect(order()).toEqual(['strip-a', 'strip-b'])
+  it('outlines the active screen\'s program: PRV on opening (camera 2), PGM once it is picked (camera 1)', () => {
+    page()
+    expect(tilesOn()).toEqual(['angle-1']) // the page opens on PRV, whose program is camera index 1
+    fireEvent.pointerDown(document.querySelector('#vid')!)
+    expect(tilesOn()).toEqual(['angle-0'])
   })
-  it('shows the strip of the active screen\'s group: PRV is active on opening, and after a Take that is the other strip', () => {
-    const m = page()
-    const shown = () => [...document.querySelectorAll<HTMLElement>('#angles')].filter((el) => el.style.display !== 'none').map((el) => el.querySelector('[data-testid="whep"]')!.getAttribute('data-url'))
-    expect(shown()).toEqual(['strip-b']) // the page opens on PRV, which is group b
-    m.rerender(m.ui('b'))
-    expect(shown()).toEqual(['strip-a']) // PRV is group a now
+  it('asks for the strip of the active screen when it opens, when the screen changes and after a Take', async () => {
+    const onStrip = vi.fn((_screen: "pgm" | "prv") => Promise.resolve({}))
+    const m = page({ onStrip })
+    await act(async () => {})
+    expect(onStrip.mock.calls.map((c) => c[0])).toEqual(['prv'])
+    fireEvent.pointerDown(document.querySelector('#vid')!)
+    await act(async () => {})
+    expect(onStrip.mock.calls.map((c) => c[0])).toEqual(['prv', 'pgm'])
+    m.rerender(m.ui('b')) // a Take: the roles moved, so the strip is asked for again
+    await act(async () => {})
+    expect(onStrip.mock.calls.map((c) => c[0])).toEqual(['prv', 'pgm', 'pgm'])
   })
-  it('keeps the program and preview videos where they are: PGM is always the program bus', () => {
+  it('dims the tiles and takes no clicks while the strip moves, and is back when it is there', async () => {
+    let done: () => void = () => {}
+    const onStrip = vi.fn(() => new Promise<unknown>((resolve) => { done = () => resolve({}) }))
+    page({ onStrip })
+    await act(async () => {})
+    expect(strips()[0]!.className).toContain('moving')
+    await act(async () => done())
+    expect(strips()[0]!.className).not.toContain('moving')
+  })
+  it('leaves the strip alone without onStrip, and says so when the move fails', async () => {
+    page()
+    expect(strips()[0]!.className).not.toContain('moving')
+    cleanup()
+    page({ onStrip: () => Promise.reject(new Error('refused')) })
+    await act(async () => {})
+    expect(strips()[0]!.className).not.toContain('moving')
+  })
+  it('keeps the program and preview videos where they are: PGM is always the program output', () => {
     const m = page()
     m.rerender(m.ui('b'))
     const urls = [...document.querySelectorAll('#viewer [data-testid="whep"]')].map((e) => e.getAttribute('data-url'))

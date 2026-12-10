@@ -87,7 +87,7 @@ body.rp-lock{overflow:hidden}
 /* PRV is green, PGM is red: whatever is sent to a screen carries that screen's colour, following the active screen (data-screen on .rp). */
 .rp[data-screen="prv"]{--rp-screen:var(--rp-prv);--rp-screen-text:#04210f}
 .rp[data-screen="pgm"]{--rp-screen:var(--rp-pgm);--rp-screen-text:#fff}
-.rp .ang.on{border-color:var(--rp-screen);box-shadow:0 0 0 1px var(--rp-screen)}
+.rp[data-screen] .ang.on{border-color:var(--rp-screen);box-shadow:0 0 0 1px var(--rp-screen)}
 .rp .a-pl .more[data-a="play"]{border-color:var(--rp-screen);background:var(--rp-screen);color:var(--rp-screen-text)}
 .rp .a-pl .more[data-a="play"]:hover{filter:brightness(1.1)}
 .rp .lastc .lccue:not(.on):not(:disabled){border-color:var(--rp-screen)}

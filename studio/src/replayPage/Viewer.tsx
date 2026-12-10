@@ -94,7 +94,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
     void Promise.resolve(client.send({ cmd: 'pause' })).catch((e: unknown) => toast(`Could not pause: ${e instanceof Error ? e.message : String(e)}`))
   }
   // Esc closes the clip on the active screen only. Nothing happens, and Esc is not taken, without a clip there.
-  // Enter is the key for the Send to PGM button, so it does something only while that button is drawn. A held key sends once.
+  // Enter is the key for the Take button (#83), so it does something only while that button is enabled (PRV on view). A held key sends once.
   usePageKeys({
     enter: (e) => {
       if (!onSendToPgm || mode === 'pgm' || hideScreens) return false
@@ -193,11 +193,6 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
           {cursor ? timecodeOf(cursor.frame, cursor.at) : '--:--:--:--'}
         </span>
         <span className="rp-angtxt">{angleText(sh.angle, shownSpeed)}</span>
-        {!pgm && onSendToPgm && (
-          <button type="button" className="rp-send" title="Put what PRV shows on PGM (Enter)" onClick={onSendToPgm}>
-            Send to PGM
-          </button>
-        )}
         {pgm && (
           <button type="button" className="rp-fs" title="Full screen" aria-label="Full screen" onClick={fullscreen}>
             <RpIcon name="full" size={20} />
@@ -259,7 +254,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
         </div>
       )}
       <Timeline client={ctl.client} view={ctl.view} clip={clipWindow} marks={ctl.marks} clipping={ctl.clipping} />
-      <Transport client={ctl.client} view={ctl.view} resumeSpeed={ctl.resumeSpeed} setResumeSpeed={ctl.setResumeSpeed} marks={ctl.marks} clipping={ctl.clipping} />
+      <Transport client={ctl.client} view={ctl.view} resumeSpeed={ctl.resumeSpeed} setResumeSpeed={ctl.setResumeSpeed} marks={ctl.marks} clipping={ctl.clipping} onTake={onSendToPgm} takeEnabled={mode !== 'pgm' && !hideScreens} />
     </>
   )
 }

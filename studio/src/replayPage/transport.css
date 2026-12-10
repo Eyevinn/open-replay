@@ -21,3 +21,7 @@
 /* Back to live (#84): amber frame, faint tint and text while behind live, like the "Paused" label on the window. */
 .rp .rp-transport #liveBtn.behind{border-color:var(--amber);color:var(--amber);background:#ffc53114}
 .rp .rp-transport #liveBtn.behind:hover:not(:disabled){border-color:var(--amber)}
+/* Take (#83): filled red like the old Send to PGM, right after Mark Out, same height, wider. */
+.rp .rp-transport #take{background:var(--red);border-color:var(--red);color:#fff;font-weight:600;min-width:84px}
+.rp .rp-transport #take:hover:not(:disabled){filter:brightness(1.12)}
+.rp .rp-transport #take:disabled{opacity:.4;cursor:not-allowed;filter:none}

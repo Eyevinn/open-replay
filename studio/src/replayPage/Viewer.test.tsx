@@ -222,16 +222,35 @@ describe('the panel', () => {
   })
 })
 
-describe('Send to PGM', () => {
+describe('Take (#83)', () => {
   const prv = { view: makeView(), angle: 'Camera 3', resumeSpeed: 1, onClip: false, clip: null, onClose: () => {} }
-  it('shows a button on the PRV screen that calls onSendToPgm', () => {
+  it('is a Take button in the transport row that calls onSendToPgm', () => {
     const onSendToPgm = vi.fn()
     setup({ prv, mode: 'both', active: 'prv', onSendToPgm })
-    fireEvent.click(screen.getByTitle('Put what PRV shows on PGM (Enter)'))
+    const take = screen.getByRole('button', { name: 'Take' })
+    expect(take.closest('.rp-transport')).not.toBeNull()
+    fireEvent.click(take)
     expect(onSendToPgm).toHaveBeenCalledTimes(1)
+  })
+  it('has no button on the preview picture and no Send to PGM label', () => {
+    const { container } = setup({ prv, mode: 'both', active: 'prv', onSendToPgm: vi.fn() })
+    expect(container.querySelector('.rp-send')).toBeNull()
+    expect(screen.queryByText('Send to PGM')).toBeNull()
+    expect(container.querySelector('.rp-vid #take')).toBeNull()
+    expect(container.querySelector('.rp-transport #take')).not.toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Take' })).toHaveLength(1)
+  })
+  it('stays in place, greyed with a hint and not clickable, with only PGM showing', () => {
+    const onSendToPgm = vi.fn()
+    setup({ prv, mode: 'pgm', onSendToPgm })
+    const take = screen.getByRole('button', { name: 'Take' }) as HTMLButtonElement
+    expect(take.disabled).toBe(true)
+    expect(take.title).toBe('Show PRV to use Take')
+    fireEvent.click(take)
+    expect(onSendToPgm).not.toHaveBeenCalled()
   })
   it('has no button without a handler', () => {
     setup({ prv, mode: 'both', active: 'prv' })
-    expect(screen.queryByTitle('Put what PRV shows on PGM (Enter)')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Take' })).toBeNull()
   })
 })

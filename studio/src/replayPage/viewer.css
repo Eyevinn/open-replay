@@ -31,8 +31,6 @@
 .rp .rp-angtxt{position:absolute;right:52px;bottom:14px;font-size:15px;text-shadow:0 1px 2px #000}
 .rp .rp-fs{position:absolute;right:14px;bottom:9px;color:#fff;background:none;border:none;padding:2px}
 .rp .rp-fs:hover:not(:disabled){border:none}
-.rp .rp-send{position:absolute;right:12px;bottom:9px;height:28px;padding:0 12px;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#fff;background:var(--red);border:1px solid var(--red);border-radius:6px;cursor:pointer}
-.rp .rp-send:hover:not(:disabled){filter:brightness(1.12)}
 .rp .rp-vid::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 4px var(--red);opacity:0;transition:opacity .12s;pointer-events:none;z-index:2}
 .rp .rp-vid.air::after{opacity:1}
 

@@ -54,6 +54,17 @@ describe('Enter sends PRV to PGM', () => {
     expect(enter()).toBe(true)
     expect(onSendToPgm).not.toHaveBeenCalled()
   })
+  it('is Take: the button is greyed exactly when Enter does nothing', () => {
+    const on = setup()
+    expect((screen.getByRole('button', { name: 'Take' }) as HTMLButtonElement).disabled).toBe(false)
+    enter()
+    expect(on.onSendToPgm).toHaveBeenCalledTimes(1)
+    cleanup()
+    const off = setup({ mode: 'pgm' })
+    expect((screen.getByRole('button', { name: 'Take' }) as HTMLButtonElement).disabled).toBe(true)
+    enter()
+    expect(off.onSendToPgm).not.toHaveBeenCalled()
+  })
   it('does nothing, and leaves the default alone, in PGM view', () => {
     const { onSendToPgm } = setup({ mode: 'pgm' })
     expect(enter()).toBe(true)

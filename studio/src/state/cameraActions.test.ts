@@ -86,4 +86,15 @@ describe('the camera of a clip and of a playlist entry (#57)', () => {
     await actions.addItemAfter(pid, 9, c.id) // no such entry: nothing changes
     expect(now().playlists.find((p) => p.id === pid)!.items).toHaveLength(3)
   })
+
+  it('takes the entryId the server gives a new entry and sends it back on the next save (#95)', async () => {
+    const a = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
+    const pid = actions.createPlaylist('R', 'g1')
+    patchPlaylist.mockImplementation(async (_id: string, p: { items?: unknown[] }) => ({ items: (p.items ?? []).map((it, i) => ({ ...(it as object), entryId: `srv-${i}` })) }))
+    await actions.addItem(pid, a.id)
+    expect(now().playlists.find((p) => p.id === pid)!.items[0]!.entryId).toBe('srv-0')
+    patchPlaylist.mockClear()
+    await actions.addItem(pid, a.id)
+    expect(patchPlaylist.mock.calls[0]![1].items.map((i: { entryId?: string }) => i.entryId)).toEqual(['srv-0', undefined])
+  })
 })

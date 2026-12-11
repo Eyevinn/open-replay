@@ -12,6 +12,7 @@ import type { Db } from './db/index.js';
 import { configRoutes } from './routes/config.js';
 import { healthRoutes } from './routes/health.js';
 import { libraryRoutes } from './routes/library.js';
+import { RunningPlaylists } from './lib/running-playlists.js';
 import { playlistPlayRoutes } from './routes/playlist-play.js';
 import { playbackRoutes, STROM_PROXY_PREFIX } from './routes/playback.js';
 import { replayRoutes } from './routes/replays.js';
@@ -58,13 +59,14 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     }
     await v1.register(configRoutes, { services });
     await v1.register(replayRoutes, { db });
-    await v1.register(libraryRoutes, { db });
+    const runs = new RunningPlaylists();
+    await v1.register(libraryRoutes, { db, runs });
     const connections = new Connections(db, services);
     await v1.register(tamsConnectionRoutes, { connections });
     await v1.register(streamRoutes, { services, connections });
     await v1.register(replaySetRoutes, { db, services, connections });
     await v1.register(playbackRoutes, { services, db });
-    await v1.register(playlistPlayRoutes, { db, services, connections });
+    await v1.register(playlistPlayRoutes, { db, services, connections, runs });
     // Strom for the browser: the operator screen's WebSocket and WHEP video go through here, so the key stays on this side.
     if (services.strom) {
       await v1.register(httpProxy, {

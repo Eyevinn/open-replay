@@ -12,7 +12,7 @@ export const clipOf = (clips: readonly Clip[], clipId: string): Clip | undefined
 
 /** One entry's length in ms of wall clock: the clip's length at the entry's speed. An unknown clip counts 0. */
 export const entryMs = (item: Pick<Playlist['items'][number], 'clipId' | 'speed'>, clips: readonly Clip[]): number =>
-  Math.round((clipOf(clips, item.clipId)?.durationMs ?? 0) / (item.speed > 0 ? item.speed : 1))
+  Math.round((clipOf(clips, item.clipId)?.durationMs ?? 0) / ((item.speed ?? 1) > 0 ? (item.speed ?? 1) : 1))
 
 /** The sum of the entries' lengths at their speeds, in ms. An entry whose clip is unknown counts 0. */
 export function totalMs(playlist: Pick<Playlist, 'items'>, clips: readonly Clip[]): number {

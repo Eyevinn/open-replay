@@ -53,6 +53,11 @@ export class StromReplayLink implements ReplayLink {
     return this.command({ cmd: 'cue_next', source: item.source, in: { t: item.in }, out: { t: item.out }, speed: item.speed, end_action: item.end_action, client_ref: item.client_ref });
   }
 
+  /** Empty the queue. The clip playing goes on to its out point and its end action (Strom's REPLAY_API.md). */
+  clearQueue(): Promise<void> {
+    return this.command({ cmd: 'clear_queue' });
+  }
+
   pause(): Promise<void> {
     return this.command({ cmd: 'pause' });
   }
@@ -67,7 +72,7 @@ export class StromReplayLink implements ReplayLink {
    * REPLAY_API.md at 15390f51), so the queue goes first and the player is paused last: otherwise it plays on past the clip.
    */
   async stop(): Promise<void> {
-    await this.command({ cmd: 'clear_queue' });
+    await this.clearQueue();
     await this.command({ cmd: 'uncue' });
     await this.command({ cmd: 'pause' });
   }

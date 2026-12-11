@@ -646,6 +646,9 @@ describe('the PRV screen is the other group of the one flow (ADR-0016)', () => {
 
   it('maps the screens to the groups by `onAir`: after a Take the PGM screen plays on group b and PRV on group a', async () => {
     await (db.docs as any).insert({ _id: 'g1', type: 'replay-set', onAir: 'b' });
+    // A Take swapped the buses: program is group b's camera (input 1), preview group a's (input 0).
+    mock.sw.program = 1;
+    mock.sw.preview = 0;
     const { a, playlist } = await library();
     const pgm = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId: a, program: true } });
     expect(pgm.statusCode).toBe(200);

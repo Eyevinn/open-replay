@@ -6,9 +6,9 @@ import type { Db } from '../db/index.js';
 import type { ReplaySetDoc } from '../db/replay-set-types.js';
 import { baseGroupOf, buildReplayFlow, CLIP_PLAYERS, clipBlockOf, endpointOf, groupIdOfSide, isCameraBlock, isPrvGroup, prvGroupOf, replayGroupOf, SIDES, sideOfCameraBlock, STRIP_ENC, STRIP_WHEP, type ClipPlayer, type Screen, type Side } from '../lib/replay-flow.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
-import { resolveRoles, resolveScreen, type Resolved } from '../lib/roles.js';
-import { limits, busProperty, localInput, readSwitcher, setSwitcher, SW, switcherInput } from '../lib/switcher.js';
-import { settleSwitcher, START_TIMING, waitPlaying, type Timing } from '../lib/take.js';
+import { readOnAir, resolveScreen, screenIdOfSide, writeOnAir, type Resolved } from '../lib/roles.js';
+import { limits, busProperty, localInput, onAirOfProgram, readSwitcher, setSwitcher, SW, switcherInput } from '../lib/switcher.js';
+import { serialised, settleSwitcher, START_TIMING, waitPlaying, type Timing } from '../lib/take.js';
 import type { StromClient } from '../lib/strom.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
@@ -157,7 +157,7 @@ async function followProgram(strom: StromClient, flow: StromFlow, side: Side, in
   if (typeof cameras !== 'string' || typeof clip !== 'string') return;
   const onClip = clipInputIn(flow, side, 'a') === input;
   const command = async (json: Record<string, unknown>) => {
-    const r = await strom.request(`/api/replay/${flow.id}/${encodeURIComponent(cameras)}/command`, { method: 'POST', json });
+    const r = await strom.request(`/api/replay/${flow.id}/${encodeURIComponent(cameras)}/command`, { method: 'POST', json, timeoutMs: limits.requestMs });
     if (!r.ok && r.status !== 409) throw new Error(`Strom would not ${String(json['cmd'])} the strip: ${JSON.stringify(r.body).slice(0, 160)}`);
   };
   if (onClip && follow) return command({ cmd: 'follow', group: clip, ...(liveWhileHeld ? { live_while_held: true } : {}) });
@@ -172,6 +172,47 @@ async function followProgram(strom: StromClient, flow: StromFlow, side: Side, in
 export async function cutToInput(strom: StromClient, flow: StromFlow, target: Target, local: number, opts: { follow?: boolean; liveWhileHeld?: boolean } = {}): Promise<void> {
   if ((await programInput(strom, flow, target)) !== local) await setProgramInput(strom, flow, target, local);
   await followProgram(strom, flow, target.side, local, opts.follow ?? true, opts.liveWhileHeld ?? false);
+}
+
+/**
+ * The group on air, as Strom has it: the group that owns the input now on the switcher's `program` (a clip player counts as its group's). A Take
+ * that timed out on our side may still have landed, so the stored value can be behind; where Strom does not say, the stored one stands. When they
+ * differ the stored one is written back (`heal`: `now` waits for it, for a caller inside the queue; `later` does it in the queue in the background,
+ * after reading again, for a status).
+ */
+export async function currentOnAir(db: Db | undefined, strom: StromClient, flow: StromFlow, base: string, heal: 'now' | 'later', log: (msg: string) => void = () => undefined): Promise<Side> {
+  const derive = async (stored: Side): Promise<Side> => {
+    if (!hasSwitcher(flow)) return stored;
+    const state = await readSwitcher(strom, flow.id);
+    return onAirOfProgram(state?.program ?? null, cameraCount(flow), stored);
+  };
+  const stored = await readOnAir(db, base);
+  const onAir = await derive(stored);
+  if (db && onAir !== stored) {
+    const write = (side: Side) => writeOnAir(db, base, side).catch((err: unknown) => log(`could not write onAir back: ${err instanceof Error ? err.message : String(err)}`));
+    if (heal === 'now') await write(onAir);
+    else void serialised(base, async () => write(await derive(await readOnAir(db, base)))).catch(() => undefined);
+  }
+  return onAir;
+}
+
+/** The screen's group and roles read now, in the queue, from the group on air as Strom has it. */
+export async function rolesNow(db: Db | undefined, strom: StromClient, flow: StromFlow, screenId: string): Promise<Resolved> {
+  return resolveScreen(screenId, await currentOnAir(db, strom, flow, baseGroupOf(screenId), 'now'));
+}
+
+/**
+ * Run `work` in the replay's queue (the one a Take and a strip move use), with the replay's flow and the screen the group `side` is on AT THAT
+ * MOMENT: the roles are read inside the queue, right before the change, so a Take in between cannot send it to the wrong bus. `work` must not
+ * itself call a queued function (the queue is not re-entrant).
+ */
+export function onSideQueued<T>(db: Db | undefined, strom: StromClient, base: string, side: Side, work: (flow: StromFlow, roles: Resolved) => Promise<T>): Promise<T> {
+  return serialised(base, async () => {
+    const flow = flowOf(await listFlows(strom), base);
+    if (!flow) throw new Error('This group has no replay running.');
+    const onAir = await currentOnAir(db, strom, flow, base, 'now');
+    return work(flow, resolveScreen(screenIdOfSide(base, side, onAir), onAir));
+  });
 }
 
 const flowIdOf = (b: StromBlock) => /\/flows\/([^/?#]+)/.exec(String(b.properties?.['source'] ?? ''))?.[1] ?? null;
@@ -258,7 +299,8 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
     if (!strom) return reply.code(503).send({ error: notReady });
     try {
       const flow = flowOf(await listFlows(strom), req.params.groupId);
-      const roles = await resolveRoles(opts.db, req.params.groupId);
+      // The group on air is what Strom's switcher says; the stored value is written back when it was behind (a Take that timed out but landed).
+      const roles = flow ? resolveScreen(req.params.groupId, await currentOnAir(opts.db, strom, flow, baseGroupOf(req.params.groupId), 'later', (m) => req.log.warn(m))) : resolveScreen(req.params.groupId, 'a');
       return await describe(strom, flow, roles, liveMarginMs, await runningKeys(opts.db, req.params.groupId, flow));
     } catch (err) {
       return reply.code(502).send({ error: failed(err) });
@@ -313,13 +355,19 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
   }, async (req, reply) => {
     if (!strom) return reply.code(503).send({ error: notReady });
     try {
-      const flow = flowOf(await listFlows(strom), req.params.groupId);
-      if (!flow) return reply.code(404).send({ error: 'This group has no replay running.' });
-      if (!hasSwitcher(flow)) return reply.code(409).send({ error: 'This replay was started before the one switcher: start it again.' });
-      const roles = await resolveRoles(opts.db, req.params.groupId);
-      if (req.body.source >= inputCount(flow, roles.side)) return reply.code(409).send({ error: `There is no source ${req.body.source + 1}.` });
-      await cutToInput(strom, flow, roles, req.body.source);
-      return await mixerState(strom, flow, roles);
+      // In the replay's queue with the Take and the strip: the roles are read in it, right before the cut.
+      type Out = { ok: true; mixer: z.infer<typeof mixerSchema> } | { ok: false; status: 404 | 409; error: string };
+      const out = await serialised<Out>(baseGroupOf(req.params.groupId), async () => {
+        const flow = flowOf(await listFlows(strom), req.params.groupId);
+        if (!flow) return { ok: false, status: 404, error: 'This group has no replay running.' };
+        if (!hasSwitcher(flow)) return { ok: false, status: 409, error: 'This replay was started before the one switcher: start it again.' };
+        const roles = await rolesNow(opts.db, strom, flow, req.params.groupId);
+        if (req.body.source >= inputCount(flow, roles.side)) return { ok: false, status: 409, error: `There is no source ${req.body.source + 1}.` };
+        await cutToInput(strom, flow, roles, req.body.source);
+        return { ok: true, mixer: await mixerState(strom, flow, roles) };
+      });
+      if (!out.ok) return reply.code(out.status).send({ error: out.error });
+      return out.mixer;
     } catch (err) {
       return reply.code(502).send({ error: failed(err) });
     }

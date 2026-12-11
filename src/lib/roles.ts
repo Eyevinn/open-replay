@@ -1,5 +1,5 @@
 import type { DocumentScope } from 'nano';
-import type { Db } from '../db/index.js';
+import { isConflict, type Db } from '../db/index.js';
 import type { ReplaySetDoc } from '../db/replay-set-types.js';
 import { baseGroupOf, groupIdOfSide, isPrvGroup, type Screen, type Side } from './replay-flow.js';
 
@@ -58,4 +58,20 @@ export async function readOnAir(db: Db | undefined, base: string): Promise<Side>
 /** `resolveScreen` for the id a route was called with, reading `onAir` first. */
 export async function resolveRoles(db: Db | undefined, screenId: string): Promise<Resolved> {
   return resolveScreen(screenId, await readOnAir(db, baseGroupOf(screenId)));
+}
+
+/** Keep `onAir` in the replay's document, when it differs. Without a database, or for a document that is not a replay set, nothing is written. Retries a conflict twice. */
+export async function writeOnAir(db: Db | undefined, base: string, onAir: Side): Promise<void> {
+  if (!db) return;
+  const docs = db.docs as unknown as DocumentScope<ReplaySetDoc>;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const cur = await docs.get(base);
+      if (cur.type !== 'replay-set' || (cur.onAir === 'b' ? 'b' : 'a') === onAir) return;
+      await docs.insert({ ...cur, onAir });
+      return;
+    } catch (err) {
+      if (!isConflict(err) || attempt >= 2) throw err;
+    }
+  }
 }

@@ -259,7 +259,7 @@ describe('the strip and the program video in the status', () => {
     expect(pgm.strip.path).toBe(prv.strip.path);
   });
   it('reports null when the bus shows an input of the other group', async () => {
-    expect((await status(current, 'g-1', 'a', { program: 3, preview: 3, strip_set: 0 })).body.mixer).toEqual({ program: null });
+    expect((await status(current, 'g-1-prv', 'a', { program: 0, preview: 0, strip_set: 0 })).body.mixer).toEqual({ program: null });
   });
   it('reports a flow from before the strip switcher (one WHEP video per camera) as outdated', async () => {
     const { body } = await status([

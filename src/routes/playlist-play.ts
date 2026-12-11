@@ -5,14 +5,14 @@ import { z } from 'zod';
 import { isNotFound, type Db } from '../db/index.js';
 import { isActive, PlaylistRunner, RunnerStateError, type EndAction, type Playhead, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
 import { readQueueFeatures, StromReplayLink } from '../lib/replay-link.js';
-import { baseGroupOf, clipGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
+import { baseGroupOf, clipGroupOf, type ClipPlayer, type Side } from '../lib/replay-flow.js';
 import { resolveRoles, type Resolved } from '../lib/roles.js';
 import { streamExtentNs, streamLabel } from '../lib/streams.js';
 import type { StromClient } from '../lib/strom.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
-import { cameraInputOf, clipInputIn, cutToInput, flowOf, hasSwitcher, listFlows, programInput, setProgramInput, type StromFlow } from './playback.js';
+import { cameraInputOf, clipInputIn, cutToInput, flowOf, hasSwitcher, listFlows, onSideQueued, programInput, setProgramInput, type StromFlow } from './playback.js';
 
 type Doc = Record<string, unknown> & { _id: string; type?: string };
 
@@ -133,6 +133,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     return null;
   };
 
+  /** A cut of group `side`'s player, in the replay's queue (with the Take), on the screen that group is on when it runs. */
+  const cutQueued = <T,>(groupId: string, side: Side, run: (flow: StromFlow, roles: Resolved) => Promise<T>) => onSideQueued(opts.db, strom!, baseGroupOf(groupId), side, run);
   const sourceOf = (client: TamsClient, streamId: string) => client.sourceOf(streamId);
   const busy = (groupId: string, player: string) => runners.get(keyOf(groupId, player))?.runner.status().state as RunnerStatus['state'] | undefined;
   const isBusy = (groupId: string, player: string) => { const st = busy(groupId, player); return st !== undefined && isActive(st); };
@@ -220,7 +222,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     }
     // Straight to this screen's bus of the switcher, as a cut.
     // The cameras stay live: the clips play on the clip player while the strip shows the game.
-    if (req.body.program) await cutToInput(strom, found.flow, found.roles, found.input, { follow: false }).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'playlist: could not cut the clip player to its screen'));
+    if (req.body.program) await cutQueued(groupId, found.roles.side, (flow, roles) => cutToInput(strom, flow, roles, found.input, { follow: false })).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'playlist: could not cut the clip player to its screen'));
     const entry = { runner, playlistId: req.body.playlistId, skipped };
     runners.set(keyOf(groupId, player), entry);
     return statusOf(entry);
@@ -318,13 +320,17 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         // the clip's playhead, in step with it, so the new angle's camera is already showing the same frame: cut to it for that moment
         // (a plain cut, the cameras keep following) and back to the clip player once the new source is in.
         const cam = cameraInputOf(found.flow, found.roles.side, streamId);
-        const bridge = cam !== null && (await programInput(strom, found.flow, found.roles).catch(() => null)) === found.input;
-        if (bridge) await setProgramInput(strom, found.flow, found.roles, cam);
+        // Each step that changes a bus runs in the replay's queue and reads the roles there, so a Take in between cannot misdirect it.
+        const bridge = cam !== null && (await cutQueued(groupId, found.roles.side, async (flow, roles) => {
+          if ((await programInput(strom, flow, roles).catch(() => null)) !== found.input) return false;
+          await setProgramInput(strom, flow, roles, cam);
+          return true;
+        }).catch(() => false));
         try {
           await link.switchSource(sourceOf(tams, streamId));
           if (bridge) await link.settle();
         } finally {
-          if (bridge) await setProgramInput(strom, found.flow, found.roles, found.input).catch(() => undefined);
+          if (bridge) await cutQueued(groupId, found.roles.side, (flow, roles) => setProgramInput(strom, flow, roles, found.input)).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not put the clip player back on its screen after the angle change'));
         }
         play = (before.speed ?? 0) > 0;
       } else {
@@ -336,7 +342,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
       // A cued clip is not shown yet: the strip stays live until it plays or is paused (Strom's `live_while_held`).
-      if (req.body.program) await cutToInput(strom, found.flow, found.roles, found.input, { liveWhileHeld: true });
+      if (req.body.program) await cutQueued(groupId, found.roles.side, (flow, roles) => cutToInput(strom, flow, roles, found.input, { liveWhileHeld: true }));
       // A switched angle keeps playing by itself; a new cue starts here.
       if (play && !sameClip) await link.play(speed);
     } catch (err) {

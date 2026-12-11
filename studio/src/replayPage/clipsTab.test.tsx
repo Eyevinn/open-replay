@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Clip } from '../model'
 
@@ -8,12 +8,13 @@ const listeners = new Set<() => void>()
 const renameClip = vi.fn()
 const deleteClip = vi.fn()
 const setClipCamera = vi.fn()
+const setClipSpeed = vi.fn(async (_id: string, _s: number) => {})
 const addClipAngle = vi.fn()
 const setClipAudio = vi.fn()
 vi.mock('../state/store', async () => {
   const { useSyncExternalStore } = await import('react')
   return {
-    actions: { renameClip: (id: string, n: string) => renameClip(id, n), deleteClip: (id: string) => deleteClip(id), updateClip: vi.fn(), saveClip: vi.fn(), setClipCamera: (id: string, s: string) => setClipCamera(id, s), setClipAudio: (id: string, on: boolean) => setClipAudio(id, on), addClipAngle: (id: string, s: string) => addClipAngle(id, s) },
+    actions: { renameClip: (id: string, n: string) => renameClip(id, n), deleteClip: (id: string) => deleteClip(id), updateClip: vi.fn(), saveClip: vi.fn(), setClipCamera: (id: string, s: string) => setClipCamera(id, s), setClipSpeed: (id: string, s: number) => setClipSpeed(id, s), setClipAudio: (id: string, on: boolean) => setClipAudio(id, on), addClipAngle: (id: string, s: string) => addClipAngle(id, s) },
     loadLibrary: vi.fn(),
     useData: () => ({
       clips: useSyncExternalStore(
@@ -33,7 +34,7 @@ vi.mock('../lib/replayApi', () => ({ setPreview: vi.fn(), take: vi.fn(), playlis
 import { OverlayHost } from './overlays'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { SidePanel } from './ClipsTab'
-import { loadTab, playSpeed, playlistNamesOf, sortClips } from './clipsTabLogic'
+import { loadTab, savedSpeed, playlistNamesOf, sortClips } from './clipsTabLogic'
 import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
@@ -80,6 +81,7 @@ beforeEach(() => {
   renameClip.mockReset().mockResolvedValue(undefined)
   deleteClip.mockReset()
   setClipCamera.mockReset()
+  setClipSpeed.mockClear()
   addClipAngle.mockReset()
 })
 afterEach(cleanup)
@@ -103,8 +105,8 @@ describe('logic', () => {
   })
   it('builds the badge names and the play speed', () => {
     expect(playlistNamesOf('c', [{ name: 'A', items: [{ clipId: 'c', speed: 1, audio: true }] }, { name: 'B', items: [] }, { name: 'C', items: [{ clipId: 'x', speed: 1, audio: true }, { clipId: 'c', speed: 1, audio: true }] }])).toEqual(['A', 'C'])
-    expect(playSpeed(0)).toBe(1)
-    expect(playSpeed(0.5)).toBe(0.5)
+    expect(savedSpeed(undefined)).toBe(1)
+    expect(savedSpeed({ speed: 0.5 })).toBe(0.5)
   })
 })
 
@@ -149,7 +151,45 @@ describe('clip rows', () => {
     expect(row('Clip 2').querySelector('.mono')!.textContent).toBe('1:00:00'.padStart(8, '0'))
     expect(row('Clip 1').querySelector('.thumb')).toBeTruthy()
     expect([...row('Clip 1').querySelectorAll('.btns button')].map((b) => (b as HTMLElement).title)).toEqual(['Audio on when played on its own: click to turn off', 'Play', 'Add to a playlist, set tags', 'Delete'])
-    expect(document.body.textContent).not.toMatch(/%/)
+    expect(row('Clip 1').querySelector('.spmbtn')!.textContent).toBe('100% ⌄')
+  })
+  describe('the speed dropdown (#87)', () => {
+    const btn = (name: string) => row(name).querySelector<HTMLElement>('.spmbtn')!
+    it('reads 100% muted and any other speed teal, right after the name, and the length is at that speed', () => {
+      stored = [mk(1, 0, 2), mk(2, 10, 12, { speed: 0.5 }), mk(3, 20, 22, { speed: 0.25 })]
+      setup()
+      openClips()
+      expect(['Clip 1', 'Clip 2', 'Clip 3'].map((n) => btn(n).textContent)).toEqual(['100% ⌄', '50% ⌄', '25% ⌄'])
+      expect(['Clip 1', 'Clip 2', 'Clip 3'].map((n) => /muted|teal/.exec(btn(n).className)![0])).toEqual(['muted', 'teal', 'teal'])
+      expect(row('Clip 2').querySelector('.nrow')!.children[0]!.className).toBe('n')
+      expect(['Clip 1', 'Clip 2', 'Clip 3'].map((n) => row(n).querySelector('.mono')!.textContent)).toEqual(['00:02', '00:04', '00:08'])
+    })
+    it('the menu has 100%, 50% and 25% with a tick on the current one; picking saves the clip at once', () => {
+      stored = [mk(1, 0, 2, { speed: 0.5 })]
+      setup()
+      openClips()
+      fireEvent.click(btn('Clip 1'))
+      const menu = screen.getByRole('menu', { name: 'Speed' })
+      expect([...menu.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['100%', '✓50%', '25%'])
+      expect(menu.querySelector('.on .tick')!.textContent).toBe('✓')
+      fireEvent.click(within(menu).getByText('25%'))
+      expect(setClipSpeed).toHaveBeenCalledWith('clip:1', 0.25)
+      expect(screen.queryByRole('menu', { name: 'Speed' })).toBeNull()
+    })
+    it('Escape and a click outside close it with no change; a click on it does not touch the row', () => {
+      stored = [mk(1, 0, 2)]
+      setup()
+      openClips()
+      fireEvent.click(btn('Clip 1'))
+      const before = row('Clip 1').className
+      expect(row('Clip 1').className).toBe(before) // opening the menu did not touch the row
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByRole('menu', { name: 'Speed' })).toBeNull()
+      fireEvent.click(btn('Clip 1'))
+      fireEvent.mouseDown(document.body)
+      expect(screen.queryByRole('menu', { name: 'Speed' })).toBeNull()
+      expect(setClipSpeed).not.toHaveBeenCalled()
+    })
   })
   it('the Audio switch of a clip row is a checkbox that sets the clip\'s audio, and does not select the row', () => {
     stored = [mk(1, 0, 5), mk(2, 10, 15, { audio: false })]
@@ -295,19 +335,19 @@ describe('clip rows', () => {
     fireEvent.click(document.querySelector('.ok.danger')!)
     expect(prv.leave).toHaveBeenCalled()
   })
-  it('Play cues, then plays at the fader speed', async () => {
-    stored = [mk(1, 0, 5)]
-    const { send, setSpeed } = setup(0.5)
+  it('Play cues, then plays at the clip\'s saved speed, not the fader\'s, and the fader moves to it', async () => {
+    stored = [{ ...mk(1, 0, 5), speed: 0.5 }]
+    const { send, setSpeed } = setup(1)
     openClips()
     await act(async () => void fireEvent.click(row('Clip 1').querySelector('[data-a="play"]')!))
     const cmds = send.mock.calls.map((c) => c[0])
     expect(cmds.map((c) => c.cmd)).toEqual(['cue', 'seek', 'play'])
     expect(cmds[2]).toEqual({ cmd: 'play', speed: 0.5 })
-    expect(setSpeed).not.toHaveBeenCalled()
+    expect(setSpeed).toHaveBeenCalledWith(0.5)
   })
-  it('Play at fader 0 plays at 100 %', async () => {
+  it('Play of a clip at 100 % plays at 100 % whatever the fader shows', async () => {
     stored = [mk(1, 0, 5)]
-    const { send, setSpeed } = setup(0)
+    const { send, setSpeed } = setup(0.25)
     openClips()
     await act(async () => void fireEvent.click(row('Clip 1').querySelector('[data-a="play"]')!))
     expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: 1 })

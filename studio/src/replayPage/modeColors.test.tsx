@@ -1,0 +1,73 @@
+import { readFileSync } from 'node:fs'
+import { cleanup, render, within } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { ViewSwitch } from './ViewSwitch'
+import { ScreenPick } from './ScreenPick'
+
+afterEach(cleanup)
+
+const read = (f: string) => readFileSync(`src/replayPage/${f}`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+// the declarations of every rule whose selector list contains `selector` exactly, in source order
+const decls = (css: string, selector: string) =>
+  [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter((m) => (m[1] ?? '').split(',').map((x) => x.trim()).includes(selector))
+    .map((m) => m[2] ?? '')
+    .join(';')
+
+const page = read('replayPage.css')
+const viewer = read('viewer.css')
+const transport = read('transport.css')
+const pageVars = page.slice(0, page.indexOf('}'))
+
+// #85 asked for PRV green, PGM red and a violet Mark In. ADR-0019's colours (feat/mixed-camera-sizes) supersede the
+// overlapping part: green and red through --rp-prv and --rp-pgm, the frame only on the active screen, Mark In yellow,
+// Mark Out orange and a grey accent in place of teal.
+describe('PRV green, PGM red, Mark In yellow, Mark Out orange (#85 with ADR-0019)', () => {
+  it('declares preview green and program red as the screen colours, and a grey accent (no teal)', () => {
+    expect(pageVars).toMatch(/--rp-prv:var\(--green\)/)
+    expect(pageVars).toMatch(/--rp-pgm:var\(--red\)/)
+    expect(page).toMatch(/--red:#ef4b4b/)
+    expect(pageVars).toMatch(/--teal:#d4d8de/i)
+  })
+  it('fills the PRV segment green and the PGM segment red; the Tag switch keeps the accent', () => {
+    expect(decls(page, '.rp .rp-vseg button.prv.on')).toMatch(/background:var\(--rp-prv\)/)
+    expect(decls(page, '.rp .rp-vseg button.pgm.on')).toMatch(/background:var\(--rp-pgm\)/)
+    expect(decls(page, '.rp .rp-vseg button.on')).toMatch(/var\(--teal\)/)
+  })
+  it('frames the active screen in its colour', () => {
+    expect(decls(viewer, '.rp .rp-vid.act.s-prv')).toMatch(/outline-color:var\(--rp-prv\)/)
+    expect(decls(viewer, '.rp .rp-vid.act.s-pgm')).toMatch(/outline-color:var\(--rp-pgm\)/)
+  })
+  it('colours the active badge green on PRV and red on PGM', () => {
+    expect(decls(viewer, '.rp .rp-vid.act.s-prv .rp-mon')).toMatch(/background:var\(--rp-prv\)/)
+    expect(decls(viewer, '.rp .rp-vid.act.s-pgm .rp-mon')).toMatch(/background:var\(--rp-pgm\)/)
+  })
+  it('turns Mark In yellow and Mark Out orange, neither red', () => {
+    for (const sel of ['.rp .rp-transport #markIn', '.rp .rp-transport #markIn:hover:not(:disabled)', '.rp .rp-transport #markIn.set']) {
+      expect(decls(transport, sel)).not.toMatch(/var\(--red\)/)
+    }
+    expect(decls(transport, '.rp .rp-transport #markIn')).toMatch(/color:var\(--amber\)/)
+    expect(decls(transport, '.rp .rp-transport #markOut')).toMatch(/color:#ff8a1f/)
+  })
+})
+
+describe('the screen segments carry their screen class', () => {
+  it('ViewSwitch: prv and pgm, both on in Both mode', () => {
+    const { container } = render(<ViewSwitch mode="both" onChange={() => {}} onActivate={() => {}} />)
+    const g = within(container.querySelector<HTMLElement>('#vseg')!)
+    expect(g.getByRole('button', { name: /PRV/ }).className).toBe('prv on')
+    expect(g.getByRole('button', { name: /PGM/ }).className).toBe('pgm on')
+  })
+  it('ViewSwitch: only the shown screen is on', () => {
+    const { container } = render(<ViewSwitch mode="pgm" onChange={() => {}} onActivate={() => {}} />)
+    const g = within(container.querySelector<HTMLElement>('#vseg')!)
+    expect(g.getByRole('button', { name: /PRV/ }).className).toBe('prv')
+    expect(g.getByRole('button', { name: /PGM/ }).className).toBe('pgm on')
+  })
+  it('ScreenPick: the picked screen is on', () => {
+    const { container } = render(<ScreenPick active="prv" onPick={() => {}} />)
+    const g = within(container.querySelector<HTMLElement>('.rp-vseg')!)
+    expect(g.getByRole('button', { name: /PRV/ }).className).toBe('prv on')
+    expect(g.getByRole('button', { name: /PGM/ }).className).toBe('pgm')
+  })
+})

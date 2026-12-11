@@ -687,7 +687,7 @@ describe('starting a replay from a set', () => {
     const svc = services(twoCameras(), { strom, ...ready });
     const app = await buildServer(base, fakeDb(), svc);
     const set = (await create(app)).json();
-    const stub = () => ({ runner: { stop: vi.fn(async () => undefined) } as never, playlistId: 'pl', skipped: [] });
+    const stub = () => ({ runner: { stop: vi.fn(async () => undefined) } as never, playlistId: 'pl', skipped: [], clipIds: new Set<string>(), refresh: async () => undefined });
     const entries = runnersOf(svc).entries;
     await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: {} });
     entries.set(`${set.id}/a`, stub());

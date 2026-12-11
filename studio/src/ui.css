@@ -22,6 +22,7 @@ button.link { background:none; border:0; padding:0; color:var(--accent); text-de
 .icon-btn.star.on { color:var(--warn); }
 
 .shell { display:grid; grid-template-columns:76px minmax(0, 1fr); min-height:100vh; }
+.shell.no-rail { grid-template-columns:minmax(0, 1fr); }
 .rail { position:sticky; top:0; align-self:start; height:100vh; display:flex; flex-direction:column; align-items:stretch; gap:4px; padding:10px 8px; background:var(--panel); border-right:1px solid var(--line); }
 .rail-mark { display:flex; align-items:center; justify-content:center; height:40px; margin-bottom:8px; text-decoration:none; }
 .rail-mark img { display:block; height:32px; width:auto; }

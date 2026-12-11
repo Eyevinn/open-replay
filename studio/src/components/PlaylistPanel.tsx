@@ -21,7 +21,7 @@ export function PlaylistPanel({ group, activeId, onActive, onClose }: { group: G
   const active = playlists.find((p) => p.id === activeId) ?? playlists[0]
   const groupClips = clips.filter((c) => c.groupId === group.id)
   const clipOf = (id: string) => clips.find((c) => c.id === id)
-  const length = (p: Playlist) => p.items.reduce((sum, it) => sum + (clipOf(it.clipId)?.durationMs ?? 0) / it.speed, 0)
+  const length = (p: Playlist) => p.items.reduce((sum, it) => sum + (clipOf(it.clipId)?.durationMs ?? 0) / (it.speed ?? 1), 0)
   const playing = active && run.running === true && run.playlistId === active.id ? run : null
 
   const create = () => {
@@ -76,9 +76,9 @@ export function PlaylistPanel({ group, activeId, onActive, onClose }: { group: G
                     <span className="num">{i + 1}</span>
                     <div className="grow">
                       <div className="strong">{clip?.name ?? 'Missing clip'}</div>
-                      <div className="muted small">{clip ? formatClipLength(clip.durationMs / it.speed) : 'This clip was deleted.'}</div>
+                      <div className="muted small">{clip ? formatClipLength(clip.durationMs / (it.speed ?? 1)) : 'This clip was deleted.'}</div>
                     </div>
-                    <select aria-label={`Speed of item ${i + 1}`} value={it.speed} onChange={(e) => actions.setItemSpeed(active.id, i, Number(e.target.value))}>
+                    <select aria-label={`Speed of item ${i + 1}`} value={it.speed ?? 1} onChange={(e) => actions.setItemSpeed(active.id, i, Number(e.target.value))}>
                       {SPEEDS.map((s) => (
                         <option key={s} value={s}>
                           {formatSpeed(s)}

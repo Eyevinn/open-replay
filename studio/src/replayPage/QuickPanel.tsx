@@ -11,8 +11,6 @@ import { isCued, LENGTHS, loadLength, mmss, rangeFromLive, replaySpeed, saveLeng
 import { saveClip, type ClippingCtl } from './useClipping'
 import type { CardCtl } from './useCardClip'
 import { cameraText } from './cameraLabelLogic'
-import { setClipMode, startDraft, useClipMode } from './clipDraft' // Tag first (#65)
-import { DraftCard } from './DraftCard' // Tag first (#65)
 import './quick.css'
 
 export const SAVED_SHOW_MS = 1200
@@ -65,18 +63,10 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
     void send({ cmd: 'seek', to: { from_live_ms: length * 1000 }, speed: to })
   }
 
-  const mode = useClipMode() // Tag first (#65)
   const clip = () => {
     const edge = view.range.liveEdge
     const sid = streamId()
     if (!edge) return void toast('Could not save the clip: the live edge is not known yet')
-    if (mode === 'first') {
-      // Tag first (#65): no save; the range waits on the draft card, and is drawn on the timeline
-      const r = rangeFromLive(edge.t, length)
-      const at = epochMs(edge) - length * 1000
-      clipping.setRange?.(r.inT, r.outT, at)
-      return startDraft({ groupId, inT: r.inT, outT: r.outT, at, clearMarks: () => clipping.clearMarks?.() })
-    }
     if (!sid) return void toast('Could not save the clip: no camera is selected')
     const r = rangeFromLive(edge.t, length)
     void saveClip({ groupId, streamId: sid, inT: r.inT, outT: r.outT, at: epochMs(edge) - length * 1000 }).then(
@@ -121,14 +111,6 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
               <RpIcon name="cut" /> Clip {length} s
             </button>
           </div>
-          {/* Tag first (#65): the switch */}
-          <div className="rp-vseg" role="group" aria-label="Clip mode" title="Tag first: pick angle and tags, then Add. Tag after: Mark Out saves at once">
-            {(['first', 'after'] as const).map((m) => (
-              <button key={m} type="button" className={mode === m ? 'on' : ''} aria-pressed={mode === m} onClick={() => setClipMode(m)}>
-                {m === 'first' ? 'Tag first' : 'Tag after'}
-              </button>
-            ))}
-          </div>
           <select id="qlen" aria-label="Length" title="Length for Replay and Clip" value={length} onChange={(e) => changeLength(Number(e.target.value))}>
             {LENGTHS.map((s) => (
               <option key={s} value={s}>
@@ -138,9 +120,6 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
           </select>
         </div>
       </div>
-      {mode === 'first' ? (
-        <DraftCard groupId={groupId} tagStore={tags} fixed={fixedTags} streamId={streamId} cameraName={cameraName} onSaved={card.saved} />
-      ) : (
       <div className="lastc" id="lastC" ref={lastc}>
         {c ? (
           <>
@@ -154,7 +133,6 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
           <div className="none">Press Clip or Mark Out. The clip shows up here to tag and put in a playlist.</div>
         )}
       </div>
-      )}
     </>
   )
 }

@@ -125,6 +125,18 @@ describe('Clip', () => {
   })
 })
 
+describe('Tag first is gone (#82)', () => {
+  it('shows no clip mode switch, even with the old setting stored, and keeps the Last clip card', () => {
+    localStorage.setItem('open-replay.replay.clipMode', 'first')
+    setup()
+    expect(screen.queryByText('Tag first')).toBeNull()
+    expect(screen.queryByText('Tag after')).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Clip mode' })).toBeNull()
+    expect(document.getElementById('lastC')).toBeTruthy()
+    localStorage.removeItem('open-replay.replay.clipMode')
+  })
+})
+
 describe('Length menu', () => {
   it('updates both labels and survives a reload', () => {
     const { r } = setup()

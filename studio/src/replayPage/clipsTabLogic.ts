@@ -47,8 +47,8 @@ export function playlistNamesOf(clipId: string, playlists: readonly Pick<Playlis
   return playlists.filter((p) => p.items.some((i) => i.clipId === clipId)).map((p) => p.name)
 }
 
-/** Play's speed: the fader's, or 100 % when the fader is at 0. */
-export const playSpeed = (fader: number): number => (fader === 0 ? 1 : fader)
+/** The speed a clip plays at when it is played: its saved speed (ADR-0015), 1 for an old clip without one. Never the fader's. */
+export const savedSpeed = (c: Pick<Clip, 'speed'> | null | undefined): number => c?.speed ?? 1
 
 
 /** The filter row's tags: most used first, then A to Z. A copy; the server's list (A to Z) is untouched. */
@@ -111,9 +111,15 @@ export function pickRun(runs: readonly (ClipRun | null)[]): ClipRun | null {
   return held.find((r) => r.playing) ?? held[0] ?? null
 }
 
+/** A clip's length in ms of wall clock at its saved speed (a 2 s clip at 50 % is 4 s). */
+export const clipMs = (c: Pick<Clip, 'inT' | 'outT' | 'speed'>): number => {
+  const s = c.speed ?? 1
+  return Math.max(0, msBetween(c.outT, c.inT)) / (s > 0 ? s : 1)
+}
+
 /** The bar's times: the clip a player holds, else the selected clip's length with nothing played, else zeros. */
-export function barTimes(run: ClipRun | null, selected: Pick<Clip, 'inT' | 'outT'> | null): { total: number; played: number; left: number } {
+export function barTimes(run: ClipRun | null, selected: Pick<Clip, 'inT' | 'outT' | 'speed'> | null): { total: number; played: number; left: number } {
   if (run) return { total: run.totalMs, played: run.playedMs, left: Math.max(0, run.totalMs - run.playedMs) }
-  const total = selected ? Math.max(0, msBetween(selected.outT, selected.inT)) : 0
+  const total = selected ? clipMs(selected) : 0
   return { total, played: 0, left: total }
 }

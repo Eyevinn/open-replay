@@ -70,7 +70,7 @@ describe('the camera of a clip and of a playlist entry (#57)', () => {
     expect(actions.addClipAngle('clip:nope', 'cam-2')).toBeNull()
   })
 
-  it('addItemAfter puts the entry right below with the entry\'s speed and audio switch, and moves nothing else', async () => {
+  it('addItemAfter puts the entry right below with the entry\'s audio switch and no speed, and moves nothing else', async () => {
     const a = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
     const b = await actions.saveClip({ groupId: 'g1', streamId: 'cam-2', inT: '3', outT: '4', at: 0, durationMs: 0 })
     const c = await actions.saveClip({ groupId: 'g1', streamId: 'cam-3', inT: '5', outT: '6', at: 0, durationMs: 0 })
@@ -82,7 +82,8 @@ describe('the camera of a clip and of a playlist entry (#57)', () => {
     act(() => void actions.addItemAfter(pid, 0, c.id))
     const items = now().playlists.find((p) => p.id === pid)!.items
     expect(items.map((i) => i.clipId)).toEqual([a.id, c.id, b.id])
-    expect(items[1]).toMatchObject({ speed: 0.5, audio: false })
+    expect(items[1]).toMatchObject({ audio: false })
+    expect(items[1]).not.toHaveProperty('speed') // follows its clip (ADR-0015)
     await actions.addItemAfter(pid, 9, c.id) // no such entry: nothing changes
     expect(now().playlists.find((p) => p.id === pid)!.items).toHaveLength(3)
   })
@@ -94,5 +95,16 @@ describe('the camera of a clip and of a playlist entry (#57)', () => {
     expect(audioOf()).toBe(false)
     act(() => void actions.setClipAudio(a.id, true))
     expect(audioOf()).toBe(true)
+  })
+
+  it('takes the entryId the server gives a new entry and sends it back on the next save (#95)', async () => {
+    const a = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
+    const pid = actions.createPlaylist('R', 'g1')
+    patchPlaylist.mockImplementation(async (_id: string, p: { items?: unknown[] }) => ({ items: (p.items ?? []).map((it, i) => ({ ...(it as object), entryId: `srv-${i}` })) }))
+    await actions.addItem(pid, a.id)
+    expect(now().playlists.find((p) => p.id === pid)!.items[0]!.entryId).toBe('srv-0')
+    patchPlaylist.mockClear()
+    await actions.addItem(pid, a.id)
+    expect(patchPlaylist.mock.calls[0]![1].items.map((i: { entryId?: string }) => i.entryId)).toEqual(['srv-0', undefined])
   })
 })

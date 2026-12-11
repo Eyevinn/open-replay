@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
-import { diffMs } from '../lib/replayV3/ns'
 import type { Clip, Playlist } from '../model'
 import { actions, loadLibrary, useData } from '../state/store'
 import { createTagStore, openTagMenu, type TagStore } from './chipMenus'
@@ -12,12 +11,13 @@ import { PlaylistTab } from './PlaylistTab'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { usePlaylistCtl } from './usePlaylistCtl'
 import { mmss } from './quickLogic'
-import { barTimes, filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, type ClipRun, type SideTab } from './clipsTabLogic'
+import { barTimes, clipMs, filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, savedSpeed, saveTab, sortClips, type ClipRun, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
 import type { ViewMode } from './viewerPrefs'
 import type { ReplayView } from '../lib/replayV3/types'
 import type { ClippingCtl } from './useClipping'
 import { AngleMenu } from './AngleMenu'
+import { SpeedMenu } from './SpeedMenu'
 import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import { usePageKeys } from './pageKeys'
 import { MarksTab } from './MarksTab'
@@ -118,7 +118,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
       <div id="sideBody" className="sidebody">
         {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} run={run} stopRun={stopRun} />}
         {tab === 'marks' && marks && <MarksTab marks={marks} />}
-        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} ctl={ctl} cue={cue} cuedView={cuedView} />}
+        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} ctl={ctl} cue={cue} cuedView={cuedView} prv={prv} />}
       </div>
     </div>
   )
@@ -161,9 +161,11 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
     if (playOn && (await playOn(c))) return
     if (mode === 'prv') toast(`Playing ${c.name} on PGM`)
     await clipping.openClip(c)
-    if (!speed) setSpeed(1)
+    // The clip's saved speed, not the fader's; the fader moves to it (ADR-0015).
+    const saved = savedSpeed(c)
+    setSpeed(saved)
     try {
-      await client.send({ cmd: 'play', speed: playSpeed(speed) })
+      await client.send({ cmd: 'play', speed: saved })
     } catch (e) {
       toast(`Could not send: ${why(e)}`)
     }
@@ -256,7 +258,10 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
           <div className={`crow${c.id === selected ? ' sel' : ''}${run?.playing && run.clipId === c.id ? ' playing' : ''}${isOpen(c.id) || closingIds.includes(c.id) ? ' open' : ''}`} data-clip={c.id} title={run?.playing && run.clipId === c.id ? `Playing on ${run.screen.toUpperCase()}` : undefined} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
             <div className="thumb" />
             <div className="mid">
-              <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
+              <div className="nrow">
+                <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
+                <SpeedMenu speed={c.speed ?? 1} label={`Speed of ${c.name}`} onPick={(s) => void actions.setClipSpeed(c.id, s).catch((e: unknown) => toast(`Could not save the speed: ${why(e)}`))} />
+              </div>
               <div className="c">
                 <AngleMenu variant="clip" cameras={cameras} streamId={c.streamId} name={cameraName(c.streamId)} canAdd={nextCamera(cameras, c.streamId) !== null} onPick={(sid) => actions.setClipCamera(c.id, sid)} onAdd={() => addAngle(c)} />
                 {c.tags.length > 0 && <span className="tg">{` · ${c.tags.join(', ')}`}</span>}
@@ -267,7 +272,7 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
                 )}
               </div>
             </div>
-            <span className="mono">{mmss(diffMs(c.outT, c.inT))}</span>
+            <span className="mono">{mmss(clipMs(c))}</span>
             <span className="btns" onDoubleClick={(e) => e.stopPropagation()}>
               <button type="button" className={`more${c.audio === false ? '' : ' on'}`} data-a="audio" role="checkbox" aria-checked={c.audio !== false} aria-label="Audio" title={c.audio === false ? 'Audio off when played on its own: click to turn on' : 'Audio on when played on its own: click to turn off'} onClick={(e) => (e.stopPropagation(), actions.setClipAudio(c.id, c.audio === false))}>
                 <RpIcon name="vol" />

@@ -71,6 +71,23 @@ afterEach(() => {
 })
 
 describe('SpeedFader', () => {
+  it('cannot be dragged above 200 %, and draws its top with the readout 400% while the speed is 4x', () => {
+    const m = mount(PLAYING(1))
+    press(m.fader, m.y(100))
+    moveTo(m.fader, m.y(500)) // far above the travel
+    expect(m.readout().textContent).toBe('200%')
+    release(m.fader, m.y(500))
+    expect(m.send).toHaveBeenCalledTimes(1)
+    expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'ramp', to: 2 }))
+    expect(m.speed()).toBe(2)
+    const capAt200 = m.cap().style.top
+    cleanup()
+    const t = mount(PLAYING(4), 4) // set by L L L
+    expect(t.readout().textContent).toBe('400%')
+    expect(t.cap().style.top).toBe(capAt200)
+    expect(t.fader.querySelector<HTMLElement>('#fil')!.style.height).toBe('100%')
+    expect(t.send).not.toHaveBeenCalled()
+  })
   it('shows the labels, ticks and no Ramp button', () => {
     const m = mount(LIVE())
     expect(screen.getByText('0%')).toBeTruthy()
@@ -212,7 +229,7 @@ describe('the fader with Play, J / L and live', () => {
     const out = render(<Page client={client} view={v} />)
     return { send, again: (n: ReplayView) => out.rerender(<Page client={client} view={n} />), cap: () => screen.getByTestId('cap').textContent }
   }
-  it('Play resumes at the fader speed, and the angle text follows it while paused', () => {
+  it('the angle text follows the fader while paused, and Play then plays at 1x and moves the cap back to 100', () => {
     const p = page(PAUSED())
     const fader = document.querySelector('#fader') as HTMLElement
     fader.getBoundingClientRect = () => ({ top: 0, bottom: 1000, height: 1000, left: 0, right: 72, width: 72, x: 0, y: 0, toJSON: () => ({}) })
@@ -222,7 +239,8 @@ describe('the fader with Play, J / L and live', () => {
     expect(screen.getByText('Angle: Camera 2 – 0.50x')).toBeTruthy()
     p.send.mockClear()
     fireEvent.click(screen.getByLabelText('Play'))
-    expect(p.send).toHaveBeenCalledWith({ cmd: 'play', speed: 0.5 })
+    expect(p.send).toHaveBeenCalledWith({ cmd: 'play', speed: 1 })
+    expect(p.cap()).toBe('1')
   })
   it('Play with the fader at 0 moves the cap to 100 and plays at 1', () => {
     const p = page(PAUSED())

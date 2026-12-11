@@ -31,7 +31,12 @@ function setup(v: ReplayView, resumeSpeed = 1) {
   let current = v
   const Host = () => {
     const [sp, setSp] = useState(resumeSpeed)
-    return <Transport client={client} view={current} resumeSpeed={sp} setResumeSpeed={setSp} />
+    return (
+      <>
+        <Transport client={client} view={current} resumeSpeed={sp} setResumeSpeed={setSp} />
+        <output data-testid="set-speed">{sp}</output>
+      </>
+    )
   }
   const out = render(<Host />)
   const again = (next: ReplayView) => {
@@ -42,6 +47,7 @@ function setup(v: ReplayView, resumeSpeed = 1) {
 }
 const down = (key: string, init: KeyboardEventInit = {}, target: Element = document.body) => fireEvent.keyDown(target, { key, ...init })
 const up = (key: string, target: Element = document.body) => fireEvent.keyUp(target, { key })
+const setSpeedNow = () => screen.getByTestId('set-speed').textContent
 const toastText = () => getOverlayState().toast.text
 
 beforeEach(() => vi.useFakeTimers())
@@ -101,6 +107,14 @@ describe('buttons', () => {
     expect(b.send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'live' }]])
     expect(a.send).not.toHaveBeenCalled()
   })
+  it('Back to live carries the behind class only while behind live', () => {
+    const a = setup(LIVE())
+    expect(screen.getByText('Back to live').classList.contains('behind')).toBe(false)
+    a.again(PAUSED())
+    expect(screen.getByText('Back to live').classList.contains('behind')).toBe(true)
+    a.again(LIVE())
+    expect(screen.getByText('Back to live').classList.contains('behind')).toBe(false)
+  })
   it('play shows the pause icon while playing or live, the play icon while paused', () => {
     setup(LIVE())
     expect(document.querySelector('#playBtn [data-icon]')!.getAttribute('data-icon')).toBe('pause')
@@ -111,7 +125,7 @@ describe('buttons', () => {
     setup(PAUSED())
     expect(document.querySelector('#playBtn [data-icon]')!.getAttribute('data-icon')).toBe('play')
   })
-  it('play pauses at live or while playing, and plays at the resume speed while paused', () => {
+  it('play pauses at live or while playing, and plays at 1x while paused, whatever the set speed was', () => {
     const a = setup(LIVE())
     fireEvent.click(screen.getByTitle('Play / pause (Space)'))
     expect(a.send.mock.calls).toEqual([[{ cmd: 'pause' }]])
@@ -123,6 +137,11 @@ describe('buttons', () => {
     const c = setup(PAUSED(), 0) // a fader at 0 plays at 100 %
     fireEvent.click(screen.getByTitle('Play / pause (Space)'))
     expect(c.send.mock.calls).toEqual([[{ cmd: 'play', speed: 1 }]])
+    cleanup()
+    const d = setup(PAUSED(), 0.4) // a speed set with the fader is dropped too
+    fireEvent.click(screen.getByTitle('Play / pause (Space)'))
+    expect(d.send.mock.calls).toEqual([[{ cmd: 'play', speed: 1 }]])
+    expect(setSpeedNow()).toBe('1')
   })
   it('sends no transport command while a timeline drag is in progress', () => {
     const { send } = setup(PAUSED())
@@ -160,21 +179,20 @@ describe('keys', () => {
     await act(async () => answer())
     expect(send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'live' }]])
   })
-  it('L plays forward at 1x, and a second tap at 2x', () => {
+  it('L L L steps 1x, 2x, 4x and a fourth L stays at 4x', () => {
     const { send, again } = setup(PAUSED())
-    down('l')
-    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: 1 })
-    expect(toastText()).toBe('▶ 1x')
-    up('l')
-    again(PLAYING(1000, 1))
-    down('l')
-    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: 2 })
-    expect(toastText()).toBe('▶ 2x')
-    again(PLAYING(1000, 2))
-    up('l')
-    down('l')
-    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: 2 })
-    expect(toastText()).toBe('▶ 2x')
+    const press = (sp: number | null, want: number) => {
+      if (sp !== null) again(PLAYING(1000, sp))
+      down('l')
+      expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: want })
+      expect(toastText()).toBe(`▶ ${want}x`)
+      up('l')
+    }
+    press(null, 1)
+    press(1, 2)
+    press(2, 4)
+    expect(setSpeedNow()).toBe('4')
+    press(4, 4)
   })
   it('L at live says Already live and sends nothing', () => {
     const { send } = setup(LIVE())
@@ -182,24 +200,66 @@ describe('keys', () => {
     expect(toastText()).toBe('Already live')
     expect(send).not.toHaveBeenCalled()
   })
-  it('J plays backwards at 1x then 2x, also from live', () => {
+  it('J J J steps -1x, -2x, -4x and stays; also from live', () => {
     const { send, again } = setup(LIVE())
+    const press = (sp: number | null, want: number) => {
+      if (sp !== null) again(PLAYING(1000, sp))
+      down('j')
+      expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: want })
+      expect(toastText()).toBe(`◀ ${Math.abs(want)}x`)
+      up('j')
+    }
+    press(null, -1)
+    press(-1, -2)
+    press(-2, -4)
+    press(-4, -4)
+  })
+  it('the other key while shuttling restarts at 1x in its direction', () => {
+    const { send, again } = setup(PLAYING(1000, -2))
+    down('l')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: 1 })
+    expect(toastText()).toBe('▶ 1x')
+    up('l')
+    again(PLAYING(1000, 4))
     down('j')
     expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: -1 })
-    expect(toastText()).toBe('◀ 1x')
-    up('j')
-    again(PLAYING(1000, -1))
-    down('j')
-    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: -2 })
-    expect(toastText()).toBe('◀ 2x')
   })
-  it('after J, Play resumes backwards at that speed', () => {
+  it('L L, pause, Space plays forward at 1x and the set speed is 1', () => {
+    const { send, again } = setup(PAUSED())
+    down('l')
+    up('l')
+    again(PLAYING(1000, 1))
+    down('l')
+    up('l')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: 2 })
+    expect(setSpeedNow()).toBe('2')
+    again(PAUSED())
+    down(' ')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: 1 })
+    expect(setSpeedNow()).toBe('1')
+  })
+  it('J, pause, Space plays forward at 1x, not backwards, and the set speed is 1', () => {
     const { send, again } = setup(PAUSED())
     down('j')
     up('j')
+    expect(setSpeedNow()).toBe('-1')
     again(PAUSED())
-    fireEvent.click(screen.getByTitle('Play / pause (Space)'))
-    expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: -1 })
+    down(' ')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: 1 })
+    expect(setSpeedNow()).toBe('1')
+  })
+  it('K+J held into slow motion then released, Space plays at 1x and the set speed is 1', () => {
+    const { send } = setup(PAUSED())
+    down('k')
+    down('j')
+    act(() => void vi.advanceTimersByTime(SLOW_HOLD_MS))
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'speed', speed: -0.25 })
+    expect(setSpeedNow()).toBe('-0.25')
+    up('j')
+    up('k')
+    down(' ')
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: 1 })
+    expect(setSpeedNow()).toBe('1')
   })
   it('K pauses, also from live', () => {
     const { send } = setup(LIVE())
@@ -312,5 +372,17 @@ describe('keys', () => {
     down('l', { altKey: true })
     expect(send).not.toHaveBeenCalled()
     input.remove()
+  })
+})
+
+// #83 put Take right of Mark Out; ADR-0019 keeps it in the top-right controls row instead (Viewer.test.tsx), so the
+// transport row has none.
+describe('Take is not in the transport row (ADR-0019 over #83)', () => {
+  it('draws no Take button after Mark Out', () => {
+    const { client } = fakeReplayClient(LIVE())
+    const clipping = { inT: null, markIn: vi.fn(), markOut: vi.fn(), leave: vi.fn() } as unknown as NonNullable<React.ComponentProps<typeof Transport>['clipping']>
+    const { container } = render(<Transport client={client} view={LIVE()} resumeSpeed={1} setResumeSpeed={() => {}} clipping={clipping} />)
+    expect(screen.queryByRole('button', { name: 'Take' })).toBeNull()
+    expect(container.querySelector('.rp-transport')?.lastElementChild?.id).toBe('markOut')
   })
 })

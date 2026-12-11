@@ -13,7 +13,7 @@ export interface CardRowHooks {
   onTagMenu?: (e: React.MouseEvent, tag: string) => void
   /** Replaces the playlist chip's right-click menu (default: #2's Rename / Delete playlist). */
   onPlaylistMenu?: (e: React.MouseEvent, playlist: Playlist) => void
-  /** The clip was taken out of this playlist from the card: #10 stops that playlist's run when it is the open one. */
+  /** The clip was taken out of this playlist from the card. A run of the playlist goes on (ADR-0016); this only tells the tab the list changed. */
   onPlaylistLeave?: (playlist: Playlist) => void
   /** The clip was put into this playlist: #10 makes the first entry Next when it is the open one and had no Next. */
   onPlaylistJoin?: (playlist: Playlist) => void
@@ -91,7 +91,7 @@ export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks, playl
   const togglePlaylist = (p: Playlist) => {
     if (inList(p)) {
       void saved(actions.removeClipFromPlaylist(p.id, clip.id).then(() => hooks.onPlaylistLeave?.(p)))
-    } else void saved(actions.addItem(p.id, clip.id).then(() => hooks.onPlaylistJoin?.(p))) // speed 1: an entry starts at 100 % (ADR-0004)
+    } else void saved(actions.addItem(p.id, clip.id).then(() => hooks.onPlaylistJoin?.(p))) // no speed: the entry follows its clip (ADR-0015)
   }
   const addPlaylist = (text: string) => {
     const existing = playlists.find((p) => p.name.toLowerCase() === text.toLowerCase())

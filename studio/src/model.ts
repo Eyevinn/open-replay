@@ -85,6 +85,8 @@ export interface Clip {
   at: number
   durationMs: number
   tags: string[]
+  /** The speed the clip is saved at (1, 0.5 or 0.25, ADR-0015). Absent only in old fixtures: read it as `speed ?? 1`. */
+  speed?: number
   /** When the server stored the clip (ISO 8601); a clip not yet answered has the browser's time. Orders clips with the same In (#57). Absent only in old fixtures. */
   createdAt?: string
   /** Audio on or off when the clip is played on its own, outside a playlist (ADR-0018). Absent (old fixtures) means on. */
@@ -92,11 +94,15 @@ export interface Clip {
 }
 
 export interface PlaylistItem {
+  /** The entry's id, given by the server and kept by every save (ADR-0016). A new entry has none until the server has answered; a save that sends none gets one. */
+  entryId?: string
+  /** A run skips an entry that is not enabled. Absent means enabled. */
+  enabled?: boolean
   clipId: string
   /** The camera to play the clip from; the clip's own when left out. */
   streamId?: string
-  /** A fraction of real time, 1 (100 %) by default. Its own: there is no control for it yet (ADR-0004). */
-  speed: number
+  /** The entry's own speed (1, 0.5 or 0.25). Absent: the entry follows its clip's speed (ADR-0015); read it as `speed ?? 1` where a number is needed. */
+  speed?: number
   /** Audio on or off for this entry, on by default (ADR-0018). It replaces the four Track switches. */
   audio: boolean
 }
@@ -145,4 +151,4 @@ export interface UserData {
   openPlaylists?: Record<string, string>
 }
 
-export const SPEEDS = [0.25, 0.5, 0.75, 1] as const
+export const SPEEDS = [0.25, 0.5, 1] as const

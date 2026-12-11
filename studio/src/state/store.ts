@@ -9,7 +9,10 @@ import { addMs } from '../lib/replayV3/ns'
 /** v2: the earlier prototype kept demo groups under v1, which point at streams that do not exist. */
 const KEY = 'open-replay-studio.v2'
 
-export const DEFAULT_MARK_TAGS = ['Goal', 'Foul', 'Offside', 'Save']
+export const DEFAULT_MARK_TAGS = ['Trick', 'Grind', 'Air', 'Slam']
+
+/** The first playlist of a new replay. A replay with no playlist at all still gets NEW_PLAYLIST (usePlaylistCtl). */
+export const FIRST_PLAYLIST = 'Best tricks'
 
 /** Ready to choose from when starting a replay: the two replay slots of the local Open Live production. */
 export const DEFAULT_OUTPUTS: Output[] = [
@@ -251,6 +254,18 @@ export const newId = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(
 export const isLive = (s: Stream) => s.endedAt === null
 
 /**
+ * The server gives a new entry its `entryId` in the answer. Take it, so the next save sends it back: an entry that goes out without its
+ * id gets a new one, and a run that is playing the entry would then refuse the save (ADR-0016). Entries are matched by the objects sent.
+ */
+function adoptEntryIds(playlistId: string, sent: Playlist['items'], answered: { entryId?: string }[] | undefined) {
+  if (!answered || answered.length !== sent.length) return
+  const ids = new Map<Playlist['items'][number], string>()
+  sent.forEach((it, i) => { const id = answered[i]?.entryId; if (!it.entryId && id) ids.set(it, id) })
+  if (ids.size === 0) return
+  update((d) => ({ ...d, playlists: d.playlists.map((p) => (p.id === playlistId ? { ...p, items: p.items.map((it) => (ids.has(it) ? { ...it, entryId: ids.get(it)! } : it)) } : p)) }))
+}
+
+/**
  * Change a playlist's items here and on the API. The promise settles when the write does (rejects when the API
  * refused); it resolves at once when nothing changes. Callers that don't care may ignore it.
  */
@@ -263,7 +278,8 @@ function editItems(playlistId: string, fn: (items: Playlist['items']) => Playlis
   const done = new Promise<void>((resolve, reject) => {
     write(async () => {
       try {
-        await libraryApi.patchPlaylist(playlistId, { items })
+        const saved = await libraryApi.patchPlaylist(playlistId, { items })
+        adoptEntryIds(playlistId, items, saved?.items)
         resolve()
       } catch (e) {
         reject(e)
@@ -349,7 +365,7 @@ export const actions = {
     const created = await replaySetsApi.create(name, selector, saved, onConnection, outputUri)
     sets = [created, ...sets.filter((x) => x.id !== created.id)]
     publish()
-    actions.createPlaylist('New playlist', created.id, { autoPlay: true }) // a replay always has at least one playlist (#10)
+    actions.createPlaylist(FIRST_PLAYLIST, created.id, { autoPlay: true }) // a replay always has at least one playlist (#10)
     void seedTags(created.id, data.settings.markTags) // a new replay's tag list starts as Settings' mark tags; the server does not seed
     return created.id
   },
@@ -485,6 +501,21 @@ export const actions = {
       })
     })
   },
+  /** Set a clip's saved speed (ADR-0015): shows at once and saves the clip; rejects when the API refused (the library is read again then). */
+  setClipSpeed(clipId: string, speed: number): Promise<void> {
+    update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, speed } : c)) }))
+    return new Promise<void>((resolve, reject) => {
+      write(async () => {
+        try {
+          await libraryApi.patchClip(clipId, { speed })
+          resolve()
+        } catch (e) {
+          reject(e)
+          throw e
+        }
+      })
+    })
+  },
   /** Set a clip's tags (#8 Tags row): shows at once; resolves when the API has stored it, rejects when it refused. */
   setClipTags(clipId: string, tags: string[]): Promise<void> {
     update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, tags } : c)) }))
@@ -521,17 +552,20 @@ export const actions = {
   },
   addItem(playlistId: string, clipId: string): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
-    // A playlist entry starts at 100 % (ADR-0004): not the fader's speed, and a clip has none.
-    return editItems(playlistId, (items) => [...items, { clipId, speed: 1, audio: true }])
+    // A new entry has no speed of its own: it follows its clip (ADR-0015). Audio is on (ADR-0018).
+    return editItems(playlistId, (items) => [...items, { clipId, enabled: true, audio: true }])
   },
-  /** A new entry for `clipId` right below the entry at `index`, with that entry's speed and audio switch (#57). Nothing else moves. */
-  addItemAfter(playlistId: string, index: number, clipId: string): Promise<void> {
+  /**
+   * A new entry for `clipId` right below the entry at `index`, with that entry's audio switch and no speed of its own (it follows its clip, ADR-0015) (#57). Nothing else moves.
+   * `atEnd`: it goes at the end of the list instead (while the playlist plays, ADR-0016); the audio switch is still the entry at `index`'s.
+   */
+  addItemAfter(playlistId: string, index: number, clipId: string, atEnd = false): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
     return editItems(playlistId, (items) => {
       const at = items[index]
       if (!at) return items
       const next = [...items]
-      next.splice(index + 1, 0, { clipId, speed: at.speed, audio: at.audio })
+      next.splice(atEnd ? next.length : index + 1, 0, { clipId, enabled: true, audio: at.audio })
       return next
     })
   },
@@ -541,6 +575,14 @@ export const actions = {
   },
   removeItem(playlistId: string, index: number) {
     editItems(playlistId, (items) => items.filter((_, i) => i !== index))
+  },
+  /** Undo of `removeItem` (ADR-0016): the same entry object goes back at `index` (or the end), so its `entryId`, speed and skip state come back and the server keeps the id. */
+  restoreItem(playlistId: string, index: number, item: Playlist['items'][number]) {
+    editItems(playlistId, (items) => {
+      const next = [...items]
+      next.splice(Math.min(Math.max(0, index), next.length), 0, item)
+      return next
+    })
   },
   moveItem(playlistId: string, index: number, by: -1 | 1) {
     editItems(playlistId, (items) => {
@@ -578,6 +620,10 @@ export const actions = {
     update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, audio: on } : c)) }))
     write(() => libraryApi.patchClip(clipId, { audio: on }))
   },
+  /** The skip box of one entry (ADR-0016): an entry that is not enabled is never played by a run. Saves the playlist, also while it runs. */
+  setItemEnabled(playlistId: string, index: number, enabled: boolean) {
+    editItems(playlistId, (items) => (items[index] && (items[index]!.enabled !== false) !== enabled ? items.map((it, i) => (i === index ? { ...it, enabled } : it)) : items))
+  },
   /** Empty a playlist; the clips stay. */
   clearItems(playlistId: string) {
     editItems(playlistId, (items) => (items.length ? [] : items))
@@ -610,6 +656,7 @@ export const actions = {
   openPlaylist(groupId: string, playlistId: string) {
     update((d) => ({ ...d, openPlaylists: { ...d.openPlaylists, [groupId]: playlistId } }))
   },
+  /** An entry's own speed (ADR-0015): saves the playlist, also when the value equals the clip's. */
   setItemSpeed(playlistId: string, index: number, speed: number) {
     editItems(playlistId, (items) => items.map((it, i) => (i === index ? { ...it, speed } : it)))
   },

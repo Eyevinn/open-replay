@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { allShown, gridFor, gridVars, onlyShown, panelFromSegment, phoneAreas, popupName, POPUP_SIZE, loadShown, PANELS, saveShown, segmentOf, speedColumnFor, type PanelId } from './panelsLogic'
+import { loadHideMenu, saveHideMenu, allShown, gridFor, gridVars, onlyShown, panelFromSegment, phoneAreas, popupName, POPUP_SIZE, loadShown, PANELS, saveShown, segmentOf, speedColumnFor, type PanelId } from './panelsLogic'
 
 const without = (...hidden: PanelId[]) => ({ ...allShown(), ...Object.fromEntries(hidden.map((h) => [h, false])) })
 const grid = (...hidden: PanelId[]) => {
@@ -115,5 +115,22 @@ describe('the route of a popped-out panel (#47)', () => {
   })
   it('onlyShown shows one panel', () => {
     expect(PANELS.filter((p) => onlyShown('clip')[p])).toEqual(['clip'])
+  })
+})
+
+describe('the Hide menu flag (#72)', () => {
+  afterEach(() => localStorage.clear())
+  it('is off when nothing is stored, also with an older saved panel list', () => {
+    expect(loadHideMenu()).toBe(false)
+    saveShown(without('clip'))
+    expect(loadHideMenu()).toBe(false)
+  })
+  it('is saved and read back, under a key of its own', () => {
+    saveShown(without('clip'))
+    saveHideMenu(true)
+    expect(loadHideMenu()).toBe(true)
+    expect(JSON.parse(localStorage.getItem('open-replay.replay.hiddenPanels')!)).toEqual(['clip'])
+    saveHideMenu(false)
+    expect(loadHideMenu()).toBe(false)
   })
 })

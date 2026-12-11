@@ -37,6 +37,9 @@ body.rp-lock{overflow:hidden}
 .rp .rp-vseg button{background:none;border:none;border-radius:0;color:var(--dim);font-size:13px;font-weight:600;padding:5px 11px}
 .rp .rp-vseg button+button{border-left:1px solid var(--line2)}
 .rp .rp-vseg button.on{background:var(--teal);color:var(--tealText)}
+/* PRV green, PGM red (#85, ADR-0019 colours): the screen segments only (ViewSwitch, ScreenPick); the Tag switch keeps the grey accent */
+.rp .rp-vseg button.prv.on{background:var(--rp-prv);color:#04210f}
+.rp .rp-vseg button.pgm.on{background:var(--rp-pgm);color:#fff}
 @keyframes rp-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
 .rp .rp-vseg button.shake{animation:rp-shake .3s ease}
 .rp .rp-vseg button:not(.on){color:var(--faint)}

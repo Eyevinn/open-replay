@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { diffMs } from '../lib/replayV3/ns'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { ReplayView } from '../lib/replayV3/types'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
@@ -8,17 +7,23 @@ import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
-import { chipTitle, clipOf, clips as clipsText, entryMs, NEW_PLAYLIST, playedMs, totalMs } from './playlistTabLogic'
+import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, enabledFrom, entryMs, isOn, NEW_PLAYLIST, nextAfterMove, nextAfterRemove, passMark, playedMs, stepNext, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
 import { RowName } from './RowName'
+import { RowMenu } from './RowMenu'
+import type { PrvLoad } from './ClipsTab'
 import type { CardCtl } from './useCardClip'
 import type { ClippingCtl } from './useClipping'
 import { openOf, type PlaylistCtl } from './usePlaylistCtl'
 import { AngleMenu } from './AngleMenu'
+import { SpeedMenu } from './SpeedMenu'
 import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import './playlistTab.css'
 
 const NO_CAMERAS: CameraChoice[] = []
+/** How long the Undo bar stays, and how long ADDED shows, ms. */
+const UNDO_MS = 5000
+const ADDED_MS = 3000
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 interface Row {
@@ -32,7 +37,7 @@ interface Row {
  * the Next line, and Clear, Save as and Cue; part B adds Play playlist and Stop (the backend's runner, from entry 1), the
  * playing row and marker, and Played / Left from the run's `index`.
  */
-export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = NO_CAMERAS, card, ctl, cue: cueOn, cuedView }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; cameras?: CameraChoice[]; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip) => Promise<void> | void; cuedView?: ReplayView }) {
+export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = NO_CAMERAS, card, ctl, cue: cueOn, cuedView, prv }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; cameras?: CameraChoice[]; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip) => Promise<void> | void; cuedView?: ReplayView; prv?: PrvLoad }) {
   const clips = clipping.clips
   const clientView = useReplayView(client)
   // Whether the first entry is cued is read from the screen the clip was cued on, when the page says which.
@@ -52,8 +57,13 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   const rows = frozen.current ?? live
   const streamOf = (r: Row) => r.item.streamId ?? r.clip.streamId
 
+  // Drag and drop: `dropAt` is the slot the row lands in, from 0 (above the first row) to the length (below the last). The playing row is never dragged.
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [dropAt, setDropAt] = useState<number | null>(null)
+  const slotOf = (e: { clientY: number; currentTarget: EventTarget }, index: number) => {
+    const b = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    return !(e.clientY > b.top + b.height / 2) ? index : index + 1
+  }
   const endDrag = () => {
     setDragFrom(null)
     setDropAt(null)
@@ -62,19 +72,63 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   const nextEntry = next !== null ? items[next] : undefined
   const nextClip = nextEntry ? clipOf(clips, nextEntry.clipId) : undefined
   // While the backend runs the playlist, Next is the entry after the one playing (none after the last).
-  const { now } = ctl
-  const shownNext = now !== null ? items[now + 1] : nextEntry
+  const { now, paused, seen } = ctl
+  const afterNow = now !== null ? enabledFrom(items, now + 1) : null
+  const shownNext = now !== null ? (afterNow !== null ? items[afterNow] : undefined) : nextEntry
   const shownClip = now !== null ? (shownNext ? clipOf(clips, shownNext.clipId) : undefined) : nextClip
-  const nextText = shownClip ? `Next: ${shownClip.name} (${mmss(shownClip.durationMs)})` : 'Next: –'
+  const nextText = shownClip ? `Next: ${shownClip.name} (${mmss(shownNext ? entryMs(shownNext, clips) : shownClip.durationMs)})` : 'Next: –'
   const total = open ? totalMs(open, clips) : 0
-  const durations = items.map((i) => entryMs(i, clips))
+  const durations = items.map((i) => (isOn(i) ? entryMs(i, clips) : 0))
   const played = Math.min(total, Math.max(0, playedMs(durations, now, ctl.finished, ctl.elapsedMs)))
   const running = open ? ctl.isPlaying(open) : false
-  // Only one row looks selected: the first entry of the selected clip, also when the playlist holds it twice.
-  const selected = card.clip?.id ?? null
-  const selectedIndex = selected === null ? null : (rows.find((r) => r.clip.id === selected)?.index ?? null)
 
-  const cueEntry = items[next ?? 0]
+  // Remove (ADR-0016): the row goes at once; a bar offers Undo for 5 seconds. A later removal replaces the bar.
+  const [removed, setRemoved] = useState<{ pl: string; index: number; item: PlaylistItem; name: string; next: number | null } | null>(null)
+  useEffect(() => {
+    if (!removed) return
+    const t = setTimeout(() => setRemoved(null), UNDO_MS)
+    return () => clearTimeout(t)
+  }, [removed])
+  useEffect(() => setRemoved((r) => (r && r.pl !== open?.id ? null : r)), [open?.id])
+  // A clip added while the playlist plays shows ADDED for 3 seconds. An Undo puts a row back and is not an add (`quiet`).
+  const quiet = useRef(false)
+  const lastLen = useRef<{ pl: string; n: number } | null>(null)
+  const [added, setAdded] = useState<{ pl: string; at: number[] } | null>(null)
+  useEffect(() => {
+    const prev = lastLen.current
+    lastLen.current = open ? { pl: open.id, n: items.length } : null
+    const q = quiet.current
+    quiet.current = false
+    if (!open || !prev || prev.pl !== open.id || prev.n === 0 || items.length <= prev.n || q || now === null) return
+    const at = Array.from({ length: items.length - prev.n }, (_, i) => prev.n + i)
+    setAdded((a) => ({ pl: open.id, at: [...(a?.pl === open.id ? a.at : []), ...at] }))
+  }, [items.length, open?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!added) return
+    const t = setTimeout(() => setAdded(null), ADDED_MS)
+    return () => clearTimeout(t)
+  }, [added])
+  // The selection is an entry (a click on its row), also when the playlist holds the same clip twice. It belongs to the open playlist.
+  const [pick, setPick] = useState<{ pl: string; index: number } | null>(null)
+  const selIdx = open && pick?.pl === open.id && pick.index < items.length ? pick.index : null
+  const select = (index: number | null) => {
+    setPick(open && index !== null ? { pl: open.id, index } : null)
+    if (index !== null) ctl.setNext(index) // Next follows the selection
+  }
+  // The row whose clip was double-clicked into PRV's edit mode; it stays marked while that clip is on PRV.
+  const [editedAt, setEditedAt] = useState<{ pl: string; index: number } | null>(null)
+  const editedRow = open && editedAt?.pl === open.id ? rows.find((r) => r.index === editedAt.index) : undefined
+  const editedClip = editedRow && prv?.open?.id === editedRow.clip.id ? editedRow.clip : undefined
+  const editedIdx = editedClip ? editedRow!.index : null
+  const startEdit = (r: Row) => {
+    if (!prv) return
+    select(r.index)
+    if (open) setEditedAt({ pl: open.id, index: r.index })
+    void prv.load(r.clip)
+  }
+  const onRow = (e: { target: EventTarget }) => !(e.target as Element).closest('button, input, [role="menu"]')
+
+  const cueEntry = items[selIdx ?? 0]
   const cueClip = cueEntry ? clipOf(clips, cueEntry.clipId) : undefined
   const cued = cueClip ? isCued(view, cueClip) : false
   const cue = () => {
@@ -115,17 +169,45 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     const to = nextCamera(cameras, streamOf(r))
     const made = open && to && actions.addClipAngle(r.clip.id, to.streamId)
     if (!open || !to || !made) return
-    void actions.addItemAfter(open.id, r.index, made.clip.id)
-    if (next !== null && next > r.index) ctl.setNext(next + 1) // Next stays on its entry
+    // While the playlist plays a new entry always goes at the end (ADR-0016); otherwise right below this one.
+    const atEnd = now !== null
+    void actions.addItemAfter(open.id, r.index, made.clip.id, atEnd)
+    const at = atEnd ? items.length : r.index + 1
+    if (!atEnd && next !== null && next > r.index) ctl.setNext(next + 1) // Next stays on its entry
     card.pick(made.clip.id)
-    setReveal(r.index + 1)
+    select(at)
+    setReveal(at)
     made.saved.then(
       (saved) => toast(`Saved ${saved.name} from ${to.label}`),
       (e: unknown) => toast(`Could not add the angle: ${why(e)}`),
     )
   }
-  const takeOut = (r: Row) =>
-    ask({ title: `Take "${r.clip.name}" out of the playlist?`, text: 'The clip stays under Clips.', ok: 'Take out' }, () => ctl.removeEntry(r.index))
+  // The selection follows its entry through a move or a take-out, like Next.
+  const moveAbove = (from: number, target: number) => {
+    if (!items[from] || target === from || target === from + 1) return
+    const sel = selIdx !== null ? nextAfterMove(selIdx, from, from < target ? target - 1 : target, items.length) : null
+    ctl.moveAbove(from, target)
+    if (open && sel !== null) setPick({ pl: open.id, index: sel })
+    if (open && editedIdx !== null) setEditedAt({ pl: open.id, index: nextAfterMove(editedIdx, from, from < target ? target - 1 : target, items.length)! })
+  }
+  const remove = (r: Row) => {
+    if (r.index === now) return // the playing row is locked
+    const sel = selIdx === r.index ? null : selIdx !== null ? nextAfterRemove(selIdx, r.index, items.length - 1) : null
+    setRemoved({ pl: open!.id, index: r.index, item: r.item, name: r.clip.name, next })
+    ctl.removeEntry(r.index)
+    if (open) setPick(sel === null ? null : { pl: open.id, index: sel })
+    setEditedAt(null)
+  }
+  const undo = () => {
+    if (!removed) return
+    quiet.current = true
+    ctl.restoreEntry(removed.index, removed.item, removed.next)
+    setRemoved(null)
+  }
+  const step = (by: -1 | 1) => {
+    ctl.step(by)
+    if (items.length) select(stepNext(next, by, items.length, items))
+  }
 
   return (
     <>
@@ -133,21 +215,30 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
       <div className="thead">
         <span />
         <span className="num">#</span>
-        <span style={{ gridColumn: '3/5' }}>Clip</span>
+        <span />
+        <span style={{ gridColumn: '4/6' }}>Clip</span>
         <span className="len">Length</span>
         <span className="trk">Audio</span>
         <span />
       </div>
       <div className="list" ref={listRef}>
         {items.length === 0 && <div className="empty">The playlist is empty. Add clips from Clips.</div>}
-        {rows.map((r) => (
+        {rows.map((r) => {
+          const playing = r.index === now
+          const mark = passMark(r.item, r.index, now, seen)
+          const isAdded = added?.pl === open?.id && added?.at.includes(r.index)
+          const slot = dragFrom !== null && dragFrom !== r.index ? dropAt : null
+          const progress = playing ? Math.min(1, Math.max(0, (ctl.elapsedMs ?? 0) / Math.max(1, entryMs(r.item, clips)))) : 0
+          return (
           <div
             key={r.index}
-            className={`prow${r.index === now ? ' now' : r.index === selectedIndex ? ' sel' : ''}${dragFrom !== null && dropAt === r.index && dragFrom !== r.index ? ' drop' : ''}`}
+            className={`prow${isOn(r.item) ? '' : ' skipped'}${playing ? ' now' : r.index === selIdx ? ' sel' : ''}${paused && playing ? ' paused' : ''}${mark ? ' past' : ''}${isAdded ? ' added' : ''}${r.index === editedIdx ? ' edited' : ''}${slot === r.index ? ' drop' : ''}${slot === items.length && r.index === items.length - 1 ? ' dropend' : ''}`}
             data-index={r.index}
-            onDoubleClick={(e) => !(e.target as Element).closest('button, input') && ctl.play(r.index)} // the name's own double-click renames and stops here
-            draggable={editing !== r.index}
+            onClick={(e) => onRow(e) && select(r.index)}
+            onDoubleClick={(e) => onRow(e) && startEdit(r)} // the name's own double-click renames and stops here
+            draggable={editing !== r.index && !playing}
             onDragStart={(e) => {
+              if (playing) return e.preventDefault()
               setDragFrom(r.index)
               if (e.dataTransfer) {
                 e.dataTransfer.effectAllowed = 'move'
@@ -157,38 +248,60 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
             onDragOver={(e) => {
               if (dragFrom === null) return
               e.preventDefault()
-              if (dropAt !== r.index) setDropAt(r.index)
+              if (r.index === dragFrom) return void setDropAt(null)
+              const at = slotOf(e, r.index)
+              if (dropAt !== at) setDropAt(at)
             }}
             onDrop={(e) => {
               e.preventDefault()
-              if (dragFrom !== null) ctl.moveAbove(dragFrom, r.index)
+              if (dragFrom !== null) moveAbove(dragFrom, slotOf(e, r.index))
               endDrag()
             }}
             onDragEnd={endDrag}
           >
-            <span className="grip" aria-hidden="true">
+            <span className="grip" aria-hidden="true" style={playing ? { visibility: 'hidden' } : undefined}>
               <RpIcon name="grip" />
             </span>
-            <span className={`num${r.index === now ? ' playing' : ''}`}>{r.index === now ? <RpIcon name="play" /> : r.index + 1}</span>
+            <span className={`num${playing ? ' playing' : ''}`}>{playing ? <RpIcon name="play" /> : r.index + 1}</span>
+            <SkipBox on={isOn(r.item)} onChange={(on) => open && actions.setItemEnabled(open.id, r.index, on)} label={`Play ${r.clip.name}`} />
             <div className="thumb" />
             <div className="mid">
-              <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />
+              <div className="nrow">
+                <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />
+                {playing && <span className="tag live">{paused ? 'PAUSED' : 'PLAYING'}</span>}
+                {isAdded && !playing && <span className="tag add">ADDED</span>}
+                <SpeedMenu speed={effectiveSpeed(r.item, r.clip)} label={`Speed of ${r.clip.name}`} onPick={(s) => open && actions.setItemSpeed(open.id, r.index, s)} />
+              </div>
               <div className="c">
                 <AngleMenu variant="entry" cameras={cameras} streamId={streamOf(r)} name={cameraName(streamOf(r))} canAdd={nextCamera(cameras, streamOf(r)) !== null} onPick={(sid) => open && actions.setItemCamera(open.id, r.index, sid)} onAdd={() => addAngle(r)} />
+                {mark ? <span className="skipnote"> · {mark}</span> : !isOn(r.item) && <span className="skipnote"> · skipped</span>}
               </div>
             </div>
-            <span className="mono">{mmss(diffMs(r.clip.outT, r.clip.inT))}</span>
+            <span className="mono">{mmss(entryMs(r.item, clips))}</span>
             <div className="trks">
               <button type="button" className={`ck${r.item.audio ? ' on' : ''}`} role="checkbox" aria-checked={r.item.audio} aria-label="Audio" title={r.item.audio ? 'Audio on: click to turn off' : 'Audio off: click to turn on'} onClick={() => open && actions.setItemAudio(open.id, r.index, !r.item.audio)}>
                 <RpIcon name="vol" size={15} />
               </button>
             </div>
-            <button type="button" className="more" title="Take out of the playlist" aria-label="Take out of the playlist" onClick={() => takeOut(r)}>
-              <RpIcon name="more" />
-            </button>
+            <RowMenu playing={playing} onRemove={() => remove(r)} label={`More for ${r.clip.name}`} />
+            {playing && <i className="prog" style={{ width: `${progress * 100}%` }} />}
           </div>
-        ))}
+          )
+        })}
       </div>
+      {removed && (
+        <div className="undobar" role="status">
+          <span>{removed.name} removed</span>
+          <button type="button" onClick={undo}>
+            Undo
+          </button>
+        </div>
+      )}
+      {editedClip && (
+        <div className="editnote" role="status">
+          Editing {editedClip.name}. Changes it everywhere it is used.
+        </div>
+      )}
       <div className={`times${running && now !== null ? ' playing' : ''}`}>
         <span>
           Total:<b>{mmss(total)}</b>
@@ -207,10 +320,10 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
           <RpIcon name="play" />
           <span>{nextText}</span>
         </div>
-        <button type="button" className="icon" title="Make the previous one next" aria-label="Make the previous one next" onClick={() => ctl.step(-1)}>
+        <button type="button" className="icon" title="Make the previous one next" aria-label="Make the previous one next" onClick={() => step(-1)}>
           <RpIcon name="chevUp" size={14} strokeWidth={2.6} />
         </button>
-        <button type="button" className="icon" title="Make the following one next" aria-label="Make the following one next" onClick={() => ctl.step(1)}>
+        <button type="button" className="icon" title="Make the following one next" aria-label="Make the following one next" onClick={() => step(1)}>
           <RpIcon name="chevDown" size={14} strokeWidth={2.6} />
         </button>
       </div>
@@ -225,7 +338,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
         <button type="button" id="cuePl" className={cued ? 'on' : ''} title="Park the output on the Next clip's first frame, ready to roll" onClick={cue}>
           <RpIcon name="cue" size={14} /> {cued ? 'Cued' : 'Cue'}
         </button>
-        <button type="button" id="playPl" className="teal" onClick={running ? () => void ctl.stop() : () => ctl.play()}>
+        <button type="button" id="playPl" className="teal" onClick={running ? () => void ctl.stop() : () => ctl.play(selIdx ?? undefined)}>
           {running ? (
             <>
               <RpIcon name="stop" /> Stop
@@ -243,6 +356,19 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
         </div>
       )}
     </>
+  )
+}
+
+/** The tick box of a row: on = the run plays the entry. An outline box with a teal frame and check when on, a grey frame when off. */
+function SkipBox({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
+  return (
+    <button type="button" className={`skipbox${on ? ' on' : ''}`} role="checkbox" aria-checked={on} aria-label={label} title={on ? 'Skip this clip' : 'Play this clip again'} onClick={() => onChange(!on)}>
+      {on && (
+        <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
+          <path d="M4.5 10.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+    </button>
   )
 }
 

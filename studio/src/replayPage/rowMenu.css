@@ -1,0 +1,6 @@
+/* The three-dot menu of a playlist row (#90). The menu reuses .angmenu (angleMenu.css). */
+.rp .rowmenu{display:inline-flex;justify-self:end}
+.rp .rmenu{text-transform:none;letter-spacing:0;font:500 13px var(--sans, inherit)}
+.rp .rmenu button.danger{color:var(--red)}
+.rp .rmenu button.danger:disabled{color:var(--faint);cursor:default;opacity:.7}
+.rp .rmenu .hint{margin-left:auto;padding-left:14px;font:500 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}

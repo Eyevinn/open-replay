@@ -12,6 +12,7 @@ import { DevReplayV3 } from '../screens/DevReplayV3'
 import { useData } from '../state/store'
 import type { ReplaySet } from '../model'
 import { panelFromSegment } from '../replayPage/panelsLogic'
+import { useHideMenu } from '../replayPage/hideMenu'
 
 const NAV: { path: string; label: string; icon: IconName }[] = [
   { path: 'groups', label: 'Replays', icon: 'groups' },
@@ -58,13 +59,17 @@ function Screen({ route }: { route: string[] }) {
 export function Shell() {
   const route = useRoute()
   const popped = route[0] === 'replay' && route[1] && route[2] ? panelFromSegment(route[2]) : null
+  const hideMenu = useHideMenu()
+  // The menu goes only on the replay page itself, never on another screen.
+  const noRail = hideMenu && route[0] === 'replay' && !!route[1] && !route[2]
   const active = !route[0] || route[0] === 'replay' ? 'groups' : route[0]
   useEffect(() => {
     if (!window.location.hash) go('groups')
   }, [])
   if (popped) return <main className="content popped"><Replay groupId={route[1]} panel={popped} /></main>
   return (
-    <div className="shell">
+    <div className={`shell${noRail ? ' no-rail' : ''}`}>
+      {!noRail && (
       <nav className="rail" aria-label="Main">
         <a className="rail-mark" href={href('groups')} aria-label="Open Replay, replays" title="Open Replay">
           <img src="/favicon.svg" alt="" height={32} />
@@ -81,6 +86,7 @@ export function Shell() {
           <span>Settings</span>
         </a>
       </nav>
+      )}
       <main className="content">
         <Screen route={route} />
       </main>

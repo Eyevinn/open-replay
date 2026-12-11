@@ -10,24 +10,51 @@ export { plural as clips }
 /** The entry's clip, or undefined while the clip is not loaded. */
 export const clipOf = (clips: readonly Clip[], clipId: string): Clip | undefined => clips.find((c) => c.id === clipId)
 
-/** One entry's length in ms of wall clock: the clip's length at the entry's speed. An unknown clip counts 0. */
-export const entryMs = (item: Pick<Playlist['items'][number], 'clipId' | 'speed'>, clips: readonly Clip[]): number =>
-  Math.round((clipOf(clips, item.clipId)?.durationMs ?? 0) / (item.speed > 0 ? item.speed : 1))
+/** The speed a clip or entry plays at: the entry's own, else its clip's, else 100 % (ADR-0015). */
+export const effectiveSpeed = (item: { speed?: number } | undefined, clip: { speed?: number } | undefined): number => {
+  const s = item?.speed ?? clip?.speed ?? 1
+  return s > 0 ? s : 1
+}
 
-/** The sum of the entries' lengths at their speeds, in ms. An entry whose clip is unknown counts 0. */
+/** One entry's length in ms of wall clock: the clip's length at the effective speed (`entry.speed ?? clip.speed`). An unknown clip counts 0. */
+export const entryMs = (item: Pick<Playlist['items'][number], 'clipId' | 'speed'>, clips: readonly Clip[]): number => {
+  const clip = clipOf(clips, item.clipId)
+  return Math.round((clip?.durationMs ?? 0) / effectiveSpeed(item, clip))
+}
+
+/** Whether a run plays the entry: a skipped entry has `enabled: false`; absent means on (ADR-0016). */
+export const isOn = (item: { enabled?: boolean }): boolean => item.enabled !== false
+
+/** The first entry at or after `from` that a run plays, or null. */
+export function enabledFrom(items: readonly { enabled?: boolean }[], from: number): number | null {
+  for (let i = Math.max(0, from); i < items.length; i++) if (isOn(items[i]!)) return i
+  return null
+}
+
+/** The sum of the entries' lengths at their speeds, in ms; skipped entries leave out. An entry whose clip is unknown counts 0. */
 export function totalMs(playlist: Pick<Playlist, 'items'>, clips: readonly Clip[]): number {
-  return playlist.items.reduce((sum, i) => sum + entryMs(i, clips), 0)
+  return playlist.items.reduce((sum, i) => sum + (isOn(i) ? entryMs(i, clips) : 0), 0)
 }
 
 /** The chip's tooltip: `<name> · <n> clips · <mm:ss>`. */
 export const chipTitle = (p: Playlist, clips: readonly Clip[]): string => `${p.name} · ${plural(p.items.length)} · ${mmss(totalMs(p, clips))}`
 
 /** ↑ (-1) or ↓ (+1) on the Next pointer: wraps at the ends; none (after the last) counts as one past the end. Empty list: stays. */
-export function stepNext(next: number | null, by: -1 | 1, length: number): number | null {
+export function stepNext(next: number | null, by: -1 | 1, length: number, items?: readonly { enabled?: boolean }[]): number | null {
   if (length === 0) return null
-  const at = next ?? length
-  if (by === -1) return at === 0 ? length - 1 : at - 1
-  return at + 1 >= length ? 0 : at + 1
+  const one = (n: number | null): number => {
+    const at = n ?? length
+    if (by === -1) return at === 0 ? length - 1 : at - 1
+    return at + 1 >= length ? 0 : at + 1
+  }
+  if (!items) return one(next)
+  // Skipped entries are passed over; with every entry skipped Next stays where it is.
+  let n = next
+  for (let k = 0; k < length; k++) {
+    n = one(n)
+    if (isOn(items[n]!)) return n
+  }
+  return next
 }
 
 /** Where the Next pointer is after the entry at `from` was moved to final position `to`: it follows its entry. */
@@ -66,19 +93,27 @@ export function reconcileNext(prev: readonly string[], cur: readonly string[], n
 /** How often the tab asks the backend how the run is going, ms. The runner moves on at clip speed: seconds, not frames. */
 export const RUN_POLL_MS = 1000
 
-/** The entry of the open playlist that plays now, or null. `index` is the runner's position in the playlist as it was when the run started (`snapshot`, clip ids). */
-export function nowIndex(index: number | null | undefined, ids: readonly string[], snapshot: readonly string[] | null): number | null {
-  if (index === null || index === undefined || index < 0) return null
-  if (!snapshot) return index < ids.length ? index : null
-  const id = snapshot[index]
-  if (id === undefined) return null
-  if (ids[index] === id) return index
-  // The entries were dragged during the run: the nearest entry of the same clip.
-  let best: number | null = null
-  ids.forEach((x, i) => {
-    if (x === id && (best === null || Math.abs(i - index) < Math.abs(best - index))) best = i
-  })
-  return best
+/**
+ * The entry of the open playlist that plays now. The run reports the playing entry's `entryId` (ADR-0016), so the row is found by it wherever
+ * a reorder put it. A backend that reports no `entryId` at all is read by its `index` in the list as it is now.
+ */
+export function playingIndex(items: readonly { entryId?: string }[], run: { entryId?: string | null; index?: number | null }): number | null {
+  if (run.entryId === undefined) {
+    const i = run.index
+    return i === null || i === undefined || i < 0 || i >= items.length ? null : i
+  }
+  if (run.entryId === null) return null
+  const at = items.findIndex((i) => i.entryId === run.entryId)
+  return at >= 0 ? at : null
+}
+
+/** What the run has done with the rows above the playing one: it played them, or passed them (skipped, or moved there without playing). */
+export type PassMark = 'played' | 'passed'
+
+/** The mark of the row at `index`: only rows above the playing one (`now`) have one. `seen` holds the `entryId`s that were the playing entry in this pass. */
+export function passMark(item: { entryId?: string }, index: number, now: number | null, seen: ReadonlySet<string>): PassMark | null {
+  if (now === null || index >= now) return null
+  return item.entryId !== undefined && seen.has(item.entryId) ? 'played' : 'passed'
 }
 
 /**

@@ -13,13 +13,17 @@ const NEAR_LIVE_MS = 50
 /** How long J or L must be held with K before it plays in slow motion. */
 export const SLOW_HOLD_MS = 300
 const FRAME_FALLBACK_MS = 40
+/** The top J and L shuttle step, as a factor (4 is 400 %; 3 gives 300 %). The Speed fader stays at 200 %. */
+export const SHUTTLE_TOP = 4
+/** The shuttle steps, 1x up to the top: each press of the same key moves one step up and stays at the top. */
+export const SHUTTLE_STEPS: readonly number[] = [...new Set([1, 2, SHUTTLE_TOP].filter((x) => x <= SHUTTLE_TOP))]
 
 export interface TransportProps {
   client: Pick<ReplayV3Client, 'send'>
   view: ReplayView
-  /** The fader's set speed: where Play resumes (a factor, 1 is normal, negative after J). Page state. */
+  /** The fader's set speed (a factor, 1 is normal, negative after J). Page state. Play from pause ignores it and sets it back to 1. */
   resumeSpeed: number
-  /** Moves the fader's cap at once (J, L, Back to live, Play from 0). */
+  /** Moves the fader's cap at once (J, L, Back to live, Play from pause). */
   setResumeSpeed: (factor: number) => void
   /** The group's marks (#7): the ◀ ◆ ▶ group and the keys M, [ and ]. Without it neither is there. */
   marks?: MarksCtl
@@ -27,16 +31,17 @@ export interface TransportProps {
   clipping?: ClippingCtl
   /** The screen these controls drive, said in words in the Play button's title (its colour alone is not enough). */
   screen?: 'pgm' | 'prv'
+  /** The saved speed of the clip open on this screen (ADR-0015), when it is not 1: Space then plays it at that speed. Left out or 1: Space plays at 1x (#73). */
+  clipSpeed?: number
 }
 
-/** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). */
-export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, clipping, screen }: TransportProps) {
+/** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). Take is not here: it sits in the top-right controls row (ADR-0019). */
+export function Transport({ client, view, setResumeSpeed, marks, clipping, screen, clipSpeed }: TransportProps) {
   const { live, speed } = view.motion
   const isLive = live === true
   const playing = isLive || (speed !== null && speed !== 0)
   const pos = positionOf(view)
-  // The fader's set speed is where Play resumes; J and L set it, Back to live puts it back, and 0 resumes at 1x.
-  const resume = resumeSpeed || 1
+  // Space (Play from pause) plays forward at 1x, whatever J, K+J, L or the fader set before, and the set speed goes back to 1. The exception (ADR-0015): a clip open with a saved speed other than 1 plays at that speed.
   const kHeld = useRef(false)
   const jogKeys = useRef(new Set<string>()) // J / L presses that began while K was down
   const slow = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -76,8 +81,9 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, cl
   const togglePlay = () => {
     if (isScrubbing()) return
     if (playing) return send({ cmd: 'pause' })
-    if (!resumeSpeed) setResumeSpeed(1)
-    const play = () => send({ cmd: 'play', speed: resume })
+    const rate = clipSpeed && clipSpeed > 0 && clipSpeed < 1 ? clipSpeed : 1
+    setResumeSpeed(rate)
+    const play = () => send({ cmd: 'play', speed: rate })
     // Strom drops a cue when the playhead left In..Out: in edit mode it is cued again, back on the playhead, first.
     if (clipping?.open) void clipping.preparePlay(view.motion.cursor?.at.t ?? null).then(play)
     else play()
@@ -95,7 +101,9 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, cl
   const shuttle = (dir: 1 | -1) => {
     if (dir > 0 && isLive) return toast('Already live')
     const cur = playing && !isLive ? (speed ?? 0) : 0
-    const next = Math.sign(cur) === dir && Math.abs(cur) >= 1 ? 2 * dir : dir
+    const more = Math.sign(cur) === dir && Math.abs(cur) >= 1
+    const up = more ? SHUTTLE_STEPS.find((x) => x > Math.abs(cur)) : undefined
+    const next = (more ? (up ?? SHUTTLE_TOP) : 1) * dir
     setResumeSpeed(next)
     send({ cmd: 'speed', speed: next })
     toast(`${dir > 0 ? '▶' : '◀'} ${Math.abs(next)}x`)
@@ -180,7 +188,7 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, cl
       <button type="button" onClick={() => jump(10_000)}>
         +10 s
       </button>
-      <button type="button" id="liveBtn" title="Back to live (Shift+Space)" disabled={isLive} onClick={goLive}>
+      <button type="button" id="liveBtn" className={isLive ? undefined : 'behind'} title="Back to live (Shift+Space)" disabled={isLive} onClick={goLive}>
         Back to live
       </button>
       {marks && (

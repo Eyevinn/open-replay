@@ -37,8 +37,6 @@
 .rp-ov .cmenu button.danger{color:var(--red)}
 .rp-ov .cmenu hr{border:none;border-top:1px solid var(--line);margin:4px 2px}
 
-/* pills: .rp-pill itself is in replayPage.css (#1); this adds the ON AIR state */
-:is(.rp,.rp-ov) .rp-pill.air.on{background:var(--red);border-color:var(--red);color:#fff}
 
 /* chips */
 :is(.rp,.rp-ov) .rp-tag{font-size:14px;padding:4px 14px;border-radius:999px;background:var(--panel2);border:1px solid var(--line2);cursor:pointer;user-select:none;color:var(--text)}

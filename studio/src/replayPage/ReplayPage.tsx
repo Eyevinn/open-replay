@@ -20,7 +20,6 @@ import { ViewSwitch } from './ViewSwitch'
 import { Viewer, type ViewerProps } from './Viewer'
 import { QuickPanel, type QuickProps } from './QuickPanel'
 import { SidePanel, type ClipsTabProps, type PrvLoad } from './ClipsTab'
-import { OnAirPill } from './OnAirPill'
 import { OutputPanel } from './OutputPanel'
 import type { SideTab } from './clipsTabLogic'
 import type { PlaylistCtl } from './usePlaylistCtl'
@@ -466,7 +465,7 @@ export function ReplayPage({
   )
   const outputPanel = (
     <section className="rp-panel a-ut">
-      <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} tally={tally} />
+      <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} />
     </section>
   )
 
@@ -506,7 +505,6 @@ export function ReplayPage({
               Offline
             </span>
           )}
-          <OnAirPill on={tally} id="tally" />
           {session && (
             <>
               <button

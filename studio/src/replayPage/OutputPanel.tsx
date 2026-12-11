@@ -3,7 +3,6 @@ import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { ReplayView } from '../lib/replayV3/types'
 import type { EndAction } from '../model'
 import { actions, useData } from '../state/store'
-import { OnAirPill } from './OnAirPill'
 import type { ClippingCtl } from './useClipping'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { outAfter, outputState } from './outputLogic'
@@ -24,7 +23,7 @@ const OPTIONS: [EndAction, string][] = [
  * With the Playlist tab showing, or a run going, "At clip end" is the open playlist's own `endAction` (kept on the server and
  * read once when the run starts); otherwise it is the per-browser setting for a single clip.
  */
-export function OutputPanel({ client, view, clipping, playlist = null, tab, tally }: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; clipping: Pick<ClippingCtl, 'open'>; playlist?: PlaylistCtl | null; tab: SideTab; tally: boolean }) {
+export function OutputPanel({ client, view, clipping, playlist = null, tab }: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; clipping: Pick<ClippingCtl, 'open'>; playlist?: PlaylistCtl | null; tab: SideTab }) {
   const set = useOutputSettings(view.grid.outputFrameNs)
   const { clips } = useData()
   const open = clipping.open
@@ -68,8 +67,6 @@ export function OutputPanel({ client, view, clipping, playlist = null, tab, tall
     <>
       <div className="phead">
         <h2>Output</h2>
-        <span className="sp" />
-        <OnAirPill on={tally} id="tally2" />
       </div>
       <div className="ugrid">
         <div>

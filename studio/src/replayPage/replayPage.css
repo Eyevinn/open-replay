@@ -88,14 +88,16 @@ body.rp-lock{overflow:hidden}
 }
 
 /* PRV is green, PGM is red: whatever is sent to a screen carries that screen's colour, following the active screen (data-screen on .rp). */
-.rp[data-screen="prv"]{--rp-screen:var(--rp-prv);--rp-screen-text:#04210f}
-.rp[data-screen="pgm"]{--rp-screen:var(--rp-pgm);--rp-screen-text:#fff}
+.rp[data-screen="prv"]{--rp-screen:var(--rp-prv);--rp-screen-text:#04210f;--rp-play:var(--rp-prv);--rp-play-text:#04210f}
+.rp[data-screen="pgm"]{--rp-screen:var(--rp-pgm);--rp-screen-text:#fff;--rp-play:var(--rp-pgm);--rp-play-text:#fff}
+/* With only PRV on view, Play and a playing clip or entry go on air on PGM: they are red (--rp-play), the rest stays green. */
+.rp[data-screen][data-prv-only]{--rp-play:var(--rp-pgm);--rp-play-text:#fff}
 .rp[data-screen] .ang.on{border-color:var(--rp-screen);box-shadow:0 0 0 1px var(--rp-screen)}
-.rp[data-screen] .a-pl .more[data-a="play"]{border-color:var(--rp-screen);background:var(--rp-screen);color:var(--rp-screen-text)}
+.rp[data-screen] .a-pl .more[data-a="play"]{border-color:var(--rp-play);background:var(--rp-play);color:var(--rp-play-text)}
 .rp .a-pl .more[data-a="play"]:hover{filter:brightness(1.1)}
 .rp .lastc:not(.draft) .lccue:not(.on):not(:disabled){border-color:var(--rp-screen)}
 .rp .a-pl #cuePl:not(.on){border-color:var(--rp-screen)}
-.rp[data-screen] .a-pl #playPl{background:var(--rp-screen);border-color:var(--rp-screen);color:var(--rp-screen-text)}
+.rp[data-screen] .a-pl #playPl{background:var(--rp-play);border-color:var(--rp-play);color:var(--rp-play-text)}
 .rp[data-screen] .a-pl .more[data-a="play"]{margin-left:14px}
 /* The timeline, the speed fader and the transport buttons carry the active screen's colour too (the screen the playhead belongs to). */
 .rp[data-screen] .rp-bar:not(.off) .fill{background:var(--rp-screen)}

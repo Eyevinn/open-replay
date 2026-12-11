@@ -47,8 +47,8 @@ export function playlistNamesOf(clipId: string, playlists: readonly Pick<Playlis
   return playlists.filter((p) => p.items.some((i) => i.clipId === clipId)).map((p) => p.name)
 }
 
-/** Play's speed: the fader's, or 100 % when the fader is at 0. */
-export const playSpeed = (fader: number): number => (fader === 0 ? 1 : fader)
+/** The speed a clip plays at when it is played: its saved speed (ADR-0015), 1 for an old clip without one. Never the fader's. */
+export const savedSpeed = (c: Pick<Clip, 'speed'> | null | undefined): number => c?.speed ?? 1
 
 
 /** The filter row's tags: most used first, then A to Z. A copy; the server's list (A to Z) is untouched. */

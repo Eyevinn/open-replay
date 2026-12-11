@@ -11,7 +11,7 @@ import { PlaylistTab } from './PlaylistTab'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { usePlaylistCtl } from './usePlaylistCtl'
 import { mmss } from './quickLogic'
-import { barTimes, clipMs, filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, type ClipRun, type SideTab } from './clipsTabLogic'
+import { barTimes, clipMs, filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, savedSpeed, saveTab, sortClips, type ClipRun, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
 import type { ViewMode } from './viewerPrefs'
 import type { ReplayView } from '../lib/replayV3/types'
@@ -161,9 +161,11 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
     if (playOn && (await playOn(c))) return
     if (mode === 'prv') toast(`Playing ${c.name} on PGM`)
     await clipping.openClip(c)
-    if (!speed) setSpeed(1)
+    // The clip's saved speed, not the fader's; the fader moves to it (ADR-0015).
+    const saved = savedSpeed(c)
+    setSpeed(saved)
     try {
-      await client.send({ cmd: 'play', speed: playSpeed(speed) })
+      await client.send({ cmd: 'play', speed: saved })
     } catch (e) {
       toast(`Could not send: ${why(e)}`)
     }

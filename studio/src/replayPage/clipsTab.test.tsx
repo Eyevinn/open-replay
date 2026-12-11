@@ -33,7 +33,7 @@ vi.mock('../lib/replayApi', () => ({ setPreview: vi.fn(), take: vi.fn(), playlis
 import { OverlayHost } from './overlays'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { SidePanel } from './ClipsTab'
-import { loadTab, playSpeed, playlistNamesOf, sortClips } from './clipsTabLogic'
+import { loadTab, savedSpeed, playlistNamesOf, sortClips } from './clipsTabLogic'
 import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
@@ -104,8 +104,8 @@ describe('logic', () => {
   })
   it('builds the badge names and the play speed', () => {
     expect(playlistNamesOf('c', [{ name: 'A', items: [{ clipId: 'c', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }] }, { name: 'B', items: [] }, { name: 'C', items: [{ clipId: 'x', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }, { clipId: 'c', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }] }])).toEqual(['A', 'C'])
-    expect(playSpeed(0)).toBe(1)
-    expect(playSpeed(0.5)).toBe(0.5)
+    expect(savedSpeed(undefined)).toBe(1)
+    expect(savedSpeed({ speed: 0.5 })).toBe(0.5)
   })
 })
 
@@ -322,19 +322,19 @@ describe('clip rows', () => {
     fireEvent.click(document.querySelector('.ok.danger')!)
     expect(prv.leave).toHaveBeenCalled()
   })
-  it('Play cues, then plays at the fader speed', async () => {
-    stored = [mk(1, 0, 5)]
-    const { send, setSpeed } = setup(0.5)
+  it('Play cues, then plays at the clip\'s saved speed, not the fader\'s, and the fader moves to it', async () => {
+    stored = [{ ...mk(1, 0, 5), speed: 0.5 }]
+    const { send, setSpeed } = setup(1)
     openClips()
     await act(async () => void fireEvent.click(row('Clip 1').querySelector('[data-a="play"]')!))
     const cmds = send.mock.calls.map((c) => c[0])
     expect(cmds.map((c) => c.cmd)).toEqual(['cue', 'seek', 'play'])
     expect(cmds[2]).toEqual({ cmd: 'play', speed: 0.5 })
-    expect(setSpeed).not.toHaveBeenCalled()
+    expect(setSpeed).toHaveBeenCalledWith(0.5)
   })
-  it('Play at fader 0 plays at 100 %', async () => {
+  it('Play of a clip at 100 % plays at 100 % whatever the fader shows', async () => {
     stored = [mk(1, 0, 5)]
-    const { send, setSpeed } = setup(0)
+    const { send, setSpeed } = setup(0.25)
     openClips()
     await act(async () => void fireEvent.click(row('Clip 1').querySelector('[data-a="play"]')!))
     expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: 1 })

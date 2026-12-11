@@ -70,7 +70,7 @@ export interface ViewerProps {
   /** The screens (`#viewer`) are hidden (#46); the timeline and transport stay. */
   hideScreens?: boolean
   /** What the timeline and transport follow: the active screen's player (#41). Without it they follow `client` and `view`. */
-  driven?: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; resumeSpeed: number; setResumeSpeed: (factor: number) => void; marks?: MarksCtl; clipping?: ClippingCtl }
+  driven?: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; resumeSpeed: number; setResumeSpeed: (factor: number) => void; marks?: MarksCtl; clipping?: ClippingCtl; clipSpeed?: number }
 }
 
 /** The "Live / program" panel body: sound controls and meters, the program picture with its tags, and full screen. */
@@ -254,7 +254,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
         </div>
       )}
       <Timeline client={ctl.client} view={ctl.view} clip={clipWindow} marks={ctl.marks} clipping={ctl.clipping} />
-      <Transport client={ctl.client} view={ctl.view} resumeSpeed={ctl.resumeSpeed} setResumeSpeed={ctl.setResumeSpeed} marks={ctl.marks} clipping={ctl.clipping} onTake={onSendToPgm} takeEnabled={mode !== 'pgm' && !hideScreens} />
+      <Transport client={ctl.client} view={ctl.view} resumeSpeed={ctl.resumeSpeed} setResumeSpeed={ctl.setResumeSpeed} marks={ctl.marks} clipping={ctl.clipping} clipSpeed={driven?.clipSpeed} onTake={onSendToPgm} takeEnabled={mode !== 'pgm' && !hideScreens} />
     </>
   )
 }

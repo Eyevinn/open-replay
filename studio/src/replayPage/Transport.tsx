@@ -29,6 +29,8 @@ export interface TransportProps {
   marks?: MarksCtl
   /** Mark In and Mark Out (#7): the two buttons and the keys I and O. Without it neither is there. */
   clipping?: ClippingCtl
+  /** The saved speed of the clip open on this screen (ADR-0015), when it is not 1: Space then plays it at that speed. Left out or 1: Space plays at 1x (#73). */
+  clipSpeed?: number
   /** Take (#83): today's Send to PGM action. Without it there is no Take button. */
   onTake?: () => void
   /** False while PRV is not on view: Take stays in place, greyed out and not clickable. */
@@ -36,12 +38,12 @@ export interface TransportProps {
 }
 
 /** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). */
-export function Transport({ client, view, setResumeSpeed, marks, clipping, onTake, takeEnabled = true }: TransportProps) {
+export function Transport({ client, view, setResumeSpeed, marks, clipping, clipSpeed, onTake, takeEnabled = true }: TransportProps) {
   const { live, speed } = view.motion
   const isLive = live === true
   const playing = isLive || (speed !== null && speed !== 0)
   const pos = positionOf(view)
-  // Space (Play from pause) always plays forward at 1x, whatever J, K+J, L or the fader set before; the set speed goes back to 1.
+  // Space (Play from pause) plays forward at 1x, whatever J, K+J, L or the fader set before, and the set speed goes back to 1. The exception (ADR-0015): a clip open with a saved speed other than 1 plays at that speed.
   const kHeld = useRef(false)
   const jogKeys = useRef(new Set<string>()) // J / L presses that began while K was down
   const slow = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -76,8 +78,9 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping, onTak
   const togglePlay = () => {
     if (isScrubbing()) return
     if (playing) return send({ cmd: 'pause' })
-    setResumeSpeed(1)
-    const play = () => send({ cmd: 'play', speed: 1 })
+    const rate = clipSpeed && clipSpeed > 0 && clipSpeed < 1 ? clipSpeed : 1
+    setResumeSpeed(rate)
+    const play = () => send({ cmd: 'play', speed: rate })
     // Strom drops a cue when the playhead left In..Out: in edit mode it is cued again, back on the playhead, first.
     if (clipping?.open) void clipping.preparePlay(view.motion.cursor?.at.t ?? null).then(play)
     else play()

@@ -288,8 +288,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         clipId: z.string().min(1),
         /** Another camera of the group at the clip's range ("check another angle"). The clip's own camera when left out. */
         streamId: z.string().min(1).optional(),
-        /** The speed to play at, a fraction of real time (the fader's). A clip has none of its own. */
-        speed: z.number().gt(0).lte(1).default(1),
+        /** The speed to play at, a fraction of real time. Left out: the clip's saved speed (ADR-0015). Sent: it wins (the fader's). */
+        speed: z.number().gt(0).lte(1).optional(),
         /** Play at that speed at once. Otherwise it waits on its first frame. */
         play: z.boolean().default(false),
         /** Put the clip player on this flow's program with a cut once the clip is cued. */
@@ -316,7 +316,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     const streamId = req.body.streamId ?? String(clip['streamId']);
     const refusal = await refusalFor(tams, [{ name: String(clip['name']), streamId, inT: String(clip['inT']), outT: String(clip['outT']) }]);
     if (refusal) return reply.code(409).send({ error: refusal });
-    const { speed } = req.body;
+    const clipSpeed = clip['speed'];
+    const speed = req.body.speed ?? (typeof clipSpeed === 'number' && clipSpeed > 0 && clipSpeed <= 1 ? clipSpeed : 1);
     await release(groupId, player);
     const link = new StromReplayLink(strom, found.flowId, found.group);
     let play = req.body.play;

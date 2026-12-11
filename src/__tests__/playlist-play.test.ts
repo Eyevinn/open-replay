@@ -786,3 +786,16 @@ describe('checking the stream and range before cueing', () => {
     expect((await clipPut({ clipId: b })).statusCode).toBe(200);
   });
 });
+
+describe('a failed cut after a cue', () => {
+  beforeEach(() => setup(true));
+  it('answers 200 with the cue and a warning, not a 502', async () => {
+    const { a: clipId } = await library();
+    mock.failSw = { status: 500 };
+    const res = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId, program: true } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ clipId, playing: false });
+    expect(res.json().warning).toMatch(/cued, but .* could not be cut/);
+    expect(mock.playingRef('studio-g1-a')).toBe(`clip-${clipId}`);
+  });
+});

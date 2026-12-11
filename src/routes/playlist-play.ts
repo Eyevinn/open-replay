@@ -260,7 +260,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
 
   // ---- one clip ----
 
-  const clipReply = z.object({ player: z.enum(['a']), clipId: z.string(), streamId: z.string(), playing: z.boolean() });
+  const clipReply = z.object({ player: z.enum(['a']), clipId: z.string(), streamId: z.string(), playing: z.boolean(), /** Set when the clip is cued but the cut to the screen failed: the cue stands, the operator can cut by hand. */ warning: z.string().optional() });
 
   /** Put a clip on a clip player, from its own camera or another one at the same range, held on its first frame or playing. */
   r.put('/groups/:groupId/playback/clip', {
@@ -304,6 +304,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     const link = new StromReplayLink(strom, found.flowId, found.group);
     let play = req.body.play;
     let sameClip = false;
+    let warning: string | undefined;
     try {
       // Another angle of the clip it holds: Strom switches the player's source where it stands, with no new cue, seek or play,
       // so the picture is not flushed and the clip does not move.
@@ -339,13 +340,19 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
       // A cued clip is not shown yet: the strip stays live until it plays or is paused (Strom's `live_while_held`).
-      if (req.body.program) await cutQueued(groupId, found.roles.side, (flow, roles) => cutToInput(strom, flow, roles, found.input, { liveWhileHeld: true }));
+      // The clip is cued by now: a failed cut must not turn that into a 502 (and the clip would sit cued with the operator told it failed).
+      if (req.body.program) {
+        await cutQueued(groupId, found.roles.side, (flow, roles) => cutToInput(strom, flow, roles, found.input, { liveWhileHeld: true })).catch((err: unknown) => {
+          warning = `The clip is cued, but it could not be cut to the screen: ${err instanceof Error ? err.message : String(err)}`;
+          req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not cut the clip player to its screen after the cue');
+        });
+      }
       // A switched angle keeps playing by itself; a new cue starts here.
       if (play && !sameClip) await link.play(speed);
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
-    return { player, clipId: req.body.clipId, streamId, playing: play };
+    return { player, clipId: req.body.clipId, streamId, playing: play, ...(warning ? { warning } : {}) };
   });
 
   r.delete('/groups/:groupId/playback/clip', {

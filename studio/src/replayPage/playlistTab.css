@@ -2,7 +2,7 @@
 .rp .a-pl .plbar{display:flex;align-items:flex-start;gap:12px;flex:none;margin-bottom:8px}
 .rp .a-pl .plbar .pltabs{flex:1;min-width:0}
 .rp .a-pl .plauto{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);white-space:nowrap;padding-top:1px;cursor:default}
-.rp .a-pl .thead,.rp .a-pl .prow{display:grid;align-items:center;grid-template-columns:12px 20px 72px minmax(0,1fr) 64px 108px 26px;column-gap:8px}
+.rp .a-pl .thead,.rp .a-pl .prow{display:grid;align-items:center;grid-template-columns:12px 20px 20px 72px minmax(0,1fr) 64px 108px 26px;column-gap:8px}
 .rp .a-pl .thead{font:600 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:0 8px 6px;border-bottom:1px solid var(--line);margin-bottom:2px;flex:none}
 .rp .a-pl .thead .len{text-align:right}
 .rp .a-pl .thead .trk{text-align:center;white-space:nowrap}
@@ -60,3 +60,10 @@
 .rp .a-pl .times.playing{border-color:var(--red)}
 .rp .a-pl .prow.edited{box-shadow:inset 3px 0 0 var(--teal)}
 .rp .a-pl .editnote{margin-top:8px;font-size:13px;color:var(--teal);line-height:1.35}
+
+/* The skip box (#86): outline only, teal frame and check when on, grey frame when off. A skipped row dims all but the handle, box and menu. */
+.rp .a-pl .prow .skipbox{width:20px;height:20px;padding:0;box-sizing:border-box;border:1.5px solid var(--line2);border-radius:5px;background:none;color:var(--teal);display:grid;place-items:center;cursor:pointer}
+.rp .a-pl .prow .skipbox.on{border-color:var(--teal)}
+.rp .a-pl .prow .skipbox:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.rp .a-pl .prow.skipped .thumb,.rp .a-pl .prow.skipped .mid,.rp .a-pl .prow.skipped .mono,.rp .a-pl .prow.skipped .trks{opacity:.4}
+.rp .a-pl .prow.skipped .n{text-decoration:line-through}

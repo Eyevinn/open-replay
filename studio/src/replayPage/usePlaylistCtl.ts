@@ -4,7 +4,7 @@ import { actions, useData } from '../state/store'
 import type { CardRowHooks } from './CardRows'
 import type { PlaylistActions } from './chipMenus'
 import { toast } from './overlays'
-import { NEW_PLAYLIST, nextAfterMove, nextAfterRemove, nowIndex, reconcileNext, stepNext } from './playlistTabLogic'
+import { enabledFrom, NEW_PLAYLIST, nextAfterMove, nextAfterRemove, nowIndex, reconcileNext, stepNext } from './playlistTabLogic'
 import type { PlayerId } from '../lib/replayApi'
 import { usePlaylistRun } from './usePlaylistRun'
 
@@ -64,7 +64,8 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   const [nexts, setNexts] = useState<Record<string, number | null>>({})
   const length = open?.items.length ?? 0
   const raw = open ? (open.id in nexts ? nexts[open.id]! : length ? 0 : null) : null
-  const next = raw !== null && raw >= length ? null : raw
+  // Next never rests on a skipped entry: it is the first one a run plays from there.
+  const next = raw !== null && open ? enabledFrom(open.items, raw) : null
 
   // The newest values, for callbacks that outlive a render.
   const live = useRef({ open, next, raw, playlists })
@@ -163,7 +164,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   const step = useCallback(
     (by: -1 | 1) => {
       const { open: o, next: n } = live.current
-      if (o && o.items.length) setNext(stepNext(n, by, o.items.length))
+      if (o && o.items.length) setNext(stepNext(n, by, o.items.length, o.items))
     },
     [setNext],
   )

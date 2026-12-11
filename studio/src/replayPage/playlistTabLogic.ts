@@ -14,20 +14,39 @@ export const clipOf = (clips: readonly Clip[], clipId: string): Clip | undefined
 export const entryMs = (item: Pick<Playlist['items'][number], 'clipId' | 'speed'>, clips: readonly Clip[]): number =>
   Math.round((clipOf(clips, item.clipId)?.durationMs ?? 0) / ((item.speed ?? 1) > 0 ? (item.speed ?? 1) : 1))
 
-/** The sum of the entries' lengths at their speeds, in ms. An entry whose clip is unknown counts 0. */
+/** Whether a run plays the entry: a skipped entry has `enabled: false`; absent means on (ADR-0016). */
+export const isOn = (item: { enabled?: boolean }): boolean => item.enabled !== false
+
+/** The first entry at or after `from` that a run plays, or null. */
+export function enabledFrom(items: readonly { enabled?: boolean }[], from: number): number | null {
+  for (let i = Math.max(0, from); i < items.length; i++) if (isOn(items[i]!)) return i
+  return null
+}
+
+/** The sum of the entries' lengths at their speeds, in ms; skipped entries leave out. An entry whose clip is unknown counts 0. */
 export function totalMs(playlist: Pick<Playlist, 'items'>, clips: readonly Clip[]): number {
-  return playlist.items.reduce((sum, i) => sum + entryMs(i, clips), 0)
+  return playlist.items.reduce((sum, i) => sum + (isOn(i) ? entryMs(i, clips) : 0), 0)
 }
 
 /** The chip's tooltip: `<name> · <n> clips · <mm:ss>`. */
 export const chipTitle = (p: Playlist, clips: readonly Clip[]): string => `${p.name} · ${plural(p.items.length)} · ${mmss(totalMs(p, clips))}`
 
 /** ↑ (-1) or ↓ (+1) on the Next pointer: wraps at the ends; none (after the last) counts as one past the end. Empty list: stays. */
-export function stepNext(next: number | null, by: -1 | 1, length: number): number | null {
+export function stepNext(next: number | null, by: -1 | 1, length: number, items?: readonly { enabled?: boolean }[]): number | null {
   if (length === 0) return null
-  const at = next ?? length
-  if (by === -1) return at === 0 ? length - 1 : at - 1
-  return at + 1 >= length ? 0 : at + 1
+  const one = (n: number | null): number => {
+    const at = n ?? length
+    if (by === -1) return at === 0 ? length - 1 : at - 1
+    return at + 1 >= length ? 0 : at + 1
+  }
+  if (!items) return one(next)
+  // Skipped entries are passed over; with every entry skipped Next stays where it is.
+  let n = next
+  for (let k = 0; k < length; k++) {
+    n = one(n)
+    if (isOn(items[n]!)) return n
+  }
+  return next
 }
 
 /** Where the Next pointer is after the entry at `from` was moved to final position `to`: it follows its entry. */

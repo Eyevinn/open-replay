@@ -538,7 +538,7 @@ export const actions = {
   addItem(playlistId: string, clipId: string): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
     // A playlist entry starts at 100 % (ADR-0004): not the fader's speed, and a clip has none.
-    return editItems(playlistId, (items) => [...items, { clipId, speed: 1, audioTracks: [...DEFAULT_AUDIO_TRACKS] }])
+    return editItems(playlistId, (items) => [...items, { clipId, enabled: true, speed: 1, audioTracks: [...DEFAULT_AUDIO_TRACKS] }])
   },
   /** A new entry for `clipId` right below the entry at `index`, with that entry's speed and Track choices (#57). Nothing else moves. */
   addItemAfter(playlistId: string, index: number, clipId: string): Promise<void> {
@@ -547,7 +547,7 @@ export const actions = {
       const at = items[index]
       if (!at) return items
       const next = [...items]
-      next.splice(index + 1, 0, { clipId, ...(at.speed !== undefined ? { speed: at.speed } : {}), audioTracks: [...at.audioTracks] })
+      next.splice(index + 1, 0, { clipId, enabled: true, ...(at.speed !== undefined ? { speed: at.speed } : {}), audioTracks: [...at.audioTracks] })
       return next
     })
   },
@@ -588,6 +588,10 @@ export const actions = {
     editItems(playlistId, (items) =>
       items.map((it, i) => (i === index ? { ...it, audioTracks: it.audioTracks.map((v, t) => (t === track ? on : v)) as Playlist['items'][number]['audioTracks'] } : it)),
     )
+  },
+  /** The skip box of one entry (ADR-0016): an entry that is not enabled is never played by a run. Saves the playlist, also while it runs. */
+  setItemEnabled(playlistId: string, index: number, enabled: boolean) {
+    editItems(playlistId, (items) => (items[index] && (items[index]!.enabled !== false) !== enabled ? items.map((it, i) => (i === index ? { ...it, enabled } : it)) : items))
   },
   /** Empty a playlist; the clips stay. */
   clearItems(playlistId: string) {

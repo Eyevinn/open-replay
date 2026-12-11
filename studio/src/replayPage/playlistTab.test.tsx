@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@te
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Doc = Record<string, unknown> & { id: string }
-type Item = { clipId: string; streamId?: string; speed: number; audioTracks: boolean[] }
+type Item = { clipId: string; enabled?: boolean; streamId?: string; speed: number; audioTracks: boolean[] }
 const srv = vi.hoisted(() => ({
   clips: [] as Doc[],
   playlists: [] as (Doc & { items: unknown[]; name: string })[],
@@ -94,7 +94,7 @@ import { replaySetsApi } from '../lib/replaySetsApi'
 import { OverlayHost } from './overlays'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { SidePanel } from './ClipsTab'
-import { chipTitle, totalMs, stepNext, nextAfterMove, nextAfterRemove, nowIndex, playedMs, reconcileNext } from './playlistTabLogic'
+import { chipTitle, enabledFrom, totalMs, stepNext, nextAfterMove, nextAfterRemove, nowIndex, playedMs, reconcileNext } from './playlistTabLogic'
 import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
@@ -302,7 +302,7 @@ describe('playing a playlist (part B)', () => {
     expect(rows()[1]!.querySelector('.num')!.classList.contains('playing')).toBe(true)
     expect(rows()[1]!.querySelector('.num')!.querySelector('svg')).not.toBeNull()
     expect(rows()[1]!.querySelector('.num')!.textContent).toBe('')
-    expect(rows()[1]!.children).toHaveLength(7)
+    expect(rows()[1]!.children).toHaveLength(8)
     expect(chip('Highlights').querySelector('svg')).not.toBeNull()
     expect(chip('Replays').querySelector('svg')).toBeNull()
     expect(nextText()).toBe('Next: Clip 3 (00:10)')
@@ -528,7 +528,86 @@ afterEach(() => {
   delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight
 })
 
+describe('skip box (#86)', () => {
+  const box = (i: number) => rows()[i]!.querySelector<HTMLElement>('.skipbox')!
+  const total = () => times()[0]
+  it('every row has a box, on by default; a skipped row is dimmed, struck through and reads "skipped"', async () => {
+    srv.playlists[0]!.items = [item(1), item(2, { enabled: false }), item(3)]
+    await setup()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    expect(rows().map((r) => box(rows().indexOf(r)).getAttribute('aria-checked'))).toEqual(['true', 'false', 'true'])
+    expect(rows().map((r) => r.classList.contains('skipped'))).toEqual([false, true, false])
+    expect(rows()[1]!.querySelector('.c')!.textContent).toContain('· skipped')
+    expect(rows()[0]!.querySelector('.c')!.textContent).not.toContain('skipped')
+    expect(box(1).querySelector('svg')).toBeNull()
+    expect(box(0).querySelector('svg')).not.toBeNull()
+  })
+  it('clicking the box saves enabled for that entry only, and does not select the row', async () => {
+    await setup()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    fireEvent.click(box(1))
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+    const items = (calls('PATCH')[0]!.json as { items: Item[] }).items
+    expect(items.map((i) => i.enabled)).toEqual([undefined, false, undefined]) // the fake API holds entries without the field: untouched ones go back as they came
+    expect(items.map((i) => i.clipId)).toEqual(['clip:1', 'clip:2', 'clip:3'])
+    expect(rows()[1]!.classList.contains('skipped')).toBe(true)
+    fireEvent.click(box(1))
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(2))
+    expect((calls('PATCH')[1]!.json as { items: Item[] }).items.map((i) => i.enabled)).toEqual([undefined, true, undefined])
+  })
+  it('works while the playlist plays: it just saves, and the playing row stays playing', async () => {
+    run({ index: 0 })
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    fireEvent.click(box(0))
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+    expect(calls('DELETE')).toHaveLength(0)
+    expect(nowRows()).toEqual([0])
+  })
+  it('Total and Left leave out skipped entries; Next shows the next entry that plays', async () => {
+    srv.playlists[0]!.items = [item(1), item(2, { enabled: false }), item(3)]
+    await setup()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    expect(total()).toBe('00:15')
+    expect(times()[2]).toBe('00:15')
+    press('Escape')
+    const down = () => screen.getByLabelText('Make the following one next')
+    fireEvent.click(down())
+    expect(nextText()).toBe('Next: Clip 3 (00:10)')
+    fireEvent.click(down())
+    expect(nextText()).toBe('Next: Clip 1 (00:05)')
+  })
+  it('Next while a run plays skips a skipped entry', async () => {
+    srv.playlists[0]!.items = [item(1), item(2, { enabled: false }), item(3)]
+    run({ index: 0 })
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    expect(nextText()).toBe('Next: Clip 3 (00:10)')
+  })
+  it('a new entry is enabled, the angle copy too', async () => {
+    srv.playlists[1]!.items = []
+    await setup()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    await actions.addItem('p2', 'clip:1')
+    await actions.addItemAfter('p2', 0, 'clip:2')
+    await vi.waitFor(() => expect(calls('PATCH').length).toBeGreaterThan(1))
+    const last = (calls('PATCH').at(-1)!.json as { items: Item[] }).items
+    expect(last.map((i) => i.enabled)).toEqual([true, true])
+  })
+})
+
 describe('logic', () => {
+  it('skipped entries are left out of Total, and Next steps over them', () => {
+    const clips = [{ id: 'a', durationMs: 5000 }] as never[]
+    const items = [{ clipId: 'a' }, { clipId: 'a', enabled: false }, { clipId: 'a', enabled: true }]
+    expect(totalMs({ items } as never, clips)).toBe(10_000)
+    expect(enabledFrom(items, 1)).toBe(2)
+    expect(enabledFrom(items, 3)).toBeNull()
+    expect(stepNext(0, 1, 3, items)).toBe(2)
+    expect(stepNext(2, -1, 3, items)).toBe(0)
+    expect(stepNext(2, 1, 3, items)).toBe(0)
+    expect(stepNext(1, 1, 2, [{ enabled: false }, { enabled: false }])).toBe(1)
+  })
   const clips = [{ id: 'a', durationMs: 5000 }, { id: 'b', durationMs: 65_000 }] as never[]
   it('sums the lengths and words the chip tooltip', () => {
     const p = { id: 'p', name: 'Show', groupId: 'g', items: [{ clipId: 'a' }, { clipId: 'b' }] } as never
@@ -848,7 +927,7 @@ describe('rows', () => {
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    expect([...document.querySelectorAll('.thead > span')].map((s) => s.textContent)).toEqual(['', '#', 'Clip', 'Length', 'Audio', ''])
+    expect([...document.querySelectorAll('.thead > span')].map((s) => s.textContent)).toEqual(['', '#', '', 'Clip', 'Length', 'Audio', ''])
     expect(rows().map((r) => [r.querySelector('.num')!.textContent, r.querySelector('.n')!.textContent, r.querySelector('.c')!.textContent, r.querySelector('.mono')!.textContent])).toEqual([
       ['1', 'Clip 1', 'Camera 1▾', '00:05'],
       ['2', 'Clip 3', 'Camera 1▾', '00:10'], // the entry's own camera wins over the clip's (cam-2)
@@ -905,7 +984,7 @@ describe('rows', () => {
     await loaded()
     actions.addItem('p1', 'clip:2')
     await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
-    expect(calls('PATCH')[0]!.json).toEqual({ items: [{ clipId: 'clip:2', speed: 1, audioTracks: TRACKS }] })
+    expect(calls('PATCH')[0]!.json).toEqual({ items: [{ clipId: 'clip:2', enabled: true, speed: 1, audioTracks: TRACKS }] })
     await vi.waitFor(() => expect(rows()).toHaveLength(1))
   })
   it('⋯ asks "Take … out of the playlist?" and removes only that entry', async () => {

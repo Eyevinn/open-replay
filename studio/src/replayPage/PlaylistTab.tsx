@@ -8,7 +8,7 @@ import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
-import { chipTitle, clipOf, clips as clipsText, entryMs, NEW_PLAYLIST, nextAfterMove, nextAfterRemove, playedMs, stepNext, totalMs } from './playlistTabLogic'
+import { chipTitle, clipOf, clips as clipsText, enabledFrom, entryMs, isOn, NEW_PLAYLIST, nextAfterMove, nextAfterRemove, playedMs, stepNext, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
 import { RowName } from './RowName'
 import type { PrvLoad } from './ClipsTab'
@@ -64,11 +64,12 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   const nextClip = nextEntry ? clipOf(clips, nextEntry.clipId) : undefined
   // While the backend runs the playlist, Next is the entry after the one playing (none after the last).
   const { now } = ctl
-  const shownNext = now !== null ? items[now + 1] : nextEntry
+  const afterNow = now !== null ? enabledFrom(items, now + 1) : null
+  const shownNext = now !== null ? (afterNow !== null ? items[afterNow] : undefined) : nextEntry
   const shownClip = now !== null ? (shownNext ? clipOf(clips, shownNext.clipId) : undefined) : nextClip
   const nextText = shownClip ? `Next: ${shownClip.name} (${mmss(shownClip.durationMs)})` : 'Next: –'
   const total = open ? totalMs(open, clips) : 0
-  const durations = items.map((i) => entryMs(i, clips))
+  const durations = items.map((i) => (isOn(i) ? entryMs(i, clips) : 0))
   const played = Math.min(total, Math.max(0, playedMs(durations, now, ctl.finished, ctl.elapsedMs)))
   const running = open ? ctl.isPlaying(open) : false
   // The selection is an entry (a click on its row), also when the playlist holds the same clip twice. It belongs to the open playlist.
@@ -159,7 +160,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     })
   const step = (by: -1 | 1) => {
     ctl.step(by)
-    if (items.length) select(stepNext(next, by, items.length))
+    if (items.length) select(stepNext(next, by, items.length, items))
   }
 
   return (
@@ -168,7 +169,8 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
       <div className="thead">
         <span />
         <span className="num">#</span>
-        <span style={{ gridColumn: '3/5' }}>Clip</span>
+        <span />
+        <span style={{ gridColumn: '4/6' }}>Clip</span>
         <span className="len">Length</span>
         <span className="trk">Audio</span>
         <span />
@@ -178,7 +180,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
         {rows.map((r) => (
           <div
             key={r.index}
-            className={`prow${r.index === now ? ' now' : r.index === selIdx ? ' sel' : ''}${r.index === editedIdx ? ' edited' : ''}${dragFrom !== null && dropAt === r.index && dragFrom !== r.index ? ' drop' : ''}`}
+            className={`prow${isOn(r.item) ? '' : ' skipped'}${r.index === now ? ' now' : r.index === selIdx ? ' sel' : ''}${r.index === editedIdx ? ' edited' : ''}${dragFrom !== null && dropAt === r.index && dragFrom !== r.index ? ' drop' : ''}`}
             data-index={r.index}
             onClick={(e) => onRow(e) && select(r.index)}
             onDoubleClick={(e) => onRow(e) && startEdit(r)} // the name's own double-click renames and stops here
@@ -206,11 +208,13 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
               <RpIcon name="grip" />
             </span>
             <span className={`num${r.index === now ? ' playing' : ''}`}>{r.index === now ? <RpIcon name="play" /> : r.index + 1}</span>
+            <SkipBox on={isOn(r.item)} onChange={(on) => open && actions.setItemEnabled(open.id, r.index, on)} label={`Play ${r.clip.name}`} />
             <div className="thumb" />
             <div className="mid">
               <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />
               <div className="c">
                 <AngleMenu variant="entry" cameras={cameras} streamId={streamOf(r)} name={cameraName(streamOf(r))} canAdd={nextCamera(cameras, streamOf(r)) !== null} onPick={(sid) => open && actions.setItemCamera(open.id, r.index, sid)} onAdd={() => addAngle(r)} />
+                {!isOn(r.item) && <span className="skipnote"> · skipped</span>}
               </div>
             </div>
             <span className="mono">{mmss(diffMs(r.clip.outT, r.clip.inT))}</span>
@@ -286,6 +290,19 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
         </div>
       )}
     </>
+  )
+}
+
+/** The tick box of a row: on = the run plays the entry. An outline box with a teal frame and check when on, a grey frame when off. */
+function SkipBox({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
+  return (
+    <button type="button" className={`skipbox${on ? ' on' : ''}`} role="checkbox" aria-checked={on} aria-label={label} title={on ? 'Skip this clip' : 'Play this clip again'} onClick={() => onChange(!on)}>
+      {on && (
+        <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
+          <path d="M4.5 10.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+    </button>
   )
 }
 

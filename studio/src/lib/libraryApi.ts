@@ -10,7 +10,7 @@ import { api } from './api'
 
 interface MarkDoc { id: string; groupId: string; t: string; utcMs?: number; name?: string }
 interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; cameraKey?: string; inT: string; outT: string; utcMs?: number; tags?: string[]; createdAt?: string }
-interface PlaylistDoc { id: string; name: string; groupId: string; items: { clipId: string; streamId?: string; speed?: number; audioTracks?: AudioTracks }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
+interface PlaylistDoc { id: string; name: string; groupId: string; items: { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number; audioTracks?: AudioTracks }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
 
 /** TAI runs ahead of UTC by this much (leap seconds). Only used to show a time for an item the API holds no wall clock for. */
 const TAI_AHEAD_OF_UTC_MS = 37_000
@@ -38,10 +38,13 @@ const clipFromApi = (d: ClipDoc): Clip => {
   }
 }
 
+/** `entryId` and `enabled` are kept so a save sends them back (the server refuses a save that drops the entry playing). `speed` is left out when the API sent none. */
 const itemFromApi = (i: NonNullable<PlaylistDoc['items']>[number]): PlaylistItem => ({
+  ...(i.entryId ? { entryId: i.entryId } : {}),
+  ...(i.enabled !== undefined ? { enabled: i.enabled } : {}),
   clipId: i.clipId,
   ...(i.streamId ? { streamId: i.streamId } : {}),
-  speed: i.speed ?? 1,
+  ...(i.speed !== undefined ? { speed: i.speed } : {}),
   audioTracks: i.audioTracks ?? [...DEFAULT_AUDIO_TRACKS],
 })
 const playlistToApi = (p: Playlist): Omit<PlaylistDoc, never> => ({ id: p.id, name: p.name, groupId: p.groupId, items: p.items, ...(p.autoPlay !== undefined ? { autoPlay: p.autoPlay } : {}), ...(p.endAction ? { endAction: p.endAction } : {}) })

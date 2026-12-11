@@ -8,9 +8,9 @@ const sec = (s: number) => (BigInt(s) * 1_000_000_000n).toString();
 const T0 = 1_800_000_000;
 /** Three clips of 4, 6 and 2 seconds. */
 const items: RunnerItem[] = [
-  { clipId: 'clip:a', name: 'A', source: 'tams+https://g/flows/cam1', inT: sec(T0), outT: sec(T0 + 4), speed: 1 },
-  { clipId: 'clip:b', name: 'B', source: 'tams+https://g/flows/cam2', inT: sec(T0 + 10), outT: sec(T0 + 16), speed: 0.5 },
-  { clipId: 'clip:c', name: 'C', source: 'tams+https://g/flows/cam1', inT: sec(T0 + 20), outT: sec(T0 + 22), speed: 1 },
+  { entryId: 'e-a', enabled: true, clipId: 'clip:a', name: 'A', source: 'tams+https://g/flows/cam1', inT: sec(T0), outT: sec(T0 + 4), speed: 1 },
+  { entryId: 'e-b', enabled: true, clipId: 'clip:b', name: 'B', source: 'tams+https://g/flows/cam2', inT: sec(T0 + 10), outT: sec(T0 + 16), speed: 0.5 },
+  { entryId: 'e-c', enabled: true, clipId: 'clip:c', name: 'C', source: 'tams+https://g/flows/cam1', inT: sec(T0 + 20), outT: sec(T0 + 22), speed: 1 },
 ];
 
 const until = async (check: () => boolean, ms = 3000) => {
@@ -76,7 +76,7 @@ describe('playlist runner against the mock Strom', () => {
   });
 
   it('never has more queued than it was asked to, on a longer playlist', async () => {
-    const long = Array.from({ length: 8 }, (_, i) => ({ ...items[2]!, clipId: `clip:${i}` }));
+    const long = Array.from({ length: 8 }, (_, i) => ({ ...items[2]!, entryId: `e-${i}`, clipId: `clip:${i}` }));
     const seen: RunnerStatus[] = [];
     const runner = new PlaylistRunner(link(), long, { pollMs: 0, ahead: 2, onChange: (s) => seen.push(s) });
     await runner.start();
@@ -142,7 +142,7 @@ describe('playlist runner against other behaviour of Strom', () => {
     const runner = new PlaylistRunner(link(), items, { pollMs: 0 });
     await runner.start();
     await until(() => runner.status().state === 'failed');
-    expect(runner.status().error).toMatch(/item 2 \(B\)/);
+    expect(runner.status().error).toMatch(/entry 2 \(B\)/);
   });
 });
 
@@ -405,5 +405,266 @@ describe('playhead, read from Strom\'s state', () => {
     await runner.next();
     await heldAt(runner, 2);
     expect(await runner.playhead()).toEqual({ entryElapsedMs: 2000, entryRemainingMs: 0, playlistRemainingMs: 0 });
+  });
+});
+
+// ---- a running playlist takes edits (#95) ----
+
+/** An entry of `len` seconds: its range starts at `at` s, so every entry's range is its own. */
+const entry = (id: string, at: number, len = 4, extra: Partial<RunnerItem> = {}): RunnerItem => ({
+  entryId: `e-${id}`, enabled: true, clipId: `clip:${id}`, name: id.toUpperCase(), source: 'tams+https://g/flows/cam1', inT: sec(T0 + at), outT: sec(T0 + at + len), speed: 1, ...extra,
+});
+const A = entry('a', 0), B = entry('b', 10), C = entry('c', 20), D = entry('d', 30);
+const mod = (e: RunnerItem, extra: Partial<RunnerItem>): RunnerItem => ({ ...e, ...extra });
+
+/** What Strom started, as `<pass>:<entryId>` in order. */
+const started = () => mock.happened.filter((h) => h.startsWith('item_started:')).map((h) => h.slice('item_started:'.length).replace(/^[a-z0-9]+-/, '').replace(/^(\d+)-e-/, '$1:'));
+/** What was sent to the queue after the last `clear_queue`, as `<pass>:<entryId>`. */
+const queuedAfterClear = () => {
+  const at = mock.commands.map((c) => c['cmd']).lastIndexOf('clear_queue');
+  return mock.commands.slice(at + 1).filter((c) => c['cmd'] === 'cue_next').map((c) => String(c['client_ref']).replace(/^[a-z0-9]+-/, '').replace(/^(\d+)-e-/, '$1:'));
+};
+
+describe('a running playlist takes edits', () => {
+  beforeEach(() => setup({ timeScale: 0.15 }));
+
+  it('tracks the playing entry by its id: after a reorder it is the same entry, and the queue is cleared and rebuilt behind it (points 4, 6)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C, D], { pollMs: 0 });
+    await runner.start();
+    expect(runner.status()).toMatchObject({ entryId: 'e-a', index: 0, total: 4 });
+    await runner.update([D, A, C, B]);
+    expect(runner.status()).toMatchObject({ entryId: 'e-a', index: 1, queued: 2 });
+    expect(mock.commands.map((c) => c['cmd']).slice(-3)).toEqual(['clear_queue', 'cue_next', 'cue_next']);
+    expect(queuedAfterClear()).toEqual(['0:c', '0:b']);
+    await until(() => runner.status().state === 'finished');
+    expect(started()).toEqual(['0:a', '0:c', '0:b']); // D is above the playing entry: passed (point 7)
+  });
+
+  it('never interrupts the playing entry: a list that drops it is refused and nothing is sent (point 5)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C], { pollMs: 0 });
+    await runner.start();
+    const before = mock.commands.length;
+    expect(() => runner.update([B, C])).toThrow(RunnerStateError);
+    expect(mock.commands.length).toBe(before);
+    expect(runner.status()).toMatchObject({ entryId: 'e-a', total: 3, queued: 2 });
+    await until(() => runner.status().state === 'finished');
+    expect(started()).toEqual(['0:a', '0:b', '0:c']);
+  });
+
+  it('lets a playing entry that is disabled play to its end, then goes on; a disabled entry is never cued (points 2, 5, 14)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C], { pollMs: 0 });
+    await runner.start();
+    await runner.update([mod(A, { enabled: false }), B, mod(C, { enabled: false })]);
+    expect(runner.status()).toMatchObject({ entryId: 'e-a', index: 0, total: 1 }); // total counts enabled entries only
+    await until(() => runner.status().state === 'finished');
+    expect(started()).toEqual(['0:a', '0:b']);
+    expect(mock.commands.filter((c) => c['cmd'] === 'cue' || c['cmd'] === 'cue_next').map((c) => String(c['client_ref']).replace(/^[a-z0-9]+-0-e-/, ''))).toEqual(['a', 'b', 'c', 'b']); // A, then what was queued (B, C), then B again: C is disabled now
+  });
+
+  it('never cues a disabled entry at the start either, and starts on the first enabled one at or after the start index', async () => {
+    const runner = new PlaylistRunner(link(), [mod(A, { enabled: false }), B, C], { pollMs: 0, startIndex: 0 });
+    await runner.start();
+    expect(runner.status()).toMatchObject({ entryId: 'e-b', index: 1, total: 2 });
+    await until(() => runner.status().state === 'finished');
+    expect(started()).toEqual(['0:b', '0:c']);
+    await expect(new PlaylistRunner(link(), [mod(A, { enabled: false })], { pollMs: 0 }).start()).rejects.toThrow(/no clips/);
+  });
+
+  it('plays an entry again that was moved from above the playing entry to below it, and passes one moved above it (point 7)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C], { pollMs: 0 });
+    await runner.start();
+    await until(() => runner.status().entryId === 'e-b');
+    await runner.update([B, C, A, D]); // A played already and is now below B; D was never played and is below too
+    expect(queuedAfterClear()).toEqual(['0:c', '0:a']);
+    await until(() => runner.status().state === 'finished');
+    expect(started()).toEqual(['0:a', '0:b', '0:c', '0:a', '0:d']);
+
+    mock.happened.length = 0;
+    const second = new PlaylistRunner(link(), [A, B, C], { pollMs: 0 });
+    await second.start();
+    await second.update([C, A, B]); // A moved above... the playing entry is A: C is above it, never played, and passed
+    await until(() => second.status().state === 'finished');
+    expect(started()).toEqual(['0:a', '0:b']);
+  });
+
+  it('puts an added entry at the end, and queues it next when the playing entry was the last (point 8)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B], { pollMs: 0 });
+    await runner.start();
+    await runner.update([A, B, C]);
+    expect(queuedAfterClear()).toEqual(['0:b', '0:c']);
+    await until(() => runner.status().entryId === 'e-b');
+    await runner.update([A, B, C, D]);
+    expect(queuedAfterClear()).toEqual(['0:c', '0:d']);
+
+    mock.happened.length = 0;
+    const last = new PlaylistRunner(link(), [A], { pollMs: 0 });
+    await last.start();
+    await last.update([A, D]); // the playing entry is the last one: the added entry is queued next
+    expect(queuedAfterClear()).toEqual(['0:d']);
+    await until(() => last.status().state === 'finished');
+    expect(started()).toEqual(['0:a', '0:d']);
+  });
+
+  it('ends with the end action when nothing enabled is left after the playing entry (point 9)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C], { pollMs: 0 });
+    await runner.start();
+    await runner.update([A, mod(B, { enabled: false }), mod(C, { enabled: false })]);
+    expect(runner.status().queued).toBe(0);
+    expect(mock.waiting(GROUP)).toBe(0);
+    await until(() => runner.status().state === 'finished');
+    expect(started()).toEqual(['0:a']);
+    expect(mock.commands.map((c) => c['cmd'])).not.toContain('live');
+
+    // With `live`: A was cued to freeze, as it was not the last. It ends the playlist now, so the runner goes live itself.
+    mock.commands.length = 0;
+    mock.happened.length = 0;
+    const live = new PlaylistRunner(link(), [A, B], { pollMs: 0, endAction: 'live' });
+    await live.start();
+    await live.update([A, mod(B, { enabled: false })]);
+    await until(() => live.status().state === 'finished');
+    await until(() => mock.commands.at(-1)?.['cmd'] === 'live');
+  });
+
+  it('with loop, the end of the list starts a new pass from the list as it is then, passed entries included (point 10)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C], { pollMs: 0, endAction: 'loop' });
+    await runner.start();
+    await until(() => runner.status().entryId === 'e-b');
+    // B is now the last entry: the first entry of the list is queued next, and so is the one after it, in a new pass.
+    await runner.update([C, A, B]);
+    expect(queuedAfterClear()).toEqual(['1:c', '1:a']);
+    await until(() => runner.status().round === 1 && runner.status().entryId === 'e-a');
+    expect(started().slice(0, 4)).toEqual(['0:a', '0:b', '1:c', '1:a']);
+    // The marks of pass 0 are cleared: B, played in pass 0, plays again in pass 1.
+    await until(() => started().length >= 5);
+    expect(started()[4]).toBe('1:b');
+    await runner.stop();
+  });
+
+  it('with loop and the first entries disabled, a rebuild near the end queues the first enabled entry next (point 10)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B], { pollMs: 0, endAction: 'loop' });
+    await runner.start();
+    await until(() => runner.status().entryId === 'e-b');
+    await runner.update([mod(C, { enabled: false }), mod(A, { speed: 0.5 }), B]);
+    expect(queuedAfterClear()).toEqual(['1:a', '1:b']);
+    expect(mock.commands.filter((c) => c['cmd'] === 'cue_next').at(-2)).toMatchObject({ speed: 0.5 });
+    await runner.stop();
+  });
+
+  it('names each item <run>-<pass>-<entryId>, never its position, and the ref stays with the entry after a reorder (point 11)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C], { pollMs: 0 });
+    await runner.start();
+    const ref = (c: Record<string, unknown>) => String(c['client_ref']);
+    expect(ref(mock.commands[0]!)).toMatch(/^[a-z0-9]+-0-e-a$/);
+    const run = ref(mock.commands[0]!).split('-0-e-a')[0];
+    const bBefore = ref(mock.commands.find((c) => ref(c).endsWith('-e-b'))!);
+    await runner.update([C, A, B]);
+    const bAfter = ref(mock.commands.filter((c) => ref(c).endsWith('-e-b')).at(-1)!);
+    expect(bBefore).toBe(`${run}-0-e-b`);
+    expect(bAfter).toBe(bBefore);
+    await runner.stop();
+    // The same entry in two passes is two items.
+    const loop = new PlaylistRunner(link(), [mod(A, { outT: sec(T0 + 1) })], { pollMs: 0, endAction: 'loop' });
+    await loop.start();
+    await until(() => (loop.status().round ?? 0) >= 1);
+    const refs = new Set(mock.commands.filter((c) => c['client_ref']).map(ref).filter((r) => r.endsWith('-e-a')));
+    expect(refs.size).toBeGreaterThanOrEqual(2);
+    await loop.stop();
+  });
+
+  it('queues each item at entry.speed, so a changed speed on a queued entry plays at the new speed (point 12)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C], { pollMs: 0 });
+    await runner.start();
+    await runner.update([A, mod(B, { speed: 0.25 }), C]);
+    expect(mock.commands.filter((c) => c['cmd'] === 'cue_next').slice(-2).map((c) => c['speed'])).toEqual([0.25, 1]);
+    expect(mock.commands.slice(-3)[0]).toMatchObject({ cmd: 'clear_queue' });
+    await runner.stop();
+  });
+
+  it('does not clear the queue when a save changes nothing that is queued', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C], { pollMs: 0 });
+    await runner.start();
+    const before = mock.commands.length;
+    await runner.update([A, B, C, mod(D, { enabled: false })]);
+    expect(mock.commands.length).toBe(before);
+    await runner.stop();
+  });
+
+  it('adds secondsAfter to whichever enabled entry is last when it is queued', async () => {
+    const runner = new PlaylistRunner(link(), [A, B], { pollMs: 0, secondsAfter: 2 });
+    await runner.start();
+    expect(mock.commands.find((c) => c['cmd'] === 'cue_next')).toMatchObject({ out: { t: sec(T0 + 10 + 4 + 2) } });
+    await runner.update([A, mod(B, { enabled: false }), C]);
+    expect(queuedAfterClear()).toEqual(['0:c']);
+    expect(mock.commands.filter((c) => c['cmd'] === 'cue_next').at(-1)).toMatchObject({ out: { t: sec(T0 + 20 + 4 + 2) } });
+    await runner.stop();
+  });
+
+  it('with auto-play off, a save while held changes what next plays, from the saved list (point 13)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C], { pollMs: 0, autoPlay: false });
+    await runner.start();
+    await until(() => runner.status().state === 'held');
+    const before = mock.commands.length;
+    await runner.update([A, C, B]);
+    expect(mock.commands.length).toBe(before); // nothing is queued while held, so nothing is cleared
+    await runner.next();
+    expect(mock.commands.find((c, n) => n >= before && c['cmd'] === 'cue')).toMatchObject({ client_ref: expect.stringMatching(/-0-e-c$/) });
+    expect(runner.status()).toMatchObject({ entryId: 'e-c', index: 1 });
+    await until(() => runner.status().state === 'held');
+    await runner.update([A, C, mod(B, { enabled: false })]);
+    await runner.next(); // nothing enabled after C: the playlist ends
+    expect(runner.status().state).toBe('finished');
+  });
+
+  it('reports entryId and index, counts enabled entries, and leaves disabled ones out of what is left (point 14)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C], { pollMs: 0, autoPlay: false });
+    await runner.start();
+    await until(() => runner.status().state === 'held');
+    const full = (await runner.playhead())!;
+    expect(full.playlistRemainingMs).toBe(8000); // B and C, 4 s each
+    await runner.update([B, A, mod(C, { enabled: false })]);
+    expect(runner.status()).toMatchObject({ entryId: 'e-a', index: 1, total: 2 });
+    expect((await runner.playhead())!.playlistRemainingMs).toBe(0); // nothing enabled after A
+    await runner.update([A, mod(B, { enabled: false }), C]);
+    expect((await runner.playhead())!.playlistRemainingMs).toBe(4000);
+    await runner.stop();
+  });
+
+  it('a new run starts from the saved list with no passed marks (point 15)', async () => {
+    const first = new PlaylistRunner(link(), [A, B, C], { pollMs: 0 });
+    await first.start();
+    await first.update([C, A, B]); // C is above A: passed in this run
+    await first.stop();
+    mock.happened.length = 0;
+    const second = new PlaylistRunner(link(), [C, A, B], { pollMs: 0 });
+    await second.start();
+    await until(() => second.status().state === 'finished');
+    expect(started()).toEqual(['0:c', '0:a', '0:b']);
+  });
+
+  it('the last of two saves at once wins, and they are sent one after the other (point 16)', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C, D], { pollMs: 0 });
+    await runner.start();
+    const first = runner.update([A, D, C, B]);
+    const second = runner.update([A, C, B, D]);
+    await Promise.all([first, second]);
+    expect(queuedAfterClear()).toEqual(['0:c', '0:b']);
+    expect(mock.waiting(GROUP)).toBe(2);
+    expect(runner.status()).toMatchObject({ entryId: 'e-a', index: 0, queued: 2 });
+    // Each rebuild is whole: a clear is never between another's queue commands, and the second one has the saved list as it is by then.
+    const cmds = mock.commands.map((c) => c['cmd']).join(' ');
+    expect(cmds).toMatch(/^cue play cue_next cue_next( clear_queue cue_next cue_next)+$/);
+    await runner.stop();
+  });
+
+  it('takes a save while paused, and a save after the run is over changes nothing in Strom', async () => {
+    const runner = new PlaylistRunner(link(), [A, B, C], { pollMs: 0 });
+    await runner.start();
+    await runner.pause();
+    await runner.update([A, C, B]);
+    expect(queuedAfterClear()).toEqual(['0:c', '0:b']);
+    await runner.stop();
+    const before = mock.commands.length;
+    await runner.update([A]);
+    expect(mock.commands.length).toBe(before);
   });
 });

@@ -254,6 +254,18 @@ export const newId = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(
 export const isLive = (s: Stream) => s.endedAt === null
 
 /**
+ * The server gives a new entry its `entryId` in the answer. Take it, so the next save sends it back: an entry that goes out without its
+ * id gets a new one, and a run that is playing the entry would then refuse the save (ADR-0016). Entries are matched by the objects sent.
+ */
+function adoptEntryIds(playlistId: string, sent: Playlist['items'], answered: { entryId?: string }[] | undefined) {
+  if (!answered || answered.length !== sent.length) return
+  const ids = new Map<Playlist['items'][number], string>()
+  sent.forEach((it, i) => { const id = answered[i]?.entryId; if (!it.entryId && id) ids.set(it, id) })
+  if (ids.size === 0) return
+  update((d) => ({ ...d, playlists: d.playlists.map((p) => (p.id === playlistId ? { ...p, items: p.items.map((it) => (ids.has(it) ? { ...it, entryId: ids.get(it)! } : it)) } : p)) }))
+}
+
+/**
  * Change a playlist's items here and on the API. The promise settles when the write does (rejects when the API
  * refused); it resolves at once when nothing changes. Callers that don't care may ignore it.
  */
@@ -266,7 +278,8 @@ function editItems(playlistId: string, fn: (items: Playlist['items']) => Playlis
   const done = new Promise<void>((resolve, reject) => {
     write(async () => {
       try {
-        await libraryApi.patchPlaylist(playlistId, { items })
+        const saved = await libraryApi.patchPlaylist(playlistId, { items })
+        adoptEntryIds(playlistId, items, saved?.items)
         resolve()
       } catch (e) {
         reject(e)
@@ -534,7 +547,7 @@ export const actions = {
       const at = items[index]
       if (!at) return items
       const next = [...items]
-      next.splice(index + 1, 0, { clipId, speed: at.speed, audioTracks: [...at.audioTracks] })
+      next.splice(index + 1, 0, { clipId, ...(at.speed !== undefined ? { speed: at.speed } : {}), audioTracks: [...at.audioTracks] })
       return next
     })
   },

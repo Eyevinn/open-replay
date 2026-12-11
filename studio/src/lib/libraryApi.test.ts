@@ -109,6 +109,21 @@ describe('the library on the API', () => {
     expect(patch.body).toEqual({ name: '' })
   })
 
+  it('keeps entryId and enabled, leaves speed out when the API sent none, and sends them back on a save (#95)', async () => {
+    const sent = stubFetch({
+      '/marks': [], '/clips': [],
+      '/playlists': [{ id: 'playlist:3', name: 'P', groupId: 'g1', items: [{ entryId: 'e-1', enabled: false, clipId: 'clip:1', speed: 0.5 }, { entryId: 'e-2', enabled: true, clipId: 'clip:2' }] }],
+      '/playlists/playlist%3A3': {},
+    })
+    const [p] = (await libraryApi.load()).playlists
+    expect(p!.items[0]).toMatchObject({ entryId: 'e-1', enabled: false, speed: 0.5 })
+    expect(p!.items[1]).toMatchObject({ entryId: 'e-2', enabled: true })
+    expect('speed' in p!.items[1]!).toBe(false)
+    await libraryApi.patchPlaylist('playlist:3', { items: p!.items })
+    const body = sent.at(-1)!.body as { items: { entryId: string; enabled: boolean; speed?: number }[] }
+    expect(body.items.map((i) => [i.entryId, i.enabled, i.speed])).toEqual([['e-1', false, 0.5], ['e-2', true, undefined]])
+  })
+
   it('reads entries with their camera and Track choices, and fills what an older entry lacks', async () => {
     stubFetch({
       '/marks': [],
@@ -118,7 +133,7 @@ describe('the library on the API', () => {
     const [p] = (await libraryApi.load()).playlists
     expect(p!.items).toEqual([
       { clipId: 'clip:1', streamId: 'cam-2', speed: 1, audioTracks: [false, true, true, false] },
-      { clipId: 'clip:2', speed: 1, audioTracks: [true, true, false, false] },
+      { clipId: 'clip:2', audioTracks: [true, true, false, false] },
     ])
   })
 

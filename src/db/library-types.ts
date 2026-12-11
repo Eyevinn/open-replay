@@ -6,14 +6,15 @@ import { taiNs } from './types.js';
  *
  * - A mark is a moment on a group's timeline. `t` is on the group's axis (the same axis as
  *   Strom's replay API), in nanoseconds as a decimal string.
- * - A clip belongs to a group and has a server-given `number` and a list of `tags`. It has no speed:
- *   a single clip plays at the speed the caller sends, and a playlist entry keeps its own.
+ * - A clip belongs to a group and has a server-given `number`, a list of `tags` and a saved `speed` (1, 0.5 or 0.25).
+ *   A playlist entry follows its clip's speed unless it has its own.
  * - A clip is a range on the group's axis (`inT`/`outT`, the same axis as Strom's replay API) with a
  *   default camera, `streamId`. Strom keeps one sync offset per camera and applies it to every player
  *   that shows it, so a clip needs no offset of its own and stays in sync if the offsets are trimmed.
  *   Another camera can be cued at the same range.
- * - A playlist belongs to a group and is an ordered list of entries. An entry names a clip, may name another
- *   camera, and has its own speed and four audio-track switches (stored only: the replay flow has no audio yet).
+ * - A playlist belongs to a group and is an ordered list of entries. An entry has a server-given `entryId` (stable,
+ *   kept when a save sends it), an `enabled` flag (a run skips a disabled entry), names a clip, may name another
+ *   camera, may have its own speed, and has four audio-track switches (stored only: the replay flow has no audio yet).
  *
  * Nothing here copies media. All three point into the recording.
  */
@@ -40,6 +41,10 @@ export const markInput = z.object({
   name: markName,
 });
 
+/** The speeds a clip or an entry can save: 100, 50 or 25 %. Any other value is refused. */
+export const savedSpeeds = [1, 0.5, 0.25] as const;
+export const savedSpeed = z.union([z.literal(1), z.literal(0.5), z.literal(0.25)]);
+
 export const clipInput = z.object({
   id: idFor('clip'),
   groupId,
@@ -55,6 +60,8 @@ export const clipInput = z.object({
   utcMs,
   tags: tagList.default([]),
   notes: z.string().max(2000).optional(),
+  /** The speed the clip is saved at. A playlist entry follows it unless the entry has its own. */
+  speed: savedSpeed.default(1),
 });
 
 /** The four audio-track switches of an entry, in track order. New entries have Tracks 1 and 2 on. */
@@ -62,11 +69,15 @@ export const audioTracks = z.tuple([z.boolean(), z.boolean(), z.boolean(), z.boo
 export const defaultAudioTracks: [boolean, boolean, boolean, boolean] = [true, true, false, false];
 
 export const playlistItem = z.object({
+  /** Given by the server, unique within the playlist, never changed. A save that sends none gets a new one; one that sends it keeps it. */
+  entryId: z.string().regex(/^[A-Za-z0-9-]{1,80}$/, 'entryId: letters, digits, dashes').optional(),
+  /** A run never cues an entry that is not enabled. */
+  enabled: z.boolean().default(true),
   clipId: z.string().min(1),
   /** The camera to play the clip from. The clip's own camera when left out. */
   streamId: z.string().min(1).max(100).optional(),
-  /** A fraction of real time. Its own: not taken from the clip or the fader. */
-  speed: z.number().gt(0).lte(1).default(1),
+  /** The entry's own speed. Left out, the entry follows its clip's speed. */
+  speed: savedSpeed.optional(),
   audioTracks: audioTracks.default(defaultAudioTracks),
 });
 
@@ -96,7 +107,7 @@ export const clipSchema = clipInput.omit({ id: true }).extend({ number: z.number
 
 export const tagNameSchema = tagName;
 export const tagSchema = z.object({ name: tagName, count: z.number().int().nonnegative() });
-export const playlistSchema = playlistInput.omit({ id: true }).extend(stored);
+export const playlistSchema = playlistInput.omit({ id: true, items: true }).extend({ items: z.array(playlistItem.extend({ entryId: z.string() })).max(500), ...stored });
 
 export type Mark = z.infer<typeof markSchema>;
 export type Clip = z.infer<typeof clipSchema>;

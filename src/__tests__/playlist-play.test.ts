@@ -54,8 +54,8 @@ const post = async (path: string, payload: object): Promise<Reply> => (await app
 
 let mockUrl = '';
 
-async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (path: string) => Promise<unknown>) {
-  mock = new MockStrom({ timeScale: 0.02, ...(features ? { features } : {}) });
+async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (path: string) => Promise<unknown>, timeScale = 0.02) {
+  mock = new MockStrom({ timeScale, ...(features ? { features } : {}) });
   mock.addGroup('f1', 'studio-g1');
   if (withClipPlayer) {
     mock.addGroup('f1', 'studio-g1-a');
@@ -726,5 +726,170 @@ describe('checking the stream and range before cueing', () => {
     await setup(true, undefined, fakeTams({ 'cam-1': [0, 1] }, { broken: { 'cam-1': new TamsHttpError(503, '/flows/cam-1') } }).get);
     const b = await mkClip('Goal', 'cam-1', 0, 4);
     expect((await clipPut({ clipId: b })).statusCode).toBe(200);
+  });
+});
+
+describe('a running playlist takes edits through the library routes (#95)', () => {
+  beforeEach(() => setup(true, undefined, undefined, 0.15));
+
+  const patch = (path: string, payload: object) => app.inject({ method: 'PATCH', url: `/api/v1${path}`, payload });
+  const status = async () => (await app.inject(url(''))).json();
+  const entriesOf = async (pl: string) => ((await app.inject(`/api/v1/playlists/${pl}`)).json().items as { entryId: string; clipId: string }[]);
+  /** The queue commands since the last clear_queue, as the entry's clip name by its range start. */
+  const startsAfterClear = () => {
+    const at = mock.commands.map((c) => c['cmd']).lastIndexOf('clear_queue');
+    return mock.commands.slice(at + 1).filter((c) => c['cmd'] === 'cue_next').map((c) => Number(BigInt((c['in'] as { t: string }).t) / 1_000_000_000n) - T0);
+  };
+  /** The entries Strom started, in order, by the entryId in each item's client_ref. */
+  const playedEntries = () => mock.happened.filter((h) => h.startsWith('item_started:')).map((h) => h.replace(/^item_started:[a-z0-9]+-\d+-/, ''));
+  const four = async () => {
+    const ids = [await mkClip('A', 'cam-1', 0, 4), await mkClip('B', 'cam-1', 10, 4), await mkClip('C', 'cam-1', 20, 4), await mkClip('D', 'cam-1', 30, 4)];
+    return { ids, pl: await mkPlaylist(ids.map((clipId) => ({ clipId }))) };
+  };
+
+  it('a reorder saved while it plays keeps the playing entry, clears and rebuilds the queue, and the state follows (points 4, 6, 7, 14)', async () => {
+    const { ids, pl } = await four();
+    const before = await entriesOf(pl);
+    await put({ playlistId: pl });
+    expect(await status()).toMatchObject({ state: 'running', entryId: before[0]!.entryId, index: 0, total: 4 });
+    const res = await patch(`/playlists/${pl}`, { items: [before[3]!, before[0]!, before[2]!, before[1]!] });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items.map((i: { entryId: string }) => i.entryId)).toEqual([3, 0, 2, 1].map((n) => before[n]!.entryId)); // ids kept
+    expect(await status()).toMatchObject({ entryId: before[0]!.entryId, index: 1, total: 4, queued: 2 });
+    expect(startsAfterClear()).toEqual([20, 10]);
+    await until(async () => (await status()).state === 'finished');
+    expect(playedEntries()).toEqual([before[0]!.entryId, before[2]!.entryId, before[1]!.entryId]); // D, above the playing entry, is passed
+    expect(ids).toHaveLength(4);
+  });
+
+  it('answers 409 and changes nothing when a save drops the playing entry (point 5)', async () => {
+    const { pl } = await four();
+    const items = await entriesOf(pl);
+    await put({ playlistId: pl });
+    const sent = mock.commands.length;
+    const res = await patch(`/playlists/${pl}`, { items: items.slice(1), name: 'Renamed' });
+    expect(res.statusCode).toBe(409);
+    expect((await app.inject(`/api/v1/playlists/${pl}`)).json()).toMatchObject({ name: 'P', items });
+    expect(mock.commands.length).toBe(sent);
+    expect(await status()).toMatchObject({ state: 'running', entryId: items[0]!.entryId, total: 4 });
+    // The same list with the playing entry kept is fine, and so is a save that does not touch the entries.
+    expect((await patch(`/playlists/${pl}`, { items: items.slice(0, 2) })).statusCode).toBe(200);
+    expect((await patch(`/playlists/${pl}`, { name: 'Renamed' })).statusCode).toBe(200);
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+
+  it('lets a disabled playing entry finish, skips entries disabled while queued, and counts only enabled ones (points 2, 5, 14)', async () => {
+    const { pl } = await four();
+    const items = await entriesOf(pl);
+    await put({ playlistId: pl });
+    const res = await patch(`/playlists/${pl}`, { items: items.map((i, n) => ({ ...i, enabled: n === 2 })) });
+    expect(res.statusCode).toBe(200);
+    expect(await status()).toMatchObject({ entryId: items[0]!.entryId, index: 0, total: 1, state: 'running' });
+    await until(async () => (await status()).state === 'finished');
+    expect(playedEntries()).toEqual([items[0]!.entryId, items[2]!.entryId]); // A, then C
+    expect(startsAfterClear()).toEqual([20]);
+  });
+
+  it('adds an entry at the end while it plays (point 8)', async () => {
+    const a = await mkClip('A', 'cam-1', 0, 4);
+    const b = await mkClip('B', 'cam-1', 10, 4);
+    const pl = await mkPlaylist([{ clipId: a }]);
+    const items = await entriesOf(pl);
+    await put({ playlistId: pl });
+    await patch(`/playlists/${pl}`, { items: [...items, { clipId: b }] });
+    expect(await status()).toMatchObject({ total: 2, queued: 1 });
+    await until(async () => (await status()).state === 'finished');
+    expect(mock.happened.filter((h) => h.startsWith('item_started'))).toHaveLength(2);
+  });
+
+  it('plays each entry at entry.speed ?? clip.speed, and a clip speed saved while it plays reaches the queued entries (point 12)', async () => {
+    const a = await mkClip('A', 'cam-1', 0, 4);
+    const b = await mkClip('B', 'cam-1', 10, 4);
+    const c = await mkClip('C', 'cam-1', 20, 4);
+    await patch(`/clips/${b}`, { speed: 0.5 });
+    const pl = await mkPlaylist([{ clipId: a }, { clipId: b }, { clipId: c, speed: 0.25 }]);
+    await put({ playlistId: pl });
+    expect(mock.commands.filter((c) => c['cmd'] === 'cue_next').map((c) => c['speed'])).toEqual([0.5, 0.25]);
+    // The clip B is queued: its new speed is sent again after the queue is cleared. An entry with its own speed keeps it.
+    expect((await patch(`/clips/${b}`, { speed: 0.25 })).statusCode).toBe(200);
+    expect(mock.commands.map((c) => c['cmd']).slice(-3)).toEqual(['clear_queue', 'cue_next', 'cue_next']);
+    expect(mock.commands.filter((c) => c['cmd'] === 'cue_next').slice(-2).map((c) => c['speed'])).toEqual([0.25, 0.25]);
+    expect((await patch(`/clips/${c}`, { speed: 1 })).statusCode).toBe(200);
+    expect(mock.commands.filter((c) => c['cmd'] === 'cue_next').slice(-1).map((c) => c['speed'])).toEqual([0.25]);
+    // A clip the run does not use changes nothing in Strom.
+    const other = await mkClip('Z', 'cam-1', 40, 4);
+    const sent = mock.commands.length;
+    await patch(`/clips/${other}`, { speed: 0.5 });
+    expect(mock.commands.length).toBe(sent);
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+
+  it('refuses to delete the clip of the entry that is playing, and rebuilds when a queued clip is deleted', async () => {
+    const { ids, pl } = await four();
+    await put({ playlistId: pl });
+    const refused = await app.inject({ method: 'DELETE', url: `/api/v1/clips/${ids[0]}` });
+    expect(refused.statusCode).toBe(409);
+    expect((await app.inject(`/api/v1/clips/${ids[0]}`)).statusCode).toBe(200);
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/clips/${ids[1]}` })).statusCode).toBe(204);
+    expect(startsAfterClear()).toEqual([20, 30]);
+    expect(await status()).toMatchObject({ total: 3, queued: 2 });
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+
+  it('a Play playlist after a stop starts from the saved list with nothing passed (point 15)', async () => {
+    const { pl } = await four();
+    const items = await entriesOf(pl);
+    await put({ playlistId: pl });
+    await patch(`/playlists/${pl}`, { items: [items[3]!, items[0]!, items[1]!, items[2]!] }); // D is above the playing A: passed in this run
+    await app.inject({ method: 'DELETE', url: url('') });
+    mock.commands.length = 0;
+    const res = await put({ playlistId: pl });
+    expect(res.json()).toMatchObject({ entryId: items[3]!.entryId, index: 0, round: 0, total: 4 });
+    expect(mock.commands.find((c) => c['cmd'] === 'cue')).toMatchObject({ in: { t: sec(T0 + 30) } });
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+
+  it('a start never cues a disabled entry, and says so when none is enabled', async () => {
+    const a = await mkClip('A', 'cam-1', 0, 4);
+    const b = await mkClip('B', 'cam-1', 10, 4);
+    const pl = await mkPlaylist([{ clipId: a, enabled: false }, { clipId: b }]);
+    const res = await put({ playlistId: pl });
+    expect(res.json()).toMatchObject({ index: 1, total: 1 });
+    expect(mock.commands.find((c) => c['cmd'] === 'cue')).toMatchObject({ in: { t: sec(T0 + 10) } });
+    await app.inject({ method: 'DELETE', url: url('') });
+    const none = await mkPlaylist([{ clipId: a, enabled: false }]);
+    expect((await put({ playlistId: none })).statusCode).toBe(409);
+  });
+
+  it('the last of two saves at once wins (point 16)', async () => {
+    const { pl } = await four();
+    const items = await entriesOf(pl);
+    await put({ playlistId: pl });
+    const [r1, r2] = await Promise.all([
+      patch(`/playlists/${pl}`, { items: [items[0]!, items[3]!, items[2]!, items[1]!] }),
+      patch(`/playlists/${pl}`, { items: [items[0]!, items[2]!, items[1]!, items[3]!] }),
+    ]);
+    expect([r1.statusCode, r2.statusCode].every((s) => s === 200 || s === 409)).toBe(true);
+    const stored = (await entriesOf(pl)).map((i) => i.entryId);
+    // Whatever the store ended with is what Strom has queued behind A.
+    const want = stored.slice(1, 3).map((id) => items.findIndex((i) => i.entryId === id) * 10);
+    expect(startsAfterClear()).toEqual(want);
+    await app.inject({ method: 'DELETE', url: url('') });
+  });
+
+  it('with auto-play off, a save while held changes what Next plays (point 13)', async () => {
+    const a = await mkClip('A', 'cam-1', 0, 4);
+    const b = await mkClip('B', 'cam-1', 10, 4);
+    const c = await mkClip('C', 'cam-1', 20, 4);
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'H', autoPlay: false, items: [{ clipId: a }, { clipId: b }, { clipId: c }] })).json().id as string;
+    const items = await entriesOf(pl);
+    await put({ playlistId: pl });
+    await until(async () => (await status()).state === 'held');
+    await patch(`/playlists/${pl}`, { items: [items[0]!, items[2]!, items[1]!] });
+    mock.commands.length = 0;
+    const res = await act('next');
+    expect(res.json()).toMatchObject({ entryId: items[2]!.entryId, index: 1 });
+    expect(mock.commands.find((c) => c['cmd'] === 'cue')).toMatchObject({ in: { t: sec(T0 + 20) } });
+    await app.inject({ method: 'DELETE', url: url('') });
   });
 });

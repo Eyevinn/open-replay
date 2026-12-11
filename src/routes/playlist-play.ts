@@ -3,7 +3,8 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { DocumentScope } from 'nano';
 import { z } from 'zod';
 import { isNotFound, type Db } from '../db/index.js';
-import { isActive, PlaylistRunner, RunnerStateError, type EndAction, type Playhead, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
+import { isActive, later, PlaylistRunner, RunnerStateError, type EndAction, type Playhead, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
+import { RunningPlaylists, type Run } from '../lib/running-playlists.js';
 import { readQueueFeatures, StromReplayLink } from '../lib/replay-link.js';
 import { baseGroupOf, clipGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
 import { streamExtentNs, streamLabel } from '../lib/streams.js';
@@ -27,10 +28,13 @@ const statusSchema = z.object({
   /** Where the player is, read from Strom's state when asked, in whole ms at the entry's speed. `null` when Strom has no cursor yet. Only on GET. */
   playhead: z.object({ entryElapsedMs: z.number().int().min(0), entryRemainingMs: z.number().int().min(0), playlistRemainingMs: z.number().int().min(0) }).nullable().optional(),
   playlistId: z.string().optional(),
-  /** The item playing, from 0. */
+  /** The entry playing, by its `entryId`, and its position in the playlist as it is now, from 0. */
+  entryId: z.string().nullable().optional(),
   index: z.number().int().nullable().optional(),
+  /** Enabled entries only. */
   total: z.number().int().optional(),
   queued: z.number().int().optional(),
+  /** The pass the entry playing belongs to, from 0; a looping playlist goes up by one each time it starts again. */
   round: z.number().int().optional(),
   /** Clips the playlist names that no longer exist; they are left out. */
   skipped: z.array(z.string()).optional(),
@@ -38,16 +42,8 @@ const statusSchema = z.object({
 });
 type Status = z.infer<typeof statusSchema>;
 
-interface Entry {
-  runner: PlaylistRunner;
-  playlistId: string;
-  skipped: string[];
-}
-
 /** 0 to 10 s added after an out point. */
 const secondsAfter = z.number().min(0).max(10).default(0);
-/** `outT` (ns, decimal string) plus `seconds`, in BigInt so no precision is lost. */
-const later = (outT: string, seconds: number) => (BigInt(outT) + BigInt(Math.round(seconds * 1e9))).toString();
 
 type Found = { flow: StromFlow; flowId: string; group: string; input: number } | { status: 409 | 502; error: string };
 
@@ -58,7 +54,7 @@ type Found = { flow: StromFlow; flowId: string; group: string; input: number } |
  * answer 409 "no clip player". They are built and tested against a mock of Strom's planned clip queue.
  * The runners live in memory: a restart of this API forgets them, and the player keeps playing what it has queued.
  */
-export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections }) {
+export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections; runs?: RunningPlaylists }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<Doc>;
   const { strom } = opts.services;
@@ -67,14 +63,14 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   const params = z.object({ groupId: z.string().min(1) });
   const playerQuery = z.object({ player: z.enum(['a']).default('a') });
   const error = z.object({ error: z.string() });
-  const runners = new Map<string, Entry>();
+  const runs = opts.runs ?? new RunningPlaylists();
   const keyOf = (groupId: string, player: string) => `${groupId}/${player}`;
   const notConfigured = 'Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to play playlists and clips.';
 
-  const statusOf = (e: Entry | undefined): Status => {
+  const statusOf = (e: Run | undefined): Status => {
     if (!e) return { running: false };
     const s: RunnerStatus = e.runner.status();
-    return { running: isActive(s.state), state: s.state, autoPlay: s.autoPlay, playlistId: e.playlistId, index: s.index, total: s.total, queued: s.queued, round: s.round, skipped: e.skipped, ...(s.error ? { error: s.error } : {}) };
+    return { running: isActive(s.state), state: s.state, autoPlay: s.autoPlay, playlistId: e.playlistId, entryId: s.entryId, index: s.index, total: s.total, queued: s.queued, round: s.round, skipped: e.skipped, ...(s.error ? { error: s.error } : {}) };
   };
 
   /** The flow of the group's replay and the name of its clip player's group, or why there is none. */
@@ -106,6 +102,34 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   };
 
   /**
+   * The playlist's entries as the runner takes them, in order, each at `entry.speed ?? clip.speed`. An entry whose clip is gone is left
+   * out and named in `skipped`. `startAt(i)` is where the stored entry `i` lands among the items. `playable` is what a run would cue.
+   */
+  const loadItems = async (playlist: Doc, tams: TamsClient) => {
+    const stored = (playlist['items'] as { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number }[] | undefined) ?? [];
+    const skipped: string[] = [];
+    const items: RunnerItem[] = [];
+    const playable: { name: string; streamId: string; inT: string; outT: string }[] = [];
+    const before: number[] = [];
+    for (const [at, it] of stored.entries()) {
+      before.push(items.length);
+      const clip = await getDoc(it.clipId, 'clip');
+      if (!clip) {
+        skipped.push(it.clipId);
+        continue;
+      }
+      const enabled = it.enabled !== false;
+      const streamId = it.streamId ?? String(clip['streamId']);
+      if (enabled) playable.push({ name: String(clip['name']), streamId, inT: String(clip['inT']), outT: String(clip['outT']) });
+      items.push({
+        entryId: it.entryId ?? `entry-${at}`, enabled, clipId: it.clipId, name: String(clip['name']), source: sourceOf(tams, streamId),
+        inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? (typeof clip['speed'] === 'number' ? clip['speed'] : 1),
+      });
+    }
+    return { items, skipped, playable, startAt: (i: number) => before[i] ?? items.length };
+  };
+
+  /**
    * Before anything is cued: every playable item's stream must exist and hold the clip's own range (`outT` without
    * `secondsAfter`). Returns the reason to refuse, or `null`. A stream that cannot be read (token, network, 5xx)
    * skips the check for its items: the route goes on as it did before the check.
@@ -129,11 +153,11 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   };
 
   const sourceOf = (client: TamsClient, streamId: string) => `tams+https://${client.host}/flows/${streamId}`;
-  const busy = (groupId: string, player: string) => runners.get(keyOf(groupId, player))?.runner.status().state as RunnerStatus['state'] | undefined;
+  const busy = (groupId: string, player: string) => runs.get(keyOf(groupId, player))?.runner.status().state as RunnerStatus['state'] | undefined;
   const isBusy = (groupId: string, player: string) => { const st = busy(groupId, player); return st !== undefined && isActive(st); };
   /** A new clip or playlist replaces what the player is playing: a playlist run on it is stopped first, then the new one goes in. */
   const release = async (groupId: string, player: string) => {
-    const entry = runners.get(keyOf(groupId, player));
+    const entry = runs.get(keyOf(groupId, player));
     if (entry && isBusy(groupId, player)) await entry.runner.stop();
   };
 
@@ -142,7 +166,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   r.get('/groups/:groupId/playback/playlist', {
     schema: { tags: ['playback'], params, querystring: playerQuery, response: { 200: statusSchema } },
   }, async (req) => {
-    const entry = runners.get(keyOf(req.params.groupId, req.query.player));
+    const entry = runs.get(keyOf(req.params.groupId, req.query.player));
     if (!entry) return statusOf(entry);
     const playhead: Playhead | null = await entry.runner.playhead();
     return { ...statusOf(entry), playhead };
@@ -170,7 +194,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     const playlist = await getDoc(req.body.playlistId, 'playlist');
     if (!playlist) return reply.code(404).send({ error: 'No such playlist.' });
     // The start index is checked against the stored entries before anything else is asked of Strom or the library.
-    const stored = (playlist['items'] as { clipId: string; streamId?: string; speed?: number }[] | undefined) ?? [];
+    const stored = (playlist['items'] as unknown[] | undefined) ?? [];
     const { startIndex } = req.body;
     if (stored.length > 0 && startIndex >= stored.length) return reply.code(400).send({ error: `startIndex ${startIndex} is outside the playlist, which has ${stored.length} ${stored.length === 1 ? 'entry' : 'entries'} (0 to ${stored.length - 1}).` });
     const found = await clipPlayerOf(strom, groupId, player, true);
@@ -178,34 +202,22 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
 
     // The clips in order. One that was deleted since is left out, and the answer says so.
     // `first` is where the run starts among the playable ones: the first at or after `startIndex`.
-    const skipped: string[] = [];
-    const items: RunnerItem[] = [];
-    const playable: { name: string; streamId: string; inT: string; outT: string }[] = [];
-    let first = 0;
-    for (const [at, it] of stored.entries()) {
-      if (at === startIndex) first = items.length;
-      const clip = await getDoc(it.clipId, 'clip');
-      if (!clip) {
-        skipped.push(it.clipId);
-        continue;
-      }
-      const streamId = it.streamId ?? String(clip['streamId']);
-      playable.push({ name: String(clip['name']), streamId, inT: String(clip['inT']), outT: String(clip['outT']) });
-      items.push({ clipId: it.clipId, name: String(clip['name']), source: sourceOf(tams, streamId), inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? 1 });
-    }
+    const { items, skipped, playable, startAt } = await loadItems(playlist, tams);
+    const first = startAt(startIndex);
     if (items.length === 0) return reply.code(409).send({ error: 'The playlist has no clips to play.' });
     if (first >= items.length) return reply.code(409).send({ error: `No clip to play from entry ${startIndex} on: they are all gone.` });
+    if (!items.some((it) => it.enabled)) return reply.code(409).send({ error: 'The playlist has no enabled clips to play.' });
+    if (!items.some((it, at) => at >= first && it.enabled)) return reply.code(409).send({ error: `No enabled clip to play from entry ${startIndex} on.` });
     const refusal = await refusalFor(tams, playable);
     if (refusal) return reply.code(409).send({ error: refusal });
-    // Seconds after: the last entry's out is later, so the player holds on the clip's Out and goes on.
-    const last = items[items.length - 1]!;
-    last.outT = later(last.outT, req.body.secondsAfter);
 
     await release(groupId, player);
     const runner = new PlaylistRunner(new StromReplayLink(strom, found.flowId, found.group), items, {
       endAction: (playlist['endAction'] as EndAction | undefined) ?? 'freeze',
       autoPlay: playlist['autoPlay'] === true,
       startIndex: first,
+      // Seconds after: the last enabled entry's out is later, so the player holds on the clip's Out and goes on.
+      secondsAfter: req.body.secondsAfter,
     });
     try {
       await runner.start();
@@ -215,15 +227,26 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     // Straight to this flow's program, as a cut. The other flow is not touched.
     // The cameras stay live: the clips play on the clip player while the strip shows the game.
     if (req.body.program) await cutToInput(strom, found.flow, found.input, { follow: false }).catch(() => undefined);
-    const entry = { runner, playlistId: req.body.playlistId, skipped };
-    runners.set(keyOf(groupId, player), entry);
-    return statusOf(entry);
+    const run: Run = {
+      runner, playlistId: req.body.playlistId, skipped, clipIds: new Set(items.map((i) => i.clipId)),
+      // A save of the playlist, or of a clip it uses, reaches the run here: read both again and let the runner rebuild its queue.
+      refresh: async () => {
+        const cur = await getDoc(req.body.playlistId, 'playlist');
+        if (!cur) return;
+        const l = await loadItems(cur, tams);
+        run.skipped = l.skipped;
+        run.clipIds = new Set(l.items.map((i) => i.clipId));
+        await runner.update(l.items);
+      },
+    };
+    runs.set(keyOf(groupId, player), run);
+    return statusOf(run);
   });
 
   r.delete('/groups/:groupId/playback/playlist', {
     schema: { tags: ['playback'], params, querystring: playerQuery, response: { 200: statusSchema } },
   }, async (req) => {
-    const entry = runners.get(keyOf(req.params.groupId, req.query.player));
+    const entry = runs.get(keyOf(req.params.groupId, req.query.player));
     await entry?.runner.stop();
     return statusOf(entry);
   });
@@ -234,7 +257,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     r.post(`/groups/:groupId/playback/playlist/${path}`, {
       schema: { tags: ['playback'], params, querystring: playerQuery, response: { 200: statusSchema, 409: error, 502: error } },
     }, async (req, reply) => {
-      const entry = runners.get(keyOf(req.params.groupId, req.query.player));
+      const entry = runs.get(keyOf(req.params.groupId, req.query.player));
       if (!entry || !isActive(entry.runner.status().state)) return reply.code(409).send({ error: `Clip player ${req.query.player.toUpperCase()} is not running a playlist.` });
       try {
         await act(entry.runner);

@@ -95,11 +95,15 @@ export type AudioTracks = [boolean, boolean, boolean, boolean]
 export const DEFAULT_AUDIO_TRACKS: AudioTracks = [true, true, false, false]
 
 export interface PlaylistItem {
+  /** The entry's id, given by the server and kept by every save (ADR-0016). A new entry has none until the server has answered; a save that sends none gets one. */
+  entryId?: string
+  /** A run skips an entry that is not enabled. Absent means enabled. */
+  enabled?: boolean
   clipId: string
   /** The camera to play the clip from; the clip's own when left out. */
   streamId?: string
-  /** A fraction of real time, 1 (100 %) by default. Its own: there is no control for it yet (ADR-0004). */
-  speed: number
+  /** The entry's own speed (1, 0.5 or 0.25). Absent: the entry follows its clip's speed (ADR-0015); read it as `speed ?? 1` where a number is needed. */
+  speed?: number
   audioTracks: AudioTracks
 }
 

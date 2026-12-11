@@ -9,6 +9,7 @@ import {
   playlistCopyInput, playlistInput, playlistPatch, playlistSchema,
   type LibraryDoc, type LibraryKind,
 } from '../db/library-types.js';
+import { RunningPlaylists } from '../lib/running-playlists.js';
 
 type Doc = LibraryDoc<Record<string, unknown>>;
 
@@ -37,17 +38,30 @@ interface Resource {
   beforeInsert?: (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
   /** Runs after a delete, to keep other documents consistent. */
   afterDelete?: (id: string) => Promise<void>;
+  /** Gives a document its server-given fields before it is stored, on create and on patch. */
+  prepare?: (doc: Record<string, unknown>) => Record<string, unknown>;
+  /** A reason to refuse a patch because a running playlist plays what it changes (the route answers 409), or null. */
+  blockPatch?: (id: string, next: Record<string, unknown>) => string | null;
+  /** A reason to refuse a delete because a running playlist plays the item (the route answers 409), or null. */
+  blockDelete?: (id: string) => string | null;
+  /** Runs after a patch is stored, to hand it to the runs that use it. */
+  afterPatch?: (id: string) => Promise<void>;
 }
 
-export async function libraryRoutes(app: FastifyInstance, opts: { db: Db }) {
+type Entries = { entryId?: string }[];
+
+export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?: RunningPlaylists }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<Doc>;
+  const runs = opts.runs ?? new RunningPlaylists();
 
   const rangeCheck: Check = (b) =>
     BigInt(b['outT'] as string) > BigInt(b['inT'] as string) ? null : 'outT must be after inT';
 
   /** A playlist can only hold clips that exist. */
   const itemsCheck: Check = async (b) => {
+    const entryIds = (b['items'] as Entries).flatMap((i) => (i.entryId === undefined ? [] : [i.entryId]));
+    if (new Set(entryIds).size !== entryIds.length) return 'an entryId is used by more than one entry';
     const ids = [...new Set((b['items'] as { clipId: string }[]).map((i) => i.clipId))];
     for (const id of ids) {
       try {
@@ -60,6 +74,10 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db }) {
     }
     return null;
   };
+
+  /** Every entry has an id: one that was sent is kept, one without gets a new one. */
+  const withEntryIds = (b: Record<string, unknown>): Record<string, unknown> =>
+    Array.isArray(b['items']) ? { ...b, items: (b['items'] as Entries).map((i) => (i.entryId ? i : { ...i, entryId: randomUUID() })) } : b;
 
   /** Deleting a clip takes it out of every playlist that held it. */
   const dropClipFromPlaylists = async (clipId: string) => {
@@ -98,8 +116,15 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db }) {
   const resources: Resource[] = [
     { kind: 'mark', path: '/marks', input: markInput, patch: markPatch, output: markSchema, filters: ['groupId'] },
     { kind: 'clip', path: '/clips', input: clipInput, patch: clipPatch, output: clipSchema, filters: ['groupId', 'streamId'], check: rangeCheck,
-      beforeInsert: async (b) => ({ ...b, number: await nextClipNumber(b['groupId'] as string) }), afterDelete: dropClipFromPlaylists },
-    { kind: 'playlist', path: '/playlists', input: playlistInput, patch: playlistPatch, output: playlistSchema, filters: ['groupId'], check: itemsCheck },
+      beforeInsert: async (b) => ({ ...b, number: await nextClipNumber(b['groupId'] as string) }),
+      // The entry that is playing cannot lose its clip. Otherwise the clip goes from the playlists and the runs using it rebuild their queues.
+      blockDelete: (id) => (runs.playingClip(id) ? 'The clip is playing in a playlist. Stop the playlist or wait until the clip has played.' : null),
+      afterDelete: async (id) => { await dropClipFromPlaylists(id); await runs.refresh({ clipId: id }); },
+      afterPatch: (id) => runs.refresh({ clipId: id }) },
+    { kind: 'playlist', path: '/playlists', input: playlistInput, patch: playlistPatch, output: playlistSchema, filters: ['groupId'], check: itemsCheck, prepare: withEntryIds,
+      // A save that drops the entry on air changes nothing. Any other save reaches the run.
+      blockPatch: (id, next) => (runs.blockedBy(id, (next['items'] as Entries).map((i) => i.entryId!)) ? 'The entry that is playing cannot be removed from the playlist.' : null),
+      afterPatch: (id) => runs.refresh({ playlistId: id }) },
   ];
 
   // ---- tags of a group ----
@@ -227,7 +252,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db }) {
     if (cur.type !== 'playlist') return reply.code(404).send({ error: 'not found' });
     const now = new Date().toISOString();
     const { _rev: _r, ...rest } = cur;
-    const doc = { ...rest, name: req.body.name, items: structuredClone(cur['items'] ?? []), _id: `playlist:${randomUUID()}`, createdAt: now, updatedAt: now } as unknown as Doc;
+    const doc = { ...rest, name: req.body.name, items: (withEntryIds({ items: structuredClone(cur['items'] ?? []) })['items']), _id: `playlist:${randomUUID()}`, createdAt: now, updatedAt: now } as unknown as Doc;
     const saved = await docs.insert(doc);
     return reply.code(201).send(toApi({ ...doc, _rev: saved.rev }) as never);
   });
@@ -269,7 +294,8 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db }) {
       const problem = await res.check?.(body);
       if (problem) return bad(reply, problem);
       const now = new Date().toISOString();
-      const full = noEmptyName(res.kind, (await res.beforeInsert?.(body)) ?? body);
+      const made = (await res.beforeInsert?.(body)) ?? body;
+      const full = noEmptyName(res.kind, res.prepare?.(made) ?? made);
       const doc = { ...full, _id: id ?? `${res.kind}:${randomUUID()}`, type: res.kind, createdAt: now, updatedAt: now } as Doc;
       try {
         const saved = await docs.insert(doc);
@@ -301,10 +327,15 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db }) {
         const cur = await docs.get(req.params.id);
         if (cur.type !== res.kind) return reply.code(404).send({ error: 'not found' });
         if (rev !== undefined && rev !== cur._rev) return reply.code(409).send({ error: 'changed since it was read, reload and retry' });
-        const next = noEmptyName(res.kind, { ...cur, ...patch, updatedAt: new Date().toISOString() }) as Doc;
+        const merged = { ...cur, ...patch, updatedAt: new Date().toISOString() };
+        const next = noEmptyName(res.kind, res.prepare?.(merged) ?? merged) as Doc;
         const problem = await res.check?.(next);
         if (problem) return bad(reply, problem);
+        const blocked = res.blockPatch?.(cur._id, next);
+        if (blocked) return reply.code(409).send({ error: blocked });
         const saved = await docs.insert(next);
+        // The run that plays this takes the save before the answer, so a 200 means Strom has the new queue.
+        await res.afterPatch?.(cur._id);
         return toApi({ ...next, _rev: saved.rev });
       } catch (err) {
         if (isNotFound(err)) return reply.code(404).send({ error: 'not found' });
@@ -319,6 +350,8 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db }) {
       try {
         const cur = await docs.get(req.params.id);
         if (cur.type !== res.kind) return reply.code(404).send({ error: 'not found' });
+        const blocked = res.blockDelete?.(cur._id);
+        if (blocked) return reply.code(409).send({ error: blocked });
         await docs.destroy(cur._id, cur._rev!);
         await res.afterDelete?.(cur._id);
         return reply.code(204).send(null);

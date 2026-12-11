@@ -5,6 +5,11 @@
  * code): `cue` + `play` start the first item, `cue_next` queues the others, and `item_started` and `ended`
  * events carry each item's `client_ref`. Everything specific to Strom's wire format is in `replay-link.ts`;
  * this file only knows the ReplayLink below, so it can be tested without Strom and adjusted in one place.
+ *
+ * A running playlist takes edits (#95): the runner holds the playlist as a list of entries, each with a stable `entryId`, and
+ * `update` swaps the list while the run goes on. The entry playing is tracked by its id and is never interrupted; what is queued
+ * behind it is cleared (`clear_queue`) and rebuilt from the new list. Entries above the playing one in the list are passed for
+ * this pass; with `loop`, the end of the list starts a new pass from the top of the list as it is then.
  */
 
 export type EndAction = 'freeze' | 'loop' | 'live';
@@ -48,6 +53,8 @@ export interface ReplayLink {
   play(speed: number): Promise<void>;
   /** Add an item behind the current one. */
   queue(item: QueueItem): Promise<void>;
+  /** Empty the queue behind the current item. The item playing goes on to its out point and its end action. */
+  clearQueue(): Promise<void>;
   /** Hold the cursor where it is. Keeps the cue and the queue. */
   pause(): Promise<void>;
   /** Go live. Empties the queue. */
@@ -61,13 +68,21 @@ export interface ReplayLink {
   subscribe(onEvent: (e: LinkEvent) => void, onResync: () => void): () => void;
 }
 
-/** An item of the playlist, resolved from its clip. */
+/** `outT` (ns, decimal string) plus `seconds`, in BigInt so no precision is lost. */
+export const later = (outT: string, seconds: number): string => (BigInt(outT) + BigInt(Math.round(seconds * 1e9))).toString();
+
+/** An entry of the playlist, resolved from its clip. */
 export interface RunnerItem {
+  /** The entry's id: stable, unique within the playlist, survives a reorder. */
+  entryId: string;
+  /** A run never cues an entry that is not enabled. */
+  enabled: boolean;
   clipId: string;
   name: string;
   source: string;
   inT: string;
   outT: string;
+  /** The speed it plays at: the entry's own, else its clip's. */
   speed: number;
 }
 
@@ -91,13 +106,15 @@ export interface RunnerStatus {
   state: RunnerState;
   /** Whether the next entry is queued behind this one (on) or the run holds at each Out (off). */
   autoPlay: boolean;
-  /** Position in the playlist of the item playing now, from 0. `null` before the first starts. */
+  /** The `entryId` of the entry playing now. `null` before the first starts. */
+  entryId: string | null;
+  /** Position in the current list of the entry playing now, from 0. `null` before the first starts. */
   index: number | null;
-  /** Items in the playlist. */
+  /** Enabled entries in the playlist. */
   total: number;
   /** How many items have been sent to Strom and have not started yet. */
   queued: number;
-  /** Times the whole playlist has been played through when looping. */
+  /** The pass the entry playing belongs to, from 0: it goes up each time a looping playlist starts again. */
   round: number;
   error?: string;
 }
@@ -107,16 +124,25 @@ export interface RunnerOptions {
   ahead?: number;
   /** How often to read the state to catch an event that did not arrive, in ms. 0 turns it off. */
   pollMs?: number;
-  /** The playlist's end behaviour. `loop` is done here by queueing the first item again; Strom gets `freeze`. */
+  /** The playlist's end behaviour. `loop` is done here by queueing the first entry again; Strom gets `freeze`. */
   endAction?: EndAction;
   /** On (default): queue ahead. Off: cue one entry at a time and hold at its Out until `next()`. */
   autoPlay?: boolean;
-  /** Index into `items` of the entry to start with, from 0 (default 0). */
+  /** Index into the list of the entry to start with, from 0 (default 0). A disabled entry is passed over to the next enabled one. */
   startIndex?: number;
+  /** Seconds added after the out point of whichever enabled entry is last when it is queued. */
+  secondsAfter?: number;
   onChange?: (status: RunnerStatus) => void;
 }
 
 const SEP = '-';
+
+/** An item sent to Strom, and the pass it belongs to. */
+interface Sent {
+  entryId: string;
+  pass: number;
+  item: QueueItem;
+}
 
 export class PlaylistRunner {
   private readonly ahead: number;
@@ -124,58 +150,74 @@ export class PlaylistRunner {
   private readonly endAction: EndAction;
   private readonly autoPlay: boolean;
   private readonly startIndex: number;
+  private readonly secondsAfter: number;
   private readonly runId = Math.random().toString(36).slice(2, 8);
   private unsubscribe?: () => void;
   private timer?: ReturnType<typeof setInterval>;
-  /** Number of items sent so far. Item `n` is items[n % length], and its ref is `<run>-<n>`. */
-  private sent = 0;
-  /** Highest `n` seen starting. */
-  private startedN = -1;
+  /** The entry playing now. */
+  private playing: Sent | null = null;
+  /** Sent to Strom, not started yet, in order. */
+  private queued: Sent[] = [];
   private state: RunnerState = 'running';
   private error?: string;
   private busy: Promise<unknown> = Promise.resolve();
-  /** Polls in a row that saw the last item frozen with nothing behind it. */
+  /** Operations in the `busy` chain that are not done: while there are, an empty queue is not a sign of anything. */
+  private inflight = 0;
+  /** Polls in a row that saw the playing entry frozen with nothing behind it. */
   private idlePolls = 0;
-  /** A pause, resume or next is in flight: the poll must not read the state in between. */
+  /** A pause, resume, next or rescue is in flight: the poll must not read the state in between. */
   private moving = false;
+  private items: RunnerItem[];
 
   constructor(
     private readonly link: ReplayLink,
-    private readonly items: RunnerItem[],
+    items: RunnerItem[],
     private readonly opts: RunnerOptions = {},
   ) {
+    this.items = items;
     this.ahead = opts.ahead ?? 2;
     this.pollMs = opts.pollMs ?? 1000;
     this.endAction = opts.endAction ?? 'freeze';
     this.autoPlay = opts.autoPlay ?? true;
     this.startIndex = opts.startIndex ?? 0;
+    this.secondsAfter = opts.secondsAfter ?? 0;
   }
 
   status(): RunnerStatus {
-    const total = this.items.length;
+    const at = this.playing ? this.items.findIndex((i) => i.entryId === this.playing!.entryId) : -1;
     return {
       state: this.state,
       autoPlay: this.autoPlay,
-      index: this.startedN >= 0 ? this.startedN % total : null,
-      total,
-      queued: Math.max(0, this.sent - 1 - this.startedN),
-      round: this.startedN >= 0 ? Math.floor(this.startedN / total) : 0,
+      entryId: this.playing?.entryId ?? null,
+      index: at >= 0 ? at : null,
+      total: this.items.filter((i) => i.enabled).length,
+      queued: this.queued.length,
+      round: this.playing?.pass ?? 0,
       ...(this.error ? { error: this.error } : {}),
     };
   }
 
+  /** The entry playing now and its clip, or null before the first starts. */
+  playingEntry(): { entryId: string; clipId: string } | null {
+    const p = this.playing;
+    if (!p) return null;
+    const it = this.items.find((i) => i.entryId === p.entryId);
+    return it ? { entryId: it.entryId, clipId: it.clipId } : null;
+  }
+
   /** Start playing. Resolves once the first item is cued and playing and the queue is filled; rejects if Strom refuses. */
   async start(): Promise<void> {
-    if (this.items.length === 0) throw new Error('The playlist has no clips to play.');
+    if (this.items.every((i) => !i.enabled)) throw new Error('The playlist has no clips to play.');
     if (!Number.isInteger(this.startIndex) || this.startIndex < 0 || this.startIndex >= this.items.length) throw new Error('The start index is outside the playlist.');
+    const first = this.items.findIndex((i, at) => at >= this.startIndex && i.enabled);
+    if (first < 0) throw new Error('There is no enabled clip to play from the start index on.');
     this.unsubscribe = this.link.subscribe((e) => this.onEvent(e), () => void this.resync());
     try {
-      const first = this.itemAt(this.startIndex);
-      await this.link.cue(first);
+      const sent = this.sentFor(first, 0);
+      await this.link.cue(sent.item);
       await this.link.settle?.();
-      this.sent = this.startIndex + 1;
-      await this.link.play(first.speed);
-      this.startedN = this.startIndex; // playing now; its item_started event may or may not come first
+      await this.link.play(sent.item.speed);
+      this.playing = sent; // playing now; its item_started event may or may not come first
       await this.fill();
     } catch (err) {
       this.fail(err);
@@ -206,7 +248,7 @@ export class PlaylistRunner {
   async resume(): Promise<void> {
     if (this.state !== 'paused') throw new RunnerStateError(`Cannot resume: the playlist is ${this.state}, not paused.`);
     await this.transition(async () => {
-      await this.link.play(this.items[this.startedN % this.items.length]!.speed);
+      await this.link.play(this.playing?.item.speed ?? 1);
       this.idlePolls = 0;
       this.state = 'running';
     });
@@ -216,24 +258,33 @@ export class PlaylistRunner {
   /** With auto-play off: play the entry after the one held at its Out, or at the end apply the playlist's end action. Only while held. */
   async next(): Promise<void> {
     if (this.state !== 'held') throw new RunnerStateError(`Cannot go to the next entry: the playlist is ${this.state}, not held at an Out.`);
-    const n = this.startedN;
-    const lastEntry = n % this.items.length === this.items.length - 1;
     await this.transition(async () => {
-      if (lastEntry && this.endAction !== 'loop') {
+      // The saved list as it is now: an edit while held changes what plays.
+      const target = this.playing ? this.after(this.playing) : null;
+      if (!target) {
         if (this.endAction === 'live') await this.link.live();
         this.state = 'finished';
         this.cleanup();
         return;
       }
-      const it = this.itemAt(n + 1); // loop: the first entry again, whatever the start index was
-      await this.link.cue(it);
-      await this.link.settle?.();
-      this.sent = n + 2;
-      await this.link.play(it.speed);
-      this.startedN = n + 1;
-      this.idlePolls = 0;
+      await this.startEntry(target);
       this.state = 'running';
     }, true);
+  }
+
+  /**
+   * Take the playlist as it is saved now. The entry playing goes on; what is queued behind it is cleared and rebuilt from the new
+   * list. Resolves when Strom has the new queue. Throws RunnerStateError, changing nothing, if the entry playing is not in the list.
+   */
+  update(items: RunnerItem[]): Promise<void> {
+    const cur = this.playing;
+    if (isActive(this.state) && cur && !items.some((i) => i.entryId === cur.entryId)) {
+      throw new RunnerStateError('The entry that is playing cannot be removed from the playlist.');
+    }
+    this.items = items;
+    if (!isActive(this.state)) return Promise.resolve();
+    this.changed();
+    return this.rebuild();
   }
 
   /**
@@ -248,33 +299,43 @@ export class PlaylistRunner {
     } catch {
       return null;
     }
-    const n = this.parse(s.currentRef);
-    if (n === null || s.cursor === null || s.cueIn === null || s.cueOut === null) return null;
+    const ref = this.parse(s.currentRef);
+    if (ref === null || s.cursor === null || s.cueIn === null || s.cueOut === null) return null;
     const ms = (from: string, to: string, speed: number) => Math.max(0, Number(BigInt(to) - BigInt(from)) / 1e6 / speed);
-    const idx = n % this.items.length;
-    const speed = this.items[idx]!.speed;
+    const idx = this.items.findIndex((i) => i.entryId === ref.entryId);
+    if (idx < 0) return null;
+    const speed = this.playing && this.playing.entryId === ref.entryId && this.playing.pass === ref.pass ? this.playing.item.speed : this.items[idx]!.speed;
     const entryElapsed = ms(s.cueIn, s.cursor, speed);
     const entryRemaining = this.state === 'held' || this.state === 'finished' ? 0 : ms(s.cursor, s.cueOut, speed);
-    // Later entries up to the last. The last one's out already carries secondsAfter, and so does the cue of the entry playing when it is the last.
+    // Enabled entries after this one, up to the last. The last one's out carries secondsAfter, and so does the cue of the entry playing when it is the last.
     let rest = 0;
-    for (let i = idx + 1; i < this.items.length; i++) rest += ms(this.items[i]!.inT, this.items[i]!.outT, this.items[i]!.speed);
+    for (let i = idx + 1; i < this.items.length; i++) {
+      const it = this.items[i]!;
+      if (it.enabled) rest += ms(it.inT, this.outOf(i), it.speed);
+    }
     return { entryElapsedMs: Math.round(entryElapsed), entryRemainingMs: Math.round(entryRemaining), playlistRemainingMs: Math.round(entryRemaining + rest) };
   }
 
   // ---- internals ----
 
-  /** Run a change of state with the poll held off. A refusal by Strom is thrown; with `failRun` it also fails the run (a half-made change of entry cannot be told from a working one). */
-  private async transition(change: () => Promise<void>, failRun = false): Promise<void> {
-    this.moving = true;
-    try {
-      await change();
-    } catch (err) {
-      if (failRun) this.fail(err, true);
-      throw err;
-    } finally {
-      this.moving = false;
-    }
-    this.changed();
+  /** Run a change of state, after what is in flight, with the poll held off. A refusal by Strom is thrown; with `failRun` it also fails the run (a half-made change of entry cannot be told from a working one). */
+  private transition(change: () => Promise<void>, failRun = false): Promise<void> {
+    this.inflight++;
+    const run = this.busy.then(async () => {
+      this.moving = true;
+      try {
+        await change();
+      } catch (err) {
+        if (failRun) this.fail(err, true);
+        throw err;
+      } finally {
+        this.moving = false;
+        this.inflight--;
+      }
+      this.changed();
+    });
+    this.busy = run.catch(() => undefined);
+    return run;
   }
 
   private hold(): void {
@@ -283,42 +344,132 @@ export class PlaylistRunner {
     this.changed();
   }
 
-  private total(): number {
-    return this.endAction === 'loop' ? Infinity : this.items.length;
+  /** Cue an entry and play it now, replacing whatever was playing and queued. */
+  private async startEntry(target: Sent): Promise<void> {
+    await this.link.cue(target.item);
+    await this.link.settle?.();
+    await this.link.play(target.item.speed);
+    this.playing = target;
+    this.queued = [];
+    this.idlePolls = 0;
   }
 
-  private itemAt(n: number): QueueItem {
-    const it = this.items[n % this.items.length]!;
-    const last = n === this.items.length - 1 && this.endAction !== 'loop';
+  private lastEnabled(): number {
+    for (let i = this.items.length - 1; i >= 0; i--) if (this.items[i]!.enabled) return i;
+    return -1;
+  }
+
+  /** The out point of the entry at `idx`: the last enabled entry gets `secondsAfter`. */
+  private outOf(idx: number): string {
+    return idx === this.lastEnabled() ? later(this.items[idx]!.outT, this.secondsAfter) : this.items[idx]!.outT;
+  }
+
+  private ref(pass: number, entryId: string): string {
+    return `${this.runId}${SEP}${pass}${SEP}${entryId}`;
+  }
+
+  private sentFor(idx: number, pass: number): Sent {
+    const it = this.items[idx]!;
+    const last = idx === this.lastEnabled() && this.endAction !== 'loop';
     return {
-      source: it.source,
-      in: it.inT,
-      out: it.outT,
-      speed: it.speed,
-      // Only the last item of a playlist that ends may do anything but hold: a runner that falls behind freezes, it never goes live by surprise.
-      // With auto-play off it is `next` that goes live, so Strom always holds.
-      end_action: this.autoPlay && last && this.endAction === 'live' ? 'live' : 'freeze',
-      client_ref: `${this.runId}${SEP}${n}`,
+      entryId: it.entryId,
+      pass,
+      item: {
+        source: it.source,
+        in: it.inT,
+        out: this.outOf(idx),
+        speed: it.speed,
+        // Only the last item of a playlist that ends may do anything but hold: a runner that falls behind freezes, it never goes live by surprise.
+        // With auto-play off it is `next` that goes live, so Strom always holds.
+        end_action: this.autoPlay && last && this.endAction === 'live' ? 'live' : 'freeze',
+        client_ref: this.ref(pass, it.entryId),
+      },
     };
   }
 
-  private parse(ref: string | null): number | null {
+  /**
+   * The item that follows `from` in the list as it is now: the next enabled entry below it in the list, else (looping) the first
+   * enabled entry of a new pass. Entries above `from` are passed for this pass. Null when nothing is left.
+   */
+  private after(from: { entryId: string; pass: number }): Sent | null {
+    const at = this.items.findIndex((i) => i.entryId === from.entryId);
+    if (at < 0) return null;
+    for (let j = at + 1; j < this.items.length; j++) if (this.items[j]!.enabled) return this.sentFor(j, from.pass);
+    if (this.endAction === 'loop') {
+      const j = this.items.findIndex((i) => i.enabled);
+      if (j >= 0) return this.sentFor(j, from.pass + 1);
+    }
+    return null;
+  }
+
+  /** What to add behind `base` (the queue, else the playing entry) to have `ahead` queued. */
+  private extend(base: Sent[]): Sent[] {
+    const out: Sent[] = [];
+    let last: Sent | null = base.at(-1) ?? this.playing;
+    while (last && base.length + out.length < this.ahead) {
+      const nx = this.after(last);
+      if (!nx) break;
+      out.push(nx);
+      last = nx;
+    }
+    return out;
+  }
+
+  private parse(ref: string | null): { pass: number; entryId: string } | null {
     if (!ref?.startsWith(`${this.runId}${SEP}`)) return null; // not ours: another run, or an operator's own cue
-    const n = Number(ref.slice(this.runId.length + 1));
-    return Number.isInteger(n) ? n : null;
+    const m = /^(\d+)-(.+)$/.exec(ref.slice(this.runId.length + 1));
+    return m ? { pass: Number(m[1]), entryId: m[2]! } : null;
+  }
+
+  private same(a: { entryId: string; pass: number } | null, b: { entryId: string; pass: number } | null): boolean {
+    return a !== null && b !== null && a.entryId === b.entryId && a.pass === b.pass;
   }
 
   /** Keep `ahead` items queued behind the one playing. Serialised, so two triggers cannot send the same item twice. */
   private fill(): Promise<void> {
+    this.inflight++;
     const run = this.busy.then(async () => {
-      while (this.autoPlay && this.state === 'running' && this.sent < this.total() && this.sent - 1 - this.startedN < this.ahead) {
-        await this.link.queue(this.itemAt(this.sent));
-        this.sent++;
-        this.changed();
+      try {
+        while (this.autoPlay && this.state === 'running') {
+          const [nx] = this.extend(this.queued);
+          if (!nx || this.queued.length >= this.ahead) break;
+          await this.link.queue(nx.item);
+          this.queued.push(nx);
+          this.changed();
+        }
+      } finally {
+        this.inflight--;
       }
     });
     this.busy = run.catch(() => undefined);
     return run.catch((err) => this.fail(err));
+  }
+
+  /** Clear what Strom has queued and queue again from the current list. Serialised with `fill`. */
+  private rebuild(): Promise<void> {
+    this.inflight++;
+    const run = this.busy.then(async () => {
+      try {
+        if (!this.autoPlay || (this.state !== 'running' && this.state !== 'paused') || !this.playing) return; // held: nothing is queued; `next` reads the list
+        // An item may have started since the last event: start from what is playing, not from what was.
+        const s = await this.link.state().catch(() => null);
+        const ref = s ? this.parse(s.currentRef) : null;
+        if (ref) this.started(ref, false);
+        const want = this.extend([]);
+        if (JSON.stringify(want.map((w) => w.item)) === JSON.stringify(this.queued.map((q) => q.item))) return; // nothing queued changes
+        await this.link.clearQueue(); // the entry playing goes on to its out point
+        this.queued = [];
+        for (const w of want) {
+          await this.link.queue(w.item);
+          this.queued.push(w);
+        }
+        this.changed();
+      } finally {
+        this.inflight--;
+      }
+    });
+    this.busy = run.catch(() => undefined);
+    return run.catch((err) => this.fail(err, true));
   }
 
   private onEvent(e: LinkEvent): void {
@@ -331,23 +482,28 @@ export class PlaylistRunner {
       this.changed();
       return;
     }
-    const n = this.parse(e.clientRef);
-    if (n === null) return;
+    const ref = this.parse(e.clientRef);
+    if (ref === null) return;
     if (e.type === 'source_failed') {
-      this.fail(new Error(`Strom could not switch to the source of item ${(n % this.items.length) + 1} (${this.items[n % this.items.length]!.name}).`));
+      const it = this.items.find((i) => i.entryId === ref.entryId);
+      this.fail(new Error(`Strom could not switch to the source of entry ${this.items.indexOf(it!) + 1} (${it?.name ?? ref.entryId}).`));
     } else if (e.type === 'item_started') {
-      this.started(n);
-    } else if (e.type === 'ended' && !this.autoPlay) {
-      if (n === this.startedN) this.hold();
-    } else if (e.type === 'ended' && n === this.items.length - 1 && this.endAction !== 'loop' && n >= this.startedN) {
-      this.finish();
+      this.started(ref);
+    } else if (e.type === 'ended' && this.same(ref, this.playing)) {
+      if (!this.autoPlay) this.hold();
+      else if (this.queued.length === 0 && this.inflight === 0 && this.after(this.playing!) === null) this.finishAtEnd();
     }
   }
 
-  private started(n: number): void {
-    if (n > this.startedN) this.startedN = n;
+  /** `ref` started: it is the entry playing now, and what was queued before it is behind us. */
+  private started(ref: { entryId: string; pass: number }, refill = true): void {
+    if (this.same(ref, this.playing)) return;
+    const k = this.queued.findIndex((q) => this.same(q, ref));
+    if (k < 0) return;
+    this.playing = this.queued[k]!;
+    this.queued.splice(0, k + 1);
     this.changed();
-    void this.fill();
+    if (refill) void this.fill();
   }
 
   /** Read the state to catch what an event would have said. */
@@ -360,10 +516,11 @@ export class PlaylistRunner {
       return; // Strom did not answer this time
     }
     if (this.state !== 'running' || this.moving) return; // changed while the state was being read
-    const n = this.parse(s.currentRef);
+    const ref = this.parse(s.currentRef);
+    const onPlaying = s.currentRef === null || this.same(ref, this.playing);
     if (!this.autoPlay) {
       // One entry at a time: a player that is not moving while its entry is still the current one has reached its Out and the event was missed.
-      const idle = (s.speed === 0 || s.speed === null) && (s.currentRef === null || n === this.startedN);
+      const idle = (s.speed === 0 || s.speed === null) && onPlaying;
       this.idlePolls = idle ? this.idlePolls + 1 : 0;
       if (this.idlePolls >= 2) {
         this.idlePolls = 0;
@@ -371,14 +528,26 @@ export class PlaylistRunner {
       }
       return;
     }
-    if (n !== null && n > this.startedN) this.started(n);
+    const settled = this.queued.length === 0 && this.inflight === 0; // before this poll starts a fill of its own
+    if (ref) this.started(ref);
     else void this.fill();
-    // The last item sent, nothing behind it, and the player not moving, twice in a row: it ended and the event was missed.
-    // (A held cue may still name the last item, or the player may hold none; either way it is idle.)
-    const last = this.items.length - 1;
-    const idle = s.queued === 0 && (s.speed === 0 || s.speed === null) && (s.currentRef === null || this.parse(s.currentRef) === last);
-    this.idlePolls = idle && this.sent >= this.total() && this.startedN >= last ? this.idlePolls + 1 : 0;
-    if (this.idlePolls >= 2) this.finish();
+    // Nothing queued by us, and the player not moving, twice in a row: the playing entry ended and the event was missed. With nothing after it
+    // the run is over; with something after it (an edit landed as it ended) the next entry is started here.
+    const idle = s.queued === 0 && (s.speed === 0 || s.speed === null) && onPlaying;
+    this.idlePolls = idle && settled ? this.idlePolls + 1 : 0;
+    if (this.idlePolls >= 2) {
+      this.idlePolls = 0;
+      const target = this.playing ? this.after(this.playing) : null;
+      if (target === null) this.finishAtEnd();
+      else void this.transition(() => this.startEntry(target), true).catch(() => undefined);
+    }
+  }
+
+  /** The last entry ended with nothing after it. The playing entry may have been cued before it became the last, so a `live` end action is made good here. */
+  private finishAtEnd(): void {
+    if (this.state !== 'running') return;
+    if (this.endAction === 'live' && this.autoPlay && this.playing?.item.end_action !== 'live') void this.link.live().catch(() => undefined);
+    this.finish();
   }
 
   private finish(): void {

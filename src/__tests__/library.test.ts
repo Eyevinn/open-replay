@@ -94,9 +94,10 @@ describe('clips', () => {
     expect(created.statusCode).toBe(201);
     const clip = created.json();
     expect(clip).toMatchObject({ number: 1, tags: [] });
-    for (const k of ['speed', 'starred', 'tag']) expect(clip).not.toHaveProperty(k);
+    for (const k of ['starred', 'tag']) expect(clip).not.toHaveProperty(k);
+    expect(clip.speed).toBe(0.5); // a clip saves its speed (ADR-0015)
     const patched = await app.inject({ method: 'PATCH', url: `/api/v1/clips/${clip.id}`, payload: { tags: ['goal', 'goal', 'home'], number: 99, groupId: 'g9' } });
-    expect(patched.json()).toMatchObject({ number: 1, groupId: 'g1', tags: ['goal', 'home'], inT: clipBody.inT });
+    expect(patched.json()).toMatchObject({ number: 1, groupId: 'g1', tags: ['goal', 'home'], inT: clipBody.inT, speed: 0.5 }); // a patch without speed keeps it
     expect((await app.inject({ method: 'DELETE', url: `/api/v1/clips/${clip.id}` })).statusCode).toBe(204);
     expect((await app.inject(`/api/v1/clips/${clip.id}`)).statusCode).toBe(404);
   });
@@ -202,11 +203,24 @@ describe('records saved in the first shape', () => {
     const a = (await app.inject('/api/v1/clips/clip:a')).json();
     const b = (await app.inject('/api/v1/clips/clip:b')).json();
     expect([a.number, a.tags, b.number, b.tags]).toEqual([1, [], 2, ['goal']]);
-    expect(b).not.toHaveProperty('speed');
+    expect(b.speed).toBe(1); // existing clips start at 1, whatever the first shape stored
     const m = (await app.inject('/api/v1/marks/mark:m')).json();
     expect(m.name).toBe('Offside');
     expect(m).not.toHaveProperty('tag');
     expect((await app.inject({ method: 'POST', url: '/api/v1/clips', payload: clipBody })).json().number).toBe(3);
+    expect(await migrateLibrary(db.docs)).toEqual({ marks: 0, clips: 0, playlists: 0 });
+  });
+
+  it('give every clip a speed of 1 once, and keep a speed that was saved on purpose', async () => {
+    const db = fakeDb();
+    const put = (d: Record<string, unknown>) => db.docs.insert(d as never);
+    const base = { type: 'clip', groupId: 'g1', name: 'c', streamId: 'cam-1', inT: '1', outT: '2', number: 1, tags: [], createdAt: '2026-01-01T00:00:00Z', updatedAt: 'x' };
+    await put({ ...base, _id: 'clip:none' });
+    await put({ ...base, _id: 'clip:slow', speed: 0.25 });
+    await put({ ...base, _id: 'clip:odd', speed: 0.7 });
+    expect(await migrateLibrary(db.docs)).toEqual({ marks: 0, clips: 2, playlists: 0 });
+    const speed = async (id: string) => ((await db.docs.get(id)) as unknown as { speed: number }).speed;
+    expect([await speed('clip:none'), await speed('clip:slow'), await speed('clip:odd')]).toEqual([1, 0.25, 1]);
     expect(await migrateLibrary(db.docs)).toEqual({ marks: 0, clips: 0, playlists: 0 });
   });
 });
@@ -236,14 +250,59 @@ describe('playlists saved in the old shape', () => {
     await put({ type: 'clip', _id: 'clip:a', groupId: 'g7', name: 'c', streamId: 'cam-1', inT: '1', outT: '2', number: 1, tags: [], ...t });
     await put({ type: 'playlist', _id: 'playlist:old', name: 'Old', endAction: 'loop', items: [{ clipId: 'clip:gone', speed: 1 }, { clipId: 'clip:a', speed: 0.5 }], ...t });
     await put({ type: 'playlist', _id: 'playlist:empty', name: 'Empty', endAction: 'freeze', items: [], ...t });
-    expect(await migrateLibrary(db.docs)).toEqual({ marks: 0, clips: 0, playlists: 2 });
+    expect(await migrateLibrary(db.docs)).toEqual({ marks: 0, clips: 1, playlists: 2 }); // the clip has no speed yet: it gets 1
     const app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db);
     expect((await app.inject('/api/v1/playlists/playlist:old')).json()).toMatchObject({
       groupId: 'g7', autoPlay: false, endAction: 'loop',
-      items: [{ clipId: 'clip:gone', speed: 1, audioTracks: [true, true, false, false] }, { clipId: 'clip:a', speed: 0.5, audioTracks: [true, true, false, false] }],
+      items: [{ clipId: 'clip:gone', enabled: true, audioTracks: [true, true, false, false] }, { clipId: 'clip:a', enabled: true, speed: 0.5, audioTracks: [true, true, false, false] }],
     });
+    const ids = ((await app.inject('/api/v1/playlists/playlist:old')).json().items as { entryId: string }[]).map((i) => i.entryId);
+    expect(ids.every((id) => typeof id === 'string' && id.length > 0) && new Set(ids).size === 2).toBe(true);
+    expect((await app.inject('/api/v1/playlists/playlist:old')).json().items[0]).not.toHaveProperty('speed'); // 1 follows the clip
     expect((await app.inject('/api/v1/playlists/playlist:empty')).statusCode).toBe(404);
     expect(await migrateLibrary(db.docs)).toEqual({ marks: 0, clips: 0, playlists: 0 });
+  });
+});
+
+describe('entry speeds across a restart (ADR-0015)', () => {
+  const t = { createdAt: '2026-01-01T00:00:00Z', updatedAt: 'x' };
+  const setup = async () => {
+    const db = fakeDb();
+    const put = (d: Record<string, unknown>) => db.docs.insert(d as never);
+    await put({ type: 'clip', _id: 'clip:a', groupId: 'g1', name: 'c', streamId: 'cam-1', inT: '1', outT: '2', number: 1, tags: [], speed: 1, ...t });
+    const tracks = [true, true, false, false];
+    await put({ type: 'playlist', _id: 'playlist:p', groupId: 'g1', name: 'P', autoPlay: false, endAction: 'freeze', ...t, items: [
+      { clipId: 'clip:a', speed: 0.75, audioTracks: tracks }, // ties go to the faster: 1, and the field goes
+      { clipId: 'clip:a', speed: 0.375, audioTracks: tracks }, // 0.5
+      { clipId: 'clip:a', speed: 1, audioTracks: tracks },
+      { clipId: 'clip:a', speed: 0.3, audioTracks: tracks }, // 0.25
+      { clipId: 'clip:a', speed: 0.1, audioTracks: tracks }, // 0.25
+      { clipId: 'clip:a', audioTracks: tracks },
+    ] });
+    return db;
+  };
+  const items = async (db: ReturnType<typeof fakeDb>) => ((await db.docs.get('playlist:p')) as unknown as { items: Record<string, unknown>[] }).items;
+
+  it('snaps each speed to the nearest of 1, 0.5 and 0.25 and drops the field at 1; every entry gets an id and enabled', async () => {
+    const db = await setup();
+    expect(await migrateLibrary(db.docs)).toEqual({ marks: 0, clips: 0, playlists: 1 });
+    const got = await items(db);
+    expect(got.map((i) => i['speed'])).toEqual([undefined, 0.5, undefined, 0.25, 0.25, undefined]);
+    expect(got.every((i) => i['enabled'] === true && typeof i['entryId'] === 'string')).toBe(true);
+    expect(new Set(got.map((i) => i['entryId'])).size).toBe(6);
+  });
+
+  it('a second run changes nothing, and an entry\'s own speed of 1 set after the migration is kept', async () => {
+    const db = await setup();
+    await migrateLibrary(db.docs);
+    const first = await items(db);
+    expect(await migrateLibrary(db.docs)).toEqual({ marks: 0, clips: 0, playlists: 0 });
+    expect(await items(db)).toEqual(first);
+    // The operator gives an entry its own 100 %: the next start must not take it for an old value and drop it.
+    const doc = (await db.docs.get('playlist:p')) as unknown as Record<string, unknown>;
+    await db.docs.insert({ ...doc, items: first.map((i, n) => (n === 0 ? { ...i, speed: 1 } : i)) } as never);
+    expect(await migrateLibrary(db.docs)).toEqual({ marks: 0, clips: 0, playlists: 0 });
+    expect((await items(db))[0]!['speed']).toBe(1);
   });
 });
 
@@ -267,8 +326,8 @@ describe('playlists', () => {
     const ok = await app.inject({ method: 'POST', url: '/api/v1/playlists', payload: { groupId: 'g1', name: 'Highlights', items: [{ clipId: b.id }, { clipId: a.id, speed: 0.5 }] } });
     expect(ok.statusCode).toBe(201);
     expect(ok.json().items).toEqual([
-      { clipId: b.id, speed: 1, audioTracks: [true, true, false, false] },
-      { clipId: a.id, speed: 0.5, audioTracks: [true, true, false, false] },
+      { entryId: expect.any(String), enabled: true, clipId: b.id, audioTracks: [true, true, false, false] },
+      { entryId: expect.any(String), enabled: true, clipId: a.id, speed: 0.5, audioTracks: [true, true, false, false] },
     ]);
     expect(ok.json()).toMatchObject({ groupId: 'g1', autoPlay: false, endAction: 'freeze' });
     const missing = await app.inject({ method: 'POST', url: '/api/v1/playlists', payload: { groupId: 'g1', name: 'Bad', items: [{ clipId: 'clip:nope' }] } });
@@ -282,11 +341,11 @@ describe('playlists', () => {
     const res = await app.inject({ method: 'POST', url: '/api/v1/playlists', payload: { groupId: 'g1', name: 'P', autoPlay: true, endAction: 'loop', items } });
     expect(res.statusCode).toBe(201);
     expect(res.json()).toMatchObject({ autoPlay: true, endAction: 'loop' });
-    expect(res.json().items[0]).toEqual(items[0]);
-    expect(res.json().items[1]).toEqual({ clipId: a.id, speed: 1, audioTracks: [true, true, false, false] }); // no streamId: the clip's camera
+    expect(res.json().items[0]).toEqual({ ...items[0], entryId: expect.any(String), enabled: true });
+    expect(res.json().items[1]).toEqual({ entryId: expect.any(String), enabled: true, clipId: a.id, audioTracks: [true, true, false, false] }); // no streamId: the clip's camera; no speed: follows the clip
     const post = (payload: object) => app.inject({ method: 'POST', url: '/api/v1/playlists', payload });
     expect((await post({ name: 'No group' })).statusCode).toBe(400);
-    for (const speed of [0, 1.5]) expect((await post({ groupId: 'g1', name: 'x', items: [{ clipId: a.id, speed }] })).statusCode).toBe(400);
+    for (const speed of [0, 1.5, 0.75]) expect((await post({ groupId: 'g1', name: 'x', items: [{ clipId: a.id, speed }] })).statusCode).toBe(400);
     expect((await post({ groupId: 'g1', name: 'x', items: [{ clipId: a.id, audioTracks: [true] }] })).statusCode).toBe(400);
     const patched = await app.inject({ method: 'PATCH', url: `/api/v1/playlists/${res.json().id}`, payload: { groupId: 'g9', autoPlay: false } });
     expect(patched.json()).toMatchObject({ groupId: 'g1', autoPlay: false });
@@ -301,11 +360,46 @@ describe('playlists', () => {
     expect(res.statusCode).toBe(201);
     const copy = res.json();
     expect(copy.id).not.toBe(pl.id);
-    expect(copy).toMatchObject({ name: 'Copy', groupId: 'g1', endAction: 'live', items });
+    expect(copy).toMatchObject({ name: 'Copy', groupId: 'g1', endAction: 'live', items: [{ ...items[0], enabled: true }] });
     await app.inject({ method: 'PATCH', url: `/api/v1/playlists/${copy.id}`, payload: { items: [] } });
-    expect((await app.inject(`/api/v1/playlists/${pl.id}`)).json()).toMatchObject({ name: 'Original', items });
+    expect((await app.inject(`/api/v1/playlists/${pl.id}`)).json()).toMatchObject({ name: 'Original', items: [{ ...items[0], enabled: true }] });
     expect((await app.inject({ method: 'POST', url: '/api/v1/playlists/playlist:nope/copy', payload: { name: 'x' } })).statusCode).toBe(404);
     expect((await app.inject({ method: 'POST', url: `/api/v1/playlists/${a.id}/copy`, payload: { name: 'x' } })).statusCode).toBe(404);
+  });
+
+  it('gives an entry sent without an entryId a new one, keeps one that is sent, and defaults enabled to true (#95 points 1, 2)', async () => {
+    const app = await make();
+    const a = (await app.inject({ method: 'POST', url: '/api/v1/clips', payload: clipBody })).json();
+    const mk = await app.inject({ method: 'POST', url: '/api/v1/playlists', payload: { groupId: 'g1', name: 'P', items: [{ clipId: a.id }, { clipId: a.id, entryId: 'mine-1', enabled: false }] } });
+    const [x, y] = mk.json().items as { entryId: string; enabled: boolean }[];
+    expect(x!.entryId).toMatch(/^[0-9a-f-]{36}$/);
+    expect([x!.enabled, y!.entryId, y!.enabled]).toEqual([true, 'mine-1', false]);
+    // A save that sends the ids back keeps them (also after a reorder or an Undo); one without an id gets a new one.
+    const id = mk.json().id;
+    const res = await app.inject({ method: 'PATCH', url: `/api/v1/playlists/${id}`, payload: { items: [{ clipId: a.id, entryId: 'mine-1' }, { clipId: a.id, entryId: x!.entryId }, { clipId: a.id }] } });
+    const ids = (res.json().items as { entryId: string }[]).map((i) => i.entryId);
+    expect(ids.slice(0, 2)).toEqual(['mine-1', x!.entryId]);
+    expect(ids[2]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(res.json().items[0].enabled).toBe(true);
+    // The same id twice in one playlist is refused.
+    const dup = await app.inject({ method: 'PATCH', url: `/api/v1/playlists/${id}`, payload: { items: [{ clipId: a.id, entryId: 'same' }, { clipId: a.id, entryId: 'same' }] } });
+    expect(dup.statusCode).toBe(400);
+    // A copy keeps its entries' ids: they only have to be unique within the playlist.
+    const copy = (await app.inject({ method: 'POST', url: `/api/v1/playlists/${id}/copy`, payload: { name: 'C' } })).json();
+    expect((copy.items as { entryId: string }[]).map((i) => i.entryId)).toEqual(ids);
+  });
+
+  it('takes a speed of 1, 0.5 or 0.25 on a clip and on an entry, and answers 400 to any other (ADR-0015)', async () => {
+    const app = await make();
+    for (const speed of [1, 0.5, 0.25]) expect((await app.inject({ method: 'POST', url: '/api/v1/clips', payload: { ...clipBody, speed } })).json().speed).toBe(speed);
+    expect((await app.inject({ method: 'POST', url: '/api/v1/clips', payload: clipBody })).json().speed).toBe(1);
+    for (const speed of [0, 0.75, 2, 0.1]) expect((await app.inject({ method: 'POST', url: '/api/v1/clips', payload: { ...clipBody, speed } })).statusCode).toBe(400);
+    const c = (await app.inject({ method: 'POST', url: '/api/v1/clips', payload: clipBody })).json();
+    expect((await app.inject({ method: 'PATCH', url: `/api/v1/clips/${c.id}`, payload: { speed: 0.25 } })).json().speed).toBe(0.25);
+    expect((await app.inject({ method: 'PATCH', url: `/api/v1/clips/${c.id}`, payload: { speed: 0.6 } })).statusCode).toBe(400);
+    const post = (speed: number) => app.inject({ method: 'POST', url: '/api/v1/playlists', payload: { groupId: 'g1', name: 'P', items: [{ clipId: c.id, speed }] } });
+    expect((await post(0.5)).json().items[0].speed).toBe(0.5);
+    expect((await post(0.75)).statusCode).toBe(400);
   });
 
   it('reorders by patching the items', async () => {

@@ -662,7 +662,7 @@ describe('starting a replay from a set', () => {
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/api/flows/flow-1']);
   });
 
-  it('replaces the running flow, and the two flows of a replay from before ADR-0016, when it is started again', async () => {
+  it('replaces the running flow, and the two flows of a replay from before ADR-0019, when it is started again', async () => {
     const { strom, calls, created } = fakeStrom();
     const cam = (id: string, group: string) => ({ id, block_definition_id: 'builtin.media_player', properties: { group } });
     created.push({ id: 'old-pgm', blocks: [cam('cam1', 'studio-RS')] }, { id: 'old-prv', blocks: [cam('cam1', 'studio-RS-prv')] });
@@ -762,7 +762,7 @@ describe('starting a replay from a set', () => {
   });
 });
 
-describe('Take (ADR-0016, one switcher)', () => {
+describe('Take (ADR-0019, one switcher)', () => {
   const ready = { oscAccessToken: 'tok', startTiming: { timeoutMs: 300, pollMs: 2 } };
   async function running(opts: FakeOptions = {}) {
     const fake = fakeStrom(opts);

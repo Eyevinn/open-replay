@@ -171,7 +171,7 @@ async function probe(store: StoreReader, flowId: string): Promise<Probe> {
 /**
  * Checks every camera of a set, for a start (ADR-0006). A camera passes when it exists, holds video and has footage.
  * Cameras may differ in size: each camera is a player of its own, and a clip player that switches between them follows the
- * size of the one it shows (ADR-0015). The size is reported, not judged.
+ * size of the one it shows (ADR-0018). The size is reported, not judged.
  */
 export async function checkCameras(store: StoreReader, resolved: { cameras: Camera[]; problems: string[] }, now = Date.now()): Promise<SetReport> {
   const probes = await Promise.all(resolved.cameras.map(async (c): Promise<Probe | { error: 'not_found' | 'gateway_unreachable' }> => {

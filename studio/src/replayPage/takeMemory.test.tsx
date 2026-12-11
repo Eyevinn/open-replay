@@ -1,4 +1,4 @@
-// Take (ADR-0016): what the page holds per screen (the clip cued on a clip player, the edit of it) follows the GROUP.
+// Take (ADR-0019): what the page holds per screen (the clip cued on a clip player, the edit of it) follows the GROUP.
 // (Setup copied from prvClips.test.tsx.) Old: // #42: where a clip goes. A double-click loads it in PRV (PRV's own clip player), the Play button plays it on PGM, and a clip on
 // PRV never touches clip player A (the playlists). A fake client per screen: each test says which client got which command.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'

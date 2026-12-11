@@ -12,6 +12,6 @@ export function change(prev: ReplayStatus | null, next: ReplayStatus): 'stopped'
   if (!prev.running) return next.running ? 'started' : null
   if (!next.running) return 'stopped'
   if (next.flowId !== prev.flowId) return 'restarted'
-  // Someone else took (ADR-0016): the roles of the two groups changed under this page.
+  // Someone else took (ADR-0019): the roles of the two groups changed under this page.
   return next.onAir !== prev.onAir ? 'taken' : null
 }

@@ -55,7 +55,7 @@ export const clipInput = z.object({
   utcMs,
   tags: tagList.default([]),
   notes: z.string().max(2000).optional(),
-  /** Audio on or off when the clip is played on its own, outside a playlist (ADR-0015). Clips saved before it have it on. */
+  /** Audio on or off when the clip is played on its own, outside a playlist (ADR-0018). Clips saved before it have it on. */
   audio: z.boolean().default(true),
 });
 
@@ -65,7 +65,7 @@ export const playlistItem = z.object({
   streamId: z.string().min(1).max(100).optional(),
   /** A fraction of real time. Its own: not taken from the clip or the fader. */
   speed: z.number().gt(0).lte(1).default(1),
-  /** Audio on or off for this entry (ADR-0015). It replaces the four "Track" switches. */
+  /** Audio on or off for this entry (ADR-0018). It replaces the four "Track" switches. */
   audio: z.boolean().default(true),
 });
 

@@ -106,7 +106,7 @@ describe('playing a playlist', () => {
     expect(cues.filter((c) => c['cmd'] === 'cue_next').map((c) => c['speed'])).toEqual([0.25, 1]);
   });
 
-  it('plays each entry with its own audio switch (ADR-0015)', async () => {
+  it('plays each entry with its own audio switch (ADR-0018)', async () => {
     const { a, b } = await library();
     const pl = (await post('/playlists', { groupId: 'g1', name: 'Audio', autoPlay: true, items: [{ clipId: a, audio: false }, { clipId: b }, { clipId: a, audio: false }] })).json().id;
     await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: pl } });
@@ -614,7 +614,7 @@ describe('cue a clip with program: the player goes on air held on the first fram
   });
 });
 
-describe('the PRV screen is the other group of the one flow (ADR-0016)', () => {
+describe('the PRV screen is the other group of the one flow (ADR-0019)', () => {
   beforeEach(async () => {
     await setup(true);
     for (const g of ['studio-g1-prv', 'studio-g1-prv-a']) mock.addGroup('f1', g);

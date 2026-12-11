@@ -87,7 +87,7 @@ export interface Clip {
   tags: string[]
   /** When the server stored the clip (ISO 8601); a clip not yet answered has the browser's time. Orders clips with the same In (#57). Absent only in old fixtures. */
   createdAt?: string
-  /** Audio on or off when the clip is played on its own, outside a playlist (ADR-0015). Absent (old fixtures) means on. */
+  /** Audio on or off when the clip is played on its own, outside a playlist (ADR-0018). Absent (old fixtures) means on. */
   audio?: boolean
 }
 
@@ -97,7 +97,7 @@ export interface PlaylistItem {
   streamId?: string
   /** A fraction of real time, 1 (100 %) by default. Its own: there is no control for it yet (ADR-0004). */
   speed: number
-  /** Audio on or off for this entry, on by default (ADR-0015). It replaces the four Track switches. */
+  /** Audio on or off for this entry, on by default (ADR-0018). It replaces the four Track switches. */
   audio: boolean
 }
 

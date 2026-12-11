@@ -802,7 +802,7 @@ describe('rows', () => {
     expect(rows()[0]!.querySelector('.n')!.getAttribute('title')).toBe('Double-click to rename')
     expect(rows()[0]!.querySelector('.more')!.getAttribute('title')).toBe('Take out of the playlist')
     expect(rows()[0]!.querySelector('[data-icon="grip"]')).toBeTruthy()
-    expect(rows()[0]!.querySelectorAll('.trks > .ck')).toHaveLength(1) // one audio switch per entry (ADR-0015)
+    expect(rows()[0]!.querySelectorAll('.trks > .ck')).toHaveLength(1) // one audio switch per entry (ADR-0018)
     const ck = rows()[0]!.querySelector('.ck')!
     expect([ck.getAttribute('role'), ck.getAttribute('aria-label'), ck.getAttribute('aria-checked'), ck.getAttribute('title')]).toEqual(['checkbox', 'Audio', 'true', 'Audio on: click to turn off'])
     expect(rows()[0]!.querySelector('.c .angbtn')!.getAttribute('title')).toBe('Camera 1: pick the angle')

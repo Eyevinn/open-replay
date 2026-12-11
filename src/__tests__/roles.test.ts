@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Db } from '../db/index.js';
 import { otherSide, readOnAir, resolveRoles, resolveScreen, screenIdOfSide, screenOfId, screenOfSide, sideOfScreen } from '../lib/roles.js';
 
-describe('screen to group (ADR-0016)', () => {
+describe('screen to group (ADR-0019)', () => {
   it('maps the PGM screen to the group on air and the PRV screen to the other', () => {
     expect(resolveScreen('rs-1', 'a')).toEqual({ base: 'rs-1', screen: 'pgm', side: 'a', groupId: 'rs-1', onAir: 'a' });
     expect(resolveScreen('rs-1-prv', 'a')).toEqual({ base: 'rs-1', screen: 'prv', side: 'b', groupId: 'rs-1-prv', onAir: 'a' });

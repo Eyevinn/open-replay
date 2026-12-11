@@ -4,7 +4,7 @@ import type { ReplaySetDoc } from '../db/replay-set-types.js';
 import { baseGroupOf, groupIdOfSide, isPrvGroup, type Screen, type Side } from './replay-flow.js';
 
 /**
- * PGM and PRV are roles, not groups (ADR-0016). A replay has two physical groups, `a` and `b`, and `onAir` says which one is PGM. The Studio
+ * PGM and PRV are roles, not groups (ADR-0019). A replay has two physical groups, `a` and `b`, and `onAir` says which one is PGM. The Studio
  * and every route keep addressing the screens: `<id>` is the PGM screen, `<id>-prv` the PRV screen. This module is the one place that maps a
  * screen to the group that holds the role, and back. A Take flips `onAir`.
  */

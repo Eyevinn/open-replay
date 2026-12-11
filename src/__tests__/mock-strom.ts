@@ -96,7 +96,7 @@ export class MockStrom {
   /** The sockets open on `/api/ws`, and the `authorization` header each connect carried, in order. */
   readonly eventSockets = new Set<WebSocket>();
   readonly eventAuth: string[] = [];
-  /** The flows `/api/flows` lists with a `meter_pgm` block, as a replay flow built since ADR-0015 has. */
+  /** The flows `/api/flows` lists with a `meter_pgm` block, as a replay flow built since ADR-0018 has. */
   readonly meterFlows = new Set<string>();
 
   constructor(opts: MockOptions = {}) {
@@ -192,7 +192,7 @@ export class MockStrom {
       const flows = new Map<string, { id: string; gst_state: string; blocks: unknown[] }>();
       for (const g of this.groups.values()) {
         const f = flows.get(g.flowId) ?? { id: g.flowId, gst_state: this.flowState, blocks: [] as unknown[] };
-        // A flow is one flow with two groups (ADR-0016): group `studio-x` is a, `studio-x-prv` is b, and each has `-a` appended for its clip player.
+        // A flow is one flow with two groups (ADR-0019): group `studio-x` is a, `studio-x-prv` is b, and each has `-a` appended for its clip player.
         const clip = /-a$/.test(g.name);
         const side = /-prv(-a)?$/.test(g.name) ? 'b' : 'a';
         f.blocks.push({ id: clip ? `clip${side}` : `cam${side}1`, block_definition_id: 'builtin.media_player', properties: { group: g.name, mode: 'timeline', ...(clip ? {} : { source: 'tams+https://gw.test/flows/cam-flow-1' }) } });
@@ -246,7 +246,7 @@ export class MockStrom {
       let text = '';
       for await (const chunk of req) text += chunk;
       const cmd = JSON.parse(text) as Record<string, unknown>;
-      // `audio` (ADR-0015, not final) is kept apart, so the tests of the transport commands read as they did.
+      // `audio` (ADR-0018, not final) is kept apart, so the tests of the transport commands read as they did.
       (cmd['cmd'] === 'audio' ? this.audioCommands : this.commands).push(cmd);
       const refused = this.apply(g, cmd);
       return refused ? send(refused.status, { error: refused.error, message: refused.message }) : send(200, this.state(g));
@@ -345,7 +345,7 @@ export class MockStrom {
         this.halt(g);
         g.current = null;
         return null;
-      case 'audio': // ADR-0015, not final: recorded in `commands`, nothing else is simulated
+      case 'audio': // ADR-0018, not final: recorded in `commands`, nothing else is simulated
         return typeof cmd['on'] === 'boolean' ? null : { status: 400, error: 'invalid', message: 'on is required' };
       case 'follow': // the cameras group takes the clip group's playhead (recorded: nothing else is simulated)
       case 'unfollow':

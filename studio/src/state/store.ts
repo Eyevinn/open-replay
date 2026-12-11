@@ -567,11 +567,11 @@ export const actions = {
   setItemCamera(playlistId: string, index: number, streamId: string) {
     editItems(playlistId, (items) => (items[index] && items[index]!.streamId !== streamId ? items.map((it, i) => (i === index ? { ...it, streamId } : it)) : items))
   },
-  /** The audio switch of one entry (ADR-0015). */
+  /** The audio switch of one entry (ADR-0018). */
   setItemAudio(playlistId: string, index: number, on: boolean) {
     editItems(playlistId, (items) => items.map((it, i) => (i === index && it.audio !== on ? { ...it, audio: on } : it)))
   },
-  /** The audio switch of a clip, used when it is played on its own (ADR-0015): shows at once, then the API is told. */
+  /** The audio switch of a clip, used when it is played on its own (ADR-0018): shows at once, then the API is told. */
   setClipAudio(clipId: string, on: boolean) {
     const cur = data.clips.find((c) => c.id === clipId)
     if (!cur || (cur.audio ?? true) === on) return

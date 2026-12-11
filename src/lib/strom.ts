@@ -60,7 +60,7 @@ export class StromClient {
 }
 
 /**
- * The replay command that turns a clip player's audio on or off (ADR-0015). NOT final: the Strom side is being built, so
+ * The replay command that turns a clip player's audio on or off (ADR-0018). NOT final: the Strom side is being built, so
  * this one line is where the JSON is decided.
  */
 export const replayAudioCommand = (on: boolean): Record<string, unknown> => ({ cmd: 'audio', on });

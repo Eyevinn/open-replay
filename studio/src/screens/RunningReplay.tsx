@@ -33,12 +33,12 @@ export function RunningReplay({ groupId, title, panel, status, fallback, onStatu
 }
 
 /**
- * The replay's four connections (ADR-0016), one per PHYSICAL group: the cameras of group a and of group b, and the clip player of each. They are
+ * The replay's four connections (ADR-0019), one per PHYSICAL group: the cameras of group a and of group b, and the clip player of each. They are
  * made from the groups' own ids and live as long as the replay, so a Take (which only swaps which group each screen shows) creates, closes and
  * reconnects nothing, and the group that becomes PGM or PRV already has its view. A screen picks its group's connections by its `side`.
  */
 function usePhysicalClients(pgm: FlowStatus, prv: FlowStatus) {
-  // A status without sides (a backend from before ADR-0016) has none to tell the groups apart by: PGM's flow is a, PRV's is b, as it always was.
+  // A status without sides (a backend from before ADR-0019) has none to tell the groups apart by: PGM's flow is a, PRV's is b, as it always was.
   const distinct = pgm.side !== prv.side
   const sideOf = { pgm: distinct ? pgm.side : 'a', prv: distinct ? prv.side : 'b' } as Record<'pgm' | 'prv', Side>
   const flows: Record<Side, FlowStatus> = { a: sideOf.pgm === 'a' ? pgm : prv, b: sideOf.pgm === 'b' ? pgm : prv }
@@ -74,7 +74,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   const prvStatus = status.prv!
   const prvGroupId = prvGroupOf(groupId)
   const [mixers, setMixers] = useMixerPoll(groupId, status)
-  // Take (ADR-0016): the API swaps program and preview of the one switcher and the roles; the status is read again, so each screen shows the group that holds its role now.
+  // Take (ADR-0019): the API swaps program and preview of the one switcher and the roles; the status is read again, so each screen shows the group that holds its role now.
   // The program and preview videos are the switcher's two outputs and the strip is one stream: they keep their connections. Only the controllers and the strip's cameras follow the new groups.
   const [taking, setTaking] = useState(false)
   // The button comes back after a failure, and after 12 s whatever happens, with the error shown (guardedTake).
@@ -108,7 +108,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   const { client, programClient } = pgm
   const view = useReplayView(client)
   const prvView = useReplayView(prv.client)
-  // The program meters (ADR-0015): one feed for PGM and PRV, opened again when the replay is started again (new flows).
+  // The program meters (ADR-0018): one feed for PGM and PRV, opened again when the replay is started again (new flows).
   const meterFrame = useProgramMeters(groupId, `${status.flowId}|${prvStatus.flowId}`)
   // The camera selected now is the one on program; the cameras are the running replay's own, in mixer input order (ADR-0006).
   const { outputs } = useData()

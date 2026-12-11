@@ -52,7 +52,7 @@ type Found = { flow: StromFlow; flowId: string; group: string; input: number; ro
 /**
  * Play a playlist, or cue one clip, on a clip player of a group's replay flow.
  *
- * Each group of the replay flow has one clip player (ADR-0016). A route takes the id of a screen (`<id>` is PGM, `<id>-prv` is PRV); the screen is mapped to the group
+ * Each group of the replay flow has one clip player (ADR-0019). A route takes the id of a screen (`<id>` is PGM, `<id>-prv` is PRV); the screen is mapped to the group
  * that holds the role now. A runner belongs to the physical group: after a Take it keeps running there, and the screen it is on is the other one.
  * The runners live in memory: a restart of this API forgets them, and the player keeps playing what it has queued.
  */
@@ -335,7 +335,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: req.body.endAction, client_ref: `clip-${req.body.clipId}` });
         // The player shows its old source until the new one is decoded: cut to it and play only then, so the clip starts on its first frame.
         await link.settle();
-        // The clip's own audio switch (ADR-0015). Best effort: a Strom without the command still plays the clip.
+        // The clip's own audio switch (ADR-0018). Best effort: a Strom without the command still plays the clip.
         await link.setAudio(clip['audio'] !== false).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not switch the clip player\'s audio'));
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.

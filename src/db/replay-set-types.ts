@@ -85,7 +85,7 @@ export const replaySetSchema = z.object({
   outputUri: z.string().optional(),
   saved: z.boolean(),
   running: runningSchema.optional(),
-  /** The group on air (ADR-0016): PGM is this group, PRV the other. `a` for a set that has never had a Take. */
+  /** The group on air (ADR-0019): PGM is this group, PRV the other. `a` for a set that has never had a Take. */
   onAir: z.enum(['a', 'b']),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -107,7 +107,7 @@ export interface ReplaySetDoc {
   /** Absent: no output kept. */
   outputUri?: string;
   running?: z.infer<typeof runningSchema>;
-  /** Absent on a set from before ADR-0016: `a`. */
+  /** Absent on a set from before ADR-0019: `a`. */
   onAir?: 'a' | 'b';
   createdAt: string;
   updatedAt: string;

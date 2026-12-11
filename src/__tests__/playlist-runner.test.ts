@@ -67,7 +67,7 @@ describe('playlist runner against the mock Strom', () => {
     expect(mock.commands[0]).toMatchObject({ cmd: 'cue', source: items[0]!.source, end_action: 'freeze' });
   });
 
-  it('sends each entry\'s audio switch as the entry starts (ADR-0015), and keeps playing when Strom refuses the command', async () => {
+  it('sends each entry\'s audio switch as the entry starts (ADR-0018), and keeps playing when Strom refuses the command', async () => {
     const runner = new PlaylistRunner(link(), items, { pollMs: 0 });
     await runner.start();
     await until(() => runner.status().state === 'finished');

@@ -69,9 +69,9 @@ export interface ViewerProps {
   clipping?: ClippingCtl
   /** The screens (`#viewer`) are hidden (#46); the timeline and transport stay. */
   hideScreens?: boolean
-  /** Take (ADR-0016): swaps PGM and PRV. The button is under the two screens, and only while both are on view. */
+  /** Take (ADR-0019): swaps PGM and PRV. The button is under the two screens, and only while both are on view. */
   take?: { run: () => unknown; busy: boolean }
-  /** The program level meters (ADR-0015): the latest level of PGM and PRV from the API's feed, and whether each is silent by design (not at 1x forward, where audio plays only). Left out: empty meters. */
+  /** The program level meters (ADR-0018): the latest level of PGM and PRV from the API's feed, and whether each is silent by design (not at 1x forward, where audio plays only). Left out: empty meters. */
   meters?: { frame: MeterFrame; muted: Record<ScreenId, boolean> }
   /** What the timeline and transport follow: the active screen's player (#41). Without it they follow `client` and `view`. */
   driven?: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; resumeSpeed: number; setResumeSpeed: (factor: number) => void; marks?: MarksCtl; clipping?: ClippingCtl }

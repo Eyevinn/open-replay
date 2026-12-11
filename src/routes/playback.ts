@@ -55,7 +55,7 @@ const playbackSchema = z.discriminatedUnion('running', [
     programPath: z.string(),
     /** The ONE strip of the flow, as one WHEP video: the cameras of the group the Studio views side by side, 1 or 2 rows (which group is moved with `PUT /replay-sets/:id/strip`). The same path for both screens. `tiles` are the rectangles of the cameras in it, in pixels of the strip, to turn a click into a camera. Null when the flow has none (it is of an older layout). */
     strip: stripSchema.nullable(),
-    /** The group on air (ADR-0016): PGM is this one, PRV the other. */
+    /** The group on air (ADR-0019): PGM is this one, PRV the other. */
     onAir: z.enum(['a', 'b']),
     /** The group this screen shows now (`strip`, `mixer`, `group` and the clip player are that group's). */
     side: z.enum(['a', 'b']),
@@ -71,7 +71,7 @@ const playbackSchema = z.discriminatedUnion('running', [
     liveMarginMs: z.number().int().nullable(),
     /** The SRT address the program goes to. */
     srtUri: z.string().nullable(),
-    /** True for a replay started before it had source and program video, or before a replay was one flow with two groups (ADR-0016): it has to be started again. */
+    /** True for a replay started before it had source and program video, or before a replay was one flow with two groups (ADR-0019): it has to be started again. */
     outdated: z.boolean(),
   }),
 ]);
@@ -244,7 +244,7 @@ async function stripOf(strom: StromClient, flow: StromFlow, base: string): Promi
 }
 
 /**
- * The status of one screen of a replay (ADR-0016). The flow is one, with two groups; `roles` says which group the screen shows now, and the
+ * The status of one screen of a replay (ADR-0019). The flow is one, with two groups; `roles` says which group the screen shows now, and the
  * group, strip, mixer and clip player in the answer are that group's. The program and preview videos are the buses', so they are the same
  * whichever group is on air.
  */
@@ -277,7 +277,7 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, roles: 
     clipPlayers,
     liveMarginMs: liveMarginMs ?? null,
     srtUri: typeof srt === 'string' ? srt : null,
-    // A flow from before the strip switcher, or from before a replay was one flow with two groups (ADR-0016), has to be started again.
+    // A flow from before the strip switcher, or from before a replay was one flow with two groups (ADR-0019), has to be started again.
     outdated: players.length > 0 && (!current || strip === null || !hasProgram),
   };
 }
@@ -334,7 +334,7 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
   });
 
   r.delete('/groups/:groupId/playback', {
-    schema: { tags: ['playback'], description: 'Stop the replay of a group and remove its flow (and the second flow of a replay started before ADR-0016, when it has one).', params, response: { 200: playbackSchema, 502: error, 503: error } },
+    schema: { tags: ['playback'], description: 'Stop the replay of a group and remove its flow (and the second flow of a replay started before ADR-0019, when it has one).', params, response: { 200: playbackSchema, 502: error, 503: error } },
   }, async (req, reply) => {
     if (!strom) return reply.code(503).send({ error: notReady });
     try {
@@ -355,7 +355,7 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
   r.put('/groups/:groupId/playback/program', {
     schema: {
       tags: ['playback'],
-      description: "Cut a source of a screen's group straight to that screen's bus of the one switcher: PGM's `program`, PRV's `preview`. `<id>` addresses the PGM screen and `<id>-prv` the PRV screen; each is mapped to the group that holds the role now (ADR-0016), and the group-local source to the switcher's input by the group's offset (`switcher.ts`).",
+      description: "Cut a source of a screen's group straight to that screen's bus of the one switcher: PGM's `program`, PRV's `preview`. `<id>` addresses the PGM screen and `<id>-prv` the PRV screen; each is mapped to the group that holds the role now (ADR-0019), and the group-local source to the switcher's input by the group's offset (`switcher.ts`).",
       params, body: z.object({ source: z.number().int().min(0) }),
       response: { 200: mixerSchema, 404: error, 409: error, 502: error, 503: error },
     },
@@ -391,7 +391,7 @@ export interface StartRequest {
   srtUri?: string;
   /** How far behind the live edge the replay plays, in ms; the backend's default when absent. */
   liveMarginMs?: number;
-  /** The group on air to start with (ADR-0016); `a` when absent. */
+  /** The group on air to start with (ADR-0019); `a` when absent. */
   onAir?: Side;
   /** How long to wait for the flow to play and the switcher to take its values; the defaults when absent. */
   timing?: Timing;
@@ -400,7 +400,7 @@ export interface StartRequest {
 }
 
 /**
- * Builds and starts the replay flow of a group, replacing the one that runs (or the two of a replay from before ADR-0016): one flow with two
+ * Builds and starts the replay flow of a group, replacing the one that runs (or the two of a replay from before ADR-0019): one flow with two
  * groups, both put on the live edge once ready. Waits until the flow plays, then sets the switcher (program on the group on air's first camera, preview on the other group's, the strip on the group on air)
  * in one call and reads it back. When any step fails the flow is removed: there is no half-started replay.
  * Throws when Strom cannot be reached or refuses; answers the flow id and the status of the PGM screen.

@@ -60,13 +60,13 @@ export const replaySetsApi = {
 }
 
 /**
- * Take (ADR-0016): swap what is on PGM and what is on PRV. A cut: the one switcher's program and preview are swapped in one call, nothing is re-cued.
+ * Take (ADR-0019): swap what is on PGM and what is on PRV. A cut: the one switcher's program and preview are swapped in one call, nothing is re-cued.
  * Answers the group on air after the swap; the caller reads the replay's status again.
  */
 export const takeReplay = (setId: string) => api<{ onAir: 'a' | 'b'; roles: { pgm: 'a' | 'b'; prv: 'a' | 'b' } }>(`/replay-sets/${encodeURIComponent(setId)}/take`, { method: 'POST' })
 
 /**
- * Move the replay's ONE strip (the cameras shown as tiles) to the group that holds a screen's role now (ADR-0016). The strip video is the same stream;
+ * Move the replay's ONE strip (the cameras shown as tiles) to the group that holds a screen's role now (ADR-0019). The strip video is the same stream;
  * only its cameras change. Called when the active screen changes and after a Take.
  */
 export const STRIP_LIMIT_MS = 10_000

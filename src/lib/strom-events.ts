@@ -101,7 +101,7 @@ export function programLevel(event: StromEvent, flowId: string, meterBlock: stri
 }
 
 /**
- * The meters of a replay as a feed (ADR-0016): the replay is one flow, and the program output's `meter_pgm` and the preview output's `meter_prv` report
+ * The meters of a replay as a feed (ADR-0019): the replay is one flow, and the program output's `meter_pgm` and the preview output's `meter_prv` report
  * as the two screens. Each `MeterData` of those blocks in the flow (and no other flow, so only the flow this API built) is kept, and `onFrame`
  * gets the latest of each about 15 times a second, only while something changed. `screens` says which meters the flow has. Returns the function that stops the feed.
  */

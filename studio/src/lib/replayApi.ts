@@ -47,11 +47,11 @@ export interface ClipPlayerInput {
   label: string
 }
 
-/** One of a replay's two physical groups in its one Strom flow (ADR-0016). Which of them is on air (PGM) is a role. */
+/** One of a replay's two physical groups in its one Strom flow (ADR-0019). Which of them is on air (PGM) is a role. */
 export type Side = 'a' | 'b'
 
 /**
- * One of a replay's two screens (ADR-0016): PGM, which goes to air, and PRV, a second replay of the same cameras to find
+ * One of a replay's two screens (ADR-0019): PGM, which goes to air, and PRV, a second replay of the same cameras to find
  * and prepare a moment on. The replay is one Strom flow with two groups; the backend maps each screen to the group that holds
  * the role now (`side`), so everything here is that group's: its cameras and clip player with their own time, its mixer
  * and its strip of sources. The program video is the program bus's for PGM and the preview bus's for PRV: it does not change on a Take.

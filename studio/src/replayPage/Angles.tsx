@@ -10,7 +10,7 @@ import { usePageKeys, type KeyMap } from './pageKeys'
 import './angles.css'
 
 export interface AnglesProps {
-  /** The id that addresses the screen this strip is under: the replay's for PGM, `prvGroupOf` of it for PRV (ADR-0013). The backend maps it to the group that holds the role (ADR-0016). */
+  /** The id that addresses the screen this strip is under: the replay's for PGM, `prvGroupOf` of it for PRV (ADR-0013). The backend maps it to the group that holds the role (ADR-0019). */
   groupId: string
   /** The flow's cameras, in strip order. */
   sources: ReplaySource[]
@@ -36,7 +36,7 @@ export interface AnglesProps {
 }
 
 /** The Angles strip (#6): the one video of the cameras of the active screen's group side by side, a clickable tile over each camera, the one on program outlined in teal. */
-/** The level of the camera at `index` in a group's levels: its player block is `cam<n>` in an old flow, `cama<n>` or `camb<n>` in the one flow with two groups (ADR-0016); a group's view holds only its own. */
+/** The level of the camera at `index` in a group's levels: its player block is `cam<n>` in an old flow, `cama<n>` or `camb<n>` in the one flow with two groups (ADR-0019); a group's view holds only its own. */
 const levelOf = (levels: Record<string, { peak: number[] }> | undefined, index: number) => levels?.[`cam${index + 1}`] ?? levels?.[`cama${index + 1}`] ?? levels?.[`camb${index + 1}`]
 
 export function Angles({ groupId, sources, strip, program, onProgram, sticky = NO_STICKY, screen = 'pgm', fill = false, moving = false, levels }: AnglesProps) {

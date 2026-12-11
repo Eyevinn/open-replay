@@ -30,7 +30,7 @@ describe('parseTimerange', () => {
   });
 });
 
-describe('buildReplayFlow (ADR-0016: one flow, two groups, ONE switcher)', () => {
+describe('buildReplayFlow (ADR-0019: one flow, two groups, ONE switcher)', () => {
   const members = [{ streamId: 'abc', label: 'Cam 1' }, { streamId: 'def', label: 'Cam 2' }];
   const req = { groupId: 'g-5696da24', name: 'Second replay', srtUri: 'srt://127.0.0.1:5031?mode=caller', members };
   const flow = buildReplayFlow(req, osc('tams.example'));
@@ -101,7 +101,7 @@ describe('buildReplayFlow (ADR-0016: one flow, two groups, ONE switcher)', () =>
     expect(new Set(['pgm', 'prv', 'strip'].map((k) => endpointOf('g-5696da24', k as 'pgm'))).size).toBe(3);
     expect(endpointOf('g-5696da24-prv', 'pgm')).toBe(endpointOf('g-5696da24', 'pgm'));
   });
-  it('carries the audio of each bus out of its audio out, through its level meter, to its own encoders (ADR-0015)', () => {
+  it('carries the audio of each bus out of its audio out, through its level meter, to its own encoders (ADR-0018)', () => {
     expect(links).toEqual(expect.arrayContaining([
       'sw:audio_pgm_out>meter_pgm:audio_in', 'meter_pgm:audio_out>aenc_pgm:audio_in', 'aenc_pgm:encoded_out>whep_pgm:audio_in',
       'meter_pgm:audio_out>aenc_air:audio_in', 'aenc_air:encoded_out>srt_air:audio_in_0',
@@ -309,7 +309,7 @@ describe('the groups that are running', () => {
     const flows = [
       { id: 'f1', blocks: [cam('cama1', 'studio-rs-1'), cam('cama2', 'studio-rs-1'), cam('clipa', 'studio-rs-1-a'), cam('camb1', 'studio-rs-1-prv'), cam('camb2', 'studio-rs-1-prv'), cam('clipb', 'studio-rs-1-prv-a')] },
       { id: 'f2', blocks: [cam('cam1', 'studio-rs-2')] },
-      { id: 'f2p', blocks: [cam('cam1', 'studio-rs-2-prv'), cam('clipA', 'studio-rs-2-prv-a')] }, // a PRV flow from before ADR-0016
+      { id: 'f2p', blocks: [cam('cam1', 'studio-rs-2-prv'), cam('clipA', 'studio-rs-2-prv-a')] }, // a PRV flow from before ADR-0019
       { id: 'f3', blocks: [{ id: 'mixer', block_definition_id: 'builtin.vision_mixer', properties: {} }] },
     ];
     globalThis.fetch = (async () => new Response(JSON.stringify({ flows }), { status: 200 })) as unknown as typeof fetch;

@@ -1,4 +1,4 @@
-// ADR-0016: connections belong to the physical groups, not the screens. A Take only re-points which group each screen shows, so no client is
+// ADR-0019: connections belong to the physical groups, not the screens. A Take only re-points which group each screen shows, so no client is
 // made, closed or reconnected, and the screen that takes a group over reads its view in the same render (no unknown state, no flicker).
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

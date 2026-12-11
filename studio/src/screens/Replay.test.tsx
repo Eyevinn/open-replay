@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { running, apiVersion, saved } = vi.hoisted(() => {
-  // A replay is one flow with two groups (ADR-0016): the PGM screen's status, with the PRV screen's under `prv`.
+  // A replay is one flow with two groups (ADR-0019): the PGM screen's status, with the PRV screen's under `prv`.
   const flow = {
     stromUrl: 'http://api.test/strom',
     flowId: 'f1',
@@ -246,7 +246,7 @@ describe('the output of a stopped replay', () => {
   })
 })
 
-describe('the strip follows the active screen (ADR-0016)', () => {
+describe('the strip follows the active screen (ADR-0019)', () => {
   it('asks the API to move the one strip to the screen on view, on opening and after a Take', async () => {
     vi.mocked(replayStatus).mockResolvedValue(running)
     vi.mocked(moveStrip).mockClear()
@@ -262,7 +262,7 @@ describe('the strip follows the active screen (ADR-0016)', () => {
   })
 })
 
-describe('Take (ADR-0016)', () => {
+describe('Take (ADR-0019)', () => {
   const swapped = { ...running, onAir: 'b' as const, side: 'b' as const, group: 'g1-prv', prv: { ...running.prv, onAir: 'b' as const, side: 'a' as const, group: 'g1' } }
   // Braces: a hook that returns a function has it called as its cleanup.
   beforeEach(() => {

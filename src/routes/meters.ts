@@ -10,8 +10,8 @@ import { flowOf, listFlows, type StromFlow } from './playback.js';
 const hasMeter = (flow: StromFlow, screen: Screen) => !!flow.blocks?.some((b) => b.id === meterOf(screen) && b.block_definition_id === 'builtin.meter');
 
 /**
- * The level meters of a replay, for the Studio: the program bus's `meter_pgm` as PGM and the preview bus's `meter_prv` as PRV (ADR-0015,
- * ADR-0016) as server-sent events. They follow the buses, which a Take does not change. The API reads Strom's event stream with its own key and forwards only the meters of this replay's flow.
+ * The level meters of a replay, for the Studio: the program bus's `meter_pgm` as PGM and the preview bus's `meter_prv` as PRV (ADR-0018,
+ * ADR-0019) as server-sent events. They follow the buses, which a Take does not change. The API reads Strom's event stream with its own key and forwards only the meters of this replay's flow.
  */
 export async function meterRoutes(app: FastifyInstance, opts: { services: Services }) {
   const r = app.withTypeProvider<ZodTypeProvider>();

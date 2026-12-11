@@ -50,7 +50,7 @@ export interface ReplaySession {
  * The replay page of a running group: the header and five empty panels, filling the window (#1).
  * Later issues fill the panels. Every style is under `.rp`, so Studio's global rules stay out and the page's stay in.
  */
-/** Audio plays only at 1x forward (ADR-0015): at any other known speed a program is silent by design. An unknown speed says nothing. */
+/** Audio plays only at 1x forward (ADR-0018): at any other known speed a program is silent by design. An unknown speed says nothing. */
 const isMuted = (speed: number | null) => speed !== null && speed !== 1
 
 export function ReplayPage({
@@ -126,7 +126,7 @@ export function ReplayPage({
   /** A popped-out window (#47): only this panel, under a small header with its panel name and a PRV / PGM switch. No rail, no zoom, nothing saved. */
   panel?: PanelId
   /**
-   * Take (ADR-0016): swap PGM and PRV. `run` calls the API and reads the status again, `busy` while it does, `onAir` is the group on air:
+   * Take (ADR-0019): swap PGM and PRV. `run` calls the API and reads the status again, `busy` while it does, `onAir` is the group on air:
    * when it changes the screens show the other groups, and what the page remembers per screen (the clip held on each) goes with them.
    * Without it there is no Take button and no T key (the replay has no PRV).
    */
@@ -176,7 +176,7 @@ export function ReplayPage({
   const outputSettings = useOutputSettings(view.grid.outputFrameNs)
   const secondsAfter = Math.min(10, outputSettings.seconds) // what a single clip runs past its Out (the Output panel's setting); the API takes up to 10 s
   const drive = players.active
-  // The strip follows the active screen: move it when the screen changes, and after a Take, which moves the roles (ADR-0016). Only the last request counts.
+  // The strip follows the active screen: move it when the screen changes, and after a Take, which moves the roles (ADR-0019). Only the last request counts.
   const [stripMoving, setStripMoving] = useState(false)
   const stripAsk = useRef(0)
   useEffect(() => {
@@ -402,7 +402,7 @@ export function ReplayPage({
           recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true, keepPosition: true, endAction, secondsAfter }),
         })
       : undefined
-  // ONE strip video (ADR-0016, one switcher): the same stream under whichever screen is active. The backend moves it to the cameras of the group that holds the
+  // ONE strip video (ADR-0019, one switcher): the same stream under whichever screen is active. The backend moves it to the cameras of the group that holds the
   // active screen's role (`onStrip`, below), and the tiles and the outline are the active screen's: its group, its program. The one <Angles> stays mounted,
   // so switching screens or a Take never reconnects the video.
   const stripAngles = drive.screen === 'prv' && prvAngles ? prvAngles : angles

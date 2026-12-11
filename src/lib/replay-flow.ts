@@ -3,7 +3,7 @@ import { SW, switcherInput } from './switcher.js';
 
 export { SW };
 
-/** The two groups of a replay flow (ADR-0016): `a` is the group named `studio-<id>`, `b` the one named `studio-<id>-prv`. Which of them is on air (PGM) is a role, kept by `onAir`. */
+/** The two groups of a replay flow (ADR-0019): `a` is the group named `studio-<id>`, `b` the one named `studio-<id>-prv`. Which of them is on air (PGM) is a role, kept by `onAir`. */
 export type Side = 'a' | 'b';
 export const SIDES: Side[] = ['a', 'b'];
 
@@ -18,7 +18,7 @@ export interface PlaybackRequest {
   /** Where the program goes, an SRT address such as srt://127.0.0.1:5031?mode=caller. Without one the flow has no SRT output and no encoder for it. */
   srtUri?: string;
   members: PlaybackMember[];
-  /** The group on air to start with (ADR-0016): the switcher's program starts on its first camera, preview on the other group's. `a` when left out. */
+  /** The group on air to start with (ADR-0019): the switcher's program starts on its first camera, preview on the other group's. `a` when left out. */
   onAir?: Side;
   /** The live margin in ms. The clip players carry it too, so a group that goes live through its clip player keeps the cameras' margin (else Strom computes its own, about 600 ms less than 1500). */
   liveMarginMs?: number;
@@ -28,7 +28,7 @@ export interface PlaybackRequest {
 export const replayGroupOf = (groupId: string) => `studio-${groupId}`;
 
 /**
- * A replay is ONE Strom flow with two groups, `a` and `b` (ADR-0016). The groups keep the names the two flows had under ADR-0013: group `a`
+ * A replay is ONE Strom flow with two groups, `a` and `b` (ADR-0019). The groups keep the names the two flows had under ADR-0013: group `a`
  * is the replay group `studio-<id>`, group `b` is `studio-<id>-prv`. They are physical; PGM and PRV are roles (see `roles.ts`).
  * Every route still takes the PGM screen's id (`<id>`) or the PRV screen's (`<id>-prv`); the backend maps each to the group that holds the role.
  */
@@ -41,7 +41,7 @@ export const baseGroupOf = (groupId: string) => (isPrvGroup(groupId) ? groupId.s
 export const groupIdOfSide = (baseId: string, side: Side) => (side === 'a' ? baseId : prvGroupOf(baseId));
 
 /**
- * Each group has one clip player (ADR-0014, amended by ADR-0016): it plays clips and playlists in a replay group of its own, and its queue
+ * Each group has one clip player (ADR-0014, amended by ADR-0019): it plays clips and playlists in a replay group of its own, and its queue
  * plays a playlist gaplessly. The type keeps the `a` the routes and the Studio address it by.
  */
 export type ClipPlayer = 'a';
@@ -83,7 +83,7 @@ export const endpointOf = (groupId: string, kind: EndpointKind) => `or-${baseGro
  * Each group has a media player per camera and one clip player; their `follow` wiring is per group. `sw` has two buses: `pgm_out` (program, to the
  * program encoder, WHEP and SRT) and `prv_out` (preview, to its encoder and WHEP), and ONE strip (`strip_out`) of N tiles, with `strip_sets: 2`:
  * set 0 shows the cameras of group a, set 1 those of group b, and the backend moves `strip_set` to follow the screen the Studio views.
- * Audio hangs off `audio_pgm_out` and `audio_prv_out` (ADR-0015). `encoderPreference` is passed to every encoder.
+ * Audio hangs off `audio_pgm_out` and `audio_prv_out` (ADR-0018). `encoderPreference` is passed to every encoder.
  */
 export type EncoderPreference = 'auto' | 'hardware' | 'software';
 
@@ -139,7 +139,7 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
     { id: STRIP_ENC, block_definition_id: 'builtin.videoenc', name: 'Enc strip', properties: { encoder_preference: encoderPreference, bitrate: 6000 }, position: { x: 700, y: 120 } },
     { id: STRIP_WHEP, block_definition_id: 'builtin.whep_output', name: 'Strip WHEP', properties: { num_audio_tracks: 0, endpoint_id: endpointOf(base, 'strip') }, position: { x: 950, y: 120 } },
     { id: 'enc_pgm', block_definition_id: 'builtin.videoenc', name: 'Enc program', properties: { encoder_preference: encoderPreference, bitrate: 3000 }, position: { x: 1300, y: 500 } },
-    // Audio is on the buses only (ADR-0015): Opus for the browser, AAC for SRT. The strip is video only.
+    // Audio is on the buses only (ADR-0018): Opus for the browser, AAC for SRT. The strip is video only.
     // The level meters (Strom's `builtin.meter`, inline). Their MeterData events carry the block id as `element_id`.
     { id: METER_PGM, block_definition_id: 'builtin.meter', name: 'Program meter', properties: { interval: METER_INTERVAL_MS }, position: { x: 1150, y: 560 } },
     { id: 'aenc_pgm', block_definition_id: 'builtin.audioenc', name: 'Audio enc program', properties: { codec: 'opus' }, position: { x: 1300, y: 560 } },

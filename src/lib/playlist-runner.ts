@@ -48,7 +48,7 @@ export interface ReplayLink {
   play(speed: number): Promise<void>;
   /** Add an item behind the current one. */
   queue(item: QueueItem): Promise<void>;
-  /** Audio on or off (ADR-0015). Optional: a player with no audio command is simply not told. */
+  /** Audio on or off (ADR-0018). Optional: a player with no audio command is simply not told. */
   setAudio?(on: boolean): Promise<void>;
   /** Hold the cursor where it is. Keeps the cue and the queue. */
   pause(): Promise<void>;
@@ -71,7 +71,7 @@ export interface RunnerItem {
   inT: string;
   outT: string;
   speed: number;
-  /** Audio on or off while this entry plays (ADR-0015). */
+  /** Audio on or off while this entry plays (ADR-0018). */
   audio: boolean;
 }
 

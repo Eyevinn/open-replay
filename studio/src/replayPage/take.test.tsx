@@ -1,4 +1,4 @@
-// Take (ADR-0016): the button under the two screens, the key T, and what the page does when the roles of the two groups swap.
+// Take (ADR-0019): the button under the two screens, the key T, and what the page does when the roles of the two groups swap.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

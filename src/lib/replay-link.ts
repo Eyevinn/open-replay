@@ -45,7 +45,7 @@ export class StromReplayLink implements ReplayLink {
     return this.command({ cmd: 'source', source });
   }
 
-  /** Audio on or off for what the player plays next and from now on (ADR-0015). The JSON is `replayAudioCommand` in strom.ts. */
+  /** Audio on or off for what the player plays next and from now on (ADR-0018). The JSON is `replayAudioCommand` in strom.ts. */
   setAudio(on: boolean): Promise<void> {
     return this.command(replayAudioCommand(on));
   }

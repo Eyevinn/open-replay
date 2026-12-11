@@ -190,7 +190,7 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   const runningFlow = async (id: string): Promise<{ ok: true; flow: StromFlow } | Failure> => {
     const flow = flowOf(await listFlows(strom!), id);
     if (!flow) return { ok: false, status: 409, error: 'This replay is not running.' };
-    if (!hasSwitcher(flow)) return { ok: false, status: 409, error: 'This replay was started before the one switcher (ADR-0016): start it again.' };
+    if (!hasSwitcher(flow)) return { ok: false, status: 409, error: 'This replay was started before the one switcher (ADR-0019): start it again.' };
     if (!/^playing$/i.test(flow.gst_state ?? '')) return { ok: false, status: 409, error: `The replay flow is not playing (${flow.gst_state ?? 'unknown'}).` };
     return { ok: true, flow };
   };
@@ -198,7 +198,7 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   r.post('/replay-sets/:id/take', {
     schema: {
       tags: ['replay-sets'],
-      description: 'Take (ADR-0016): swap what is on program and in preview. ONE call to the replay flow\'s switcher sets `program` to what preview showed and `preview` to what program showed, and `onAir` is flipped to the group that owns the input now on program (see `switcher.ts`) and kept. A cut only; nothing is re-cued, and the group that left air keeps doing what it was doing. Every call to Strom has a 10 s timeout: when Strom does not answer the answer is 502 and the next Take can run. Takes of one replay run one at a time. 409 when the replay is not running, is of an older layout, or its flow is not playing. The strip is not moved: ask for it with PUT strip.',
+      description: 'Take (ADR-0019): swap what is on program and in preview. ONE call to the replay flow\'s switcher sets `program` to what preview showed and `preview` to what program showed, and `onAir` is flipped to the group that owns the input now on program (see `switcher.ts`) and kept. A cut only; nothing is re-cued, and the group that left air keeps doing what it was doing. Every call to Strom has a 10 s timeout: when Strom does not answer the answer is 502 and the next Take can run. Takes of one replay run one at a time. 409 when the replay is not running, is of an older layout, or its flow is not playing. The strip is not moved: ask for it with PUT strip.',
       params: idParams,
       response: { 200: takeReply, 404: error, 409: error, 502: error, 503: error },
     },

@@ -31,7 +31,7 @@ const reply = (answers: Record<string, unknown>) =>
   }))
 afterEach(() => vi.unstubAllGlobals())
 
-describe('roles in the status (ADR-0016)', () => {
+describe('roles in the status (ADR-0019)', () => {
   it('reads which group each screen shows and which is on air, and defaults to a from an older backend', async () => {
     reply({
       '/api/v1/groups/g1/playback': { ...playback, onAir: 'b', side: 'b', group: 'studio-g1-prv' },

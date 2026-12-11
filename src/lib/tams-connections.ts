@@ -34,7 +34,7 @@ export interface ConnectionView {
   createdAt: string | null;
 }
 
-/** A gateway on this machine or its network, where plain http is allowed (and no OSC token is sent). */
+/** A gateway on this machine or its network, where plain http is allowed (and no OSC token is sent) only when `TAMS_ALLOW_LOCAL=true`. */
 function isLocalHost(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname.endsWith('.local');
 }
@@ -43,15 +43,15 @@ function isLocalHost(hostname: string): boolean {
  * The normalised gateway URL when `raw` is an HTTPS address of an OSC gateway of `serviceId` (`<instance>.<service-id>.<region>.osaas.io`, any
  * region, no user info, query or fragment), else a reason it is refused. The backend sends its OSC token to this host, so any other host is refused.
  */
-export function gatewayUrlOf(raw: string, serviceId: string): { url: string } | { error: string } {
+export function gatewayUrlOf(raw: string, serviceId: string, allowLocal = false): { url: string } | { error: string } {
   let u: URL;
   try {
     u = new URL(raw.trim());
   } catch {
     return { error: 'That is not a web address.' };
   }
-  const local = u.protocol === 'http:' && isLocalHost(u.hostname);
-  if (u.protocol !== 'https:' && !local) return { error: 'The address must start with https://.' };
+  const local = allowLocal && u.protocol === 'http:' && isLocalHost(u.hostname);
+  if (u.protocol !== 'https:' && !local) return { error: u.protocol === 'http:' && isLocalHost(u.hostname) ? 'A local address is not allowed here (set TAMS_ALLOW_LOCAL=true to allow one).' : 'The address must start with https://.' };
   if (u.username || u.password) return { error: 'The address must not hold a user name or password.' };
   if (u.search || u.hash) return { error: 'The address must not hold a query or a fragment.' };
   if (u.pathname !== '/' && u.pathname !== '') return { error: 'The address must be the gateway itself, without a path.' };
@@ -134,7 +134,7 @@ export class Connections {
 
   async create(input: { name: string; gatewayUrl: string; oscServiceId?: string }): Promise<{ view: ConnectionView } | { error: string; status: number }> {
     const serviceId = input.oscServiceId ?? DEFAULT_SERVICE_ID;
-    const checked = gatewayUrlOf(input.gatewayUrl, serviceId);
+    const checked = gatewayUrlOf(input.gatewayUrl, serviceId, this.services.allowLocalGateways === true);
     if ('error' in checked) return { error: checked.error, status: 400 };
     const name = input.name.trim();
     const all = await this.list();

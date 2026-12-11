@@ -12,6 +12,8 @@ export interface Services {
   stromEvents?: StromEvents;
   /** OSC access token, handed to Strom so its media players can read the store. */
   oscAccessToken?: string;
+  /** A TAMS connection may be a local gateway (`TAMS_ALLOW_LOCAL=true`). Off when absent. */
+  allowLocalGateways?: boolean;
   /** Encoder preference written into replay flows. */
   encoderPreference?: 'auto' | 'hardware' | 'software';
   /** How far behind the live edge a started replay plays, in ms. */
@@ -20,7 +22,7 @@ export interface Services {
   startTiming?: { timeoutMs: number; pollMs: number };
 }
 
-export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' | 'stromUrl' | 'stromAuthToken' | 'encoderPreference' | 'liveMarginMs'>): Services {
+export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' | 'stromUrl' | 'stromAuthToken' | 'encoderPreference' | 'liveMarginMs'> & { tamsAllowLocal?: boolean }): Services {
   const strom = config.stromUrl ? new StromClient({ url: config.stromUrl, key: config.stromAuthToken }) : undefined;
   return {
     // An OSC gateway needs the OSC token; a local one (http://localhost:3500) does not.
@@ -30,6 +32,7 @@ export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' 
     strom,
     stromEvents: strom ? new StromEvents(strom) : undefined,
     oscAccessToken: config.oscAccessToken,
+    allowLocalGateways: config.tamsAllowLocal === true,
     encoderPreference: config.encoderPreference,
     liveMarginMs: config.liveMarginMs,
   };

@@ -1,3 +1,4 @@
+import { loadConfig } from '../config.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TamsClient } from '../lib/tams.js';
 import { gatewayUrlOf } from '../lib/tams-connections.js';
@@ -45,10 +46,22 @@ describe('services and connections', () => {
     expect(buildServices({ ...cfg, tamsUrl: 'http://localhost:3500', oscAccessToken: undefined }).tams?.isOsc).toBe(false);
     expect(buildServices({ ...cfg, tamsUrl: 'https://t.eyevinn-tams-gateway.auto.prod.osaas.io', oscAccessToken: undefined }).tams).toBeUndefined();
   });
-  it('accepts http only for localhost, 127.0.0.1 and *.local', () => {
-    expect(gatewayUrlOf('http://localhost:3500', 'eyevinn-tams-gateway')).toEqual({ url: 'http://localhost:3500' });
-    expect(gatewayUrlOf('http://127.0.0.1:3500', 'eyevinn-tams-gateway')).toEqual({ url: 'http://127.0.0.1:3500' });
-    expect(gatewayUrlOf('http://tams.local:3500', 'eyevinn-tams-gateway')).toEqual({ url: 'http://tams.local:3500' });
-    expect('error' in gatewayUrlOf('http://example.com', 'eyevinn-tams-gateway')).toBe(true);
+  it('accepts http for localhost, 127.0.0.1 and *.local only when local gateways are allowed (TAMS_ALLOW_LOCAL)', () => {
+    expect(gatewayUrlOf('http://localhost:3500', 'eyevinn-tams-gateway', true)).toEqual({ url: 'http://localhost:3500' });
+    expect(gatewayUrlOf('http://127.0.0.1:3500', 'eyevinn-tams-gateway', true)).toEqual({ url: 'http://127.0.0.1:3500' });
+    expect(gatewayUrlOf('http://tams.local:3500', 'eyevinn-tams-gateway', true)).toEqual({ url: 'http://tams.local:3500' });
+    expect('error' in gatewayUrlOf('http://example.com', 'eyevinn-tams-gateway', true)).toBe(true);
+  });
+  it('refuses a local address by default, so a connection cannot reach the host\'s own ports (SSRF)', () => {
+    for (const u of ['http://localhost:5984', 'http://127.0.0.1:5984', 'http://tams.local:3500']) expect(gatewayUrlOf(u, 'eyevinn-tams-gateway')).toMatchObject({ error: expect.stringMatching(/TAMS_ALLOW_LOCAL/) });
+    expect(gatewayUrlOf('https://t.eyevinn-tams-gateway.auto.prod.osaas.io', 'eyevinn-tams-gateway')).toEqual({ url: 'https://t.eyevinn-tams-gateway.auto.prod.osaas.io' });
+  });
+  it('reads TAMS_ALLOW_LOCAL as a flag, off by default', () => {
+    const env = { COUCHDB_URL: 'http://c:5984' };
+    expect(loadConfig(env).tamsAllowLocal).toBe(false);
+    expect(loadConfig({ ...env, TAMS_ALLOW_LOCAL: 'true' }).tamsAllowLocal).toBe(true);
+    expect(() => loadConfig({ ...env, TAMS_ALLOW_LOCAL: 'yes' })).toThrow(/TAMS_ALLOW_LOCAL/);
+    expect(buildServices({ ...cfg, tamsUrl: undefined, oscAccessToken: undefined }).allowLocalGateways).toBe(false);
+    expect(buildServices({ ...cfg, tamsUrl: undefined, oscAccessToken: undefined, tamsAllowLocal: true }).allowLocalGateways).toBe(true);
   });
 });

@@ -13,7 +13,7 @@
 .rp .a-pl .prow .num.playing{color:var(--teal)}
 .rp .a-pl .prow .num .ic{width:14px;height:14px}
 .rp .a-pl .prow{position:relative}
-.rp .a-pl .prow.now{border-color:var(--rp-screen,var(--red));background:color-mix(in srgb,var(--rp-screen,var(--red)) 8%,transparent);box-shadow:inset 3px 0 0 var(--rp-screen,var(--red))}
+.rp .a-pl .prow.now{border-color:var(--rp-play,var(--red));background:color-mix(in srgb,var(--rp-play,var(--red)) 8%,transparent);box-shadow:inset 3px 0 0 var(--rp-play,var(--red))}
 .rp .a-pl .prow.drop{border-top:2px solid var(--teal)}
 .rp .a-pl .prow.sel{border-color:#d4d8de66;background:#d4d8de0f}
 .rp .a-pl .prow .thumb{width:72px;height:40px;border-radius:5px;background:#000;outline:1px solid #ffffff14}
@@ -58,7 +58,7 @@
 .rp .a-pl .failnote{margin-top:8px;padding:8px 10px;border-radius:6px;border:1px solid var(--red,#c0392b);color:var(--red,#e5604f);font-size:14px;line-height:1.35;overflow-wrap:anywhere}
 
 /* The bar while the playlist plays (#65): the on-air red. */
-.rp .a-pl .times.playing{border-color:var(--rp-screen,var(--red))}
+.rp .a-pl .times.playing{border-color:var(--rp-play,var(--red))}
 .rp .a-pl .prow.edited{box-shadow:inset 3px 0 0 var(--teal)}
 .rp .a-pl .editnote{margin-top:8px;font-size:13px;color:var(--teal);line-height:1.35}
 
@@ -71,9 +71,9 @@
 
 /* Editing while it plays (#90, ADR-0016). Playing row: 3 px bar and a faint ground in the screen's colour (above), a PLAYING / PAUSED label and a thin progress bar in the same colour along the bottom edge. */
 .rp .a-pl .prow .tag{flex:none;padding:1px 6px;border-radius:4px;font:700 10px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase}
-.rp .a-pl .prow .tag.live{background:var(--rp-screen,var(--red));color:#fff}
+.rp .a-pl .prow .tag.live{background:var(--rp-play,var(--red));color:#fff}
 .rp .a-pl .prow .tag.add{background:var(--teal);color:var(--tealText)}
-.rp .a-pl .prow .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--rp-screen,var(--red));pointer-events:none}
+.rp .a-pl .prow .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--rp-play,var(--red));pointer-events:none}
 .rp .a-pl .prow.now:not(.paused) .prog{transition:width 1s linear}
 /* Rows the run has passed. */
 .rp .a-pl .prow.past{opacity:.45}

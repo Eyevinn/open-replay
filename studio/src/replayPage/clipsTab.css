@@ -72,7 +72,7 @@
 @media (prefers-reduced-motion:reduce){.rp .a-pl .cmore,.rp .a-pl .cmore.closing{animation:none}.rp .a-pl .crow .more[data-a="add"] .ic,.rp .a-pl .tagbar>.fold .ic{transition:none}}
 
 /* A clip that plays (#60): the screen's colour (green PRV, red PGM), over the teal selected outline. */
-.rp .a-pl .crow.playing,.rp .a-pl .crow.playing.sel,.rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel,.rp .a-pl .crow.open.playing+.cmore{border-color:var(--rp-screen,var(--red))}
-.rp .a-pl .crow.playing,.rp .a-pl .crow.open.playing+.cmore{background:color-mix(in srgb,var(--rp-screen,var(--red)) 8%,transparent)}
+.rp .a-pl .crow.playing,.rp .a-pl .crow.playing.sel,.rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel,.rp .a-pl .crow.open.playing+.cmore{border-color:var(--rp-play,var(--red))}
+.rp .a-pl .crow.playing,.rp .a-pl .crow.open.playing+.cmore{background:color-mix(in srgb,var(--rp-play,var(--red)) 8%,transparent)}
 .rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel{border-bottom-color:transparent}
 .rp .a-pl .crow .more[data-a="audio"]:not(.on){opacity:.45}

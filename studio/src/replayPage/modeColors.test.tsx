@@ -71,3 +71,21 @@ describe('the screen segments carry their screen class', () => {
     expect(g.getByRole('button', { name: /PGM/ }).className).toBe('pgm')
   })
 })
+
+// #104: with only PRV on view, Play goes on air on PGM, so the Play controls and what plays are red, not green.
+describe('PRV-only mode paints Play and the playing clip or entry PGM red (#104)', () => {
+  const clips = read('clipsTab.css')
+  const playlist = read('playlistTab.css')
+  it('overrides the play colour to PGM red only under data-prv-only, and keeps the screen colours otherwise', () => {
+    expect(decls(page, '.rp[data-screen][data-prv-only]')).toMatch(/--rp-play:var\(--rp-pgm\)/)
+    expect(decls(page, '.rp[data-screen="prv"]')).toMatch(/--rp-play:var\(--rp-prv\)/)
+    expect(decls(page, '.rp[data-screen="pgm"]')).toMatch(/--rp-play:var\(--rp-pgm\)/)
+  })
+  it('colours the four play things from --rp-play and Cue from --rp-screen', () => {
+    expect(decls(page, '.rp[data-screen] .a-pl .more[data-a="play"]')).toMatch(/background:var\(--rp-play\)/)
+    expect(decls(page, '.rp[data-screen] .a-pl #playPl')).toMatch(/background:var\(--rp-play\)/)
+    expect(decls(clips, '.rp .a-pl .crow.playing')).toMatch(/var\(--rp-play,/)
+    expect(decls(playlist, '.rp .a-pl .prow.now')).toMatch(/border-color:var\(--rp-play,/)
+    expect(decls(page, '.rp .a-pl #cuePl:not(.on)')).toMatch(/var\(--rp-screen\)/)
+  })
+})

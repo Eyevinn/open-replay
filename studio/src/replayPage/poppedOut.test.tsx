@@ -163,3 +163,12 @@ describe('the pop-out arrows', () => {
     expect(screen.queryByTitle(/in its own window/)).toBeNull()
   })
 })
+
+describe('a popped-out panel and the strip', () => {
+  it('does not move the shared strip on opening: only the main window does', async () => {
+    const onStrip = vi.fn(() => Promise.resolve({}))
+    render(<ReplayPage title="G" client={fakeReplayClient().client} programUrl="p" previewUrl="v" panel="cameras" onStrip={onStrip} />)
+    await act(async () => {})
+    expect(onStrip).not.toHaveBeenCalled()
+  })
+})

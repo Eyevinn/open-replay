@@ -179,7 +179,8 @@ export function ReplayPage({
   const [stripMoving, setStripMoving] = useState(false)
   const stripAsk = useRef(0)
   useEffect(() => {
-    if (!onStrip) return
+    // Only the main window moves the shared strip: a popped-out panel opening must not pull it off the screen the operator is on.
+    if (!onStrip || panel) return
     const ask = ++stripAsk.current
     setStripMoving(true)
     onStrip(drive.screen).then(

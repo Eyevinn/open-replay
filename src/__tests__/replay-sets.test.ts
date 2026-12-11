@@ -1,5 +1,6 @@
 import { limits } from '../lib/switcher.js';
 import { describe, expect, it, vi } from 'vitest';
+import { runnersOf } from '../lib/runner-registry.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
 import type { Db } from '../db/index.js';
 import { checkCameras, checkSet, resolveCameras, STALE_AFTER_MS, type StoreReader } from '../lib/replay-set.js';
@@ -679,6 +680,44 @@ describe('starting a replay from a set', () => {
     await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
     expect((await app.inject({ method: 'DELETE', url: `/api/v1/groups/${set.id}-prv/playback` })).statusCode).toBe(200);
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/api/flows/flow-1']);
+  });
+
+  it('forgets the playlist runners of the replay when it is stopped or started again, so the status never says running for a dead flow', async () => {
+    const { strom } = fakeStrom();
+    const svc = services(twoCameras(), { strom, ...ready });
+    const app = await buildServer(base, fakeDb(), svc);
+    const set = (await create(app)).json();
+    const stub = () => ({ runner: { stop: vi.fn(async () => undefined) } as never, playlistId: 'pl', skipped: [] });
+    const entries = runnersOf(svc).entries;
+    await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: {} });
+    entries.set(`${set.id}/a`, stub());
+    entries.set(`${set.id}-prv/a`, stub());
+    entries.set('other/a', stub());
+    await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: {} });
+    expect([...entries.keys()]).toEqual(['other/a']);
+    entries.set(`${set.id}-prv/a`, stub());
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/groups/${set.id}/playback` })).statusCode).toBe(200);
+    expect([...entries.keys()]).toEqual(['other/a']);
+  });
+
+  it('bounds the calls of a start, and says the old replay was removed when the new one could not be created', async () => {
+    const { strom, calls, created } = fakeStrom();
+    const real = strom.request.bind(strom);
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
+    const set = (await create(app)).json();
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: {} })).statusCode).toBe(200);
+    const timeouts: (number | undefined)[] = [];
+    (strom as unknown as { request: typeof strom.request }).request = async (path, init) => {
+      if (path !== '/api/flows' || init?.method === 'POST') timeouts.push(init?.timeoutMs);
+      return path === '/api/flows' && init?.method === 'POST' ? { ok: false, status: 500, body: { error: 'no room' } } : real(path, init);
+    };
+    const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: {} });
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error).toMatch(/would not create the replay.*previous replay had already been removed/);
+    expect(timeouts.length).toBeGreaterThan(0);
+    expect(timeouts.every((t) => t === limits.requestMs)).toBe(true);
+    expect(created).toHaveLength(0);
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(1);
   });
 
   it('gives no camera keys once the running flow is not the one the set started', async () => {

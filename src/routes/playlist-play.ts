@@ -4,6 +4,7 @@ import type { DocumentScope } from 'nano';
 import { z } from 'zod';
 import { isNotFound, type Db } from '../db/index.js';
 import { isActive, PlaylistRunner, RunnerStateError, type EndAction, type Playhead, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
+import { runnersOf, type RunnerEntry } from '../lib/runner-registry.js';
 import { readQueueFeatures, StromReplayLink } from '../lib/replay-link.js';
 import { baseGroupOf, clipGroupOf, type ClipPlayer, type Side } from '../lib/replay-flow.js';
 import { resolveRoles, type Resolved } from '../lib/roles.js';
@@ -39,11 +40,7 @@ const statusSchema = z.object({
 });
 type Status = z.infer<typeof statusSchema>;
 
-interface Entry {
-  runner: PlaylistRunner;
-  playlistId: string;
-  skipped: string[];
-}
+type Entry = RunnerEntry;
 
 /** 0 to 10 s added after an out point. */
 const secondsAfter = z.number().min(0).max(10).default(0);
@@ -70,7 +67,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   const params = z.object({ groupId: z.string().min(1) });
   const playerQuery = z.object({ player: z.enum(['a']).default('a') });
   const error = z.object({ error: z.string() });
-  const runners = new Map<string, Entry>();
+  const runners = runnersOf(opts.services).entries;
   const keyOf = (groupId: string, player: string) => `${groupId}/${player}`;
   const notConfigured = 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to play playlists and clips.';
 

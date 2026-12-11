@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import type { ReplaySetDoc } from '../db/replay-set-types.js';
 import { baseGroupOf, buildReplayFlow, CLIP_PLAYERS, clipBlockOf, endpointOf, groupIdOfSide, isCameraBlock, isPrvGroup, prvGroupOf, replayGroupOf, SIDES, sideOfCameraBlock, STRIP_ENC, STRIP_WHEP, type ClipPlayer, type Screen, type Side } from '../lib/replay-flow.js';
+import { runnersOf } from '../lib/runner-registry.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
 import { readOnAir, resolveScreen, screenIdOfSide, writeOnAir, type Resolved } from '../lib/roles.js';
 import { limits, busProperty, localInput, onAirOfProgram, readSwitcher, setSwitcher, SW, switcherInput } from '../lib/switcher.js';
@@ -282,8 +283,8 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, roles: 
 }
 
 export async function removeFlow(strom: StromClient, id: string) {
-  await strom.request(`/api/flows/${id}/stop`, { method: 'POST' });
-  await strom.request(`/api/flows/${id}`, { method: 'DELETE' });
+  await strom.request(`/api/flows/${id}/stop`, { method: 'POST', timeoutMs: limits.requestMs });
+  await strom.request(`/api/flows/${id}`, { method: 'DELETE', timeoutMs: limits.requestMs });
 }
 
 /** Run the replay of a group on Strom: one flow with two groups and ONE switcher with a program and a preview bus and one strip; the program goes out over SRT. */
@@ -337,10 +338,14 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
   }, async (req, reply) => {
     if (!strom) return reply.code(503).send({ error: notReady });
     try {
-      const flows = await listFlows(strom);
       const base = baseGroupOf(req.params.groupId);
-      const ids = new Set([base, prvGroupOf(base)].flatMap((id) => { const f = flowOf(flows, id); return f ? [f.id] : []; }));
-      for (const id of ids) await removeFlow(strom, id);
+      // In the replay's queue, like a start and a Take; the playlist runs on the replay's players end with it.
+      await serialised(base, async () => {
+        const flows = await listFlows(strom);
+        const ids = new Set([base, prvGroupOf(base)].flatMap((id) => { const f = flowOf(flows, id); return f ? [f.id] : []; }));
+        for (const id of ids) await removeFlow(strom, id);
+        await runnersOf(opts.services).clearReplay(base);
+      });
       return { running: false as const };
     } catch (err) {
       return reply.code(502).send({ error: failed(err) });
@@ -406,26 +411,38 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
   const tams = req.tams ?? services.tams;
   if (!strom || !tams || (tams.isOsc && !oscAccessToken)) throw new Error('Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to run replays.');
   const onAir = req.onAir ?? 'a';
-  const before = await listFlows(strom);
-  const old = new Set([req.groupId, prvGroupOf(req.groupId)].flatMap((id) => { const f = flowOf(before, id); return f ? [f.id] : []; }));
-  for (const id of old) await removeFlow(strom, id);
+  const timing = req.timing ?? services.startTiming ?? START_TIMING;
+  const base = baseGroupOf(req.groupId);
+  // The new flow is built first, so a mistake in the request costs nothing; the old one is removed only right before the new one is created.
   const flow = buildReplayFlow({ groupId: req.groupId, name: req.name, members: req.members, onAir, ...(liveMarginMs !== undefined ? { liveMarginMs } : {}), ...(req.srtUri ? { srtUri: req.srtUri } : {}) }, tams, encoderPreference);
-  const created = await strom.request('/api/flows', { method: 'POST', json: flow });
-  const id = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
-  if (!id) throw new Error(`Strom would not create the replay: ${JSON.stringify(created.body).slice(0, 200)}`);
-  try {
-    if (tams.isOsc) await strom.request(`/api/osc/pat/${id}`, { method: 'PUT', json: { pat: oscAccessToken } });
-    const started = await strom.request(`/api/flows/${id}/start`, { method: 'POST' });
-    if (!started.ok) throw new Error(`Strom would not start the replay (${started.status}).`);
-    // A property set on a block right after the start does not stick: wait for the pipeline to play, then set the switcher and read it back.
-    const timing = req.timing ?? services.startTiming ?? START_TIMING;
-    await waitPlaying(strom, id, timing);
-    await settleSwitcher(strom, id, onAir, req.members.length, timing);
-  } catch (err) {
-    // One flow to start and stop: a failed start takes it down rather than leave it half there.
-    await removeFlow(strom, id).catch(() => undefined);
-    throw err;
-  }
+  // One at a time with a Take and a strip move of the same replay, and every call to Strom bounded. The work may run as long as the start may wait.
+  const id = await serialised(base, async () => {
+    const before = await listFlows(strom);
+    const old = new Set([req.groupId, prvGroupOf(req.groupId)].flatMap((gid) => { const f = flowOf(before, gid); return f ? [f.id] : []; }));
+    let removing = false;
+    let newId: string | undefined;
+    try {
+      removing = true;
+      for (const oldId of old) await removeFlow(strom, oldId);
+      // A runner of the old flow is dead: it must not go on saying `running`.
+      await runnersOf(services).clearReplay(base);
+      const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: limits.requestMs });
+      newId = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
+      if (!newId) throw new Error(`Strom would not create the replay: ${JSON.stringify(created.body).slice(0, 200)}`);
+      if (tams.isOsc) await strom.request(`/api/osc/pat/${newId}`, { method: 'PUT', json: { pat: oscAccessToken }, timeoutMs: limits.requestMs });
+      const started = await strom.request(`/api/flows/${newId}/start`, { method: 'POST', timeoutMs: limits.requestMs });
+      if (!started.ok) throw new Error(`Strom would not start the replay (${started.status}).`);
+      // A property set on a block right after the start does not stick: wait for the pipeline to play, then set the switcher and read it back.
+      await waitPlaying(strom, newId, timing);
+      await settleSwitcher(strom, newId, onAir, req.members.length, timing);
+      return newId;
+    } catch (err) {
+      // One flow to start and stop: a failed start takes it down rather than leave it half there.
+      if (newId) await removeFlow(strom, newId).catch(() => undefined);
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(removing && old.size > 0 ? `${msg} The previous replay had already been removed, so none is running now.` : msg);
+    }
+  }, timing.timeoutMs + 6 * limits.requestMs);
   // A new group starts paused at the first recorded segment. Put each on the live edge without waiting for a browser.
   for (const side of SIDES) void goLiveWhenReady(strom, id, replayGroupOf(groupIdOfSide(req.groupId, side)), { marginMs: liveMarginMs, log });
   const flowNow = flowOf(await listFlows(strom), req.groupId);

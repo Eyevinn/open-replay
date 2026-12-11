@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
-import { diffMs } from '../lib/replayV3/ns'
 import type { Clip, Playlist } from '../model'
 import { actions, loadLibrary, useData } from '../state/store'
 import { createTagStore, openTagMenu, type TagStore } from './chipMenus'
@@ -12,12 +11,13 @@ import { PlaylistTab } from './PlaylistTab'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { usePlaylistCtl } from './usePlaylistCtl'
 import { mmss } from './quickLogic'
-import { barTimes, filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, type ClipRun, type SideTab } from './clipsTabLogic'
+import { barTimes, clipMs, filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, playSpeed, saveTab, sortClips, type ClipRun, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
 import type { ViewMode } from './viewerPrefs'
 import type { ReplayView } from '../lib/replayV3/types'
 import type { ClippingCtl } from './useClipping'
 import { AngleMenu } from './AngleMenu'
+import { SpeedMenu } from './SpeedMenu'
 import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import { usePageKeys } from './pageKeys'
 import { MarksTab } from './MarksTab'
@@ -256,7 +256,10 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
           <div className={`crow${c.id === selected ? ' sel' : ''}${run?.playing && run.clipId === c.id ? ' playing' : ''}${isOpen(c.id) || closingIds.includes(c.id) ? ' open' : ''}`} data-clip={c.id} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
             <div className="thumb" />
             <div className="mid">
-              <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
+              <div className="nrow">
+                <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
+                <SpeedMenu speed={c.speed ?? 1} label={`Speed of ${c.name}`} onPick={(s) => void actions.setClipSpeed(c.id, s).catch((e: unknown) => toast(`Could not save the speed: ${why(e)}`))} />
+              </div>
               <div className="c">
                 <AngleMenu variant="clip" cameras={cameras} streamId={c.streamId} name={cameraName(c.streamId)} canAdd={nextCamera(cameras, c.streamId) !== null} onPick={(sid) => actions.setClipCamera(c.id, sid)} onAdd={() => addAngle(c)} />
                 {c.tags.length > 0 && <span className="tg">{` · ${c.tags.join(', ')}`}</span>}
@@ -267,7 +270,7 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
                 )}
               </div>
             </div>
-            <span className="mono">{mmss(diffMs(c.outT, c.inT))}</span>
+            <span className="mono">{mmss(clipMs(c))}</span>
             <span className="btns" onDoubleClick={(e) => e.stopPropagation()}>
               {run?.playing && run.clipId === c.id ? (
                 <button type="button" className="more" data-a="stop" title="Stop" aria-label="Stop" onClick={(e) => (e.stopPropagation(), void stopRun?.(run.screen))}>

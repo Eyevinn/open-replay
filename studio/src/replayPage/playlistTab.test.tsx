@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@te
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Doc = Record<string, unknown> & { id: string }
-type Item = { clipId: string; enabled?: boolean; streamId?: string; speed: number; audioTracks: boolean[] }
+type Item = { clipId: string; enabled?: boolean; streamId?: string; speed?: number; audioTracks: boolean[] }
 const srv = vi.hoisted(() => ({
   clips: [] as Doc[],
   playlists: [] as (Doc & { items: unknown[]; name: string })[],
@@ -94,7 +94,7 @@ import { replaySetsApi } from '../lib/replaySetsApi'
 import { OverlayHost } from './overlays'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { SidePanel } from './ClipsTab'
-import { chipTitle, enabledFrom, totalMs, stepNext, nextAfterMove, nextAfterRemove, nowIndex, playedMs, reconcileNext } from './playlistTabLogic'
+import { chipTitle, effectiveSpeed, enabledFrom, entryMs, totalMs, stepNext, nextAfterMove, nextAfterRemove, nowIndex, playedMs, reconcileNext } from './playlistTabLogic'
 import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
@@ -616,6 +616,16 @@ describe('logic', () => {
     expect(chipTitle({ ...(p as object), items: [{ clipId: 'a' }] } as never, clips)).toBe('Show · 1 clip · 00:05')
     expect(chipTitle({ ...(p as object), items: [] } as never, clips)).toBe('Show · 0 clips · 00:00')
   })
+  it('an entry with no speed follows its clip; its own speed wins', () => {
+    const cs = [{ id: 'a', durationMs: 2000, speed: 0.5 }] as never[]
+    expect(entryMs({ clipId: 'a' }, cs)).toBe(4000)
+    expect(entryMs({ clipId: 'a', speed: 0.25 }, cs)).toBe(8000)
+    expect(entryMs({ clipId: 'a', speed: 1 }, cs)).toBe(2000)
+    expect(effectiveSpeed({}, cs[0])).toBe(0.5)
+    expect(effectiveSpeed({ speed: 1 }, cs[0])).toBe(1)
+    expect(effectiveSpeed({}, undefined)).toBe(1)
+    expect(totalMs({ items: [{ clipId: 'a' }, { clipId: 'a', speed: 1 }] } as never, cs)).toBe(6000)
+  })
   it('counts each entry at its speed in Total and in Played', () => {
     const p = { items: [{ clipId: 'a', speed: 0.5 }, { clipId: 'b', speed: 1 }, { clipId: 'a', speed: 2 }] } as never
     expect(totalMs(p, clips)).toBe(10_000 + 65_000 + 2500)
@@ -978,13 +988,90 @@ describe('rows', () => {
     expect(last.map((i) => i.audioTracks)).toEqual([TRACKS, [false, true, true, false], TRACKS])
     expect(last.map((i) => i.speed)).toEqual([1, 1, 1]) // no speed control: the default stays
   })
-  it('a new entry added from the + box has Track 1 and 2 on and speed 100 %', async () => {
+  const speedBtn = (row: HTMLElement) => row.querySelector<HTMLElement>('.spmbtn')!
+  const pickSpeed = (row: HTMLElement, text: string) => {
+    fireEvent.click(speedBtn(row))
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Speed' })).getByText(text))
+  }
+  it('shows the entry\'s effective speed after the name: its own, else its clip\'s, muted at 100 % and teal otherwise', async () => {
+    srv.clips[1]!.speed = 0.25
+    srv.playlists[0]!.items = [item(1, { speed: 0.5 }), item(2, { speed: undefined }), item(3, { speed: undefined })]
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    const [a, b, c] = rows().map(speedBtn)
+    expect([a!.textContent, b!.textContent, c!.textContent]).toEqual(['50% ⌄', '25% ⌄', '100% ⌄'])
+    expect([a!.className, b!.className, c!.className].map((x) => /teal|muted/.exec(x)![0])).toEqual(['teal', 'teal', 'muted'])
+    // the name comes first, the speed right after it
+    expect(rows()[0]!.querySelector('.nrow')!.firstElementChild!.className).toBe('n')
+  })
+  it('the menu lists 100%, 50% and 25% with a tick on the current one; Escape and a click outside close it with no change', async () => {
+    srv.playlists[0]!.items = [item(1, { speed: 0.5 })]
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(1))
+    fireEvent.click(speedBtn(rows()[0]!))
+    const menu = screen.getByRole('menu', { name: 'Speed' })
+    expect([...menu.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['100%', '✓50%', '25%'])
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('menu', { name: 'Speed' })).toBeNull()
+    fireEvent.click(speedBtn(rows()[0]!))
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('menu', { name: 'Speed' })).toBeNull()
+    expect(calls('PATCH')).toHaveLength(0)
+    expect(speedBtn(rows()[0]!).textContent).toBe('50% ⌄')
+  })
+  it('a speed picked on an entry saves only the playlist, with that entry\'s own speed, also when it equals the clip\'s', async () => {
+    srv.playlists[0]!.items = [item(1, { speed: undefined }), item(2, { speed: undefined })]
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    pickSpeed(rows()[0]!, '100%') // the clip's own speed is 100 %: still stored on the entry
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+    expect(calls('PATCH')[0]).toMatchObject({ path: '/playlists/p1' })
+    const items = (calls('PATCH')[0]!.json as { items: Item[] }).items
+    expect(items[0]!.speed).toBe(1)
+    expect(items[1]).not.toHaveProperty('speed')
+    pickSpeed(rows()[1]!, '50%')
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(2))
+    expect(calls('PATCH').every((c) => c.path === '/playlists/p1')).toBe(true)
+    expect(calls('PATCH')[1]!.json).toMatchObject({ items: [{ speed: 1 }, { speed: 0.5 }] })
+  })
+  it('the row\'s length and Total use the effective speed', async () => {
+    srv.playlists[0]!.items = [item(1, { speed: 0.5 }), item(2, { speed: undefined })]
+    srv.clips[1]!.speed = 0.5
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    expect(rows().map((r) => r.querySelector('.mono')!.textContent)).toEqual(['00:10', '02:10'])
+    expect(document.body.textContent).toContain('Total:02:20')
+  })
+  it('a speed picked on a clip in the Clips tab saves the clip and not a playlist', async () => {
+    await setup()
+    await loaded()
+    fireEvent.click(screen.getByText('Clips'))
+    const row = await vi.waitFor(() => {
+      const r = document.querySelector<HTMLElement>('.crow')
+      expect(r).toBeTruthy()
+      return r!
+    })
+    const name = row.querySelector('.n')!.textContent
+    expect(speedBtn(row).textContent).toBe('100% ⌄')
+    pickSpeed(row, '25%')
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+    expect(calls('PATCH')[0]!.path).toMatch(/^\/clips\//)
+    expect(calls('PATCH')[0]!.json).toEqual({ speed: 0.25 })
+    const again = [...document.querySelectorAll<HTMLElement>('.crow')].find((r) => r.querySelector('.n')!.textContent === name)!
+    expect(speedBtn(again).textContent).toBe('25% ⌄')
+    expect(speedBtn(again).className).toMatch(/teal/)
+  })
+  it('a new entry added from the + box has Track 1 and 2 on and no speed of its own (it follows its clip)', async () => {
     srv.playlists[0]!.items = []
     await setup()
     await loaded()
     actions.addItem('p1', 'clip:2')
     await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
-    expect(calls('PATCH')[0]!.json).toEqual({ items: [{ clipId: 'clip:2', enabled: true, speed: 1, audioTracks: TRACKS }] })
+    expect(calls('PATCH')[0]!.json).toEqual({ items: [{ clipId: 'clip:2', enabled: true, audioTracks: TRACKS }] })
     await vi.waitFor(() => expect(rows()).toHaveLength(1))
   })
   it('⋯ asks "Take … out of the playlist?" and removes only that entry', async () => {
@@ -1439,7 +1526,7 @@ describe('the angle menu on an entry (#57)', () => {
     expect(calls('PATCH')).toEqual([])
   })
 
-  it('+ Add another angle makes a separate clip from the next camera and puts its entry right below, with the row\'s speed and Tracks', async () => {
+  it('+ Add another angle makes a separate clip from the next camera and puts its entry right below, with the row\'s Tracks and no speed of its own', async () => {
     srv.clips[0]!.tags = ['Goal']
     srv.playlists[0]!.items = [item(1, { speed: 0.5, audioTracks: [false, true, true, false] }), item(2), item(3)]
     await ready()
@@ -1456,7 +1543,8 @@ describe('the angle menu on an entry (#57)', () => {
     await vi.waitFor(() => expect(calls('PATCH').filter((c) => c.path === '/playlists/p1').length).toBeGreaterThan(0))
     const items = (calls('PATCH').filter((c) => c.path === '/playlists/p1').at(-1)!.json as { items: Item[] }).items
     expect(items.map((i) => i.clipId)).toEqual(['clip:1', post.id, 'clip:2', 'clip:3'])
-    expect(items[1]).toMatchObject({ speed: 0.5, audioTracks: [false, true, true, false] })
+    expect(items[1]).toMatchObject({ audioTracks: [false, true, true, false] })
+    expect(items[1]).not.toHaveProperty('speed') // follows its clip (ADR-0015)
     expect(items[1]!.streamId).toBeUndefined() // the new clip's own camera
     // its own clip: the server's number gives it a name that is not the original's
     await vi.waitFor(() => expect(rows()[1]!.querySelector('.n')!.textContent).toMatch(/^Clip \d+$/))

@@ -53,6 +53,7 @@ describe('pickRun and barTimes', () => {
   })
   it('falls back to the selected clip, then to zeros', () => {
     expect(barTimes(null, clip('x', 10, 14))).toEqual({ total: 4000, played: 0, left: 4000 })
+    expect(barTimes(null, { ...clip('x', 10, 12), speed: 0.5 })).toEqual({ total: 4000, played: 0, left: 4000 }) // 2 s at 50 %
     expect(barTimes(null, null)).toEqual({ total: 0, played: 0, left: 0 })
     expect(barTimes({ clipId: 'x', screen: 'pgm', playing: true, totalMs: 5000, playedMs: 2000 }, null)).toEqual({ total: 5000, played: 2000, left: 3000 })
   })

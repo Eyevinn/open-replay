@@ -70,7 +70,7 @@ describe('the camera of a clip and of a playlist entry (#57)', () => {
     expect(actions.addClipAngle('clip:nope', 'cam-2')).toBeNull()
   })
 
-  it('addItemAfter puts the entry right below with the entry\'s speed and Tracks, and moves nothing else', async () => {
+  it('addItemAfter puts the entry right below with the entry\'s Tracks and no speed, and moves nothing else', async () => {
     const a = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
     const b = await actions.saveClip({ groupId: 'g1', streamId: 'cam-2', inT: '3', outT: '4', at: 0, durationMs: 0 })
     const c = await actions.saveClip({ groupId: 'g1', streamId: 'cam-3', inT: '5', outT: '6', at: 0, durationMs: 0 })
@@ -82,7 +82,8 @@ describe('the camera of a clip and of a playlist entry (#57)', () => {
     act(() => void actions.addItemAfter(pid, 0, c.id))
     const items = now().playlists.find((p) => p.id === pid)!.items
     expect(items.map((i) => i.clipId)).toEqual([a.id, c.id, b.id])
-    expect(items[1]).toMatchObject({ speed: 0.5, audioTracks: [true, true, true, false] })
+    expect(items[1]).toMatchObject({ audioTracks: [true, true, true, false] })
+    expect(items[1]).not.toHaveProperty('speed') // follows its clip (ADR-0015)
     await actions.addItemAfter(pid, 9, c.id) // no such entry: nothing changes
     expect(now().playlists.find((p) => p.id === pid)!.items).toHaveLength(3)
   })

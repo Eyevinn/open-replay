@@ -501,6 +501,21 @@ export const actions = {
       })
     })
   },
+  /** Set a clip's saved speed (ADR-0015): shows at once and saves the clip; rejects when the API refused (the library is read again then). */
+  setClipSpeed(clipId: string, speed: number): Promise<void> {
+    update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, speed } : c)) }))
+    return new Promise<void>((resolve, reject) => {
+      write(async () => {
+        try {
+          await libraryApi.patchClip(clipId, { speed })
+          resolve()
+        } catch (e) {
+          reject(e)
+          throw e
+        }
+      })
+    })
+  },
   /** Set a clip's tags (#8 Tags row): shows at once; resolves when the API has stored it, rejects when it refused. */
   setClipTags(clipId: string, tags: string[]): Promise<void> {
     update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, tags } : c)) }))
@@ -537,17 +552,17 @@ export const actions = {
   },
   addItem(playlistId: string, clipId: string): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
-    // A playlist entry starts at 100 % (ADR-0004): not the fader's speed, and a clip has none.
-    return editItems(playlistId, (items) => [...items, { clipId, enabled: true, speed: 1, audioTracks: [...DEFAULT_AUDIO_TRACKS] }])
+    // A new entry has no speed of its own: it follows its clip (ADR-0015).
+    return editItems(playlistId, (items) => [...items, { clipId, enabled: true, audioTracks: [...DEFAULT_AUDIO_TRACKS] }])
   },
-  /** A new entry for `clipId` right below the entry at `index`, with that entry's speed and Track choices (#57). Nothing else moves. */
+  /** A new entry for `clipId` right below the entry at `index`, with that entry's Track choices and no speed of its own (it follows its clip, ADR-0015) (#57). Nothing else moves. */
   addItemAfter(playlistId: string, index: number, clipId: string): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
     return editItems(playlistId, (items) => {
       const at = items[index]
       if (!at) return items
       const next = [...items]
-      next.splice(index + 1, 0, { clipId, enabled: true, ...(at.speed !== undefined ? { speed: at.speed } : {}), audioTracks: [...at.audioTracks] })
+      next.splice(index + 1, 0, { clipId, enabled: true, audioTracks: [...at.audioTracks] })
       return next
     })
   },
@@ -625,6 +640,7 @@ export const actions = {
   openPlaylist(groupId: string, playlistId: string) {
     update((d) => ({ ...d, openPlaylists: { ...d.openPlaylists, [groupId]: playlistId } }))
   },
+  /** An entry's own speed (ADR-0015): saves the playlist, also when the value equals the clip's. */
   setItemSpeed(playlistId: string, index: number, speed: number) {
     editItems(playlistId, (items) => items.map((it, i) => (i === index ? { ...it, speed } : it)))
   },

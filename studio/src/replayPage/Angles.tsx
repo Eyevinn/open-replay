@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { LevelMeter } from '../components/LevelMeter'
 import { WhepVideo } from '../components/WhepVideo'
-import type { Level } from '../lib/meters/levels'
+import { loudest, type Level } from '../lib/meters/levels'
 import { cutToProgram, type ReplaySource, type Strip } from '../lib/replayApi'
 import { RpIcon, toast } from './overlays'
 import { cutsPicture, NO_STICKY, sticks, switchCamera, switchPrvClip, type Sticky } from './anglesLogic'
@@ -136,7 +136,7 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
               onClick={() => pick(s)}
             >
               <span className="nm">{s.label}</span>
-              {levelOf(levels, s.index) && <LevelMeter className="ang-lvl" orientation="horizontal" label={`${s.label} level`} peak={[Math.max(...levelOf(levels, s.index)!.peak)]} />}
+              {loudest(levelOf(levels, s.index)?.peak) !== null && <LevelMeter className="ang-lvl" orientation="horizontal" label={`${s.label} level`} peak={[loudest(levelOf(levels, s.index)?.peak)!]} />}
               <span
                 className="spk"
                 role="button"

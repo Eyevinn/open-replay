@@ -226,6 +226,11 @@ describe('the camera level bars', () => {
     showLevels()
     expect(document.querySelectorAll('.ang [role=meter]')).toHaveLength(0)
   })
+  it('draws no bar for a camera whose peak list is empty (no -Infinity)', () => {
+    showLevels({ cam1: { peak: [], rms: [] }, cam3: { peak: [-30], rms: [-40] } })
+    expect(screen.getByTestId('angle-0').querySelector('[role=meter]')).toBeNull()
+    expect(screen.getByTestId('angle-2').querySelector('[role=meter]')!.getAttribute('aria-valuenow')).toBe('-30')
+  })
   it('does not take the click from the tile', () => {
     showLevels({ cam3: { peak: [-6, -9], rms: [-12, -15] } })
     fireEvent.click(screen.getByTestId('angle-2').querySelector('[role=meter]')!)

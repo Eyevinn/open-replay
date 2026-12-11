@@ -31,6 +31,30 @@ const reply = (answers: Record<string, unknown>) =>
   }))
 afterEach(() => vi.unstubAllGlobals())
 
+describe('roles in the status (ADR-0019)', () => {
+  it('reads which group each screen shows and which is on air, and defaults to a from an older backend', async () => {
+    reply({
+      '/api/v1/groups/g1/playback': { ...playback, onAir: 'b', side: 'b', group: 'studio-g1-prv' },
+      '/api/v1/groups/g1-prv/playback': { ...prvPlayback, onAir: 'b', side: 'a', group: 'studio-g1' },
+    })
+    const s = await replayStatus('g1')
+    if (!s.running || !s.prv) throw new Error('expected a running replay with a PRV screen')
+    expect([s.onAir, s.side, s.group]).toEqual(['b', 'b', 'studio-g1-prv'])
+    expect([s.prv.onAir, s.prv.side, s.prv.group]).toEqual(['b', 'a', 'studio-g1'])
+    vi.unstubAllGlobals()
+    reply({ '/api/v1/groups/g1/playback': playback, '/api/v1/groups/g1-prv/playback': prvPlayback })
+    const older = await replayStatus('g1')
+    expect(older.running && [older.onAir, older.side]).toEqual(['a', 'a'])
+  })
+  it('takes with a POST on the replay set, and answers the roles', async () => {
+    const f = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ onAir: 'b', roles: { pgm: 'b', prv: 'a' } }) }))
+    vi.stubGlobal('fetch', f)
+    const { takeReplay } = await import('./replaySetsApi')
+    expect(await takeReplay('rs-1')).toEqual({ onAir: 'b', roles: { pgm: 'b', prv: 'a' } })
+    expect(f).toHaveBeenCalledWith(`${API_URL}/api/v1/replay-sets/rs-1/take`, expect.objectContaining({ method: 'POST' }))
+  })
+})
+
 describe('replayStatus', () => {
   it('resolves programPath against the API like the other paths', async () => {
     reply({ '/api/v1/groups/g1/playback': playback, '/api/v1/groups/g1-prv/playback': prvPlayback })

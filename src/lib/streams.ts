@@ -25,6 +25,15 @@ interface Flow {
   container?: string;
   frame_height?: number;
   frame_rate?: { numerator: number; denominator?: number };
+  flow_collection?: { id: string; role?: string; container_mapping?: { audio_track?: unknown } }[];
+}
+
+/**
+ * Whether a flow carries audio: a multi-flow whose collection has a member with an `audio_track` container mapping.
+ * The member's role is its label (`SRC`, `PGM`, ...), so the role text is never matched. A single video flow has none.
+ */
+export function flowHasAudio(f: Pick<Flow, 'flow_collection'>): boolean {
+  return (f.flow_collection ?? []).some((m) => m.container_mapping?.audio_track !== undefined);
 }
 interface Segment {
   timerange: string;
@@ -105,7 +114,7 @@ async function toStream(tams: TamsClient, f: Flow, now: number): Promise<Stream 
     label: f.label || f.description || f.id.slice(0, 8),
     tags: f.tags ?? {},
     format: formatOf(f),
-    hasAudio: true,
+    hasAudio: flowHasAudio(f),
     startedAt: a.start,
     endedAt: live ? null : b.end,
     lagMs: live ? Math.max(0, now - b.end) : 0,

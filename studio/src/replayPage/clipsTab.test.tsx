@@ -10,10 +10,11 @@ const deleteClip = vi.fn()
 const setClipCamera = vi.fn()
 const setClipSpeed = vi.fn(async (_id: string, _s: number) => {})
 const addClipAngle = vi.fn()
+const setClipAudio = vi.fn()
 vi.mock('../state/store', async () => {
   const { useSyncExternalStore } = await import('react')
   return {
-    actions: { renameClip: (id: string, n: string) => renameClip(id, n), deleteClip: (id: string) => deleteClip(id), updateClip: vi.fn(), saveClip: vi.fn(), setClipCamera: (id: string, s: string) => setClipCamera(id, s), setClipSpeed: (id: string, s: number) => setClipSpeed(id, s), addClipAngle: (id: string, s: string) => addClipAngle(id, s) },
+    actions: { renameClip: (id: string, n: string) => renameClip(id, n), deleteClip: (id: string) => deleteClip(id), updateClip: vi.fn(), saveClip: vi.fn(), setClipCamera: (id: string, s: string) => setClipCamera(id, s), setClipSpeed: (id: string, s: number) => setClipSpeed(id, s), setClipAudio: (id: string, on: boolean) => setClipAudio(id, on), addClipAngle: (id: string, s: string) => addClipAngle(id, s) },
     loadLibrary: vi.fn(),
     useData: () => ({
       clips: useSyncExternalStore(
@@ -103,7 +104,7 @@ describe('logic', () => {
     expect(sortClips([at(5), second, first]).map((c) => c.id)).toEqual(['clip:1', 'clip:2', 'clip:5'])
   })
   it('builds the badge names and the play speed', () => {
-    expect(playlistNamesOf('c', [{ name: 'A', items: [{ clipId: 'c', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }] }, { name: 'B', items: [] }, { name: 'C', items: [{ clipId: 'x', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }, { clipId: 'c', speed: 1, audioTracks: [true, true, false, false] as [boolean, boolean, boolean, boolean] }] }])).toEqual(['A', 'C'])
+    expect(playlistNamesOf('c', [{ name: 'A', items: [{ clipId: 'c', speed: 1, audio: true }] }, { name: 'B', items: [] }, { name: 'C', items: [{ clipId: 'x', speed: 1, audio: true }, { clipId: 'c', speed: 1, audio: true }] }])).toEqual(['A', 'C'])
     expect(savedSpeed(undefined)).toBe(1)
     expect(savedSpeed({ speed: 0.5 })).toBe(0.5)
   })
@@ -149,7 +150,7 @@ describe('clip rows', () => {
     expect(row('Clip 1').querySelector('.mono')!.textContent).toBe('00:05')
     expect(row('Clip 2').querySelector('.mono')!.textContent).toBe('1:00:00'.padStart(8, '0'))
     expect(row('Clip 1').querySelector('.thumb')).toBeTruthy()
-    expect([...row('Clip 1').querySelectorAll('.btns button')].map((b) => (b as HTMLElement).title)).toEqual(['Play', 'Add to a playlist, set tags', 'Delete'])
+    expect([...row('Clip 1').querySelectorAll('.btns button')].map((b) => (b as HTMLElement).title)).toEqual(['Audio on when played on its own: click to turn off', 'Play', 'Add to a playlist, set tags', 'Delete'])
     expect(row('Clip 1').querySelector('.spmbtn')!.textContent).toBe('100% ⌄')
   })
   describe('the speed dropdown (#87)', () => {
@@ -189,6 +190,18 @@ describe('clip rows', () => {
       expect(screen.queryByRole('menu', { name: 'Speed' })).toBeNull()
       expect(setClipSpeed).not.toHaveBeenCalled()
     })
+  })
+  it('the Audio switch of a clip row is a checkbox that sets the clip\'s audio, and does not select the row', () => {
+    stored = [mk(1, 0, 5), mk(2, 10, 15, { audio: false })]
+    setup()
+    openClips()
+    const sw = (n: string) => row(n).querySelector<HTMLElement>('.btns [data-a="audio"]')!
+    expect([sw('Clip 1'), sw('Clip 2')].map((b) => [b.getAttribute('role'), b.getAttribute('aria-label'), b.getAttribute('aria-checked')])).toEqual([['checkbox', 'Audio', 'true'], ['checkbox', 'Audio', 'false']])
+    fireEvent.click(sw('Clip 1'))
+    expect(setClipAudio).toHaveBeenLastCalledWith('clip:1', false)
+    fireEvent.click(sw('Clip 2'))
+    expect(setClipAudio).toHaveBeenLastCalledWith('clip:2', true)
+    expect(row('Clip 1').className).not.toContain('sel')
   })
   it('shows Unknown camera, with the stream ID in the title, for a camera not in the group', () => {
     stored = [mk(1, 0, 5, { streamId: 'cam-gone', tags: ['Goal'] }), mk(2, 10, 20)]

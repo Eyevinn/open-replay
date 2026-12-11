@@ -10,7 +10,7 @@ Early. The Studio reads the **real TAMS store** and runs the replay page for a r
 |---|---|---|
 | Replays (home) | `#/groups` | The replays you can open, with a Running marker, Stop replay on each, and Stop all running. New replay goes to Streams |
 | Streams | `#/streams` | Browse what the store holds: a store picker (with more than one store), search, production and tag filters, and a time bar per stream. Tick streams and use the **Replay panel** on the right: an optional name, Save replay, the cameras with how long they overlap, an optional output, and Start replay or Save without starting |
-| Replay (detail) | `#/groups/<id>` | A replay's name, the check of each camera (exists, has footage, same size), each camera's label and offset, and Stop replay |
+| Replay (detail) | `#/groups/<id>` | A replay's name, the check of each camera (exists, has video and footage), each camera's label and offset, and Stop replay |
 | Outputs | `#/outputs` | Named SRT destinations to choose from when starting a replay (two Open Live replay slots to begin with) |
 | Replay | `#/replay/<replay id>` | Start the replay of a saved replay, with or without an output (the backend finds and checks the cameras first, and refuses the start naming any that fail). Once it runs: live, scrub, jog, speed, marks, clips and playlists |
 | Settings | `#/settings` | **TAMS stores** (add, test and delete; Default comes from the backend), mark tags, clear studio data |

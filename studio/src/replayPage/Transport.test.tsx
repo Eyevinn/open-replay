@@ -75,18 +75,20 @@ describe('buttons', () => {
     fireEvent.click(screen.getByText('-10 s'))
     expect(send.mock.calls).toEqual([[{ cmd: 'pause' }], [{ cmd: 'seek', to: { rel_ms: -10000 } }]])
   })
-  it('forward seeks rel_ms, and goes live within 0.05 s of the live point', () => {
+  it('forward seeks rel_ms, and goes live within 0.05 s of the live point', async () => {
     const a = setup(PAUSED(1000))
     fireEvent.click(screen.getByText('+10 s'))
     expect(a.send).toHaveBeenCalledWith({ cmd: 'seek', to: { rel_ms: 10000 } })
     cleanup()
     const b = setup(PAUSED(3590.04))
     fireEvent.click(screen.getByText('+10 s'))
-    expect(b.send.mock.calls).toEqual([[{ cmd: 'live' }]])
+    await act(async () => {})
+    expect(b.send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'live' }]])
     cleanup()
     const c = setup(PAUSED(3599.96))
     fireEvent.click(screen.getByText('+1 s'))
-    expect(c.send.mock.calls).toEqual([[{ cmd: 'live' }]])
+    await act(async () => {})
+    expect(c.send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'live' }]])
   })
   it('+1 s and +10 s at live do nothing', () => {
     const { send } = setup(LIVE())
@@ -94,13 +96,15 @@ describe('buttons', () => {
     fireEvent.click(screen.getByText('+10 s'))
     expect(send).not.toHaveBeenCalled()
   })
-  it('Back to live is disabled at live and sends live with the margin otherwise', () => {
+  it('Back to live is disabled at live and sends live with the margin otherwise', async () => {
     const a = setup(LIVE())
     expect((screen.getByText('Back to live') as HTMLButtonElement).disabled).toBe(true)
     cleanup()
     const b = setup(PAUSED())
     fireEvent.click(screen.getByText('Back to live'))
-    expect(b.send).toHaveBeenCalledWith({ cmd: 'live' })
+    await act(async () => {})
+    // A group that follows its clip player refuses `live`: it lets go first.
+    expect(b.send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'live' }]])
     expect(a.send).not.toHaveBeenCalled()
   })
   it('Back to live carries the behind class only while behind live', () => {
@@ -158,11 +162,22 @@ describe('keys', () => {
     down(' ', { repeat: true })
     expect(send.mock.calls).toEqual([[{ cmd: 'play', speed: 1 }], [{ cmd: 'pause' }]])
   })
-  it('Shift+Space and N go back to live', () => {
+  it('Shift+Space and N go back to live', async () => {
     const { send } = setup(PAUSED())
     down(' ', { shiftKey: true })
     down('n')
-    expect(send.mock.calls).toEqual([[{ cmd: 'live' }], [{ cmd: 'live' }]])
+    await act(async () => {})
+    expect(send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'unfollow' }], [{ cmd: 'live' }], [{ cmd: 'live' }]])
+  })
+  it('live waits for unfollow to be answered, so the REST fallback cannot reorder them', async () => {
+    const { send } = setup(PAUSED())
+    let answer: () => void = () => {}
+    send.mockImplementationOnce(() => new Promise<void>((_, reject) => { answer = () => reject(new Error('not following')) }))
+    fireEvent.click(screen.getByText('Back to live'))
+    await act(async () => {})
+    expect(send.mock.calls).toEqual([[{ cmd: 'unfollow' }]])
+    await act(async () => answer())
+    expect(send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'live' }]])
   })
   it('L L L steps 1x, 2x, 4x and a fourth L stays at 4x', () => {
     const { send, again } = setup(PAUSED())
@@ -360,36 +375,14 @@ describe('keys', () => {
   })
 })
 
-describe('Take (#83)', () => {
-  const mk = (extra: Partial<React.ComponentProps<typeof Transport>>) => {
+// #83 put Take right of Mark Out; ADR-0019 keeps it in the top-right controls row instead (Viewer.test.tsx), so the
+// transport row has none.
+describe('Take is not in the transport row (ADR-0019 over #83)', () => {
+  it('draws no Take button after Mark Out', () => {
     const { client } = fakeReplayClient(LIVE())
     const clipping = { inT: null, markIn: vi.fn(), markOut: vi.fn(), leave: vi.fn() } as unknown as NonNullable<React.ComponentProps<typeof Transport>['clipping']>
-    return render(<Transport client={client} view={LIVE()} resumeSpeed={1} setResumeSpeed={() => {}} clipping={clipping} {...extra} />)
-  }
-  it('is labelled Take and sits right after Mark Out', () => {
-    const { container } = mk({ onTake: vi.fn() })
-    const out = screen.getByRole('button', { name: 'Mark Out' })
-    const take = screen.getByRole('button', { name: 'Take' })
-    expect(out.nextElementSibling).toBe(take)
-    expect(container.querySelector('.rp-transport')?.lastElementChild).toBe(take)
-  })
-  it('calls the action when enabled', () => {
-    const onTake = vi.fn()
-    mk({ onTake })
-    fireEvent.click(screen.getByRole('button', { name: 'Take' }))
-    expect(onTake).toHaveBeenCalledTimes(1)
-  })
-  it('is greyed with the hint, and does not act, when PRV is not on view', () => {
-    const onTake = vi.fn()
-    mk({ onTake, takeEnabled: false })
-    const take = screen.getByRole('button', { name: 'Take' }) as HTMLButtonElement
-    expect(take.disabled).toBe(true)
-    expect(take.title).toBe('Show PRV to use Take')
-    fireEvent.click(take)
-    expect(onTake).not.toHaveBeenCalled()
-  })
-  it('is not drawn without an action', () => {
-    mk({})
+    const { container } = render(<Transport client={client} view={LIVE()} resumeSpeed={1} setResumeSpeed={() => {}} clipping={clipping} />)
     expect(screen.queryByRole('button', { name: 'Take' })).toBeNull()
+    expect(container.querySelector('.rp-transport')?.lastElementChild?.id).toBe('markOut')
   })
 })

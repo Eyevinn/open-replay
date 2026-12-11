@@ -5,7 +5,7 @@ import { act, cleanup, createEvent, fireEvent, render, renderHook, screen, withi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Doc = Record<string, unknown> & { id: string }
-type Item = { clipId: string; enabled?: boolean; streamId?: string; speed?: number; audioTracks: boolean[] }
+type Item = { clipId: string; enabled?: boolean; streamId?: string; speed?: number; audio: boolean }
 const srv = vi.hoisted(() => ({
   clips: [] as Doc[],
   playlists: [] as (Doc & { items: unknown[]; name: string })[],
@@ -105,8 +105,7 @@ const T0 = 1_000_000_000_000_000_000n
 const ns = (s: number) => (T0 + BigInt(s) * 1_000_000_000n).toString()
 /** Clip n is `len` seconds long, from camera cam-1 unless said. */
 const clipDoc = (n: number, len: number, streamId = 'cam-1'): Doc => ({ id: `clip:${n}`, groupId: 'g1', number: n, name: `Clip ${n}`, streamId, inT: ns(n * 100), outT: ns(n * 100 + len), utcMs: 0, tags: [], rev: 'r' })
-const TRACKS = [true, true, false, false]
-const item = (n: number, extra: Partial<Item> = {}): Item => ({ clipId: `clip:${n}`, speed: 1, audioTracks: [...TRACKS], ...extra })
+const item = (n: number, extra: Partial<Item> = {}): Item => ({ clipId: `clip:${n}`, speed: 1, audio: true, ...extra })
 const plDoc = (id: string, name: string, items: Item[] = [], groupId = 'g1', autoPlay = true) => ({ id, name, groupId, items, autoPlay, endAction: 'freeze' })
 
 const cameras: Record<string, string | undefined> = { 'cam-1': 'Camera 1', 'cam-2': 'Camera 2' }
@@ -290,7 +289,7 @@ describe('playing a playlist (part B)', () => {
   it('Play sends the edits made before it first', async () => {
     await setup()
     await loaded()
-    fireEvent.click(rows()[0]!.querySelectorAll('.ck')[2]!)
+    fireEvent.click(rows()[0]!.querySelector('.ck')!)
     fireEvent.click(playBtn())
     await vi.waitFor(() => expect(calls('PUT').length).toBe(1))
     const order = srv.calls.map((c) => `${c.method} ${c.path.split('?')[0]}`)
@@ -946,13 +945,9 @@ describe('rows', () => {
     expect(rows()[0]!.querySelector('.n')!.getAttribute('title')).toBe('Double-click to rename')
     expect(rows()[0]!.querySelector('.more')!.getAttribute('aria-label')).toBe('More for Clip 1')
     expect(rows()[0]!.querySelector('[data-icon="grip"]')).toBeTruthy()
-    expect(rows()[0]!.querySelectorAll('.trks > .ck')).toHaveLength(4)
-    expect([...rows()[0]!.querySelectorAll('.ck')].map((b) => [b.textContent, b.getAttribute('aria-label'), b.getAttribute('title'), b.querySelector('svg')])).toEqual([
-      ['1', 'Track 1', 'Audio track 1', null],
-      ['2', 'Track 2', 'Audio track 2', null],
-      ['3', 'Track 3', 'Audio track 3', null],
-      ['4', 'Track 4', 'Audio track 4', null],
-    ])
+    expect(rows()[0]!.querySelectorAll('.trks > .ck')).toHaveLength(1) // one audio switch per entry (ADR-0018)
+    const ck = rows()[0]!.querySelector('.ck')!
+    expect([ck.getAttribute('role'), ck.getAttribute('aria-label'), ck.getAttribute('aria-checked'), ck.getAttribute('title')]).toEqual(['checkbox', 'Audio', 'true', 'Audio on: click to turn off'])
     expect(rows()[0]!.querySelector('.c .angbtn')!.getAttribute('title')).toBe('Camera 1: pick the angle')
     expect(rows()[0]!.querySelector('.c .nm')!.getAttribute('title')).toBe('Camera 1')
     expect(times()).toEqual(['01:20', '00:00', '01:20']) // Total, Played (no run), Left
@@ -973,19 +968,21 @@ describe('rows', () => {
     expect(c.title).toBe('cam-gone')
     expect(rows()[1]!.querySelector<HTMLElement>('.c .nm')!.title).toBe('Camera 1')
   })
-  it('the Track boxes toggle one entry only, and the whole item is sent', async () => {
+  it('the Audio switch toggles one entry only, and the whole item is sent', async () => {
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    const boxes = (i: number) => [...rows()[i]!.querySelectorAll('.ck')].map((b) => b.className.includes('on'))
-    expect(boxes(0)).toEqual([true, true, false, false]) // new entries: Track 1 and 2 on
-    fireEvent.click(rows()[1]!.querySelectorAll('.ck')[2]!)
-    fireEvent.click(rows()[1]!.querySelectorAll('.ck')[0]!)
-    expect(boxes(1)).toEqual([false, true, true, false])
-    expect(boxes(0)).toEqual([true, true, false, false])
-    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(2))
-    const last = (calls('PATCH')[1]!.json as { items: Item[] }).items
-    expect(last.map((i) => i.audioTracks)).toEqual([TRACKS, [false, true, true, false], TRACKS])
+    const boxes = () => rows().map((row) => row.querySelector('.ck')!.getAttribute('aria-checked'))
+    expect(boxes()).toEqual(['true', 'true', 'true']) // entries start with audio on
+    fireEvent.click(rows()[1]!.querySelector('.ck')!)
+    expect(boxes()).toEqual(['true', 'false', 'true'])
+    expect(rows()[1]!.querySelector('.ck')!.getAttribute('title')).toBe('Audio off: click to turn on')
+    fireEvent.click(rows()[1]!.querySelector('.ck')!)
+    fireEvent.click(rows()[1]!.querySelector('.ck')!)
+    expect(boxes()).toEqual(['true', 'false', 'true'])
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(3))
+    const last = (calls('PATCH')[2]!.json as { items: Item[] }).items
+    expect(last.map((i) => i.audio)).toEqual([true, false, true])
     expect(last.map((i) => i.speed)).toEqual([1, 1, 1]) // no speed control: the default stays
   })
   const speedBtn = (row: HTMLElement) => row.querySelector<HTMLElement>('.spmbtn')!
@@ -1065,13 +1062,13 @@ describe('rows', () => {
     expect(speedBtn(again).textContent).toBe('25% ⌄')
     expect(speedBtn(again).className).toMatch(/teal/)
   })
-  it('a new entry added from the + box has Track 1 and 2 on and no speed of its own (it follows its clip)', async () => {
+  it('a new entry added from the + box has audio on and no speed of its own (it follows its clip)', async () => {
     srv.playlists[0]!.items = []
     await setup()
     await loaded()
     actions.addItem('p1', 'clip:2')
     await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
-    expect(calls('PATCH')[0]!.json).toEqual({ items: [{ clipId: 'clip:2', enabled: true, audioTracks: TRACKS }] })
+    expect(calls('PATCH')[0]!.json).toEqual({ items: [{ clipId: 'clip:2', enabled: true, audio: true }] })
     await vi.waitFor(() => expect(rows()).toHaveLength(1))
   })
   it('⋯ opens a menu with "Remove from playlist": the row goes at once, with no dialog, and only that entry', async () => {
@@ -1291,7 +1288,7 @@ describe('footer', () => {
   })
 
   it('Save as asks with the exact texts and "<name> (copy)", copies on the server, opens the copy and toasts', async () => {
-    srv.playlists[0]!.items = [item(1, { streamId: 'cam-2', audioTracks: [false, true, true, false] }), item(2)]
+    srv.playlists[0]!.items = [item(1, { streamId: 'cam-2', audio: false }), item(2)]
     await setup()
     await loaded()
     fireEvent.click(screen.getByText('Save as…'))
@@ -1304,11 +1301,11 @@ describe('footer', () => {
     await vi.waitFor(() => expect(openChip()).toBe('Final cut'))
     expect(toastText()).toBe('Saved "Final cut"')
     expect(calls('POST')).toEqual([{ method: 'POST', path: '/playlists/p1/copy', json: { name: 'Final cut' } }])
-    // the copy keeps each entry's camera and Track choices
+    // the copy keeps each entry's camera and audio switch
     expect(chips()).toEqual(['Highlights 2', 'Replays 1', 'Final cut 2'])
     await vi.waitFor(() => expect(rows()).toHaveLength(2))
     expect(rows()[0]!.querySelector('.c')!.textContent).toBe('Camera 2▾')
-    expect([...rows()[0]!.querySelectorAll('.ck')].map((b) => b.className.includes('on'))).toEqual([false, true, true, false])
+    expect(rows()[0]!.querySelector('.ck')!.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(chip('Highlights')) // the original stays
     expect(rowNames()).toEqual(['Clip 1', 'Clip 2'])
   })
@@ -1316,7 +1313,7 @@ describe('footer', () => {
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    fireEvent.click(rows()[0]!.querySelectorAll('.ck')[3]!) // an edit still on its way
+    fireEvent.click(rows()[0]!.querySelector('.ck')!) // an edit still on its way
     srv.fail = 'boom'
     fireEvent.click(screen.getByText('Save as…'))
     fireEvent.click(within(dialog()).getByText('Save'))
@@ -1523,9 +1520,9 @@ describe('the angle menu on an entry (#57)', () => {
     expect(calls('PATCH')).toEqual([])
   })
 
-  it('+ Add another angle makes a separate clip from the next camera and puts its entry right below, with the row\'s Tracks and no speed of its own', async () => {
+  it('+ Add another angle makes a separate clip from the next camera and puts its entry right below, with the row\'s audio switch and no speed of its own', async () => {
     srv.clips[0]!.tags = ['Goal']
-    srv.playlists[0]!.items = [item(1, { speed: 0.5, audioTracks: [false, true, true, false] }), item(2), item(3)]
+    srv.playlists[0]!.items = [item(1, { speed: 0.5, audio: false }), item(2), item(3)]
     await ready()
     openMenu(0)
     fireEvent.click(menuItems()[3]!)
@@ -1540,7 +1537,7 @@ describe('the angle menu on an entry (#57)', () => {
     await vi.waitFor(() => expect(calls('PATCH').filter((c) => c.path === '/playlists/p1').length).toBeGreaterThan(0))
     const items = (calls('PATCH').filter((c) => c.path === '/playlists/p1').at(-1)!.json as { items: Item[] }).items
     expect(items.map((i) => i.clipId)).toEqual(['clip:1', post.id, 'clip:2', 'clip:3'])
-    expect(items[1]).toMatchObject({ audioTracks: [false, true, true, false] })
+    expect(items[1]).toMatchObject({ audio: false })
     expect(items[1]).not.toHaveProperty('speed') // follows its clip (ADR-0015)
     expect(items[1]!.streamId).toBeUndefined() // the new clip's own camera
     // its own clip: the server's number gives it a name that is not the original's

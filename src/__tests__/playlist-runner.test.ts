@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { PlaylistRunner, RunnerStateError, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
+import { PlaylistRunner, RunnerStateError, type ReplayLink, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
 import { readClipState, readEvent, StromReplayLink } from '../lib/replay-link.js';
 import { StromClient } from '../lib/strom.js';
 import { MockStrom } from './mock-strom.js';
@@ -8,9 +8,9 @@ const sec = (s: number) => (BigInt(s) * 1_000_000_000n).toString();
 const T0 = 1_800_000_000;
 /** Three clips of 4, 6 and 2 seconds. */
 const items: RunnerItem[] = [
-  { entryId: 'e-a', enabled: true, clipId: 'clip:a', name: 'A', source: 'tams+https://g/flows/cam1', inT: sec(T0), outT: sec(T0 + 4), speed: 1 },
-  { entryId: 'e-b', enabled: true, clipId: 'clip:b', name: 'B', source: 'tams+https://g/flows/cam2', inT: sec(T0 + 10), outT: sec(T0 + 16), speed: 0.5 },
-  { entryId: 'e-c', enabled: true, clipId: 'clip:c', name: 'C', source: 'tams+https://g/flows/cam1', inT: sec(T0 + 20), outT: sec(T0 + 22), speed: 1 },
+  { entryId: 'e-a', enabled: true, clipId: 'clip:a', name: 'A', source: 'tams+https://g/flows/cam1', inT: sec(T0), outT: sec(T0 + 4), speed: 1, audio: true },
+  { entryId: 'e-b', enabled: true, clipId: 'clip:b', name: 'B', source: 'tams+https://g/flows/cam2', inT: sec(T0 + 10), outT: sec(T0 + 16), speed: 0.5, audio: false },
+  { entryId: 'e-c', enabled: true, clipId: 'clip:c', name: 'C', source: 'tams+https://g/flows/cam1', inT: sec(T0 + 20), outT: sec(T0 + 22), speed: 1, audio: true },
 ];
 
 const until = async (check: () => boolean, ms = 3000) => {
@@ -65,6 +65,22 @@ describe('playlist runner against the mock Strom', () => {
     const queued = mock.commands.filter((c) => c['cmd'] === 'cue_next');
     expect(queued[0]).toMatchObject({ source: items[1]!.source, in: { t: items[1]!.inT }, out: { t: items[1]!.outT }, speed: 0.5, end_action: 'freeze' });
     expect(mock.commands[0]).toMatchObject({ cmd: 'cue', source: items[0]!.source, end_action: 'freeze' });
+  });
+
+  it('sends each entry\'s audio switch as the entry starts (ADR-0018), and keeps playing when Strom refuses the command', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0 });
+    await runner.start();
+    await until(() => runner.status().state === 'finished');
+    await until(() => mock.audioCommands.length === 3);
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([true, false, true]);
+    // Only the first goes between its cue and its play; the queued ones are sent as they start, never in a cue_next.
+    expect(mock.commands.filter((c) => c['cmd'] === 'cue_next').every((c) => !('audio' in c))).toBe(true);
+    const refusing = { setAudio: () => Promise.reject(new Error('unknown cmd audio')) } as unknown as ReplayLink;
+    const l = link();
+    const wrapped = Object.assign(Object.create(l), { setAudio: refusing.setAudio });
+    const again = new PlaylistRunner(wrapped as ReplayLink, items, { pollMs: 0 });
+    await again.start();
+    await until(() => again.status().state === 'finished');
   });
 
   it('gives the last item the playlist\'s end action and no other', async () => {
@@ -227,6 +243,15 @@ describe('auto-play off: hold at each Out', () => {
     await heldAt(runner, 2);
     expect(cmds().filter((c) => c === 'cue_next')).toHaveLength(0);
     expect(mock.commands.filter((c) => c['cmd'] === 'cue').map((c) => c['end_action'])).toEqual(['freeze', 'freeze', 'freeze']);
+  });
+
+  it('sets the audio of an entry before it plays, also when stepped with next', async () => {
+    const runner = new PlaylistRunner(link(), items, { pollMs: 0, autoPlay: false });
+    await runner.start();
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([true]);
+    await heldAt(runner, 0);
+    await runner.next();
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([true, false]);
   });
 
   it('on the last entry, next freezes and finishes', async () => {
@@ -412,7 +437,7 @@ describe('playhead, read from Strom\'s state', () => {
 
 /** An entry of `len` seconds: its range starts at `at` s, so every entry's range is its own. */
 const entry = (id: string, at: number, len = 4, extra: Partial<RunnerItem> = {}): RunnerItem => ({
-  entryId: `e-${id}`, enabled: true, clipId: `clip:${id}`, name: id.toUpperCase(), source: 'tams+https://g/flows/cam1', inT: sec(T0 + at), outT: sec(T0 + at + len), speed: 1, ...extra,
+  entryId: `e-${id}`, enabled: true, clipId: `clip:${id}`, name: id.toUpperCase(), source: 'tams+https://g/flows/cam1', inT: sec(T0 + at), outT: sec(T0 + at + len), speed: 1, audio: true, ...extra,
 });
 const A = entry('a', 0), B = entry('b', 10), C = entry('c', 20), D = entry('d', 30);
 const mod = (e: RunnerItem, extra: Partial<RunnerItem>): RunnerItem => ({ ...e, ...extra });
@@ -578,6 +603,28 @@ describe('a running playlist takes edits', () => {
     expect(mock.commands.filter((c) => c['cmd'] === 'cue_next').slice(-2).map((c) => c['speed'])).toEqual([0.25, 1]);
     expect(mock.commands.slice(-3)[0]).toMatchObject({ cmd: 'clear_queue' });
     await runner.stop();
+  });
+
+  it('sends a queued entry\'s audio as the list has it when the entry starts, so an edit of its audio is heard (ADR-0018 with #95)', async () => {
+    const runner = new PlaylistRunner(link(), [A, mod(B, { audio: false }), C], { pollMs: 0 });
+    await runner.start();
+    const before = mock.commands.length;
+    await runner.update([A, B, mod(C, { audio: false })]); // audio only: nothing queued changes, so Strom's queue is left as it is
+    expect(mock.commands.length).toBe(before);
+    await until(() => runner.status().state === 'finished');
+    await until(() => mock.audioCommands.length === 3);
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([true, true, false]);
+  });
+
+  it('sends the audio once per entry and pass: a looping entry gets it again in each new pass', async () => {
+    const loop = new PlaylistRunner(link(), [mod(A, { outT: sec(T0 + 1), audio: false })], { pollMs: 20, endAction: 'loop' });
+    await loop.start();
+    await until(() => (loop.status().round ?? 0) >= 2);
+    await loop.stop();
+    const passes = loop.status().round + 1;
+    expect(mock.audioCommands.length).toBeGreaterThanOrEqual(3);
+    expect(mock.audioCommands.length).toBeLessThanOrEqual(passes + 1); // never twice for one pass, though the poll sees each start too
+    expect(mock.audioCommands.every((c) => c['on'] === false)).toBe(true);
   });
 
   it('does not clear the queue when a save changes nothing that is queued', async () => {

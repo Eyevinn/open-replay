@@ -14,7 +14,7 @@ import { taiNs } from './types.js';
  *   Another camera can be cued at the same range.
  * - A playlist belongs to a group and is an ordered list of entries. An entry has a server-given `entryId` (stable,
  *   kept when a save sends it), an `enabled` flag (a run skips a disabled entry), names a clip, may name another
- *   camera, may have its own speed, and has four audio-track switches (stored only: the replay flow has no audio yet).
+ *   camera, may have its own speed, and has audio on or off (ADR-0018; it replaced the four audio-track switches).
  *
  * Nothing here copies media. All three point into the recording.
  */
@@ -62,11 +62,9 @@ export const clipInput = z.object({
   notes: z.string().max(2000).optional(),
   /** The speed the clip is saved at. A playlist entry follows it unless the entry has its own. */
   speed: savedSpeed.default(1),
+  /** Audio on or off when the clip is played on its own, outside a playlist (ADR-0018). Clips saved before it have it on. */
+  audio: z.boolean().default(true),
 });
-
-/** The four audio-track switches of an entry, in track order. New entries have Tracks 1 and 2 on. */
-export const audioTracks = z.tuple([z.boolean(), z.boolean(), z.boolean(), z.boolean()]);
-export const defaultAudioTracks: [boolean, boolean, boolean, boolean] = [true, true, false, false];
 
 export const playlistItem = z.object({
   /** Given by the server, unique within the playlist, never changed. A save that sends none gets a new one; one that sends it keeps it. */
@@ -78,7 +76,8 @@ export const playlistItem = z.object({
   streamId: z.string().min(1).max(100).optional(),
   /** The entry's own speed. Left out, the entry follows its clip's speed. */
   speed: savedSpeed.optional(),
-  audioTracks: audioTracks.default(defaultAudioTracks),
+  /** Audio on or off for this entry (ADR-0018). It replaces the four "Track" switches. */
+  audio: z.boolean().default(true),
 });
 
 export const playlistInput = z.object({

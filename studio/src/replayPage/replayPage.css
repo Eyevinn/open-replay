@@ -4,7 +4,8 @@
 .rp,.rp-ov{
   --bg:#141414; --panel:#1e1e1e; --panel2:#262626; --line:#333; --line2:#444;
   --text:#ececec; --dim:#a0a0a0; --faint:#6b6b6b;
-  --teal:#1ec8c8; --tealText:#062a2a; --red:#ef4b4b; --prv:#22A55B; --violet:#b794f6; --violetFrame:#6b46c1; --violetFill:#7c4ddb; --green:#2bd46b; --amber:#ffc531; --lime:#b6e34a;
+  --teal:#d4d8de; --tealText:#15181c; --red:#ef4b4b; --green:#2bd46b; --amber:#ffc531; --lime:#b6e34a;
+  --rp-prv:var(--green); --rp-pgm:var(--red); --rp-screen:var(--teal);
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
 .rp{
@@ -36,9 +37,9 @@ body.rp-lock{overflow:hidden}
 .rp .rp-vseg button{background:none;border:none;border-radius:0;color:var(--dim);font-size:13px;font-weight:600;padding:5px 11px}
 .rp .rp-vseg button+button{border-left:1px solid var(--line2)}
 .rp .rp-vseg button.on{background:var(--teal);color:var(--tealText)}
-/* PRV green, PGM red (#85): the screen segments only (ViewSwitch, ScreenPick); the Tag switch keeps teal */
-.rp .rp-vseg button.prv.on{background:var(--prv);color:#fff}
-.rp .rp-vseg button.pgm.on{background:var(--red);color:#fff}
+/* PRV green, PGM red (#85, ADR-0019 colours): the screen segments only (ViewSwitch, ScreenPick); the Tag switch keeps the grey accent */
+.rp .rp-vseg button.prv.on{background:var(--rp-prv);color:#04210f}
+.rp .rp-vseg button.pgm.on{background:var(--rp-pgm);color:#fff}
 @keyframes rp-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
 .rp .rp-vseg button.shake{animation:rp-shake .3s ease}
 .rp .rp-vseg button:not(.on){color:var(--faint)}
@@ -85,3 +86,25 @@ body.rp-lock{overflow:hidden}
   .rp .a-spd{grid-area:auto;min-height:260px}
   .rp .a-pl{contain:none}
 }
+
+/* PRV is green, PGM is red: whatever is sent to a screen carries that screen's colour, following the active screen (data-screen on .rp). */
+.rp[data-screen="prv"]{--rp-screen:var(--rp-prv);--rp-screen-text:#04210f}
+.rp[data-screen="pgm"]{--rp-screen:var(--rp-pgm);--rp-screen-text:#fff}
+.rp[data-screen] .ang.on{border-color:var(--rp-screen);box-shadow:0 0 0 1px var(--rp-screen)}
+.rp[data-screen] .a-pl .more[data-a="play"]{border-color:var(--rp-screen);background:var(--rp-screen);color:var(--rp-screen-text)}
+.rp .a-pl .more[data-a="play"]:hover{filter:brightness(1.1)}
+.rp .lastc:not(.draft) .lccue:not(.on):not(:disabled){border-color:var(--rp-screen)}
+.rp .a-pl #cuePl:not(.on){border-color:var(--rp-screen)}
+.rp[data-screen] .a-pl #playPl{background:var(--rp-screen);border-color:var(--rp-screen);color:var(--rp-screen-text)}
+.rp[data-screen] .a-pl .more[data-a="play"]{margin-left:14px}
+/* The timeline, the speed fader and the transport buttons carry the active screen's colour too (the screen the playhead belongs to). */
+.rp[data-screen] .rp-bar:not(.off) .fill{background:var(--rp-screen)}
+.rp[data-screen] #fader .fil{background:var(--rp-screen)}
+.rp[data-screen] #fader .fil.over{background:linear-gradient(to top,var(--rp-screen) 0 75%,var(--amber))}
+.rp[data-screen] #fader .tk.on{background:var(--rp-screen)}
+.rp[data-screen] #fader .tk.on span{color:var(--rp-screen)}
+.rp[data-screen] .rp-transport .play{background:var(--rp-screen);border-color:var(--rp-screen);color:var(--rp-screen-text)}
+.rp[data-screen] .rp-transport .play:hover:not(:disabled){border-color:var(--rp-screen)}
+.rp[data-screen] .rp-transport > button:not(.play){border-color:var(--rp-screen);color:var(--rp-screen)}
+.rp[data-screen] .rp-transport > button:not(.play):hover:not(:disabled){background:color-mix(in srgb,var(--rp-screen) 18%,transparent)}
+.rp[data-screen] .rp-transport > button:not(.play):disabled{border-color:var(--line,#3a3f47);color:inherit}

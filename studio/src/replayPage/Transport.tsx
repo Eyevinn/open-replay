@@ -29,16 +29,14 @@ export interface TransportProps {
   marks?: MarksCtl
   /** Mark In and Mark Out (#7): the two buttons and the keys I and O. Without it neither is there. */
   clipping?: ClippingCtl
+  /** The screen these controls drive, said in words in the Play button's title (its colour alone is not enough). */
+  screen?: 'pgm' | 'prv'
   /** The saved speed of the clip open on this screen (ADR-0015), when it is not 1: Space then plays it at that speed. Left out or 1: Space plays at 1x (#73). */
   clipSpeed?: number
-  /** Take (#83): today's Send to PGM action. Without it there is no Take button. */
-  onTake?: () => void
-  /** False while PRV is not on view: Take stays in place, greyed out and not clickable. */
-  takeEnabled?: boolean
 }
 
-/** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). */
-export function Transport({ client, view, setResumeSpeed, marks, clipping, clipSpeed, onTake, takeEnabled = true }: TransportProps) {
+/** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). Take is not here: it sits in the top-right controls row (ADR-0019). */
+export function Transport({ client, view, setResumeSpeed, marks, clipping, screen, clipSpeed }: TransportProps) {
   const { live, speed } = view.motion
   const isLive = live === true
   const playing = isLive || (speed !== null && speed !== 0)
@@ -61,7 +59,12 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping, clipS
     if (isLive) return
     clipping?.leave() // Back to live, N, Shift+Space and a jump into live end the clip edit
     setResumeSpeed(1)
-    send({ cmd: 'live' }) // no margin: Strom keeps the group's own (ADR-0008)
+    // A group that follows its clip player refuses `live` (409): let go first. Not following is refused too, and is fine.
+    // Wait for it, so that the REST fallback cannot deliver `live` first.
+    void (async () => {
+      await Promise.resolve(client.send({ cmd: 'unfollow' })).catch(() => undefined)
+      send({ cmd: 'live' }) // no margin: Strom keeps the group's own (ADR-0008)
+    })()
   }
   /** Move the playhead by `ms`: the buttons' and Shift+arrows' rule. */
   const jump = (ms: number) => {
@@ -176,7 +179,7 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping, clipS
       <button type="button" onClick={() => jump(-1_000)}>
         -1 s
       </button>
-      <button type="button" className="play" id="playBtn" title="Play / pause (Space)" aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
+      <button type="button" className="play" id="playBtn" title={`Play / pause (Space)${screen ? ` · drives ${screen.toUpperCase()}` : ''}`} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
         <RpIcon name={playing ? 'pause' : 'play'} size={20} />
       </button>
       <button type="button" onClick={() => jump(1_000)}>
@@ -214,17 +217,6 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping, clipS
             Mark Out
           </button>
         </>
-      )}
-      {onTake && (
-        <button
-          type="button"
-          id="take"
-          title={takeEnabled ? 'Put what PRV shows on PGM (Enter)' : 'Show PRV to use Take'}
-          disabled={!takeEnabled}
-          onClick={() => takeEnabled && onTake()}
-        >
-          Take
-        </button>
       )}
     </div>
   )

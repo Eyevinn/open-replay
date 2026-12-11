@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setChosenLiveMargin } from './liveMargin'
-import { problemLines, replaySetsApi, startReplay, StartRefused, type SetReport } from './replaySetsApi'
+import { moveStrip, problemLines, replaySetsApi, startReplay, StartRefused, type SetReport } from './replaySetsApi'
 
 /** A fetch that answers from a table of `METHOD path` and remembers what it was asked. */
 function fakeFetch(table: Record<string, { status?: number; body: unknown }>) {
@@ -23,7 +23,7 @@ const failing: SetReport = {
   problems: [],
   cameras: [
     { key: 'video_in_0', label: 'Cam A', flowId: 'f-a', ok: true },
-    { key: 'video_in_1', label: 'Cam B', flowId: 'f-b', ok: false, reason: 'format_mismatch', message: '1920x1080, but the first camera is 1280x720.' },
+    { key: 'video_in_1', label: 'Cam B', flowId: 'f-b', ok: false, reason: 'no_footage', message: 'The stream has no recording yet.' },
   ],
 }
 
@@ -74,7 +74,7 @@ describe('problemLines', () => {
   it('names each failed camera with its reason, after the problems of the set', () => {
     expect(problemLines({ ...failing, problems: ['No recording of this production was found in the store.'] })).toEqual([
       'No recording of this production was found in the store.',
-      'Cam B: 1920x1080, but the first camera is 1280x720.',
+      'Cam B: The stream has no recording yet.',
     ])
   })
 })
@@ -123,5 +123,29 @@ describe('create and patch with an output and a selector', () => {
     const calls = fakeFetch({ 'PATCH /replay-sets/rs-1': { body: doc } })
     await replaySetsApi.patch('rs-1', { selector: { kind: 'endpoints', flowIds: ['f2'] }, outputUri: null })
     expect(calls[0]!.json).toEqual({ selector: { kind: 'endpoints', flowIds: ['f2'] }, outputUri: null })
+  })
+})
+
+describe('moveStrip', () => {
+  it('gives up after 10 s, aborting the request, so the strip is never dimmed for good', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', (_url: string, init?: { signal?: AbortSignal }) => new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))))
+      const out = moveStrip('rs-1', 'pgm').then(() => 'ok', (e: Error) => e.message)
+      await vi.advanceTimersByTimeAsync(9_999)
+      let settled = false
+      void out.then(() => (settled = true))
+      await Promise.resolve()
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(2)
+      expect(await out).toBe('the strip did not move within 10 s')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('answers what the API says when it is in time', async () => {
+    const calls = fakeFetch({ 'PUT /replay-sets/rs-1/strip': { body: { screen: 'prv', side: 'b', stripSet: 1 } } })
+    expect(await moveStrip('rs-1', 'prv')).toEqual({ screen: 'prv', side: 'b', stripSet: 1 })
+    expect(calls[0]!.json).toEqual({ screen: 'prv' })
   })
 })

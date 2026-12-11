@@ -264,7 +264,7 @@ describe('Play on a clip row, and Cue on the card, go where the operator is work
   })
 
   it('with the view on PRV only, the playlist\'s Cue cues on PRV\'s flow', async () => {
-    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audioTracks: [true, true, false, false] }] }]
+    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audio: true }] }]
     setup('prv', 'playlist')
     fireEvent.click(document.querySelector('#cuePl')!)
     await settle()
@@ -359,9 +359,8 @@ describe('a clip on PRV never touches clip player A', () => {
 })
 
 describe('Play playlist starts from the selected row (this page\'s own controller: the running page passes the selected screen\'s)', () => {
-  const T = [true, true, false, false]
   const withList = () => {
-    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audioTracks: T }, { clipId: 'clip:2', speed: 1, audioTracks: T }] }]
+    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audio: true }, { clipId: 'clip:2', speed: 1, audio: true }] }]
   }
   it.each(['prv', 'pgm'] as const)('with %s active: PUT to player A with startIndex 1, cut to program, nothing to either replay client', async (screenId) => {
     withList()
@@ -380,9 +379,8 @@ describe('Play playlist starts from the selected row (this page\'s own controlle
 })
 
 describe('Cue on the Playlist tab goes where the operator is working', () => {
-  const T = [true, true, false, false]
   const withList = () => {
-    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audioTracks: T }, { clipId: 'clip:2', speed: 1, audioTracks: T }] }]
+    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audio: true }, { clipId: 'clip:2', speed: 1, audio: true }] }]
   }
   const cueButton = () => screen.getAllByRole('button', { name: /^Cue/ }).find((b) => b.closest('.plbtns, .pl-actions, #sideBody, .sidebody'))!
 
@@ -437,9 +435,8 @@ describe('Cue on the Playlist tab goes where the operator is working', () => {
 
 
 describe('Play playlist follows the selected screen', () => {
-  const T = [true, true, false, false]
   const withList = () => {
-    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audioTracks: T }, { clipId: 'clip:2', speed: 1, audioTracks: T }] }]
+    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audio: true }, { clipId: 'clip:2', speed: 1, audio: true }] }]
   }
   const playButton = () => screen.getByRole('button', { name: /Play playl/ })
 

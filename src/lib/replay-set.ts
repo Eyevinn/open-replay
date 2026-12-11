@@ -169,9 +169,9 @@ async function probe(store: StoreReader, flowId: string): Promise<Probe> {
 }
 
 /**
- * Checks every camera of a set, for a start (ADR-0006). A camera passes when it exists, holds video, has footage, and
- * is the same size as the first camera: Strom shows a camera whose size differs from the first only as a failed
- * decode. The TAMS flow metadata has the size but not the pixel format or the interlace mode, so those are not checked.
+ * Checks every camera of a set, for a start (ADR-0006). A camera passes when it exists, holds video and has footage.
+ * Cameras may differ in size: each camera is a player of its own, and a clip player that switches between them follows the
+ * size of the one it shows (ADR-0018). The size is reported, not judged.
  */
 export async function checkCameras(store: StoreReader, resolved: { cameras: Camera[]; problems: string[] }, now = Date.now()): Promise<SetReport> {
   const probes = await Promise.all(resolved.cameras.map(async (c): Promise<Probe | { error: 'not_found' | 'gateway_unreachable' }> => {
@@ -183,7 +183,6 @@ export async function checkCameras(store: StoreReader, resolved: { cameras: Came
     }
   }));
 
-  const first = probes.find((p): p is Probe => !('error' in p) && p.hasVideo && p.width !== undefined && p.height !== undefined);
   const newest = Math.max(-1, ...probes.map((p) => ('error' in p ? -1 : (p.end ?? -1))));
   const live = newest > 0 && now - newest < STALE_AFTER_MS;
 
@@ -196,9 +195,6 @@ export async function checkCameras(store: StoreReader, resolved: { cameras: Came
     if (!p.hasVideo) return { ...base, ok: false, reason: 'no_video', message: 'The stream holds no video.' };
     const size = { width: p.width, height: p.height };
     if (p.end === null) return { ...base, ...size, ok: false, reason: 'no_footage', message: 'The stream has no recording yet.' };
-    if (first && p.width !== undefined && p.height !== undefined && (p.width !== first.width || p.height !== first.height)) {
-      return { ...base, ...size, ok: false, reason: 'format_mismatch', message: `${p.width}x${p.height}, but the first camera is ${first.width}x${first.height}. Strom cannot show cameras of different sizes together.` };
-    }
     return { ...base, ...size, ok: true, ...(live && newest - p.end > STALE_AFTER_MS ? { stale: true } : {}) };
   });
   // The time every camera has footage for: from the latest start to the earliest end.

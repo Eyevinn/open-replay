@@ -89,12 +89,9 @@ export interface Clip {
   speed?: number
   /** When the server stored the clip (ISO 8601); a clip not yet answered has the browser's time. Orders clips with the same In (#57). Absent only in old fixtures. */
   createdAt?: string
+  /** Audio on or off when the clip is played on its own, outside a playlist (ADR-0018). Absent (old fixtures) means on. */
+  audio?: boolean
 }
-
-/** The four audio-track switches of an entry, Track 1 to 4. Stored only: the replay flow has no audio yet. */
-export type AudioTracks = [boolean, boolean, boolean, boolean]
-/** A new entry has Track 1 and 2 on, 3 and 4 off (ADR-0004). */
-export const DEFAULT_AUDIO_TRACKS: AudioTracks = [true, true, false, false]
 
 export interface PlaylistItem {
   /** The entry's id, given by the server and kept by every save (ADR-0016). A new entry has none until the server has answered; a save that sends none gets one. */
@@ -106,7 +103,8 @@ export interface PlaylistItem {
   streamId?: string
   /** The entry's own speed (1, 0.5 or 0.25). Absent: the entry follows its clip's speed (ADR-0015); read it as `speed ?? 1` where a number is needed. */
   speed?: number
-  audioTracks: AudioTracks
+  /** Audio on or off for this entry, on by default (ADR-0018). It replaces the four Track switches. */
+  audio: boolean
 }
 
 export interface Playlist {

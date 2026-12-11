@@ -194,13 +194,13 @@ describe('the screens', () => {
     expect(within(vid(container, 'vid')).getByText('PGM')).toBeTruthy()
   })
   it('keeps the label when only one screen shows', () => {
+    // The program meters name both screens always; the labels on the pictures are `.rp-mon`.
+    const labels = (c: HTMLElement) => [...c.querySelectorAll('.rp-mon')].map((e) => e.textContent)
     const a = viewer({ mode: 'prv', active: 'prv' })
-    expect(within(a.container).getByText('PRV')).toBeTruthy()
-    expect(within(a.container).queryByText('PGM')).toBeNull()
+    expect(labels(a.container)).toEqual(['PRV'])
     a.unmount()
     const b = viewer({ mode: 'pgm' })
-    expect(within(b.container).getByText('PGM')).toBeTruthy()
-    expect(within(b.container).queryByText('PRV')).toBeNull()
+    expect(labels(b.container)).toEqual(['PGM'])
   })
   it('puts the full-screen button on PGM only', () => {
     const { container } = viewer()
@@ -221,10 +221,6 @@ describe('the screens', () => {
     rerender(<Viewer client={client} view={makeView()} programUrl="p" previewUrl="v" angle={null} mode="both" active="prv" />)
     expect(screen.getByTestId('whep-Program').dataset.muted).toBe('true')
     expect(screen.getByTestId('whep-Preview').dataset.muted).toBe('false')
-  })
-  it('takes the meters from the active screen', () => {
-    const { container } = viewer({ active: 'prv' })
-    expect(container.querySelector('.rp-mtr')!.getAttribute('data-source')).toBe('prv')
   })
   it('stays muted on every screen when the sound switch is off', () => {
     localStorage.setItem('open-replay.replay.sound', 'off')

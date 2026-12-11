@@ -26,10 +26,12 @@ export interface TimelineProps {
   marks?: MarksCtl
   /** Mark In / Mark Out and the group's clips (#7), drawn as the range, the flags and the clip bars. */
   clipping?: ClippingCtl
+  /** The screen whose time this is, said in words in the timeline's title (its colour alone is not enough). */
+  screen?: 'pgm' | 'prv'
 }
 
 /** The timeline row: start time, the bar you scrub, end time, and the window menu. */
-export function Timeline({ client, view, clip: clipProp = null, entry = null, marks, clipping }: TimelineProps) {
+export function Timeline({ client, view, clip: clipProp = null, entry = null, marks, clipping, screen }: TimelineProps) {
   const [winS, setWinS] = useState(loadWindow)
   /** While dragging: the pointer's time (ms from the start), so the knob follows at once. */
   const [dragMs, setDragMs] = useState<number | null>(null)
@@ -42,7 +44,7 @@ export function Timeline({ client, view, clip: clipProp = null, entry = null, ma
 
   const afterMs = Number(useOutputSettings(view.grid.outputFrameNs).ns / 1_000_000n)
   const pos = positionOf(view)
-  const { start, known, liveMs } = pos
+  const { start, known } = pos
   const cursor = view.motion.cursor
   const cursorKey = cursor?.at.t ?? null
   // Between state messages the knob goes on at the current speed (the mockup's clock()).
@@ -56,7 +58,15 @@ export function Timeline({ client, view, clip: clipProp = null, entry = null, ma
     const id = setInterval(() => setTick((n) => n + 1), 50)
     return () => clearInterval(id)
   }, [running])
-  const cursorMs = running ? Math.max(0, Math.min(liveMs, pos.cursorMs + (performance.now() - base.current.at) * speed)) : pos.cursorMs
+  // The live point is only reported about once a second. While the knob runs it is moved on by the clock too, so the bar's
+  // window and the knob step together (else the knob slides back a little at every report).
+  const edge = useRef({ ms: pos.liveMs, at: performance.now() })
+  if (edge.current.ms !== pos.liveMs) edge.current = { ms: pos.liveMs, at: performance.now() }
+  const liveMs = known && running ? pos.liveMs + (performance.now() - edge.current.at) : pos.liveMs
+  const isLive = view.motion.live === true
+  // At the live point the knob sits on it and stays there: the cursor and the live point are reported at different moments, so
+  // drawing both made it jump back and forth.
+  const cursorMs = isLive && known ? liveMs : running ? Math.max(0, Math.min(liveMs, pos.cursorMs + (performance.now() - base.current.at) * speed)) : pos.cursorMs
   // After a release the knob stays where it was let go until the view's cursor moves (no snap-back).
   const [hold, setHold] = useState<{ ms: number; key: string | null } | null>(null)
   useEffect(() => {
@@ -173,7 +183,7 @@ export function Timeline({ client, view, clip: clipProp = null, entry = null, ma
   }
 
   return (
-    <div className="rp-scrub">
+    <div className="rp-scrub" title={screen ? `${screen.toUpperCase()} timeline` : undefined}>
       <TimeJump
         clock={known && start ? frameClock(start.utc, tMs, view.grid.outputFrameNs ? view.grid.outputFrameNs / 1e6 : 40) : '--:--:--:--'}
         startUtc={start?.utc ?? null}

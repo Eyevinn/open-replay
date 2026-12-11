@@ -74,12 +74,30 @@ describe('the picture and its tags', () => {
     const on = setup({ onAir: true })
     expect(on.container.querySelector('#vid')!.className).toContain('air')
   })
-  it('shows empty meters with the scale', () => {
-    const { container } = setup()
-    const bars = [...container.querySelectorAll<HTMLElement>('[data-meter]')]
-    expect(bars.map((b) => b.dataset.meter)).toEqual(['L', 'R'])
-    expect(bars.every((b) => b.style.height === '0px')).toBe(true)
-    expect([...container.querySelectorAll('.scale span')].map((s) => s.textContent)).toEqual(['0', '-6', '-12', '-18', '-24', '-30', '-36', '-40'])
+  it('shows an empty PGM and PRV meter with the scale, both at once', () => {
+    const { container } = setup({ mode: 'both' })
+    const meters = screen.getAllByRole('meter')
+    expect(meters.map((m) => m.getAttribute('aria-label'))).toEqual(['PRV level', 'PGM level']) // PRV's is left of the pictures, PGM's right
+    expect(meters.every((m) => m.getAttribute('aria-valuenow') === '-60' && m.getAttribute('aria-valuetext') === 'silent')).toBe(true)
+    expect([...container.querySelectorAll('.scale span')].map((s) => s.textContent)).toHaveLength(12) // each meter has its own scale
+  })
+  it('drives the two meters from the feed, whichever screen is selected', () => {
+    const frame = { pgm: { peak: [-12, -20], rms: [-18, -26] }, prv: { peak: [-3, -40], rms: [-9, -46] } }
+    for (const active of ['pgm', 'prv'] as const) {
+      setup({ active, mode: 'both', meters: { frame, muted: { pgm: false, prv: false } } })
+      const [prv, pgm] = screen.getAllByRole('meter')
+      expect(pgm!.getAttribute('aria-valuenow')).toBe('-12')
+      expect(prv!.getAttribute('aria-valuenow')).toBe('-3')
+      expect(prv!.getAttribute('aria-valuetext')).toBe('-3.0 dB')
+      expect(screen.queryByText('muted')).toBeNull()
+      cleanup()
+    }
+  })
+  it('says muted on a meter whose program is not at 1x, so a quiet meter is not read as broken', () => {
+    setup({ mode: 'both', meters: { frame: {}, muted: { pgm: true, prv: false } } })
+    const flag = screen.getByText('muted')
+    expect(flag.closest('.mtr')!.getAttribute('data-screen')).toBe('pgm')
+    expect(flag.title).toContain('1x')
   })
 })
 
@@ -219,38 +237,5 @@ describe('the panel', () => {
   it('uses the shared switch style', () => {
     setup()
     expect(screen.getByTitle('Sound on/off').className).toContain('sw')
-  })
-})
-
-describe('Take (#83)', () => {
-  const prv = { view: makeView(), angle: 'Camera 3', resumeSpeed: 1, onClip: false, clip: null, onClose: () => {} }
-  it('is a Take button in the transport row that calls onSendToPgm', () => {
-    const onSendToPgm = vi.fn()
-    setup({ prv, mode: 'both', active: 'prv', onSendToPgm })
-    const take = screen.getByRole('button', { name: 'Take' })
-    expect(take.closest('.rp-transport')).not.toBeNull()
-    fireEvent.click(take)
-    expect(onSendToPgm).toHaveBeenCalledTimes(1)
-  })
-  it('has no button on the preview picture and no Send to PGM label', () => {
-    const { container } = setup({ prv, mode: 'both', active: 'prv', onSendToPgm: vi.fn() })
-    expect(container.querySelector('.rp-send')).toBeNull()
-    expect(screen.queryByText('Send to PGM')).toBeNull()
-    expect(container.querySelector('.rp-vid #take')).toBeNull()
-    expect(container.querySelector('.rp-transport #take')).not.toBeNull()
-    expect(screen.getAllByRole('button', { name: 'Take' })).toHaveLength(1)
-  })
-  it('stays in place, greyed with a hint and not clickable, with only PGM showing', () => {
-    const onSendToPgm = vi.fn()
-    setup({ prv, mode: 'pgm', onSendToPgm })
-    const take = screen.getByRole('button', { name: 'Take' }) as HTMLButtonElement
-    expect(take.disabled).toBe(true)
-    expect(take.title).toBe('Show PRV to use Take')
-    fireEvent.click(take)
-    expect(onSendToPgm).not.toHaveBeenCalled()
-  })
-  it('has no button without a handler', () => {
-    setup({ prv, mode: 'both', active: 'prv' })
-    expect(screen.queryByRole('button', { name: 'Take' })).toBeNull()
   })
 })

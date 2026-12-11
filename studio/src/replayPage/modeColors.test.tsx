@@ -19,33 +19,35 @@ const viewer = read('viewer.css')
 const transport = read('transport.css')
 const pageVars = page.slice(0, page.indexOf('}'))
 
-describe('PRV green, PGM red, Mark In violet (#85)', () => {
-  it('declares preview green as #22A55B and keeps program red', () => {
-    expect(pageVars).toMatch(/--prv:\s*#22A55B/i)
+// #85 asked for PRV green, PGM red and a violet Mark In. ADR-0019's colours (feat/mixed-camera-sizes) supersede the
+// overlapping part: green and red through --rp-prv and --rp-pgm, the frame only on the active screen, Mark In yellow,
+// Mark Out orange and a grey accent in place of teal.
+describe('PRV green, PGM red, Mark In yellow, Mark Out orange (#85 with ADR-0019)', () => {
+  it('declares preview green and program red as the screen colours, and a grey accent (no teal)', () => {
+    expect(pageVars).toMatch(/--rp-prv:var\(--green\)/)
+    expect(pageVars).toMatch(/--rp-pgm:var\(--red\)/)
     expect(page).toMatch(/--red:#ef4b4b/)
+    expect(pageVars).toMatch(/--teal:#d4d8de/i)
   })
-  it('fills the PRV segment green and the PGM segment red with white text; the Tag switch keeps teal', () => {
-    expect(decls(page, '.rp .rp-vseg button.prv.on')).toMatch(/background:var\(--prv\);color:#fff/)
-    expect(decls(page, '.rp .rp-vseg button.pgm.on')).toMatch(/background:var\(--red\);color:#fff/)
+  it('fills the PRV segment green and the PGM segment red; the Tag switch keeps the accent', () => {
+    expect(decls(page, '.rp .rp-vseg button.prv.on')).toMatch(/background:var\(--rp-prv\)/)
+    expect(decls(page, '.rp .rp-vseg button.pgm.on')).toMatch(/background:var\(--rp-pgm\)/)
     expect(decls(page, '.rp .rp-vseg button.on')).toMatch(/var\(--teal\)/)
   })
-  it('frames each window in 2 px of its colour and drops the teal active outline', () => {
-    expect(decls(viewer, '.rp .rp-vid#vid2')).toMatch(/outline:2px solid var\(--prv\)/)
-    expect(decls(viewer, '.rp .rp-vid#vid')).toMatch(/outline:2px solid var\(--red\)/)
-    expect(decls(viewer, '.rp .rp-vid.act')).toBe('')
+  it('frames the active screen in its colour', () => {
+    expect(decls(viewer, '.rp .rp-vid.act.s-prv')).toMatch(/outline-color:var\(--rp-prv\)/)
+    expect(decls(viewer, '.rp .rp-vid.act.s-pgm')).toMatch(/outline-color:var\(--rp-pgm\)/)
   })
-  it('colours the badges green on PRV and red on PGM, never teal', () => {
-    expect(decls(viewer, '.rp .rp-vid#vid2 .rp-mon')).toMatch(/background:var\(--prv\)/)
-    expect(decls(viewer, '.rp .rp-vid#vid .rp-mon')).toMatch(/background:var\(--red\)/)
-    expect(decls(viewer, '.rp .rp-vid.act .rp-mon')).toBe('')
+  it('colours the active badge green on PRV and red on PGM', () => {
+    expect(decls(viewer, '.rp .rp-vid.act.s-prv .rp-mon')).toMatch(/background:var\(--rp-prv\)/)
+    expect(decls(viewer, '.rp .rp-vid.act.s-pgm .rp-mon')).toMatch(/background:var\(--rp-pgm\)/)
   })
-  it('turns Mark In violet and leaves Mark Out teal', () => {
+  it('turns Mark In yellow and Mark Out orange, neither red', () => {
     for (const sel of ['.rp .rp-transport #markIn', '.rp .rp-transport #markIn:hover:not(:disabled)', '.rp .rp-transport #markIn.set']) {
       expect(decls(transport, sel)).not.toMatch(/var\(--red\)/)
     }
-    expect(decls(transport, '.rp .rp-transport #markIn')).toMatch(/color:var\(--violet\)/)
-    expect(pageVars).toMatch(/--violet:#[0-9a-f]{6}/i)
-    expect(decls(transport, '.rp .rp-transport #markOut')).toMatch(/var\(--teal\)/)
+    expect(decls(transport, '.rp .rp-transport #markIn')).toMatch(/color:var\(--amber\)/)
+    expect(decls(transport, '.rp .rp-transport #markOut')).toMatch(/color:#ff8a1f/)
   })
 })
 

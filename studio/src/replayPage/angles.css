@@ -17,3 +17,9 @@
 .rp .ang .m{position:absolute;right:6px;top:6px;bottom:6px;width:22px;display:flex;gap:3px}
 .rp .ang .m i{flex:1;background:#ffffff18;position:relative;overflow:hidden}
 .rp .ang .m i b{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(to top,#22c55e 0%,#4ade80 50%,#facc15 85%,#ef4444 100%)}
+/* a camera's level: a thin bar along the bottom edge of its tile */
+.rp .ang .ang-lvl{position:absolute;left:3px;right:3px;bottom:2px;pointer-events:none}
+.rp .ang .ang-lvl .lvl-bars{flex:1}
+
+/* The strip is being moved to the other group's cameras: dim the tiles until it is there (ADR-0019). */
+.rp #angles.moving .ang { opacity: 0.45; pointer-events: none; }

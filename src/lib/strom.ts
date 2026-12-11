@@ -10,6 +10,9 @@ export interface StromReply {
   body: Record<string, unknown>;
 }
 
+/** A call to Strom, or work that depends on one, ran out of time. */
+export class StromTimeoutError extends Error {}
+
 /** The Strom flow engine's REST API, with the key added. */
 export class StromClient {
   constructor(private readonly opts: StromOptions) {}
@@ -23,8 +26,24 @@ export class StromClient {
     return this.opts.key ? { authorization: `Bearer ${this.opts.key}` } : {};
   }
 
-  async request(path: string, init: { method?: string; json?: unknown } = {}): Promise<StromReply> {
+  /**
+   * One call to Strom. `timeoutMs` bounds the whole call (headers and body): without it a call waits as long as Strom does, which is how a
+   * Take once hung for ever. A call that runs out of time throws an error that says so.
+   */
+  async request(path: string, init: { method?: string; json?: unknown; timeoutMs?: number } = {}): Promise<StromReply> {
+    try {
+      return await this.send(path, init);
+    } catch (err) {
+      if (init.timeoutMs !== undefined && err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+        throw new StromTimeoutError(`Strom did not answer ${init.method ?? 'GET'} ${path} within ${Math.round(init.timeoutMs / 1000)} s.`);
+      }
+      throw err;
+    }
+  }
+
+  private async send(path: string, init: { method?: string; json?: unknown; timeoutMs?: number }): Promise<StromReply> {
     const res = await fetch(`${this.opts.url}${path}`, {
+      ...(init.timeoutMs !== undefined ? { signal: AbortSignal.timeout(init.timeoutMs) } : {}),
       method: init.method ?? 'GET',
       headers: { ...this.authHeaders, ...(init.json !== undefined ? { 'content-type': 'application/json' } : {}) },
       body: init.json !== undefined ? JSON.stringify(init.json) : undefined,
@@ -38,4 +57,15 @@ export class StromClient {
     }
     return { ok: res.ok, status: res.status, body };
   }
+}
+
+/**
+ * The replay command that turns a clip player's audio on or off (ADR-0018). NOT final: the Strom side is being built, so
+ * this one line is where the JSON is decided.
+ */
+export const replayAudioCommand = (on: boolean): Record<string, unknown> => ({ cmd: 'audio', on });
+
+/** Turn the audio of a replay flow's group on or off. Answers Strom's reply; the caller decides what a refusal means. */
+export function setReplayAudio(strom: StromClient, flowId: string, group: string, on: boolean): Promise<StromReply> {
+  return strom.request(`/api/replay/${flowId}/${encodeURIComponent(group)}/command`, { method: 'POST', json: replayAudioCommand(on) });
 }

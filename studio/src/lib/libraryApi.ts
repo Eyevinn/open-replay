@@ -1,4 +1,4 @@
-import { DEFAULT_AUDIO_TRACKS, type AudioTracks, type Clip, type Mark, type Playlist, type PlaylistItem } from '../model'
+import { type Clip, type Mark, type Playlist, type PlaylistItem } from '../model'
 import { api } from './api'
 
 /**
@@ -9,8 +9,8 @@ import { api } from './api'
  */
 
 interface MarkDoc { id: string; groupId: string; t: string; utcMs?: number; name?: string }
-interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; cameraKey?: string; inT: string; outT: string; utcMs?: number; tags?: string[]; speed?: number; createdAt?: string }
-interface PlaylistDoc { id: string; name: string; groupId: string; items: { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number; audioTracks?: AudioTracks }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
+interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; cameraKey?: string; inT: string; outT: string; utcMs?: number; tags?: string[]; speed?: number; createdAt?: string; audio?: boolean }
+interface PlaylistDoc { id: string; name: string; groupId: string; items: { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number; audio?: boolean }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
 
 /** TAI runs ahead of UTC by this much (leap seconds). Only used to show a time for an item the API holds no wall clock for. */
 const TAI_AHEAD_OF_UTC_MS = 37_000
@@ -25,7 +25,7 @@ const markFromApi = (d: MarkDoc): Mark => ({ id: d.id, groupId: d.groupId, t: d.
 const clipToApi = (c: Clip): Omit<ClipDoc, 'number'> => ({
   id: c.id, groupId: c.groupId, name: c.name, streamId: c.streamId, ...(c.cameraKey ? { cameraKey: c.cameraKey } : {}),
   inT: c.inT, outT: c.outT,
-  utcMs: c.at, tags: c.tags,
+  utcMs: c.at, tags: c.tags, audio: c.audio ?? true,
   ...(c.speed !== undefined ? { speed: c.speed } : {}),
 })
 const clipFromApi = (d: ClipDoc): Clip => {
@@ -36,6 +36,7 @@ const clipFromApi = (d: ClipDoc): Clip => {
     durationMs: Number((BigInt(outT) - BigInt(inT)) / 1_000_000n),
     tags: d.tags ?? [],
     speed: d.speed ?? 1,
+    audio: d.audio ?? true,
     ...(d.createdAt ? { createdAt: d.createdAt } : {}),
   }
 }
@@ -47,7 +48,7 @@ const itemFromApi = (i: NonNullable<PlaylistDoc['items']>[number]): PlaylistItem
   clipId: i.clipId,
   ...(i.streamId ? { streamId: i.streamId } : {}),
   ...(i.speed !== undefined ? { speed: i.speed } : {}),
-  audioTracks: i.audioTracks ?? [...DEFAULT_AUDIO_TRACKS],
+  audio: i.audio ?? true,
 })
 const playlistToApi = (p: Playlist): Omit<PlaylistDoc, never> => ({ id: p.id, name: p.name, groupId: p.groupId, items: p.items, ...(p.autoPlay !== undefined ? { autoPlay: p.autoPlay } : {}), ...(p.endAction ? { endAction: p.endAction } : {}) })
 const playlistFromApi = (d: PlaylistDoc): Playlist => ({ id: d.id, name: d.name, groupId: d.groupId, items: d.items.map(itemFromApi), autoPlay: d.autoPlay ?? false, endAction: d.endAction ?? 'freeze' })
@@ -81,7 +82,7 @@ export const libraryApi = {
 
   /** Answers with the clip as the server holds it, which has the clip's `number`. */
   createClip: (c: Clip) => api<ClipDoc>('/clips', { method: 'POST', json: clipToApi(c) }),
-  patchClip: (id: string, patch: { name?: string; tags?: string[]; inT?: string; outT?: string; streamId?: string; cameraKey?: string; speed?: number }) =>
+  patchClip: (id: string, patch: { name?: string; tags?: string[]; inT?: string; outT?: string; streamId?: string; cameraKey?: string; speed?: number; audio?: boolean }) =>
     api<ClipDoc>(`/clips/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
   deleteClip: (id: string) => del(`/clips/${encodeURIComponent(id)}`),
 
@@ -89,7 +90,7 @@ export const libraryApi = {
   patchPlaylist: (id: string, patch: { name?: string; items?: Playlist['items']; autoPlay?: boolean; endAction?: Playlist['endAction'] }) =>
     api<PlaylistDoc>(`/playlists/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
   deletePlaylist: (id: string) => del(`/playlists/${encodeURIComponent(id)}`),
-  /** "Save as": the server makes a new playlist in the same group with the same entries (cameras and Track choices too). */
+  /** "Save as": the server makes a new playlist in the same group with the same entries (cameras and audio choices too). */
   async copyPlaylist(id: string, name: string): Promise<Playlist> {
     return playlistFromApi(await api<PlaylistDoc>(`/playlists/${encodeURIComponent(id)}/copy`, { method: 'POST', json: { name } }))
   },

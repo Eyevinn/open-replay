@@ -1,27 +1,38 @@
 import type { Config } from './config.js';
 import { StromClient } from './lib/strom.js';
+import { StromEvents } from './lib/strom-events.js';
 import { DEFAULT_SERVICE_ID } from './lib/tams-connections.js';
-import { TamsClient } from './lib/tams.js';
+import { isOscHost, TamsClient } from './lib/tams.js';
 
 /** What Open Replay talks to besides its own database. Each is optional; its routes answer 503 without it. */
 export interface Services {
   tams?: TamsClient;
   strom?: StromClient;
+  /** Strom's event stream (one shared connection), for the replay's level meters. */
+  stromEvents?: StromEvents;
   /** OSC access token, handed to Strom so its media players can read the store. */
   oscAccessToken?: string;
+  /** A TAMS connection may be a local gateway (`TAMS_ALLOW_LOCAL=true`). Off when absent. */
+  allowLocalGateways?: boolean;
   /** Encoder preference written into replay flows. */
   encoderPreference?: 'auto' | 'hardware' | 'software';
   /** How far behind the live edge a started replay plays, in ms. */
   liveMarginMs?: number;
+  /** How long a started replay waits for its flow to play and its buses to be set, in ms; one minute when absent. Tests make it short. */
+  startTiming?: { timeoutMs: number; pollMs: number };
 }
 
-export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' | 'stromUrl' | 'stromAuthToken' | 'encoderPreference' | 'liveMarginMs'>): Services {
+export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' | 'stromUrl' | 'stromAuthToken' | 'encoderPreference' | 'liveMarginMs'> & { tamsAllowLocal?: boolean }): Services {
+  const strom = config.stromUrl ? new StromClient({ url: config.stromUrl, key: config.stromAuthToken }) : undefined;
   return {
-    tams: config.tamsUrl && config.oscAccessToken
-      ? new TamsClient({ url: config.tamsUrl, serviceId: DEFAULT_SERVICE_ID, accessToken: config.oscAccessToken })
+    // An OSC gateway needs the OSC token; a local one (http://localhost:3500) does not.
+    tams: config.tamsUrl && (config.oscAccessToken || !isOscHost(new URL(config.tamsUrl).hostname))
+      ? new TamsClient({ url: config.tamsUrl, serviceId: DEFAULT_SERVICE_ID, ...(config.oscAccessToken ? { accessToken: config.oscAccessToken } : {}) })
       : undefined,
-    strom: config.stromUrl ? new StromClient({ url: config.stromUrl, key: config.stromAuthToken }) : undefined,
+    strom,
+    stromEvents: strom ? new StromEvents(strom) : undefined,
     oscAccessToken: config.oscAccessToken,
+    allowLocalGateways: config.tamsAllowLocal === true,
     encoderPreference: config.encoderPreference,
     liveMarginMs: config.liveMarginMs,
   };

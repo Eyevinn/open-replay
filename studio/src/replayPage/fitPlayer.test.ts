@@ -10,7 +10,7 @@ const size = (el: HTMLElement, p: 'clientWidth' | 'offsetWidth', v: number) => O
 
 function page(withAngles: boolean, withClip = false) {
   document.body.innerHTML = `<div class="rp"><main>
-    <div class="a-top"><section id="prog"><div id="viewer"><div class="rp-vleft"></div><div id="vid"></div></div><div class="rp-scrub"></div><div class="rp-transport"></div></section></div>
+    <div class="a-top"><section id="prog"><div id="viewer"><div id="vid"></div></div><div class="rp-scrub"></div><div class="rp-transport"></div></section></div>
     ${withClip ? '<section class="a-snab"><div id="lastC"></div></section>' : ''}
     ${withAngles ? '<section class="a-ang"><div id="angles"></div></section>' : ''}
     <section class="a-ut"><div></div></section></main></div>`

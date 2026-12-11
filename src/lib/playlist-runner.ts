@@ -53,6 +53,8 @@ export interface ReplayLink {
   play(speed: number): Promise<void>;
   /** Add an item behind the current one. */
   queue(item: QueueItem): Promise<void>;
+  /** Audio on or off (ADR-0018). Optional: a player with no audio command is simply not told. */
+  setAudio?(on: boolean): Promise<void>;
   /** Empty the queue behind the current item. The item playing goes on to its out point and its end action. */
   clearQueue(): Promise<void>;
   /** Hold the cursor where it is. Keeps the cue and the queue. */
@@ -84,6 +86,8 @@ export interface RunnerItem {
   outT: string;
   /** The speed it plays at: the entry's own, else its clip's. */
   speed: number;
+  /** Audio on or off while this entry plays (ADR-0018). */
+  audio: boolean;
 }
 
 /** `paused` and `held` are active states: the run is still going, waiting on the operator. */
@@ -142,6 +146,8 @@ interface Sent {
   entryId: string;
   pass: number;
   item: QueueItem;
+  /** The entry's audio when it was sent; the list as it is when the entry starts wins (ADR-0018). */
+  audio: boolean;
 }
 
 export class PlaylistRunner {
@@ -158,6 +164,8 @@ export class PlaylistRunner {
   private playing: Sent | null = null;
   /** Sent to Strom, not started yet, in order. */
   private queued: Sent[] = [];
+  /** The entry and pass (`<pass>-<entryId>`) whose audio was sent last. */
+  private audioOf: string | null = null;
   private state: RunnerState = 'running';
   private error?: string;
   private busy: Promise<unknown> = Promise.resolve();
@@ -216,6 +224,7 @@ export class PlaylistRunner {
       const sent = this.sentFor(first, 0);
       await this.link.cue(sent.item);
       await this.link.settle?.();
+      await this.applyAudio(sent);
       await this.link.play(sent.item.speed);
       this.playing = sent; // playing now; its item_started event may or may not come first
       await this.fill();
@@ -348,6 +357,7 @@ export class PlaylistRunner {
   private async startEntry(target: Sent): Promise<void> {
     await this.link.cue(target.item);
     await this.link.settle?.();
+    await this.applyAudio(target);
     await this.link.play(target.item.speed);
     this.playing = target;
     this.queued = [];
@@ -374,6 +384,7 @@ export class PlaylistRunner {
     return {
       entryId: it.entryId,
       pass,
+      audio: it.audio,
       item: {
         source: it.source,
         in: it.inT,
@@ -495,6 +506,19 @@ export class PlaylistRunner {
     }
   }
 
+  /**
+   * Tell the player the audio of the entry `s` as it starts. Best effort: a Strom that does not know the command yet must not stop the playlist.
+   * A queued entry cannot carry it, as that would change the audio of the one still playing, so it is sent as the entry starts. The list as
+   * it is now wins over the audio the entry had when it was queued, so an edit of a queued entry's audio is heard.
+   */
+  private async applyAudio(s: Sent): Promise<void> {
+    const key = `${s.pass}${SEP}${s.entryId}`;
+    if (key === this.audioOf) return; // an entry's start can be seen twice: by its event and by the state
+    this.audioOf = key;
+    const audio = this.items.find((i) => i.entryId === s.entryId)?.audio ?? s.audio;
+    await this.link.setAudio?.(audio).catch(() => undefined);
+  }
+
   /** `ref` started: it is the entry playing now, and what was queued before it is behind us. */
   private started(ref: { entryId: string; pass: number }, refill = true): void {
     if (this.same(ref, this.playing)) return;
@@ -502,6 +526,7 @@ export class PlaylistRunner {
     if (k < 0) return;
     this.playing = this.queued[k]!;
     this.queued.splice(0, k + 1);
+    void this.applyAudio(this.playing);
     this.changed();
     if (refill) void this.fill();
   }

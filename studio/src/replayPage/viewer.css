@@ -1,24 +1,31 @@
 /* The Live / program viewer (#3), from docs/design/openreplaymock.html. Class names that Studio also uses globally
    (.live, .tc, .vol, .pill ...) carry an rp- prefix; everything sits under .rp. */
 .rp .rp-viewer{display:flex;position:relative}
-.rp .rp-vleft{width:96px;flex:0 0 auto;padding:10px;background:#0c0c0c;border-radius:8px 0 0 8px;display:flex;flex-direction:column;gap:8px}
-.rp .rp-mtr{display:flex;gap:14px;flex:1;min-height:70px;justify-content:flex-start}
-.rp .rp-mtr .bars{display:flex;gap:5px}
-.rp .rp-mtr .bars div{display:flex;flex-direction:column;align-items:center;gap:4px}
-.rp .rp-mtr .bars span{font-size:15px;font-weight:600}
-.rp .rp-mtr .bars i{flex:1;width:13px;background:#ffffff18;position:relative;overflow:hidden;border-radius:1px}
-.rp .rp-mtr .bars i b{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(to top,#22c55e 0%,#4ade80 45%,#facc15 80%,#ef4444 100%)}
-.rp .rp-mtr .scale{display:flex;flex-direction:column;justify-content:space-between;font-size:14px;color:#eee;padding:22px 0 2px;text-align:right;min-width:24px}
+.rp .rp-viewer{justify-content:center}
+/* One level meter per screen, 48 px wide, as tall as its picture: PRV's left of the row, PGM's right. [PRV meter][PRV][PGM][PGM meter] */
+.rp .rp-mtr{display:flex;gap:2px;flex:0 0 auto;width:48px;box-sizing:border-box;padding:0 3px;align-self:stretch;min-height:70px;background:#0c0c0c}
+.rp .rp-mtr-prv{border-radius:8px 0 0 8px}
+.rp .rp-mtr-pgm{border-radius:0 8px 8px 0}
+.rp .rp-mtr .mtr{display:flex;flex-direction:column;align-items:stretch;gap:2px;width:24px;flex:0 0 auto}
+.rp .rp-mtr .mtr .lvl{flex:1}
+.rp .rp-mtr .mtr-name{font-size:11px;line-height:12px;font-weight:600;text-align:center}
+.rp .rp-mtr .mtr-muted{font-size:9px;line-height:10px;color:#facc15;text-align:center;min-height:10px}
+.rp .rp-mtr .mtr-muted:empty{visibility:hidden}
+.rp .rp-mtr .scale{display:flex;flex-direction:column;justify-content:space-between;font-size:10px;color:#eee;padding:30px 0 17px;flex:1;min-width:0}
+.rp .rp-mtr-prv .scale{text-align:left}
+.rp .rp-mtr-pgm .scale{text-align:right}
+/* under the screens: the sound switch and the headphone volume, left aligned */
+.rp .rp-vctl{display:flex;align-items:center;justify-content:flex-end;gap:20px;margin-bottom:14px;padding-right:4px}
 .rp .rp-ljud{display:flex;align-items:center;gap:10px;font-size:15px}
 .rp .rp-vol{display:flex;align-items:center;gap:6px;font-size:12px;color:#ddd;white-space:nowrap}
 .rp .rp-ljud .ic,.rp .rp-vol .ic{width:20px;height:20px;flex:0 0 auto}
-.rp .rp-vol input{flex:1;min-width:0;width:auto;padding:0;accent-color:#fff;background:none;border:none}
+.rp .rp-vol input{width:160px;min-width:0;padding:0;accent-color:#fff;background:none;border:none}
 
 /* the picture: 16:9, its width is set by the fit (layout.ts), which also centres the meters-and-picture pair */
 .rp .rp-vid{cursor:pointer}
-/* a 2 px frame per window, in its mode colour: PRV green, PGM red (#85) */
-.rp .rp-vid#vid2{outline:2px solid var(--prv);outline-offset:3px}
-.rp .rp-vid#vid{outline:2px solid var(--red);outline-offset:3px}
+.rp .rp-vid.act{outline:3px solid var(--teal);outline-offset:3px}
+.rp .rp-vid.act.s-prv{outline-color:var(--rp-prv)}
+.rp .rp-vid.act.s-pgm{outline-color:var(--rp-pgm)}
 .rp .rp-vid{position:relative;flex:0 0 auto;align-self:center;margin:0;border-radius:0;overflow:hidden;background:#000}
 /* WhepVideo's .mv-frame (styles.css) draws a border, a radius and its own aspect ratio: the picture fills #vid instead */
 .rp .rp-vid .mv-frame{position:absolute;inset:0;border:0;border-radius:0;aspect-ratio:auto}
@@ -36,10 +43,11 @@
 
 /* the PRV / PGM label: green on PRV, red on PGM */
 .rp .rp-mon{position:absolute;left:14px;top:14px;font:700 13px var(--mono);letter-spacing:.06em;padding:3px 9px;border-radius:5px;background:#000a;color:#fff;border:1px solid #fff8;z-index:3}
-.rp .rp-vid#vid2 .rp-mon{background:var(--prv);border-color:var(--prv);color:#fff}
-.rp .rp-vid#vid .rp-mon{background:var(--red);border-color:var(--red);color:#fff}
+.rp .rp-vid.act .rp-mon{background:var(--teal);border-color:var(--teal);color:var(--tealText)}
+.rp .rp-vid.act.s-prv .rp-mon{background:var(--rp-prv);border-color:var(--rp-prv);color:#04210f}
+.rp .rp-vid.act.s-pgm .rp-mon{background:var(--rp-pgm);border-color:var(--rp-pgm);color:#fff}
 
-/* Both: two smaller screens, 6 px apart (room for the active frame); the meter box keeps the viewer's full height */
+/* Both: two smaller screens, 6 px apart (room for the active frame) */
 .rp .rp-viewer.both #vid2+#vid{margin-left:6px}
 .rp .rp-viewer.both .rp-vid:not(.act){opacity:.85}
 .rp .rp-viewer.both .rp-tc{font-size:16px;left:12px;bottom:10px}
@@ -48,18 +56,17 @@
 .rp .rp-viewer.both .rp-live{font-size:12px;padding:3px 8px;top:14px}
 .rp .rp-viewer.both .rp-ctx{top:48px;max-width:90%} /* the clip tag drops below the PRV / PGM label */
 
-/* phone width: the screens stack at full width under the meter box */
+/* phone width: the screens stack at full width, each meter beside its screen's row */
 @media (max-width:700px){
   .rp .rp-viewer.both{flex-wrap:wrap}
-  .rp .rp-viewer.both #vid2,.rp .rp-viewer.both #vid{width:calc(100% - 96px);margin:6px 0 0 96px}
+  .rp .rp-viewer.both #vid2,.rp .rp-viewer.both #vid{width:calc(100% - 96px);margin:6px 0 0 0}
   .rp .rp-viewer.both #vid2{margin-top:0}
 }
 
-/* Both: the meter box is as tall as the screens and centred with them; a tighter box to fit the shorter height */
+/* Both: the meters are as tall as the screens and centred with them */
 .rp .rp-viewer.both{align-items:center}
-.rp .rp-viewer.both .rp-vleft{align-self:center;padding:8px;gap:6px;border-radius:6px 0 0 6px}
-.rp .rp-viewer.both .rp-mtr{min-height:0}
-.rp .rp-viewer.both .rp-mtr .bars span{font-size:12px}
-.rp .rp-viewer.both .rp-mtr .scale{font-size:11px;padding:18px 0 0}
-.rp .rp-viewer.both .rp-mtr .scale span:nth-child(even){visibility:hidden}
-.rp .rp-viewer.both .rp-ljud .ic,.rp .rp-viewer.both .rp-vol .ic{width:16px;height:16px}
+.rp .rp-viewer.both .rp-mtr{align-self:stretch;min-height:0}
+.rp .rp-viewer.both .rp-mtr .scale{font-size:9px}
+.rp .rp-vctl.both .ic{width:16px;height:16px}
+.rp .rp-take{margin-left:4px;padding:6px 22px;font-weight:700;letter-spacing:.04em;border-radius:6px;border:1px solid var(--red);background:var(--red);color:#fff;cursor:pointer}
+.rp .rp-take:disabled{opacity:.5;cursor:default}

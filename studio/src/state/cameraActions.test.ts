@@ -70,7 +70,7 @@ describe('the camera of a clip and of a playlist entry (#57)', () => {
     expect(actions.addClipAngle('clip:nope', 'cam-2')).toBeNull()
   })
 
-  it('addItemAfter puts the entry right below with the entry\'s Tracks and no speed, and moves nothing else', async () => {
+  it('addItemAfter puts the entry right below with the entry\'s audio switch and no speed, and moves nothing else', async () => {
     const a = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
     const b = await actions.saveClip({ groupId: 'g1', streamId: 'cam-2', inT: '3', outT: '4', at: 0, durationMs: 0 })
     const c = await actions.saveClip({ groupId: 'g1', streamId: 'cam-3', inT: '5', outT: '6', at: 0, durationMs: 0 })
@@ -78,14 +78,23 @@ describe('the camera of a clip and of a playlist entry (#57)', () => {
     await actions.addItem(pid, a.id)
     await actions.addItem(pid, b.id)
     act(() => void actions.setItemSpeed(pid, 0, 0.5))
-    act(() => void actions.setItemTrack(pid, 0, 2, true))
+    act(() => void actions.setItemAudio(pid, 0, false))
     act(() => void actions.addItemAfter(pid, 0, c.id))
     const items = now().playlists.find((p) => p.id === pid)!.items
     expect(items.map((i) => i.clipId)).toEqual([a.id, c.id, b.id])
-    expect(items[1]).toMatchObject({ audioTracks: [true, true, true, false] })
+    expect(items[1]).toMatchObject({ audio: false })
     expect(items[1]).not.toHaveProperty('speed') // follows its clip (ADR-0015)
     await actions.addItemAfter(pid, 9, c.id) // no such entry: nothing changes
     expect(now().playlists.find((p) => p.id === pid)!.items).toHaveLength(3)
+  })
+
+  it('setClipAudio shows the change at once and is a no-op when nothing changes', async () => {
+    const a = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
+    const audioOf = () => now().clips.find((c) => c.id === a.id)!.audio
+    act(() => void actions.setClipAudio(a.id, false))
+    expect(audioOf()).toBe(false)
+    act(() => void actions.setClipAudio(a.id, true))
+    expect(audioOf()).toBe(true)
   })
 
   it('takes the entryId the server gives a new entry and sends it back on the next save (#95)', async () => {

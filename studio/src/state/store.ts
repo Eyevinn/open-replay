@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { DEFAULT_AUDIO_TRACKS, type CameraEdit, type Clip, type Mark, type Output, type Playlist, type ReplaySet, type Selector, type Settings, type Stream, type UserData } from '../model'
+import { type CameraEdit, type Clip, type Mark, type Output, type Playlist, type ReplaySet, type Selector, type Settings, type Stream, type UserData } from '../model'
 import { createConnection, deleteConnection, fetchConnections, fetchStreams, renameConnection, testConnection, type Connection } from './tams'
 import { libraryApi, libraryId } from '../lib/libraryApi'
 import { setChosenLiveMargin } from '../lib/liveMargin'
@@ -552,12 +552,12 @@ export const actions = {
   },
   addItem(playlistId: string, clipId: string): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
-    // A new entry has no speed of its own: it follows its clip (ADR-0015).
-    return editItems(playlistId, (items) => [...items, { clipId, enabled: true, audioTracks: [...DEFAULT_AUDIO_TRACKS] }])
+    // A new entry has no speed of its own: it follows its clip (ADR-0015). Audio is on (ADR-0018).
+    return editItems(playlistId, (items) => [...items, { clipId, enabled: true, audio: true }])
   },
   /**
-   * A new entry for `clipId` right below the entry at `index`, with that entry's Track choices and no speed of its own (it follows its clip, ADR-0015) (#57). Nothing else moves.
-   * `atEnd`: it goes at the end of the list instead (while the playlist plays, ADR-0016); the Tracks are still the entry at `index`'s.
+   * A new entry for `clipId` right below the entry at `index`, with that entry's audio switch and no speed of its own (it follows its clip, ADR-0015) (#57). Nothing else moves.
+   * `atEnd`: it goes at the end of the list instead (while the playlist plays, ADR-0016); the audio switch is still the entry at `index`'s.
    */
   addItemAfter(playlistId: string, index: number, clipId: string, atEnd = false): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
@@ -565,7 +565,7 @@ export const actions = {
       const at = items[index]
       if (!at) return items
       const next = [...items]
-      next.splice(atEnd ? next.length : index + 1, 0, { clipId, enabled: true, audioTracks: [...at.audioTracks] })
+      next.splice(atEnd ? next.length : index + 1, 0, { clipId, enabled: true, audio: at.audio })
       return next
     })
   },
@@ -609,11 +609,16 @@ export const actions = {
   setItemCamera(playlistId: string, index: number, streamId: string) {
     editItems(playlistId, (items) => (items[index] && items[index]!.streamId !== streamId ? items.map((it, i) => (i === index ? { ...it, streamId } : it)) : items))
   },
-  /** Track 1 to 4 (`track` 0 to 3) of one entry. */
-  setItemTrack(playlistId: string, index: number, track: number, on: boolean) {
-    editItems(playlistId, (items) =>
-      items.map((it, i) => (i === index ? { ...it, audioTracks: it.audioTracks.map((v, t) => (t === track ? on : v)) as Playlist['items'][number]['audioTracks'] } : it)),
-    )
+  /** The audio switch of one entry (ADR-0018). */
+  setItemAudio(playlistId: string, index: number, on: boolean) {
+    editItems(playlistId, (items) => items.map((it, i) => (i === index && it.audio !== on ? { ...it, audio: on } : it)))
+  },
+  /** The audio switch of a clip, used when it is played on its own (ADR-0018): shows at once, then the API is told. */
+  setClipAudio(clipId: string, on: boolean) {
+    const cur = data.clips.find((c) => c.id === clipId)
+    if (!cur || (cur.audio ?? true) === on) return
+    update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, audio: on } : c)) }))
+    write(() => libraryApi.patchClip(clipId, { audio: on }))
   },
   /** The skip box of one entry (ADR-0016): an entry that is not enabled is never played by a run. Saves the playlist, also while it runs. */
   setItemEnabled(playlistId: string, index: number, enabled: boolean) {

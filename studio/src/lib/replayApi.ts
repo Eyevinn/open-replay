@@ -47,17 +47,25 @@ export interface ClipPlayerInput {
   label: string
 }
 
+/** One of a replay's two physical groups in its one Strom flow (ADR-0019). Which of them is on air (PGM) is a role. */
+export type Side = 'a' | 'b'
+
 /**
- * One of a replay's two Strom flows (ADR-0013): PGM, which goes to air, and PRV, a second replay of the same cameras to find
- * and prepare a moment on. They share nothing: each has its own cameras and clip players with their own time, its own mixer,
- * its own program video and its own strip of sources. `group` is the replay group the controller is addressed by.
+ * One of a replay's two screens (ADR-0019): PGM, which goes to air, and PRV, a second replay of the same cameras to find
+ * and prepare a moment on. The replay is one Strom flow with two groups; the backend maps each screen to the group that holds
+ * the role now (`side`), so everything here is that group's: its cameras and clip player with their own time, its mixer
+ * and its strip of sources. The program video is the program bus's for PGM and the preview bus's for PRV: it does not change on a Take.
+ * `group` is the replay group the controller is addressed by, which does.
  */
 export interface FlowStatus {
   stromUrl: string
   flowId: string
   state: string
   group: string
-  /** WHEP address of this flow's program. */
+  /** The group this screen shows now (`a` or `b`), and the group on air. After a Take they are the other way round. */
+  side: Side
+  onAir: Side
+  /** WHEP address of this screen's picture: the program bus for PGM, the preview bus for PRV. */
   programUrl: string | null
   /** The cameras' strip video and tiles; null for a flow started before the strip, which has to be started again. */
   strip: Strip | null
@@ -73,7 +81,7 @@ export interface FlowStatus {
 /** The running replay is PGM's flow, with PRV's under `prv` (null when the replay has none: it was started before they were two flows, and must be started again). */
 export type ReplayStatus = { running: false } | ({ running: true } & FlowStatus & { prv: FlowStatus | null })
 
-type PlaybackFlow = { flowId: string; state: string; group: string; stromPath: string; programPath?: string; strip?: { path: string; width: number; height: number; tiles: StripTile[] } | null; sources: { index: number; label: string }[]; cameras?: RunningCamera[]; clipPlayers?: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
+type PlaybackFlow = { flowId: string; state: string; group: string; side?: Side; onAir?: Side; stromPath: string; programPath?: string; strip?: { path: string; width: number; height: number; tiles: StripTile[] } | null; sources: { index: number; label: string }[]; cameras?: RunningCamera[]; clipPlayers?: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
 type Playback = { running: false } | ({ running: true } & PlaybackFlow)
 
 /** The group id that addresses a replay's PRV flow in the API: the replay's own id with `-prv` (ADR-0013). */
@@ -97,6 +105,8 @@ const flowOf = (p: PlaybackFlow): FlowStatus => ({
   flowId: p.flowId,
   state: p.state,
   group: p.group,
+  side: p.side ?? 'a',
+  onAir: p.onAir ?? 'a',
   stromUrl: onApi(p.stromPath),
   programUrl: p.programPath ? onApi(p.programPath) : null, // absent on a backend from before the program video
   strip: p.strip ? { url: onApi(p.strip.path), width: p.strip.width, height: p.strip.height, tiles: p.strip.tiles } : null,

@@ -13,9 +13,10 @@ export class ApiError extends Error {
 }
 
 /** GET or send JSON to the API, and turn an error reply into a thrown message. */
-export async function api<T>(path: string, init?: { method?: string; json?: unknown }): Promise<T> {
+export async function api<T>(path: string, init?: { method?: string; json?: unknown; signal?: AbortSignal }): Promise<T> {
   const res = await fetch(`${API_URL}/api/v1${path}`, {
     method: init?.method ?? 'GET',
+    signal: init?.signal,
     headers: init?.json !== undefined ? { 'content-type': 'application/json' } : undefined,
     body: init?.json !== undefined ? JSON.stringify(init.json) : undefined,
   })

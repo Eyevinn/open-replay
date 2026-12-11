@@ -63,7 +63,7 @@ async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (pa
   mockUrl = await mock.listen();
   const strom = new StromClient({ url: mockUrl, key: undefined });
   db = fakeDb();
-  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, tams: { host: 'gw.test', ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
+  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}`, ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
 }
 
 async function library(autoPlay = true) {
@@ -104,6 +104,15 @@ describe('playing a playlist', () => {
     expect(cues.map((c) => c['source'])).toEqual(['tams+https://gw.test/flows/cam-2', 'tams+https://gw.test/flows/cam-1', 'tams+https://gw.test/flows/cam-1']);
     // Strom's first cue takes no speed (play carries it); the queued items do.
     expect(cues.filter((c) => c['cmd'] === 'cue_next').map((c) => c['speed'])).toEqual([0.25, 1]);
+  });
+
+  it('plays each entry with its own audio switch (ADR-0018)', async () => {
+    const { a, b } = await library();
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'Audio', autoPlay: true, items: [{ clipId: a, audio: false }, { clipId: b }, { clipId: a, audio: false }] })).json().id;
+    await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: pl } });
+    await until(async () => (await app.inject(url(''))).json().state === 'finished');
+    await until(async () => mock.audioCommands.length === 3);
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([false, true, false]);
   });
 
   it('adds secondsAfter to the last entry\'s out only, 0 by default, and refuses more than 10', async () => {
@@ -357,6 +366,15 @@ describe('cueing one clip', () => {
     expect(mock.commands[0]).toMatchObject({ cmd: 'cue', source: 'tams+https://gw.test/flows/cam-1', in: { t: sec(T0) }, out: { t: sec(T0 + 4) } });
   });
 
+  it('sends the clip\'s own audio switch when it is cued, on by default', async () => {
+    const { a, b } = await library();
+    await app.inject({ method: 'PUT', url: clipUrl(), payload: { clipId: a } });
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([true]);
+    await app.inject({ method: 'PATCH', url: `/api/v1/clips/${b}`, payload: { audio: false } });
+    await app.inject({ method: 'PUT', url: clipUrl(), payload: { clipId: b } });
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([true, false]);
+  });
+
   it('takes the speed from the request when sent, else from the clip\'s saved speed, else 1', async () => {
     const { a } = await library();
     await app.inject({ method: 'PUT', url: clipUrl(), payload: { clipId: a, play: true } });
@@ -454,7 +472,7 @@ describe('a group with no running replay', () => {
   it('says to start it first', async () => {
     mock = new MockStrom();
     const strom = new StromClient({ url: await mock.listen(), key: undefined });
-    app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, fakeDb(), { strom, tams: { host: 'gw.test' } as TamsClient });
+    app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, fakeDb(), { strom, tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}` } as unknown as TamsClient });
     const { playlist } = await library();
     const res = await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } });
     expect(res.statusCode).toBe(409);
@@ -472,7 +490,10 @@ describe('play with program: the player goes on air by a cut', () => {
     mock.mixerCalls.length = 0;
     const res = await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, program: true } });
     expect(res.statusCode).toBe(200);
-    expect(mock.mixerCalls).toContain(`ss cut ${a}`);
+    // The mock has one camera per group: group a's clip player is the switcher's input 2N = 2, and it is the group-local input `a` (= N = 1).
+    expect(a).toBe(1);
+    expect(mock.mixerCalls).toEqual(['program 2']);
+    expect(mock.swPatches).toEqual([{ program: 2 }]);
     await app.inject({ method: 'DELETE', url: url('') });
   });
 });
@@ -500,7 +521,10 @@ describe('cue a clip with program: the player goes on air held on the first fram
     mock.mixerCalls.length = 0;
     const res = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId, program: true } });
     expect(res.statusCode).toBe(200);
-    expect(mock.mixerCalls).toContain(`ss cut ${a}`);
+    // The mock has one camera per group: group a's clip player is the switcher's input 2N = 2, and it is the group-local input `a` (= N = 1).
+    expect(a).toBe(1);
+    expect(mock.mixerCalls).toEqual(['program 2']);
+    expect(mock.swPatches).toEqual([{ program: 2 }]);
     expect(mock.commands.some((c) => c['cmd'] === 'play')).toBe(false);
   });
 
@@ -562,7 +586,9 @@ describe('cue a clip with program: the player goes on air held on the first fram
     mock.pendingStates = 2; // the new source is not in yet when it is switched to
     const res = await put({ clipId, program: true, streamId: 'cam-flow-1', keepPosition: true });
     expect(res.statusCode).toBe(200);
-    expect(mock.mixerCalls).toEqual([`ss cut ${cam2}`, `ss cut ${clipInput}`]);
+    // Camera 0 of group a is input 0; its clip player is input 2: the bridge is two plain cuts of `program`.
+    expect([cam2, clipInput]).toEqual([0, 1]);
+    expect(mock.mixerCalls).toEqual(['program 0', 'program 2']);
     expect(mock.commands.map((c) => c['cmd'])).toEqual(['source', 'follow']); // the cameras keep following the clip: the bridge sends no unfollow
   });
 
@@ -578,7 +604,8 @@ describe('cue a clip with program: the player goes on air held on the first fram
   it('makes the cameras follow a clip on program', async () => {
     const { a: clipId } = await library();
     await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId, program: true } });
-    expect(mock.commands).toContainEqual({ cmd: 'follow', group: 'studio-g1-a' });
+    // The clip is only cued: the strip stays live until it plays (Strom's live_while_held).
+    expect(mock.commands).toContainEqual({ cmd: 'follow', group: 'studio-g1-a', live_while_held: true });
     const status = (await app.inject({ method: 'GET', url: '/api/v1/groups/g1/playback' })).json();
     const a = status.clipPlayers.find((p: { player: string }) => p.player === 'a').index as number;
     await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 0 } });
@@ -596,10 +623,10 @@ describe('cue a clip with program: the player goes on air held on the first fram
   });
 });
 
-describe('the PRV flow is a replay of its own (ADR-0013)', () => {
+describe('the PRV screen is the other group of the one flow (ADR-0019)', () => {
   beforeEach(async () => {
     await setup(true);
-    for (const g of ['studio-g1-prv', 'studio-g1-prv-a']) mock.addGroup('f2', g);
+    for (const g of ['studio-g1-prv', 'studio-g1-prv-a']) mock.addGroup('f1', g);
   });
   const prvClip = (q = '') => `/api/v1/groups/g1-prv/playback/clip${q}`;
 
@@ -608,8 +635,9 @@ describe('the PRV flow is a replay of its own (ADR-0013)', () => {
     const res = await app.inject({ method: 'PUT', url: prvClip('?player=a'), payload: { clipId: a, program: true } });
     expect(res.statusCode).toBe(200);
     expect(mock.playingRef('studio-g1-prv-a')).toBe(`clip-${a}`);
-        expect(mock.playingRef('studio-g1-a')).toBeNull();
-    expect(mock.mixerCalls.some((c) => c.startsWith('ss cut'))).toBe(true);
+    expect(mock.playingRef('studio-g1-a')).toBeNull();
+    // PRV is group b while a is on air: its clip player is input 2N+1 = 3 and it goes on the PREVIEW bus; program is not touched.
+    expect(mock.mixerCalls).toEqual(['preview 3']);
   });
 
   it('runs a playlist on PRV and on PGM at the same time, each on its own player', async () => {
@@ -623,6 +651,36 @@ describe('the PRV flow is a replay of its own (ADR-0013)', () => {
     await app.inject({ method: 'DELETE', url: '/api/v1/groups/g1-prv/playback/playlist?player=a' });
     expect((await app.inject('/api/v1/groups/g1/playback/playlist?player=a')).json().running).toBe(true);
     await app.inject({ method: 'DELETE', url: url('') });
+  });
+
+  it('maps the screens to the groups by `onAir`: after a Take the PGM screen plays on group b and PRV on group a', async () => {
+    await (db.docs as any).insert({ _id: 'g1', type: 'replay-set', onAir: 'b' });
+    // A Take swapped the buses: program is group b's camera (input 1), preview group a's (input 0).
+    mock.sw.program = 1;
+    mock.sw.preview = 0;
+    const { a, playlist } = await library();
+    const pgm = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId: a, program: true } });
+    expect(pgm.statusCode).toBe(200);
+    expect(mock.playingRef('studio-g1-prv-a')).toBe(`clip-${a}`);
+    expect(mock.playingRef('studio-g1-a')).toBeNull();
+    // The PGM screen is group b now: its clip player (input 3) went on `program` of the one switcher.
+    expect(mock.mixerCalls).toEqual(['program 3']);
+    // A playlist run on the PRV screen belongs to group a; asking the PGM screen about it finds nothing.
+    const prv = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1-prv/playback/playlist?player=a', payload: { playlistId: playlist } });
+    expect(prv.statusCode).toBe(200);
+    expect((await app.inject('/api/v1/groups/g1/playback/playlist?player=a')).json().running).toBe(false);
+    expect((await app.inject('/api/v1/groups/g1-prv/playback/playlist?player=a')).json().running).toBe(true);
+    await app.inject({ method: 'DELETE', url: '/api/v1/groups/g1-prv/playback/playlist?player=a' });
+  });
+
+  it('keeps a runner on its group through a Take: its screen changes, it does not', async () => {
+    const { playlist } = await library();
+    await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist } });
+    expect((await app.inject('/api/v1/groups/g1/playback/playlist?player=a')).json().running).toBe(true);
+    await (db.docs as any).insert({ _id: 'g1', type: 'replay-set', onAir: 'b' });
+    expect((await app.inject('/api/v1/groups/g1/playback/playlist?player=a')).json().running).toBe(false);
+    expect((await app.inject('/api/v1/groups/g1-prv/playback/playlist?player=a')).json().running).toBe(true);
+    await app.inject({ method: 'DELETE', url: '/api/v1/groups/g1-prv/playback/playlist?player=a' });
   });
 
   it('answers 409 for a replay with no PRV flow, and does not fall back to PGM', async () => {
@@ -735,6 +793,19 @@ describe('checking the stream and range before cueing', () => {
     await setup(true, undefined, fakeTams({ 'cam-1': [0, 1] }, { broken: { 'cam-1': new TamsHttpError(503, '/flows/cam-1') } }).get);
     const b = await mkClip('Goal', 'cam-1', 0, 4);
     expect((await clipPut({ clipId: b })).statusCode).toBe(200);
+  });
+});
+
+describe('a failed cut after a cue', () => {
+  beforeEach(() => setup(true));
+  it('answers 200 with the cue and a warning, not a 502', async () => {
+    const { a: clipId } = await library();
+    mock.failSw = { status: 500 };
+    const res = await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload: { clipId, program: true } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ clipId, playing: false });
+    expect(res.json().warning).toMatch(/cued, but .* could not be cut/);
+    expect(mock.playingRef('studio-g1-a')).toBe(`clip-${clipId}`);
   });
 });
 

@@ -12,7 +12,7 @@ export interface CameraReport {
   flowId: string
   ok: boolean
   /** Why the camera failed the check. */
-  reason?: 'not_found' | 'no_video' | 'no_footage' | 'format_mismatch' | 'gateway_unreachable'
+  reason?: 'not_found' | 'no_video' | 'no_footage' | 'gateway_unreachable'
   message?: string
   width?: number
   height?: number
@@ -57,6 +57,32 @@ export const replaySetsApi = {
   tryOut: (selector: Selector) => api<SetReport>('/replay-sets/resolve', { method: 'POST', json: { selector } }),
   /** Find and check the cameras of a saved set, without starting anything. */
   check: (id: string) => api<SetReport>(`/replay-sets/${encodeURIComponent(id)}/resolve`, { method: 'POST' }),
+}
+
+/**
+ * Take (ADR-0019): swap what is on PGM and what is on PRV. A cut: the one switcher's program and preview are swapped in one call, nothing is re-cued.
+ * Answers the group on air after the swap; the caller reads the replay's status again.
+ */
+export const takeReplay = (setId: string) => api<{ onAir: 'a' | 'b'; roles: { pgm: 'a' | 'b'; prv: 'a' | 'b' } }>(`/replay-sets/${encodeURIComponent(setId)}/take`, { method: 'POST' })
+
+/**
+ * Move the replay's ONE strip (the cameras shown as tiles) to the group that holds a screen's role now (ADR-0019). The strip video is the same stream;
+ * only its cameras change. Called when the active screen changes and after a Take.
+ */
+export const STRIP_LIMIT_MS = 10_000
+
+/** Gives up after 10 s (the request is aborted and this rejects), so the tiles are never dimmed and the keys never disabled for good. */
+export async function moveStrip(setId: string, screen: 'pgm' | 'prv', limitMs = STRIP_LIMIT_MS) {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), limitMs)
+  try {
+    return await api<{ screen: 'pgm' | 'prv'; side: 'a' | 'b'; stripSet: number }>(`/replay-sets/${encodeURIComponent(setId)}/strip`, { method: 'PUT', json: { screen }, signal: ctl.signal })
+  } catch (e) {
+    if (ctl.signal.aborted) throw new Error(`the strip did not move within ${Math.round(limitMs / 1000)} s`)
+    throw e
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /**

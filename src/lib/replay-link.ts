@@ -1,6 +1,6 @@
 import WebSocket from 'ws';
 import type { ClipPlayerState, LinkEvent, QueueItem, ReplayLink } from './playlist-runner.js';
-import type { StromClient } from './strom.js';
+import { replayAudioCommand, type StromClient } from './strom.js';
 
 /**
  * A clip player of a Strom flow, over Strom's replay API: commands and state by REST, events by the group's WebSocket.
@@ -15,7 +15,7 @@ export class StromReplayLink implements ReplayLink {
 
   constructor(
     private readonly strom: StromClient,
-    flowId: string,
+    private readonly flowId: string,
     private readonly group: string,
     private readonly reconnectMs = 1000,
   ) {
@@ -43,6 +43,11 @@ export class StromReplayLink implements ReplayLink {
   /** Point the player at another source where it is: the cue, the cursor and the play state stay (Strom's `source`). */
   switchSource(source: string): Promise<void> {
     return this.command({ cmd: 'source', source });
+  }
+
+  /** Audio on or off for what the player plays next and from now on (ADR-0018). The JSON is `replayAudioCommand` in strom.ts. */
+  setAudio(on: boolean): Promise<void> {
+    return this.command(replayAudioCommand(on));
   }
 
   play(speed: number): Promise<void> {

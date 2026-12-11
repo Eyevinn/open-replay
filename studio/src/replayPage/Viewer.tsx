@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react'
+import { LevelMeter } from '../components/LevelMeter'
 import { WhepVideo } from '../components/WhepVideo'
+import type { MeterFrame } from '../lib/meters/levels'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { diffMs, timecodeOf } from '../lib/replayV3/ns'
 import type { Command, ReplayView } from '../lib/replayV3/types'
@@ -44,8 +46,6 @@ export interface ViewerProps {
   /** Which screens show, and which is active (the page holds both). Alone, the viewer shows the program only. */
   mode?: ViewMode
   active?: ScreenId
-  /** Send to PGM, a button on the PRV screen: PGM goes to what PRV shows (ADR-0013). Without it the screen has no button. */
-  onSendToPgm?: () => void
   /** A pointer down on a screen (not on a button in it). */
   onActivate?: (screen: ScreenId) => void
   /** The name of the camera on air. */
@@ -69,12 +69,16 @@ export interface ViewerProps {
   clipping?: ClippingCtl
   /** The screens (`#viewer`) are hidden (#46); the timeline and transport stay. */
   hideScreens?: boolean
+  /** Take (ADR-0019): swaps PGM and PRV. The button is under the two screens, and only while both are on view. */
+  take?: { run: () => unknown; busy: boolean }
+  /** The program level meters (ADR-0018): the latest level of PGM and PRV from the API's feed, and whether each is silent by design (not at 1x forward, where audio plays only). Left out: empty meters. */
+  meters?: { frame: MeterFrame; muted: Record<ScreenId, boolean> }
   /** What the timeline and transport follow: the active screen's player (#41). Without it they follow `client` and `view`. */
   driven?: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; resumeSpeed: number; setResumeSpeed: (factor: number) => void; marks?: MarksCtl; clipping?: ClippingCtl; clipSpeed?: number }
 }
 
-/** The "Live / program" panel body: sound controls and meters, the program picture with its tags, and full screen. */
-export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPgm, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false }: ViewerProps) {
+/** The "Live / program" panel body: the two screens with their tags and level meters, full screen, and under them the sound controls. */
+export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false, meters, take }: ViewerProps) {
   const vid = useRef<HTMLDivElement>(null)
   const active = activeIn(mode, activeProp)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
@@ -94,13 +98,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
     void Promise.resolve(client.send({ cmd: 'pause' })).catch((e: unknown) => toast(`Could not pause: ${e instanceof Error ? e.message : String(e)}`))
   }
   // Esc closes the clip on the active screen only. Nothing happens, and Esc is not taken, without a clip there.
-  // Enter is the key for the Take button (#83), so it does something only while that button is enabled (PRV on view). A held key sends once.
   usePageKeys({
-    enter: (e) => {
-      if (!onSendToPgm || mode === 'pgm' || hideScreens) return false
-      if (!e.repeat) onSendToPgm()
-      return undefined
-    },
     escape: () => {
       if (active === 'prv') {
         // PRV's clip is on clip player B (the driven client): leave it as PGM's is left, pause and uncue. Never PGM.
@@ -162,7 +160,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
     const shownSpeed = speed ? speed : sh.resumeSpeed
     return (
       <div
-        className={`rp-vid${onAir ? ' air' : ''}${active === id ? ' act' : ''}`}
+        className={`rp-vid${onAir ? ' air' : ''}${active === id ? ' act' : ''} s-${pgm ? 'pgm' : 'prv'}`}
         id={pgm ? 'vid' : 'vid2'}
         ref={pgm ? vid : undefined}
         style={shown ? undefined : { display: 'none' }}
@@ -204,57 +202,73 @@ export function Viewer({ client, view, programUrl, previewUrl = null, onSendToPg
     )
   }
 
+  // One screen's level meter, beside its picture: PRV's on the left of the row, PGM's on the right. Its dB scale sits on the side facing the picture.
+  const meter = (id: ScreenId) => {
+    const name = id === 'pgm' ? 'PGM' : 'PRV'
+    const muted = meters?.muted[id] === true
+    const bars = (
+      <div className="mtr" data-screen={id}>
+        <span className="mtr-name">{name}</span>
+        <span className="mtr-muted" title={muted ? 'Audio plays only at 1x forward, so this meter is quiet by design' : undefined}>
+          {muted ? 'muted' : ''}
+        </span>
+        <LevelMeter label={`${name} level`} peak={meters?.frame[id]?.peak} readout muted={muted} />
+      </div>
+    )
+    const scale = (
+      <div className="scale">
+        {[0, -12, -24, -36, -48, -60].map((n) => (
+          <span key={n}>{n}</span>
+        ))}
+      </div>
+    )
+    return (
+      <div className={`rp-mtr rp-mtr-${id}`} data-meter={id}>
+        {id === 'prv' ? bars : scale}
+        {id === 'prv' ? scale : bars}
+      </div>
+    )
+  }
+
   return (
     <>
       {!hideScreens && (
-        <div className={`rp-viewer${mode === 'both' ? ' both' : ''}`} id="viewer" data-view={mode}>
-          <div className="rp-vleft">
-            <div className="rp-mtr" data-source={active}>
-              <div className="bars">
-                <div>
-                  <span>L</span>
-                  <i>
-                    <b data-meter="L" style={{ height: 0 }} />
-                  </i>
-                </div>
-                <div>
-                  <span>R</span>
-                  <i>
-                    <b data-meter="R" style={{ height: 0 }} />
-                  </i>
-                </div>
-              </div>
-              <div className="scale">
-                {[0, -6, -12, -18, -24, -30, -36, -40].map((n) => (
-                  <span key={n}>{n}</span>
-                ))}
-              </div>
-            </div>
-            <div className="rp-ljud">
-              <RpIcon name="vol" />
-              <button type="button" role="switch" aria-checked={prefs.on} aria-label="Sound" className={`sw${prefs.on ? ' on' : ''}`} title="Sound on/off" onClick={toggleSound} />
-            </div>
-            <div className="rp-vol">
-              <RpIcon name="hp" />
-              <input
-                type="range"
-                aria-label="Headphone volume"
-                min={MIN_VOLUME_DB}
-                max={MAX_VOLUME_DB}
-                step={1}
-                value={prefs.volumeDb}
-                title={`Headphones ${prefs.volumeDb} dB`}
-                onChange={(e) => setVolume(Number(e.target.value))}
-              />
-            </div>
+        <div className={`rp-vctl${mode === 'both' ? ' both' : ''}`}>
+          <div className="rp-ljud">
+            <RpIcon name="vol" />
+            <button type="button" role="switch" aria-checked={prefs.on} aria-label="Sound" className={`sw${prefs.on ? ' on' : ''}`} title="Sound on/off" onClick={toggleSound} />
           </div>
-          {/* A screen that is not shown keeps its video, so the connection is not rebuilt when it comes back. */}
-          {screen('prv', mode !== 'pgm')}
-          {screen('pgm', mode !== 'prv')}
+          <div className="rp-vol">
+            <RpIcon name="hp" />
+            <input
+              type="range"
+              aria-label="Headphone volume"
+              min={MIN_VOLUME_DB}
+              max={MAX_VOLUME_DB}
+              step={1}
+              value={prefs.volumeDb}
+              title={`Headphones ${prefs.volumeDb} dB`}
+              onChange={(e) => setVolume(Number(e.target.value))}
+            />
+          </div>
+          {take && mode === 'both' && (
+            <button type="button" className="rp-take" title="Take: swap PGM and PRV (T)" aria-label="Take" disabled={take.busy} onClick={() => void take.run()}>
+              Take
+            </button>
+          )}
         </div>
       )}
-      <Timeline client={ctl.client} view={ctl.view} clip={clipWindow} marks={ctl.marks} clipping={ctl.clipping} />
-      <Transport client={ctl.client} view={ctl.view} resumeSpeed={ctl.resumeSpeed} setResumeSpeed={ctl.setResumeSpeed} marks={ctl.marks} clipping={ctl.clipping} clipSpeed={driven?.clipSpeed} onTake={onSendToPgm} takeEnabled={mode !== 'pgm' && !hideScreens} />
+      {!hideScreens && (
+        <div className={`rp-viewer${mode === 'both' ? ' both' : ''}`} id="viewer" data-view={mode}>
+          {/* A screen that is not shown keeps its video, so the connection is not rebuilt when it comes back. */}
+          {mode !== 'pgm' && meter('prv')}
+          {screen('prv', mode !== 'pgm')}
+          {screen('pgm', mode !== 'prv')}
+          {mode !== 'prv' && meter('pgm')}
+        </div>
+      )}
+      <Timeline client={ctl.client} view={ctl.view} clip={clipWindow} marks={ctl.marks} clipping={ctl.clipping} screen={active} />
+      <Transport client={ctl.client} view={ctl.view} resumeSpeed={ctl.resumeSpeed} setResumeSpeed={ctl.setResumeSpeed} marks={ctl.marks} clipping={ctl.clipping} screen={active} clipSpeed={driven?.clipSpeed} />
     </>
   )
 }

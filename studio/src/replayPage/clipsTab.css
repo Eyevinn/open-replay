@@ -8,7 +8,7 @@
 .rp .a-pl .list{flex:1 1 auto;overflow:auto;min-height:0}
 .rp .a-pl .crow{display:grid;align-items:center;gap:8px;grid-template-columns:72px minmax(0,1fr) 70px auto;padding:6px 8px;border-radius:9px;border:1px solid transparent;cursor:pointer}
 .rp .a-pl .crow:hover{background:#ffffff08}
-.rp .a-pl .crow.sel{border-color:#1ec8c866;background:#1ec8c80f}
+.rp .a-pl .crow.sel{border-color:#d4d8de66;background:#d4d8de0f}
 .rp .a-pl .crow .thumb{width:72px;height:40px;border-radius:5px;background:#000}
 .rp .a-pl .crow .mid{min-width:0}
 .rp .a-pl .crow .n{font-weight:500;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -16,7 +16,7 @@
 .rp .a-pl .crow .c .cam{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
 .rp .a-pl .crow .c .tg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 100 auto}
 .rp .a-pl .crow .mono{font-family:inherit;font-variant-numeric:tabular-nums;font-size:15px}
-.rp .a-pl .crow .inpl{opacity:0;transition:opacity .12s;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-flex;align-items:center;gap:2px;margin-left:6px;padding:0 6px;border-radius:999px;background:#1ec8c822;color:var(--teal);font-size:11px;font-weight:600;vertical-align:1px}
+.rp .a-pl .crow .inpl{opacity:0;transition:opacity .12s;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-flex;align-items:center;gap:2px;margin-left:6px;padding:0 6px;border-radius:999px;background:#d4d8de22;color:var(--teal);font-size:11px;font-weight:600;vertical-align:1px}
 .rp .a-pl .crow:hover .inpl{opacity:1}
 .rp .a-pl .crow .inpl .ic{width:9px;height:9px}
 .rp .a-pl .crow .btns{display:flex}
@@ -32,7 +32,7 @@
 .rp .a-pl .tagbar>.fold{display:inline-flex;align-items:center;justify-content:center;flex:none;min-height:24px;padding:2px 7px;border-radius:999px;border:1px solid var(--line2);background:none;color:var(--dim);cursor:pointer}
 .rp .a-pl .tagbar>.fold:hover{border-color:#666;color:var(--text)}
 .rp .a-pl .tagbar>.fold .ic{width:13px;height:13px;transition:transform .2s ease}
-.rp .a-pl .tagbar>.fold.on{background:#1ec8c822;color:var(--teal)}
+.rp .a-pl .tagbar>.fold.on{background:#d4d8de22;color:var(--teal)}
 .rp .a-pl .tagbar>.fold.on .ic{transform:rotate(180deg)}
 
 /* Tag filter row (#9 part B). Mockup .pltabs / .pt. */
@@ -52,13 +52,13 @@
 
 /* The + panel (#51): slides out under a clip row and reads as one box with it. */
 .rp .a-pl .crow.open{border-color:var(--line2);border-bottom-color:transparent;border-radius:9px 9px 0 0;background:#ffffff08}
-.rp .a-pl .crow.open.sel{border-color:#1ec8c866;border-bottom-color:transparent;background:#1ec8c80f}
+.rp .a-pl .crow.open.sel{border-color:#d4d8de66;border-bottom-color:transparent;background:#d4d8de0f}
 .rp .a-pl .crow .more[data-a="add"] .ic{transition:transform .2s ease}
-.rp .a-pl .crow .more.on{background:#1ec8c822;color:var(--teal)}
+.rp .a-pl .crow .more.on{background:#d4d8de22;color:var(--teal)}
 .rp .a-pl .crow .more.on .ic{transform:rotate(45deg)}
 /* margin-top -4px joins the panel to its row (the list's gap is 4px); -4px at the bottom when shut gives the gap back */
 .rp .a-pl .cmore{display:grid;grid-template-rows:1fr;margin:-4px 0 2px;border:1px solid var(--line2);border-top:none;border-radius:0 0 9px 9px;background:#ffffff08;animation:cmore-open .2s ease-out}
-.rp .a-pl .crow.open.sel+.cmore{border-color:#1ec8c866;background:#1ec8c80f}
+.rp .a-pl .crow.open.sel+.cmore{border-color:#d4d8de66;background:#d4d8de0f}
 .rp .a-pl .cmore.closing{grid-template-rows:0fr;opacity:0;margin-bottom:-4px;animation:cmore-shut .16s ease-in}
 .rp .a-pl .cmore-in{overflow:hidden;min-height:0}
 /* compact, left aligned under the thumbnail */
@@ -71,7 +71,8 @@
 @keyframes cmore-shut{from{grid-template-rows:1fr;opacity:1;margin-bottom:2px}to{grid-template-rows:0fr;opacity:0;margin-bottom:-4px}}
 @media (prefers-reduced-motion:reduce){.rp .a-pl .cmore,.rp .a-pl .cmore.closing{animation:none}.rp .a-pl .crow .more[data-a="add"] .ic,.rp .a-pl .tagbar>.fold .ic{transition:none}}
 
-/* A clip that plays (#60): the page's on-air red, over the teal selected outline. */
-.rp .a-pl .crow.playing,.rp .a-pl .crow.playing.sel,.rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel{border-color:var(--red)}
-.rp .a-pl .crow.playing{background:#ef4b4b12}
+/* A clip that plays (#60): the screen's colour (green PRV, red PGM), over the teal selected outline. */
+.rp .a-pl .crow.playing,.rp .a-pl .crow.playing.sel,.rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel,.rp .a-pl .crow.open.playing+.cmore{border-color:var(--rp-screen,var(--red))}
+.rp .a-pl .crow.playing,.rp .a-pl .crow.open.playing+.cmore{background:color-mix(in srgb,var(--rp-screen,var(--red)) 8%,transparent)}
 .rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel{border-bottom-color:transparent}
+.rp .a-pl .crow .more[data-a="audio"]:not(.on){opacity:.45}

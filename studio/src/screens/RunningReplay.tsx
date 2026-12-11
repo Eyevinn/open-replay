@@ -5,8 +5,13 @@ import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
 import { flowIdOfSource, programFeeder, runPlayerFor } from '../replayPage/feeders'
 import { useViewScreens } from '../replayPage/viewScreens'
 import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
-import { prvGroupOf, type FlowStatus, type Mixer, type ReplayStatus } from '../lib/replayApi'
+import { prvGroupOf, replayStatus, type FlowStatus, type Mixer, type ReplayStatus, type Side } from '../lib/replayApi'
+import { moveStrip, takeReplay } from '../lib/replaySetsApi'
+import { guardedTake } from '../lib/takeGuard'
+import { beginOwnTake, endOwnTake } from '../lib/ownTake'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
+import type { ReplayView } from '../lib/replayV3/types'
+import { useProgramMeters } from '../lib/meters/useProgramMeters'
 import { actions, useData } from '../state/store'
 import { toast } from '../replayPage/overlays'
 import { usePlaylistCtl } from '../replayPage/usePlaylistCtl'
@@ -28,12 +33,34 @@ export function RunningReplay({ groupId, title, panel, status, fallback, onStatu
 }
 
 /**
- * The players of one of a replay's flows (ADR-0013): the cameras' replay group, its clip player (in a group of its own), and
- * which of them feeds the flow's program now, from its strip switcher. PGM and PRV each have a set.
+ * The replay's four connections (ADR-0019), one per PHYSICAL group: the cameras of group a and of group b, and the clip player of each. They are
+ * made from the groups' own ids and live as long as the replay, so a Take (which only swaps which group each screen shows) creates, closes and
+ * reconnects nothing, and the group that becomes PGM or PRV already has its view. A screen picks its group's connections by its `side`.
  */
-function useFlowPlayers(flow: FlowStatus, mixer: Mixer) {
-  const client = useReplayClient({ baseUrl: flow.stromUrl, flowId: flow.flowId, group: flow.group })
-  const clientA = useOptionalReplayClient(flow.clipPlayers.some((c) => c.player === 'a') ? { baseUrl: flow.stromUrl, flowId: flow.flowId, group: `${flow.group}-a` } : null)
+function usePhysicalClients(pgm: FlowStatus, prv: FlowStatus) {
+  // A status without sides (a backend from before ADR-0019) has none to tell the groups apart by: PGM's flow is a, PRV's is b, as it always was.
+  const distinct = pgm.side !== prv.side
+  const sideOf = { pgm: distinct ? pgm.side : 'a', prv: distinct ? prv.side : 'b' } as Record<'pgm' | 'prv', Side>
+  const flows: Record<Side, FlowStatus> = { a: sideOf.pgm === 'a' ? pgm : prv, b: sideOf.pgm === 'b' ? pgm : prv }
+  const open = (f: FlowStatus, group: string) => ({ baseUrl: f.stromUrl, flowId: f.flowId, group })
+  const hasA = (f: FlowStatus) => f.clipPlayers.some((c) => c.player === 'a')
+  const cams = { a: useReplayClient(open(flows.a, flows.a.group)), b: useReplayClient(open(flows.b, flows.b.group)) }
+  const clips = {
+    a: useOptionalReplayClient(hasA(flows.a) ? open(flows.a, `${flows.a.group}-a`) : null),
+    b: useOptionalReplayClient(hasA(flows.b) ? open(flows.b, `${flows.b.group}-a`) : null),
+  }
+  return { sideOf, cams, clips }
+}
+type Physical = ReturnType<typeof usePhysicalClients>
+
+/**
+ * The players of one screen's flow (ADR-0013): the cameras' replay group, its clip player (in a group of its own), and which of them feeds the
+ * flow's program now, from its strip switcher. They are the connections of the group that holds the screen's role now, picked, not made.
+ */
+function screenPlayers(flow: FlowStatus, mixer: Mixer, phys: Physical, screen: 'pgm' | 'prv') {
+  const side = phys.sideOf[screen]
+  const client = phys.cams[side]
+  const clientA = phys.clips[side]
   const feeder = programFeeder(mixer, flow.clipPlayers)
   const clientFor = { cameras: client, a: clientA }
   const programClient = (feeder && clientFor[feeder]) || client
@@ -47,11 +74,42 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   const prvStatus = status.prv!
   const prvGroupId = prvGroupOf(groupId)
   const [mixers, setMixers] = useMixerPoll(groupId, status)
+  // Take (ADR-0019): the API swaps program and preview of the one switcher and the roles; the status is read again, so each screen shows the group that holds its role now.
+  // The program and preview videos are the switcher's two outputs and the strip is one stream: they keep their connections. Only the controllers and the strip's cameras follow the new groups.
+  const [taking, setTaking] = useState(false)
+  // The button comes back after a failure, and after 12 s whatever happens, with the error shown (guardedTake).
+  // Only the Take call itself can fail the Take. A status read that fails after a good Take must not read as a failed Take: the operator would try again and swap back.
+  const refresh = async () => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return onStatus(await replayStatus(groupId))
+      } catch {
+        if (attempt >= 1) return void toast('Taken, but could not read the new state. Reload the page if the screens look wrong.')
+        await new Promise((r) => setTimeout(r, 1000))
+      }
+    }
+  }
+  const take = () => {
+    // The status polls may see the swap before this answer is handled: they must not call it a Take from somewhere else.
+    beginOwnTake()
+    return guardedTake(
+      async () => {
+        await takeReplay(groupId)
+        await refresh()
+      },
+      // After 12 s the Take may still have landed late: read the status once more before the button allows another.
+      { setBusy: setTaking, onError: (message) => toast(message), afterTimeout: () => replayStatus(groupId).then(onStatus) },
+    ).finally(endOwnTake)
+  }
   const mixer = mixers.pgm
-  const pgm = useFlowPlayers(status, mixers.pgm)
-  const prv = useFlowPlayers(prvStatus, mixers.prv)
+  const phys = usePhysicalClients(status, prvStatus)
+  const pgm = screenPlayers(status, mixers.pgm, phys, 'pgm')
+  const prv = screenPlayers(prvStatus, mixers.prv, phys, 'prv')
   const { client, programClient } = pgm
   const view = useReplayView(client)
+  const prvView = useReplayView(prv.client)
+  // The program meters (ADR-0018): one feed for PGM and PRV, opened again when the replay is started again (new flows).
+  const meterFrame = useProgramMeters(groupId, `${status.flowId}|${prvStatus.flowId}`)
   // The camera selected now is the one on program; the cameras are the running replay's own, in mixer input order (ADR-0006).
   const { outputs } = useData()
   const program = mixer.program
@@ -116,7 +174,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
     const id = flowIdOfSource(programView.angles[0]?.source)
     return (id ? indexOfStream(id) : null) ?? mixer.program
   }
-  const anglesOf = (flowGroupId: string, flow: FlowStatus, mixer: Mixer, onProgram: (p: number) => void, feeder: string | null, programView: { angles: { source?: string | null }[] }) => ({ groupId: flowGroupId, sources: flow.sources, strip: flow.strip, streamIdOf: (i: number) => cameras[i]?.flowId ?? null, indexOfStream, program: shownProgram(mixer, feeder, programView), onProgram })
+  const anglesOf = (flowGroupId: string, flow: FlowStatus, levels: ReplayView['audioLevels'], mixer: Mixer, onProgram: (p: number) => void, feeder: string | null, programView: { angles: { source?: string | null }[] }) => ({ groupId: flowGroupId, sources: flow.sources, strip: flow.strip, levels, streamIdOf: (i: number) => cameras[i]?.flowId ?? null, indexOfStream, program: shownProgram(mixer, feeder, programView), onProgram })
   return (
     <ReplayPage
       title={title}
@@ -146,8 +204,11 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
         angle: programLabel(prvStatus, mixers.prv),
         onSaved: (c) => cardRef.current?.saved(c),
       }}
-      angles={anglesOf(groupId, status, mixers.pgm, (p) => setMixers({ pgm: { program: p } }), pgm.feeder, programView)}
-      prvAngles={anglesOf(prvGroupId, prvStatus, mixers.prv, (p) => setMixers({ prv: { program: p } }), prv.feeder, prvProgramView)}
+      meterFrame={meterFrame}
+      take={{ run: take, busy: taking, onAir: status.onAir }}
+      onStrip={(screen) => moveStrip(groupId, screen)}
+      angles={anglesOf(groupId, status, view.audioLevels, mixers.pgm, (p) => setMixers({ pgm: { program: p } }), pgm.feeder, programView)}
+      prvAngles={anglesOf(prvGroupId, prvStatus, prvView.audioLevels, mixers.prv, (p) => setMixers({ prv: { program: p } }), prv.feeder, prvProgramView)}
     />
   )
 }

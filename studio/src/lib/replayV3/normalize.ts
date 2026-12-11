@@ -1,3 +1,4 @@
+import { audioLevelsOf } from '../meters/levels'
 import type { AngleView, CommandResult, EndAction, Frame, Instant, ReplayView, Readiness, TimeDomain } from './types'
 
 // The only place that reads Strom's JSON. Field names follow the v3 definition (sections 2 to 6 and 8 of the doc):
@@ -90,6 +91,8 @@ export function view(raw: unknown): Omit<ReplayView, 'connected'> {
     followLive: bool(o['follow_live']),
     jogGrid: o['jog_grid'] === 'output' ? 'output' : o['jog_grid'] === 'source' ? 'source' : null,
     liveMargin: { ms: num(margin?.['ms']) ?? num(o['live_margin_ms']), source: margin?.['source'] === 'set' ? 'set' : margin?.['source'] === 'computed' ? 'computed' : null },
+    // `audio_levels`: { cam1: { peak: [L, R], rms: [L, R] }, clipA: ... } in dBFS, floor -120; {} when no player has audio.
+    audioLevels: audioLevelsOf(o['audio_levels']),
   }
 }
 

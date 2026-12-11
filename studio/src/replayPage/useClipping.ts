@@ -25,6 +25,8 @@ export interface ClippingCtl {
   openClip: (clip: Clip) => Promise<void>
   /** Takes a clip as open without sending anything: it was put on the player by the API (a clip on PRV, #42). */
   adopt?: (clip: Clip) => void
+  /** Drops the open clip without sending anything: the clip is not on this screen's player any more (it went to the other screen on a Take). */
+  forget?: () => void
   /** × and Esc: pause on the current frame, `uncue`, and close. Esc also toasts `Left the clip`. */
   closeClip: (how: 'x' | 'esc') => void
   /** Any other way out (Back to live, a mark far from the clip, ...): close and `uncue`, no `pause`. */
@@ -154,6 +156,11 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
     setOpenId(clip.id)
   }, [])
 
+  const forget = useCallback(() => {
+    openRef.current = null
+    setOpenId(null)
+  }, [])
+
   const leave = useCallback(() => {
     if (!openRef.current) return
     openRef.current = null
@@ -261,5 +268,5 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
     })()
   }, [groupId, point, set, trimTo])
 
-  return { inT: marking.inT, outT: shownOut(marking), clips, markIn, markOut, open, openClip, adopt, closeClip, leave, gotoMark, trim, preparePlay }
+  return { inT: marking.inT, outT: shownOut(marking), clips, markIn, markOut, open, openClip, adopt, forget, closeClip, leave, gotoMark, trim, preparePlay }
 }

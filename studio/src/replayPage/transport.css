@@ -12,16 +12,12 @@
 .rp .rp-transport .mkgrp button+button{border-left:none}
 .rp .rp-transport .mkgrp .ic{width:12px;height:12px;vertical-align:-1px}
 .rp .rp-transport #mkAdd{font-size:11px}
-/* Mark In and Mark Out (#7): outlined violet and teal, after the marks group. */
-.rp .rp-transport #markIn{border-color:var(--violetFrame);color:var(--violet)}
-.rp .rp-transport #markIn:hover:not(:disabled){border-color:var(--violet)}
-.rp .rp-transport #markIn.set{background:var(--violetFill);border-color:var(--violetFill);color:#fff}
-.rp .rp-transport #markOut{border-color:var(--teal);color:var(--teal);background:#1ec8c814}
-.rp .rp-transport #markOut:hover:not(:disabled){border-color:var(--teal)}
+/* Mark In and Mark Out (#7): outlined yellow and orange, after the marks group. */
+.rp .rp-transport #markIn{border-color:var(--amber);color:var(--amber)}
+.rp .rp-transport #markIn:hover:not(:disabled){border-color:var(--amber)}
+.rp .rp-transport #markIn.set{background:var(--amber);color:#2a1d00}
+.rp .rp-transport #markOut{border-color:#ff8a1f;color:#ff8a1f;background:#ff8a1f14}
+.rp .rp-transport #markOut:hover:not(:disabled){border-color:#ff8a1f}
 /* Back to live (#84): amber frame, faint tint and text while behind live, like the "Paused" label on the window. */
 .rp .rp-transport #liveBtn.behind{border-color:var(--amber);color:var(--amber);background:#ffc53114}
 .rp .rp-transport #liveBtn.behind:hover:not(:disabled){border-color:var(--amber)}
-/* Take (#83): filled red like the old Send to PGM, right after Mark Out, same height, wider. */
-.rp .rp-transport #take{background:var(--red);border-color:var(--red);color:#fff;font-weight:600;min-width:84px}
-.rp .rp-transport #take:hover:not(:disabled){filter:brightness(1.12)}
-.rp .rp-transport #take:disabled{opacity:.4;cursor:not-allowed;filter:none}

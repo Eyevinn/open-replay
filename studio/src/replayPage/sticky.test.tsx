@@ -175,7 +175,7 @@ describe('stickyFor', () => {
   const T = '1000000000000000000'
   const c = (n: number, streamId: string): Clip => ({ id: `clip:${n}`, groupId: 'g', number: n, name: `Clip ${n}`, streamId, inT: T, outT: T, at: 0, durationMs: 0, tags: [] })
   const pl = (items: Playlist['items']): Playlist => ({ id: 'pl:1', name: 'Goals', groupId: 'g', items, autoPlay: false, endAction: 'freeze' })
-  const item = (clipId: string, streamId?: string): Playlist['items'][number] => ({ clipId, speed: 1, audioTracks: [true, true, false, false], ...(streamId ? { streamId } : {}) })
+  const item = (clipId: string, streamId?: string): Playlist['items'][number] => ({ clipId, speed: 1, audio: true, ...(streamId ? { streamId } : {}) })
   const ids = ['cam-a', 'cam-b', 'cam-c']
   const sets = { clip: vi.fn(), item: vi.fn() }
   const base = (over: Partial<StickyInput> = {}): StickyInput => ({

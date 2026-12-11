@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DocumentScope } from 'nano';
-import { counterId, defaultAudioTracks, markNameMax, savedSpeeds } from './library-types.js';
+import { counterId, markNameMax, savedSpeeds } from './library-types.js';
 
 type Doc = Record<string, unknown> & { _id: string; _rev?: string };
 
@@ -16,13 +16,14 @@ export function snapSpeed(v: unknown): 1 | 0.5 | 0.25 {
 const validMarkName = (v: unknown): boolean => typeof v === 'string' && v.trim().length >= 1 && v.trim().length <= markNameMax;
 
 function migrateEntry(i: Record<string, unknown>): Record<string, unknown> {
-  const { speed, ...rest } = i;
+  const { speed, audioTracks, ...rest } = i;
   const fresh = typeof i['entryId'] !== 'string';
   const out: Record<string, unknown> = {
     ...rest,
     entryId: fresh ? randomUUID() : i['entryId'],
     enabled: typeof i['enabled'] === 'boolean' ? i['enabled'] : true,
-    audioTracks: Array.isArray(i['audioTracks']) ? i['audioTracks'] : defaultAudioTracks,
+    // ADR-0018: one audio switch replaces the four tracks; on if any track was on, on when there were none.
+    audio: typeof i['audio'] === 'boolean' ? i['audio'] : Array.isArray(audioTracks) ? audioTracks.some((t) => t === true) : true,
   };
   if (fresh) {
     const snapped = snapSpeed(speed);
@@ -38,7 +39,7 @@ function migrateEntry(i: Record<string, unknown>): Record<string, unknown> {
  * a mark loses `tag`, and its `name` only if that is not a valid name (a string of 1 to 80 characters once trimmed); a clip loses `starred` and the single `tag`, gets `speed` 1 (an old clip's stored speed is dropped; a clip with none of 1, 0.5 or 0.25 gets 1), gets `tags` (the old
  * tag, if any) and a per-group `number` (in order of creation), and the group's counter is set past the highest.
  * A playlist gets `groupId` (the group of its first clip that still exists; a playlist with none is dropped, as
- * it is empty or names only deleted clips), `autoPlay` false, and its entries get the default audio tracks, an `entryId`
+ * it is empty or names only deleted clips), `autoPlay` false, and its entries get `audio` (on if any of the old four audio tracks was on, ADR-0018; the tracks are dropped), an `entryId`
  * and `enabled: true` (ADR-0016 in the dev team repo). An entry with no `entryId` yet also has its speed snapped to the nearest
  * of 1, 0.5 and 0.25 and the field dropped when that is 1, so it follows its clip (ADR-0015); an entry that has an `entryId` is
  * never touched for its speed, so a speed set on purpose survives every start.
@@ -81,7 +82,7 @@ export async function migrateLibrary(docs: DocumentScope<any>): Promise<{ marks:
   for (const p of await find('playlist')) {
     const items = Array.isArray(p['items']) ? (p['items'] as Record<string, unknown>[]) : [];
     const current = typeof p['groupId'] === 'string' && typeof p['autoPlay'] === 'boolean'
-      && items.every((i) => Array.isArray(i['audioTracks']) && typeof i['entryId'] === 'string' && typeof i['enabled'] === 'boolean');
+      && items.every((i) => typeof i['audio'] === 'boolean' && !('audioTracks' in i) && typeof i['entryId'] === 'string' && typeof i['enabled'] === 'boolean');
     if (current) continue;
     const groupId = typeof p['groupId'] === 'string' ? p['groupId'] : items.map((i) => groupOfClip.get(String(i['clipId']))).find((g) => g !== undefined);
     if (!groupId) {

@@ -182,7 +182,7 @@ describe('Stop replay and Restart replay in the header (#38)', () => {
 })
 
 describe('no Take (ADR-0013)', () => {
-  // PGM and PRV are two flows that share nothing, so there is nothing to cut from one to the other: what is on PRV goes to PGM with Send to PGM.
+  // PGM and PRV are two flows that share nothing, so there is nothing to cut from one to the other.
   it('has no Take button in the header, and T does nothing', () => {
     render(<ReplayPage title="Semi-final" client={fakeClient(true)} />)
     expect(screen.queryByRole('button', { name: 'Take' })).toBeNull()

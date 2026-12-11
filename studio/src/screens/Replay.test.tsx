@@ -2,12 +2,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { running, apiVersion, saved } = vi.hoisted(() => {
-  // A replay is two flows (ADR-0013): PGM's, with PRV's under `prv`.
+  // A replay is one flow with two groups (ADR-0019): the PGM screen's status, with the PRV screen's under `prv`.
   const flow = {
     stromUrl: 'http://api.test/strom',
     flowId: 'f1',
     state: 'playing',
     group: 'g1',
+    side: 'a' as const,
+    onAir: 'a' as const,
     programUrl: null,
     strip: null,
     sources: [],
@@ -18,7 +20,7 @@ const { running, apiVersion, saved } = vi.hoisted(() => {
     srtUri: null,
     outdated: false,
   }
-  const running = { running: true as const, ...flow, prv: { ...flow, flowId: 'f1p', group: 'g1-prv' } }
+  const running = { running: true as const, ...flow, prv: { ...flow, flowId: 'f1p', group: 'g1-prv', side: 'b' as const } }
   return { running, apiVersion: { v: 2 as 1 | 2 | undefined }, saved: { uri: undefined as string | undefined } }
 })
 
@@ -28,7 +30,7 @@ vi.mock('../lib/replayApi', () => ({
   stopReplay: vi.fn(),
   playlistRun: vi.fn().mockResolvedValue({ running: false }),
 }))
-vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: vi.fn() }))
+vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: vi.fn(), takeReplay: vi.fn(), moveStrip: vi.fn().mockResolvedValue({ screen: 'pgm', side: 'a', stripSet: 0 }) }))
 vi.mock('../lib/replayV3/useReplayV3', () => {
   // One client with one view, as the real hook gives: a new object on every render would resubscribe every screen on every render.
   const view = { connected: true, motion: { speed: null, live: null, cue: null, ramping: false, ramp: null, cursor: null }, onAir: { behindLiveMs: null, behindLiveEstimateMs: null, ageMs: null }, range: { start: null, liveEdge: null, liveEdgeEstimate: null, end: null }, liveMargin: { ms: null, source: null }, grid: { outputFrameNs: null, sourceFrameNs: null } }
@@ -45,10 +47,11 @@ vi.mock('../state/store', () => ({
   useData: () => ({ settings: {}, marks: [], clips: [], playlists: [], library: { status: 'loading' }, sets: [{ id: 'g1', name: 'Semi-final', gateway: 'tams.test', selector: { kind: 'tags', tags: ['a=b'] }, cameras: {}, ...(saved.uri ? { outputUri: saved.uri } : {}), createdAt: '' }], setsState: { status: 'ok', error: '' }, outputs: [{ id: 'o1', name: 'Slot 1', uri: 'srt://127.0.0.1:5031?mode=caller' }] }),
 }))
 
-import { resetOverlays } from '../replayPage/overlays/overlayStore'
+import { getOverlayState, resetOverlays } from '../replayPage/overlays/overlayStore'
 import { Replay } from './Replay'
+import { resetOwnTake } from '../lib/ownTake'
 import { replayStatus, stopReplay } from '../lib/replayApi'
-import { StartRefused, startReplay } from '../lib/replaySetsApi'
+import { StartRefused, moveStrip, startReplay, takeReplay } from '../lib/replaySetsApi'
 
 class FakeResizeObserver {
   observe() {}
@@ -59,6 +62,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   apiVersion.v = 2
   saved.uri = undefined
+  resetOwnTake()
 })
 afterEach(() => {
   cleanup()
@@ -239,5 +243,117 @@ describe('the output of a stopped replay', () => {
     expect(el.value).toBe('')
     fireEvent.change(el, { target: { value: 'o1' } })
     expect(el.value).toBe('o1')
+  })
+})
+
+describe('the strip follows the active screen (ADR-0019)', () => {
+  it('asks the API to move the one strip to the screen on view, on opening and after a Take', async () => {
+    vi.mocked(replayStatus).mockResolvedValue(running)
+    vi.mocked(moveStrip).mockClear()
+    vi.mocked(takeReplay).mockResolvedValue({ onAir: 'b', roles: { pgm: 'b', prv: 'a' } })
+    render(<Replay groupId="g1" />)
+    expect(await screen.findByText('Connected')).toBeTruthy()
+    await waitFor(() => expect(moveStrip).toHaveBeenCalledWith('g1', 'prv')) // the page opens on PRV
+    const opened = vi.mocked(moveStrip).mock.calls.length
+    vi.mocked(replayStatus).mockResolvedValue({ ...running, onAir: 'b' as const })
+    fireEvent.click(screen.getByRole('button', { name: 'Take' }))
+    await waitFor(() => expect(vi.mocked(moveStrip).mock.calls.length).toBeGreaterThan(opened))
+    expect(vi.mocked(moveStrip).mock.calls.at(-1)).toEqual(['g1', 'prv'])
+  })
+})
+
+describe('Take (ADR-0019)', () => {
+  const swapped = { ...running, onAir: 'b' as const, side: 'b' as const, group: 'g1-prv', prv: { ...running.prv, onAir: 'b' as const, side: 'a' as const, group: 'g1' } }
+  // Braces: a hook that returns a function has it called as its cleanup.
+  beforeEach(() => {
+    vi.mocked(takeReplay).mockReset()
+  })
+  afterEach(() => {
+    vi.mocked(replayStatus).mockResolvedValue(running)
+  })
+
+  it('takes, then reads the status again: the screens move to the other groups', async () => {
+    vi.mocked(replayStatus).mockResolvedValue(running)
+    vi.mocked(takeReplay).mockResolvedValue({ onAir: 'b', roles: { pgm: 'b', prv: 'a' } })
+    render(<Replay groupId="g1" />)
+    expect(await screen.findByText('Connected')).toBeTruthy()
+    const before = vi.mocked(replayStatus).mock.calls.length
+    vi.mocked(replayStatus).mockResolvedValue(swapped)
+    fireEvent.click(screen.getByRole('button', { name: 'Take' }))
+    await waitFor(() => expect(takeReplay).toHaveBeenCalledWith('g1'))
+    await waitFor(() => expect(vi.mocked(replayStatus).mock.calls.length).toBeGreaterThan(before))
+    // The Take button is there again once it is done.
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Take' }) as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('says so, and reads nothing again, when the Take is refused', async () => {
+    vi.mocked(replayStatus).mockResolvedValue(running)
+    vi.mocked(takeReplay).mockRejectedValue(new Error('The replay flow is not playing (Paused).'))
+    render(<Replay groupId="g1" />)
+    expect(await screen.findByText('Connected')).toBeTruthy()
+    const before = vi.mocked(replayStatus).mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Take' }))
+    await waitFor(() => expect(takeReplay).toHaveBeenCalled())
+    expect(await screen.findByText(/Could not Take/)).toBeTruthy()
+    expect(vi.mocked(replayStatus).mock.calls.length).toBe(before)
+    // The button is back after the failure, so the operator can try again.
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Take' }) as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  describe('the "swapped from somewhere else" notice', () => {
+    const notice = 'PGM and PRV were swapped by a Take from somewhere else.'
+    const poll = async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3100)
+      })
+    }
+    beforeEach(() => vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] }))
+    afterEach(() => vi.useRealTimers())
+
+    it('is shown when the poll finds the roles swapped and this page did not Take', async () => {
+      vi.mocked(replayStatus).mockResolvedValue(running)
+      render(<Replay groupId="g1" />)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10)
+      })
+      vi.mocked(replayStatus).mockResolvedValue(swapped)
+      await poll()
+      expect(getOverlayState().toast.text).toBe(notice)
+    })
+
+    it('is not shown for this page\'s own Take, which the poll sees land before its answer is handled', async () => {
+      vi.mocked(replayStatus).mockResolvedValue(running)
+      let done: () => void = () => {}
+      vi.mocked(takeReplay).mockReturnValue(new Promise((r) => (done = () => r({ onAir: 'b', roles: { pgm: 'b', prv: 'a' } }))))
+      render(<Replay groupId="g1" />)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10)
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Take' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      vi.mocked(replayStatus).mockResolvedValue(swapped) // Strom has swapped; the Take has not answered yet
+      await poll()
+      expect(getOverlayState().toast.text).toBe('')
+      await act(async () => done())
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(getOverlayState().toast.text).toBe('')
+    })
+  })
+
+  it('is taken by the key T too, once, and not again while it runs', async () => {
+    vi.mocked(replayStatus).mockResolvedValue(running)
+    let done: () => void = () => {}
+    vi.mocked(takeReplay).mockReturnValue(new Promise((r) => (done = () => r({ onAir: 'b', roles: { pgm: 'b', prv: 'a' } }))))
+    render(<Replay groupId="g1" />)
+    expect(await screen.findByText('Connected')).toBeTruthy()
+    fireEvent.keyDown(window, { key: 't' })
+    await waitFor(() => expect(takeReplay).toHaveBeenCalledTimes(1))
+    fireEvent.keyDown(window, { key: 't' })
+    expect(takeReplay).toHaveBeenCalledTimes(1)
+    await act(async () => done())
   })
 })

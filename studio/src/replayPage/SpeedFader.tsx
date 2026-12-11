@@ -15,6 +15,8 @@ export interface SpeedFaderProps {
   /** The set speed (a factor, signed after J) and how to move the cap with no ramp and no pulse. */
   speed: number
   setSpeed: (factor: number) => void
+  /** The screen whose speed this is, said in words in the title (the colour alone is not enough). */
+  screen?: 'pgm' | 'prv'
 }
 
 /** The real speed in percent: 100 live, 0 paused, signed otherwise; follows Strom's ramp between state messages. */
@@ -47,7 +49,7 @@ export const readoutText = (real: number): string => `${real < 0 ? '◀ ' : ''}$
 const top = (pct: number): string => `calc(${INSET}px + (100% - ${2 * INSET}px) * ${1 - pct / 100})`
 
 /** The Speed panel's body: readout, fader and the 0% label (#5). */
-export function SpeedFader({ client, view, speed, setSpeed }: SpeedFaderProps) {
+export function SpeedFader({ client, view, speed, setSpeed, screen }: SpeedFaderProps) {
   const fader = useRef<HTMLDivElement>(null)
   const real = useRealSpeed(view)
   const isLive = view.motion.live === true
@@ -140,7 +142,7 @@ export function SpeedFader({ client, view, speed, setSpeed }: SpeedFaderProps) {
       <div
         id="fader"
         ref={fader}
-        title={FADER_TITLE}
+        title={screen ? `${screen.toUpperCase()} speed. ${FADER_TITLE}` : FADER_TITLE}
         onPointerDown={onDown}
         onPointerMove={move}
         onPointerUp={onUp}

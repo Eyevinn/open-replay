@@ -13,6 +13,7 @@ const EMPTY: ReplayView = {
   followLive: null,
   jogGrid: null,
   liveMargin: { ms: null, source: null },
+  audioLevels: {},
 }
 
 const RECONNECT_MS = 2000

@@ -4,15 +4,17 @@ import type { DocumentScope } from 'nano';
 import { z } from 'zod';
 import { isNotFound, type Db } from '../db/index.js';
 import { isActive, later, PlaylistRunner, RunnerStateError, type EndAction, type Playhead, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
-import { RunningPlaylists, type Run } from '../lib/running-playlists.js';
+import { runnersOf } from '../lib/runner-registry.js';
+import type { RunningPlaylists, Run } from '../lib/running-playlists.js';
 import { readQueueFeatures, StromReplayLink } from '../lib/replay-link.js';
-import { baseGroupOf, clipGroupOf, type ClipPlayer } from '../lib/replay-flow.js';
+import { baseGroupOf, clipGroupOf, type ClipPlayer, type Side } from '../lib/replay-flow.js';
+import { resolveRoles, type Resolved } from '../lib/roles.js';
 import { streamExtentNs, streamLabel } from '../lib/streams.js';
 import type { StromClient } from '../lib/strom.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
-import { cameraInputOf, clipInputIn, cutToInput, flowOf, listFlows, programInput, setProgramInput, type StromFlow } from './playback.js';
+import { cameraInputOf, clipInputIn, cutToInput, flowOf, hasSwitcher, listFlows, onSideQueued, programInput, setProgramInput, type StromFlow } from './playback.js';
 
 type Doc = Record<string, unknown> & { _id: string; type?: string };
 
@@ -45,13 +47,13 @@ type Status = z.infer<typeof statusSchema>;
 /** 0 to 10 s added after an out point. */
 const secondsAfter = z.number().min(0).max(10).default(0);
 
-type Found = { flow: StromFlow; flowId: string; group: string; input: number } | { status: 409 | 502; error: string };
+type Found = { flow: StromFlow; flowId: string; group: string; input: number; roles: Resolved } | { status: 409 | 502; error: string };
 
 /**
  * Play a playlist, or cue one clip, on a clip player of a group's replay flow.
  *
- * The clip players (A and B, ADR-0002) are not in the flows this API builds yet, so on today's Strom these routes
- * answer 409 "no clip player". They are built and tested against a mock of Strom's planned clip queue.
+ * Each group of the replay flow has one clip player (ADR-0019). A route takes the id of a screen (`<id>` is PGM, `<id>-prv` is PRV); the screen is mapped to the group
+ * that holds the role now. A runner belongs to the physical group: after a Take it keeps running there, and the screen it is on is the other one.
  * The runners live in memory: a restart of this API forgets them, and the player keeps playing what it has queued.
  */
 export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections; runs?: RunningPlaylists }) {
@@ -59,13 +61,16 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   const docs = opts.db.docs as unknown as DocumentScope<Doc>;
   const { strom } = opts.services;
   /** The store a group's replay reads: its set's connection, else the Default (ADR-0009). PRV's flow reads the same store as PGM's. */
+  /** The group a screen shows now, from the replay's `onAir`. */
+  const rolesOf = (screenId: string): Promise<Resolved> => resolveRoles(opts.db, screenId);
   const tamsOf = (groupId: string) => opts.connections.clientForGroup(baseGroupOf(groupId));
   const params = z.object({ groupId: z.string().min(1) });
   const playerQuery = z.object({ player: z.enum(['a']).default('a') });
   const error = z.object({ error: z.string() });
-  const runs = opts.runs ?? new RunningPlaylists();
+  // The API's one set of runs (server.ts passes it), shared with the library routes and with the routes that stop or start a replay.
+  const runs = opts.runs ?? runnersOf(opts.services);
   const keyOf = (groupId: string, player: string) => `${groupId}/${player}`;
-  const notConfigured = 'Set STROM_URL, TAMS_GATEWAY_URL and OSC_ACCESS_TOKEN to play playlists and clips.';
+  const notConfigured = 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to play playlists and clips.';
 
   const statusOf = (e: Run | undefined): Status => {
     if (!e) return { running: false };
@@ -74,7 +79,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   };
 
   /** The flow of the group's replay and the name of its clip player's group, or why there is none. */
-  const clipPlayerOf = async (s: StromClient, groupId: string, player: string, needQueue: boolean): Promise<Found> => {
+  const clipPlayerOf = async (s: StromClient, roles: Resolved, player: string, needQueue: boolean): Promise<Found> => {
+    const { groupId, side } = roles;
     const group = clipGroupOf(groupId, player as ClipPlayer);
     try {
       const flow = flowOf(await listFlows(s), groupId);
@@ -82,10 +88,11 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       // Strom says what it can do: switching a player's source in a cue, and queueing the next clip.
       const can = await readQueueFeatures(s);
       if (!can.sourceSwitch || (needQueue && !can.cueNext)) return { status: 409, error: `This Strom cannot ${needQueue ? 'queue clips' : 'switch a clip player\'s source'} yet: it does not report the ${can.sourceSwitch ? 'cue_next' : 'source_switch'} feature.` };
-      const input = clipInputIn(flow, player as ClipPlayer);
+      const input = clipInputIn(flow, side, player as ClipPlayer);
       const there = input === null ? null : await s.request(`/api/replay/${flow.id}/${encodeURIComponent(group)}`);
       if (input === null || !there?.ok) return { status: 409, error: `This replay has no clip player ${player.toUpperCase()}. It was started before clip players existed: start it again.` };
-      return { flow, flowId: flow.id, group, input };
+      if (!hasSwitcher(flow)) return { status: 409, error: 'This replay was started before the one switcher: start it again.' };
+      return { flow, flowId: flow.id, group, input, roles };
     } catch (err) {
       return { status: 502, error: `Strom could not be reached: ${err instanceof Error ? err.message : String(err)}` };
     }
@@ -106,7 +113,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
    * out and named in `skipped`. `startAt(i)` is where the stored entry `i` lands among the items. `playable` is what a run would cue.
    */
   const loadItems = async (playlist: Doc, tams: TamsClient) => {
-    const stored = (playlist['items'] as { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number }[] | undefined) ?? [];
+    const stored = (playlist['items'] as { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number; audio?: boolean }[] | undefined) ?? [];
     const skipped: string[] = [];
     const items: RunnerItem[] = [];
     const playable: { name: string; streamId: string; inT: string; outT: string }[] = [];
@@ -124,6 +131,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       items.push({
         entryId: it.entryId ?? `entry-${at}`, enabled, clipId: it.clipId, name: String(clip['name']), source: sourceOf(tams, streamId),
         inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? (typeof clip['speed'] === 'number' ? clip['speed'] : 1),
+        audio: it.audio !== false,
       });
     }
     return { items, skipped, playable, startAt: (i: number) => before[i] ?? items.length };
@@ -152,7 +160,9 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     return null;
   };
 
-  const sourceOf = (client: TamsClient, streamId: string) => `tams+https://${client.host}/flows/${streamId}`;
+  /** A cut of group `side`'s player, in the replay's queue (with the Take), on the screen that group is on when it runs. */
+  const cutQueued = <T,>(groupId: string, side: Side, run: (flow: StromFlow, roles: Resolved) => Promise<T>) => onSideQueued(opts.db, strom!, baseGroupOf(groupId), side, run);
+  const sourceOf = (client: TamsClient, streamId: string) => client.sourceOf(streamId);
   const busy = (groupId: string, player: string) => runs.get(keyOf(groupId, player))?.runner.status().state as RunnerStatus['state'] | undefined;
   const isBusy = (groupId: string, player: string) => { const st = busy(groupId, player); return st !== undefined && isActive(st); };
   /** A new clip or playlist replaces what the player is playing: a playlist run on it is stopped first, then the new one goes in. */
@@ -166,7 +176,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   r.get('/groups/:groupId/playback/playlist', {
     schema: { tags: ['playback'], params, querystring: playerQuery, response: { 200: statusSchema } },
   }, async (req) => {
-    const entry = runs.get(keyOf(req.params.groupId, req.query.player));
+    const entry = runs.get(keyOf((await rolesOf(req.params.groupId)).groupId, req.query.player));
     if (!entry) return statusOf(entry);
     const playhead: Playhead | null = await entry.runner.playhead();
     return { ...statusOf(entry), playhead };
@@ -187,7 +197,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       response: { 200: statusSchema, 400: error, 404: error, 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
-    const { groupId } = req.params;
+    const roles = await rolesOf(req.params.groupId);
+    const groupId = roles.groupId;
     const tams = await tamsOf(groupId);
     if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { player } = req.query;
@@ -197,7 +208,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     const stored = (playlist['items'] as unknown[] | undefined) ?? [];
     const { startIndex } = req.body;
     if (stored.length > 0 && startIndex >= stored.length) return reply.code(400).send({ error: `startIndex ${startIndex} is outside the playlist, which has ${stored.length} ${stored.length === 1 ? 'entry' : 'entries'} (0 to ${stored.length - 1}).` });
-    const found = await clipPlayerOf(strom, groupId, player, true);
+    const found = await clipPlayerOf(strom, roles, player, true);
     if ('error' in found) return reply.code(found.status).send({ error: found.error });
 
     // The clips in order. One that was deleted since is left out, and the answer says so.
@@ -224,9 +235,9 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
-    // Straight to this flow's program, as a cut. The other flow is not touched.
+    // Straight to this screen's bus of the switcher, as a cut.
     // The cameras stay live: the clips play on the clip player while the strip shows the game.
-    if (req.body.program) await cutToInput(strom, found.flow, found.input, { follow: false }).catch(() => undefined);
+    if (req.body.program) await cutQueued(groupId, found.roles.side, (flow, roles) => cutToInput(strom, flow, roles, found.input, { follow: false })).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'playlist: could not cut the clip player to its screen'));
     const run: Run = {
       runner, playlistId: req.body.playlistId, skipped, clipIds: new Set(items.map((i) => i.clipId)),
       // A save of the playlist, or of a clip it uses, reaches the run here: read both again and let the runner rebuild its queue.
@@ -246,7 +257,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   r.delete('/groups/:groupId/playback/playlist', {
     schema: { tags: ['playback'], params, querystring: playerQuery, response: { 200: statusSchema } },
   }, async (req) => {
-    const entry = runs.get(keyOf(req.params.groupId, req.query.player));
+    const entry = runs.get(keyOf((await rolesOf(req.params.groupId)).groupId, req.query.player));
     await entry?.runner.stop();
     return statusOf(entry);
   });
@@ -257,7 +268,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     r.post(`/groups/:groupId/playback/playlist/${path}`, {
       schema: { tags: ['playback'], params, querystring: playerQuery, response: { 200: statusSchema, 409: error, 502: error } },
     }, async (req, reply) => {
-      const entry = runs.get(keyOf(req.params.groupId, req.query.player));
+      const entry = runs.get(keyOf((await rolesOf(req.params.groupId)).groupId, req.query.player));
       if (!entry || !isActive(entry.runner.status().state)) return reply.code(409).send({ error: `Clip player ${req.query.player.toUpperCase()} is not running a playlist.` });
       try {
         await act(entry.runner);
@@ -278,7 +289,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
 
   // ---- one clip ----
 
-  const clipReply = z.object({ player: z.enum(['a']), clipId: z.string(), streamId: z.string(), playing: z.boolean() });
+  const clipReply = z.object({ player: z.enum(['a']), clipId: z.string(), streamId: z.string(), playing: z.boolean(), /** Set when the clip is cued but the cut to the screen failed: the cue stands, the operator can cut by hand. */ warning: z.string().optional() });
 
   /** Put a clip on a clip player, from its own camera or another one at the same range, held on its first frame or playing. */
   r.put('/groups/:groupId/playback/clip', {
@@ -304,13 +315,14 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       response: { 200: clipReply, 404: error, 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
-    const { groupId } = req.params;
+    const roles = await rolesOf(req.params.groupId);
+    const groupId = roles.groupId;
     const tams = await tamsOf(groupId);
     if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { player } = req.query;
     const clip = await getDoc(req.body.clipId, 'clip');
     if (!clip) return reply.code(404).send({ error: 'No such clip.' });
-    const found = await clipPlayerOf(strom, groupId, player, false);
+    const found = await clipPlayerOf(strom, roles, player, false);
     if ('error' in found) return reply.code(found.status).send({ error: found.error });
 
     const streamId = req.body.streamId ?? String(clip['streamId']);
@@ -322,6 +334,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     const link = new StromReplayLink(strom, found.flowId, found.group);
     let play = req.body.play;
     let sameClip = false;
+    let warning: string | undefined;
     try {
       // Another angle of the clip it holds: Strom switches the player's source where it stands, with no new cue, seek or play,
       // so the picture is not flushed and the clip does not move.
@@ -334,29 +347,42 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         // While the clip player is on program its source takes a moment to change and holds its last picture meanwhile. The cameras follow
         // the clip's playhead, in step with it, so the new angle's camera is already showing the same frame: cut to it for that moment
         // (a plain cut, the cameras keep following) and back to the clip player once the new source is in.
-        const cam = cameraInputOf(found.flow, streamId);
-        const bridge = cam !== null && (await programInput(strom, found.flow).catch(() => null)) === found.input;
-        if (bridge) await setProgramInput(strom, found.flow, cam);
+        const cam = cameraInputOf(found.flow, found.roles.side, streamId);
+        // Each step that changes a bus runs in the replay's queue and reads the roles there, so a Take in between cannot misdirect it.
+        const bridge = cam !== null && (await cutQueued(groupId, found.roles.side, async (flow, roles) => {
+          if ((await programInput(strom, flow, roles).catch(() => null)) !== found.input) return false;
+          await setProgramInput(strom, flow, roles, cam);
+          return true;
+        }).catch(() => false));
         try {
           await link.switchSource(sourceOf(tams, streamId));
           if (bridge) await link.settle();
         } finally {
-          if (bridge) await setProgramInput(strom, found.flow, found.input).catch(() => undefined);
+          if (bridge) await cutQueued(groupId, found.roles.side, (flow, roles) => setProgramInput(strom, flow, roles, found.input)).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not put the clip player back on its screen after the angle change'));
         }
         play = (before.speed ?? 0) > 0;
       } else {
         await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: req.body.endAction, client_ref: `clip-${req.body.clipId}` });
         // The player shows its old source until the new one is decoded: cut to it and play only then, so the clip starts on its first frame.
         await link.settle();
+        // The clip's own audio switch (ADR-0018). Best effort: a Strom without the command still plays the clip.
+        await link.setAudio(clip['audio'] !== false).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not switch the clip player\'s audio'));
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
-      if (req.body.program) await cutToInput(strom, found.flow, found.input);
+      // A cued clip is not shown yet: the strip stays live until it plays or is paused (Strom's `live_while_held`).
+      // The clip is cued by now: a failed cut must not turn that into a 502 (and the clip would sit cued with the operator told it failed).
+      if (req.body.program) {
+        await cutQueued(groupId, found.roles.side, (flow, roles) => cutToInput(strom, flow, roles, found.input, { liveWhileHeld: true })).catch((err: unknown) => {
+          warning = `The clip is cued, but it could not be cut to the screen: ${err instanceof Error ? err.message : String(err)}`;
+          req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not cut the clip player to its screen after the cue');
+        });
+      }
       // A switched angle keeps playing by itself; a new cue starts here.
       if (play && !sameClip) await link.play(speed);
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
-    return { player, clipId: req.body.clipId, streamId, playing: play };
+    return { player, clipId: req.body.clipId, streamId, playing: play, ...(warning ? { warning } : {}) };
   });
 
   r.delete('/groups/:groupId/playback/clip', {
@@ -365,12 +391,13 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       response: { 200: z.object({ cleared: z.boolean() }), 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
-    const { groupId } = req.params;
+    const roles = await rolesOf(req.params.groupId);
+    const groupId = roles.groupId;
     const tams = await tamsOf(groupId);
     if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
     const { player } = req.query;
     if (isBusy(groupId, player)) return reply.code(409).send({ error: `Clip player ${player.toUpperCase()} is playing a playlist. Stop that instead.` });
-    const found = await clipPlayerOf(strom, groupId, player, false);
+    const found = await clipPlayerOf(strom, roles, player, false);
     if ('error' in found) return reply.code(found.status).send({ error: found.error });
     try {
       await new StromReplayLink(strom, found.flowId, found.group).stop();

@@ -23,3 +23,11 @@ describe('the cameras panel (#59)', () => {
     expect(phone).toMatch(/\.rp \.a-ang\{align-self:start\}/)
   })
 })
+
+describe('the screen colour (data-screen)', () => {
+  it('every rule that uses --rp-screen-text is under .rp[data-screen], where it is defined', () => {
+    const users = [...full.matchAll(/([^{}]+)\{([^{}]*var\(--rp-screen-text\)[^{}]*)\}/g)].map((m) => (m[1] ?? '').trim())
+    expect(users.length).toBeGreaterThan(0)
+    for (const sel of users) for (const one of sel.split(',')) expect(one.trim(), one).toMatch(/^\.rp\[data-screen\]/)
+  })
+})

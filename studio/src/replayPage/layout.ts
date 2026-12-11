@@ -13,10 +13,7 @@ export function zoomFor(width: number, height: number): number {
 /** The page's height in its own (zoomed) pixels, so that it still fills the window. */
 export const appHeightFor = (windowHeight: number, zoom: number): number => windowHeight / zoom
 
-/** How far the meter box sits from the viewer's left edge so that the pair (meters, then picture) is centred in it. */
-export const meterOffset = (viewerWidth: number, pictureWidth: number, meterWidth: number): number => Math.max(0, (viewerWidth - pictureWidth - meterWidth) / 2)
-
-/** Both screens: the meter box (96) and the 6 px between the screens are counted so that 16 px stay free at the sides. */
+/** Both screens: the two meters (48 each) and the 6 px between the screens are counted so that 16 px stay free at the sides. */
 export const BOTH_MARGIN = 118
 /** The space between the two screens: room for the active screen's 3 px frame, 3 px outside the picture. */
 export const SCREEN_GAP = 6
@@ -86,26 +83,14 @@ export function startFit(app: HTMLElement): () => void {
     const v = pgm ?? prv // the screen that sets the size when one shows alone
     if (!v || !viewer || !main) return
     const both = pgm !== null && prv !== null
-    const meters = viewer.querySelector<HTMLElement>('.rp-vleft')
-    // meters and picture(s) are joined, and the group is centred in the panel (mockup: centerVid)
-    const centre = () => {
-      const pictures = both ? v.offsetWidth * 2 + SCREEN_GAP : v.offsetWidth
-      if (meters) {
-        meters.style.marginLeft = `${meterOffset(viewer.clientWidth, pictures, meters.offsetWidth)}px`
-        // In Both the viewer is taller than the two smaller screens (it keeps the height of one big one): the meter box is as tall as the screens, centred like them.
-        meters.style.height = both ? `${v.offsetHeight}px` : ''
-        meters.style.alignSelf = both ? 'center' : ''
-      }
-    }
     if (window.innerWidth <= PHONE_WIDTH) {
       if (pgm) pgm.style.width = ''
       if (prv) prv.style.width = ''
       viewer.style.minHeight = ''
       main.style.gridTemplateColumns = ''
-      if (meters) meters.style.marginLeft = ''
       return
     }
-    const maxW = viewer.clientWidth - 96 // room for the meter box (#3) and space either side of the picture
+    const maxW = viewer.clientWidth - 96 // room for the meter(s) (#3) and space either side of the picture
     const padB = parseFloat(getComputedStyle(main).paddingBottom) || 0
     // In Both the viewer is only as tall as the two screens and the meter box gets the same height; the room that
     // frees goes to the panels below. Alone, the picture sets the height itself.
@@ -167,7 +152,6 @@ export function startFit(app: HTMLElement): () => void {
         v.style.width = `${w}px`
       }
     }
-    centre()
     // Still taller than the window at the smallest picture: scale the page down a little more and fit again.
     const over = document.documentElement.scrollHeight - window.innerHeight
     if (over > 1 && tries < 6) {
@@ -234,12 +218,6 @@ export function startSoloFit(app: HTMLElement): () => void {
     const w = soloPictureWidth(viewer.clientWidth, inner - rest, both)
     if (pgm) pgm.style.width = `${w}px`
     if (prv) prv.style.width = `${w}px`
-    const meters = viewer.querySelector<HTMLElement>('.rp-vleft')
-    if (meters) {
-      meters.style.marginLeft = `${meterOffset(viewer.clientWidth, both ? w * 2 + SCREEN_GAP : w, meters.offsetWidth)}px`
-      meters.style.height = both ? `${(pgm ?? prv)!.offsetHeight}px` : ''
-      meters.style.alignSelf = both ? 'center' : ''
-    }
   }
   const refit = () => requestAnimationFrame(fit)
   const observer = new ResizeObserver(refit)

@@ -13,9 +13,9 @@
 .rp .a-pl .prow .num.playing{color:var(--teal)}
 .rp .a-pl .prow .num .ic{width:14px;height:14px}
 .rp .a-pl .prow{position:relative}
-.rp .a-pl .prow.now{background:#ef4b4b12;box-shadow:inset 3px 0 0 var(--red)}
+.rp .a-pl .prow.now{border-color:var(--rp-screen,var(--red));background:color-mix(in srgb,var(--rp-screen,var(--red)) 8%,transparent);box-shadow:inset 3px 0 0 var(--rp-screen,var(--red))}
 .rp .a-pl .prow.drop{border-top:2px solid var(--teal)}
-.rp .a-pl .prow.sel{border-color:#1ec8c866;background:#1ec8c80f}
+.rp .a-pl .prow.sel{border-color:#d4d8de66;background:#d4d8de0f}
 .rp .a-pl .prow .thumb{width:72px;height:40px;border-radius:5px;background:#000;outline:1px solid #ffffff14}
 .rp .a-pl .prow .mid{min-width:0;display:flex;flex-direction:column;gap:3px}
 .rp .a-pl .prow .n{font-weight:500;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -35,7 +35,7 @@
 .rp .a-pl .times b{font-weight:500;font-variant-numeric:tabular-nums;margin-left:10px;font-size:17px}
 .rp .a-pl .times .sep{width:1px;background:var(--line2)}
 .rp .a-pl .nextl{display:flex;gap:10px;align-items:center;margin-top:8px;flex:none}
-.rp .a-pl .nextl .box{flex:1;display:flex;gap:12px;align-items:center;border:1px solid #1ec8c866;border-radius:9px;padding:9px 16px;background:#1ec8c80d;font-size:16px}
+.rp .a-pl .nextl .box{flex:1;display:flex;gap:12px;align-items:center;border:1px solid #d4d8de66;border-radius:9px;padding:9px 16px;background:#d4d8de0d;font-size:16px}
 .rp .a-pl .nextl .box .ic{width:15px;height:15px}
 .rp .a-pl .nextl button.icon{width:42px;height:40px;padding:0;display:grid;place-items:center}
 .rp .a-pl .foot{display:flex;gap:8px;align-items:center;margin-top:14px;min-width:0;flex:none}
@@ -58,7 +58,7 @@
 .rp .a-pl .failnote{margin-top:8px;padding:8px 10px;border-radius:6px;border:1px solid var(--red,#c0392b);color:var(--red,#e5604f);font-size:14px;line-height:1.35;overflow-wrap:anywhere}
 
 /* The bar while the playlist plays (#65): the on-air red. */
-.rp .a-pl .times.playing{border-color:var(--red)}
+.rp .a-pl .times.playing{border-color:var(--rp-screen,var(--red))}
 .rp .a-pl .prow.edited{box-shadow:inset 3px 0 0 var(--teal)}
 .rp .a-pl .editnote{margin-top:8px;font-size:13px;color:var(--teal);line-height:1.35}
 
@@ -69,15 +69,15 @@
 .rp .a-pl .prow.skipped .thumb,.rp .a-pl .prow.skipped .mid,.rp .a-pl .prow.skipped .mono,.rp .a-pl .prow.skipped .trks{opacity:.4}
 .rp .a-pl .prow.skipped .n{text-decoration:line-through}
 
-/* Editing while it plays (#90, ADR-0016). Playing row: 3 px red bar and a faint red ground (above), a PLAYING / PAUSED label and a thin red progress bar along the bottom edge. */
+/* Editing while it plays (#90, ADR-0016). Playing row: 3 px bar and a faint ground in the screen's colour (above), a PLAYING / PAUSED label and a thin progress bar in the same colour along the bottom edge. */
 .rp .a-pl .prow .tag{flex:none;padding:1px 6px;border-radius:4px;font:700 10px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase}
-.rp .a-pl .prow .tag.live{background:var(--red);color:#fff}
+.rp .a-pl .prow .tag.live{background:var(--rp-screen,var(--red));color:#fff}
 .rp .a-pl .prow .tag.add{background:var(--teal);color:var(--tealText)}
-.rp .a-pl .prow .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--red);pointer-events:none}
+.rp .a-pl .prow .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--rp-screen,var(--red));pointer-events:none}
 .rp .a-pl .prow.now:not(.paused) .prog{transition:width 1s linear}
 /* Rows the run has passed. */
 .rp .a-pl .prow.past{opacity:.45}
-.rp .a-pl .prow.added{background:#1ec8c812}
+.rp .a-pl .prow.added{background:#d4d8de12}
 /* The drop line: 2 px teal above the slot the row will land in; below the last row for the end. */
 .rp .a-pl .prow.dropend{border-bottom:2px solid var(--teal)}
 /* The bar after a removal. */

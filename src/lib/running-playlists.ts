@@ -1,4 +1,5 @@
 import { isActive, type PlaylistRunner } from './playlist-runner.js';
+import { baseGroupOf } from './replay-flow.js';
 
 /** A playlist run on one clip player, as the routes see it. */
 export interface Run {
@@ -13,23 +14,37 @@ export interface Run {
 }
 
 /**
- * The playlist runs of this process, by `<group>/<player>`. Shared by the play routes (which start and stop them) and the library
- * routes (a save of a playlist or a clip a run uses reaches the run, #95).
+ * The playlist runs of this process, by `<physical group>/<player>`. Shared by the play routes (which start and stop them), the library
+ * routes (a save of a playlist or a clip a run uses reaches the run, #95) and the routes that stop or start a replay (a replay that is
+ * gone does not leave a run that says `running`).
  */
 export class RunningPlaylists {
-  private readonly runs = new Map<string, Run>();
+  readonly entries = new Map<string, Run>();
 
   get(key: string): Run | undefined {
-    return this.runs.get(key);
+    return this.entries.get(key);
   }
 
   set(key: string, run: Run): void {
-    this.runs.set(key, run);
+    this.entries.set(key, run);
+  }
+
+  delete(key: string): void {
+    this.entries.delete(key);
   }
 
   /** The runs that still own their player. */
   active(): Run[] {
-    return [...this.runs.values()].filter((r) => isActive(r.runner.status().state));
+    return [...this.entries.values()].filter((r) => isActive(r.runner.status().state));
+  }
+
+  /** Stop and forget every run of a replay's groups (`a` and `b`). A runner that cannot be stopped (its flow is gone) is forgotten all the same. */
+  async clearReplay(base: string): Promise<void> {
+    for (const [key, entry] of [...this.entries]) {
+      if (baseGroupOf(key.split('/')[0]!) !== base) continue;
+      this.entries.delete(key);
+      await entry.runner.stop().catch(() => undefined);
+    }
   }
 
   /** Active runs of a playlist whose playing entry is not among `entryIds`: that save would remove an entry that is on air. */

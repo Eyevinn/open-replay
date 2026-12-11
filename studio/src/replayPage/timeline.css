@@ -1,5 +1,5 @@
 /* The timeline row (#4), from docs/design/openreplaymock.html. Under .rp, with rp- prefixes where Studio also has a global rule. */
-.rp .rp-scrub{display:grid;grid-template-columns:auto 1fr auto auto;gap:18px;align-items:center;margin:14px 0 22px;font-size:15px}
+.rp .rp-scrub{display:grid;grid-template-columns:8.5ch minmax(0,1fr) 8.5ch auto;gap:18px;align-items:center;margin:14px 0 22px;font-size:15px}
 .rp .rp-bar{position:relative;height:18px;cursor:pointer;touch-action:none}
 .rp .rp-bar::before{content:"";position:absolute;inset:-14px -12px}
 .rp .rp-bar .track{position:absolute;left:0;right:0;top:5px;height:8px;border-radius:3px;background:#3a3a3a}
@@ -7,6 +7,9 @@
 .rp .rp-bar .head{position:absolute;top:0;width:18px;height:18px;margin-left:-9px;box-shadow:0 1px 3px #000;border-radius:50%;background:#eee;transition:transform .1s}
 .rp .rp-bar:hover .head,.rp .rp-bar:active .head{transform:scale(1.2)}
 .rp .rp-bar.off .fill{background:var(--amber);opacity:.8}
+/* The times have a fixed width and equal-width digits, so the bar does not change size as they tick. */
+.rp .rp-scrub #barL,.rp .rp-scrub #barR{font-variant-numeric:tabular-nums;white-space:nowrap}
+.rp .rp-scrub #barL{text-align:right}
 .rp .rp-scrub select{font-size:15px;padding:6px 9px}
 /* Marks on the bar (#7): a numbered amber flag with a stem, above the knob. */
 .rp .rp-bar .mk{position:absolute;top:-12px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;cursor:pointer;z-index:2}
@@ -20,7 +23,7 @@
 .rp .rp-bar .io::before{content:"";position:absolute;left:50%;top:-16px;width:2px;height:16px;margin-left:-1px;background:inherit}
 .rp .rp-bar .io.in{background:var(--red);color:#fff}
 .rp .rp-bar .io.out{background:var(--teal);color:var(--tealText)}
-.rp .rp-bar .rng{position:absolute;top:4px;height:11px;background:#1ec8c833;border:1px solid #1ec8c899;border-radius:3px}
+.rp .rp-bar .rng{position:absolute;top:4px;height:11px;background:#d4d8de33;border:1px solid #d4d8de99;border-radius:3px}
 .rp .rp-bar .io.drag{pointer-events:auto;cursor:ew-resize;top:18px;font-size:10px;line-height:15px;padding:0 6px}
 /* In and Out close together (#65): IN left of its line, OUT right of its line, the stems stay on the lines. */
 .rp .rp-bar .io.in.left{transform:translateX(-100%)}

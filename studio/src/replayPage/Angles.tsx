@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { LevelMeter } from '../components/LevelMeter'
 import { WhepVideo } from '../components/WhepVideo'
+import { loudest, type Level } from '../lib/meters/levels'
 import { cutToProgram, type ReplaySource, type Strip } from '../lib/replayApi'
 import { RpIcon, toast } from './overlays'
 import { cutsPicture, NO_STICKY, sticks, switchCamera, switchPrvClip, type Sticky } from './anglesLogic'
@@ -8,7 +10,7 @@ import { usePageKeys, type KeyMap } from './pageKeys'
 import './angles.css'
 
 export interface AnglesProps {
-  /** The group id that addresses the flow the strip belongs to: the replay's for PGM, `prvGroupOf` of it for PRV (ADR-0013). */
+  /** The id that addresses the screen this strip is under: the replay's for PGM, `prvGroupOf` of it for PRV (ADR-0013). The backend maps it to the group that holds the role (ADR-0019). */
   groupId: string
   /** The flow's cameras, in strip order. */
   sources: ReplaySource[]
@@ -27,12 +29,17 @@ export interface AnglesProps {
   screen?: ScreenId
   /** Both screens show: the strip is sized to the panel's height too, so it does not push the page taller. */
   fill?: boolean
-  /** The other flow's strip: kept mounted so its video connections stay open, but not shown and deaf to the number keys. */
-  inactive?: boolean
+  /** The strip is being moved to another group's cameras (the active screen changed or a Take happened): the tiles are dimmed and do not take clicks or keys until it is there. */
+  moving?: boolean
+  /** The level of each camera's audio, keyed by player block id (`cam1`, `cam2`, ...) as Strom's replay state has it; a camera without one draws no bar. */
+  levels?: Record<string, Level>
 }
 
-/** The Angles strip (#6): one video of every camera side by side, a clickable tile over each camera, the one on program outlined in teal. */
-export function Angles({ groupId, sources, strip, program, onProgram, sticky = NO_STICKY, screen = 'pgm', fill = false, inactive = false }: AnglesProps) {
+/** The Angles strip (#6): the one video of the cameras of the active screen's group side by side, a clickable tile over each camera, the one on program outlined in teal. */
+/** The level of the camera at `index` in a group's levels: its player block is `cam<n>` in an old flow, `cama<n>` or `camb<n>` in the one flow with two groups (ADR-0019); a group's view holds only its own. */
+const levelOf = (levels: Record<string, { peak: number[] }> | undefined, index: number) => levels?.[`cam${index + 1}`] ?? levels?.[`cama${index + 1}`] ?? levels?.[`camb${index + 1}`]
+
+export function Angles({ groupId, sources, strip, program, onProgram, sticky = NO_STICKY, screen = 'pgm', fill = false, moving = false, levels }: AnglesProps) {
   const row = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [height, setHeight] = useState(0)
@@ -70,6 +77,7 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
   const stripWidth = !strip ? 0 : fill && height > 0 && width > 0 ? Math.min(width, (height * strip.width) / strip.height) : width
 
   const pick = (s: ReplaySource) => {
+    if (moving) return // the tiles are still the other group's cameras
     if (screen === 'prv') {
       const clip = sticky.clip
       if (clip?.where === 'prv') {
@@ -110,12 +118,12 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
       return undefined
     }
   })
-  usePageKeys(inactive ? {} : keys)
+  usePageKeys(moving ? {} : keys)
 
   const hearing = heard ?? on
   const tiles = strip ? strip.tiles.flatMap((t) => { const s = sources.find((x) => x.index === t.index); return s ? [{ t, s }] : [] }) : []
   return (
-    <div id="angles" ref={row} className={fill ? 'fill' : undefined} style={inactive ? { display: 'none' } : undefined}>
+    <div id="angles" ref={row} className={`${fill ? 'fill' : ''}${moving ? ' moving' : ''}`.trim() || undefined}>
       {strip && (
         <div className="strip" data-testid="strip" style={{ aspectRatio: `${strip.width} / ${strip.height}`, width: stripWidth > 0 ? stripWidth : '100%' }}>
           <WhepVideo url={strip.url} label="Cameras" />
@@ -128,6 +136,7 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
               onClick={() => pick(s)}
             >
               <span className="nm">{s.label}</span>
+              {loudest(levelOf(levels, s.index)?.peak) !== null && <LevelMeter className="ang-lvl" orientation="horizontal" label={`${s.label} level`} peak={[loudest(levelOf(levels, s.index)?.peak)!]} />}
               <span
                 className="spk"
                 role="button"

@@ -69,17 +69,19 @@ describe('buttons', () => {
     fireEvent.click(screen.getByText('-10 s'))
     expect(send.mock.calls).toEqual([[{ cmd: 'pause' }], [{ cmd: 'seek', to: { rel_ms: -10000 } }]])
   })
-  it('forward seeks rel_ms, and goes live within 0.05 s of the live point', () => {
+  it('forward seeks rel_ms, and goes live within 0.05 s of the live point', async () => {
     const a = setup(PAUSED(1000))
     fireEvent.click(screen.getByText('+10 s'))
     expect(a.send).toHaveBeenCalledWith({ cmd: 'seek', to: { rel_ms: 10000 } })
     cleanup()
     const b = setup(PAUSED(3590.04))
     fireEvent.click(screen.getByText('+10 s'))
+    await act(async () => {})
     expect(b.send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'live' }]])
     cleanup()
     const c = setup(PAUSED(3599.96))
     fireEvent.click(screen.getByText('+1 s'))
+    await act(async () => {})
     expect(c.send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'live' }]])
   })
   it('+1 s and +10 s at live do nothing', () => {
@@ -88,12 +90,13 @@ describe('buttons', () => {
     fireEvent.click(screen.getByText('+10 s'))
     expect(send).not.toHaveBeenCalled()
   })
-  it('Back to live is disabled at live and sends live with the margin otherwise', () => {
+  it('Back to live is disabled at live and sends live with the margin otherwise', async () => {
     const a = setup(LIVE())
     expect((screen.getByText('Back to live') as HTMLButtonElement).disabled).toBe(true)
     cleanup()
     const b = setup(PAUSED())
     fireEvent.click(screen.getByText('Back to live'))
+    await act(async () => {})
     // A group that follows its clip player refuses `live`: it lets go first.
     expect(b.send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'live' }]])
     expect(a.send).not.toHaveBeenCalled()
@@ -140,11 +143,22 @@ describe('keys', () => {
     down(' ', { repeat: true })
     expect(send.mock.calls).toEqual([[{ cmd: 'play', speed: 1 }], [{ cmd: 'pause' }]])
   })
-  it('Shift+Space and N go back to live', () => {
+  it('Shift+Space and N go back to live', async () => {
     const { send } = setup(PAUSED())
     down(' ', { shiftKey: true })
     down('n')
-    expect(send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'live' }], [{ cmd: 'unfollow' }], [{ cmd: 'live' }]])
+    await act(async () => {})
+    expect(send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'unfollow' }], [{ cmd: 'live' }], [{ cmd: 'live' }]])
+  })
+  it('live waits for unfollow to be answered, so the REST fallback cannot reorder them', async () => {
+    const { send } = setup(PAUSED())
+    let answer: () => void = () => {}
+    send.mockImplementationOnce(() => new Promise<void>((_, reject) => { answer = () => reject(new Error('not following')) }))
+    fireEvent.click(screen.getByText('Back to live'))
+    await act(async () => {})
+    expect(send.mock.calls).toEqual([[{ cmd: 'unfollow' }]])
+    await act(async () => answer())
+    expect(send.mock.calls).toEqual([[{ cmd: 'unfollow' }], [{ cmd: 'live' }]])
   })
   it('L plays forward at 1x, and a second tap at 2x', () => {
     const { send, again } = setup(PAUSED())

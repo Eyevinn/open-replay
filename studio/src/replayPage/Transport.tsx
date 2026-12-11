@@ -53,8 +53,11 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, cl
     clipping?.leave() // Back to live, N, Shift+Space and a jump into live end the clip edit
     setResumeSpeed(1)
     // A group that follows its clip player refuses `live` (409): let go first. Not following is refused too, and is fine.
-    void Promise.resolve(client.send({ cmd: 'unfollow' })).catch(() => undefined)
-    send({ cmd: 'live' }) // no margin: Strom keeps the group's own (ADR-0008)
+    // Wait for it, so that the REST fallback cannot deliver `live` first.
+    void (async () => {
+      await Promise.resolve(client.send({ cmd: 'unfollow' })).catch(() => undefined)
+      send({ cmd: 'live' }) // no margin: Strom keeps the group's own (ADR-0008)
+    })()
   }
   /** Move the playhead by `ms`: the buttons' and Shift+arrows' rule. */
   const jump = (ms: number) => {

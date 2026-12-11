@@ -7,4 +7,3 @@
 .rp input.plain::-webkit-inner-spin-button{display:none}
 .rp .ugrid input{width:60px;margin-top:4px;color:var(--amber);font-weight:700}
 .rp #uQ.cued{color:var(--amber)}
-.rp .rp-pill.air.on{background:var(--red);border-color:var(--red);color:#fff}

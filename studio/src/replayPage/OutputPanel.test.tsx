@@ -54,7 +54,7 @@ const ctlOf = (open: Playlist | null, over: Partial<PlaylistCtl> = {}) => ({ ope
 
 function setup(v: ReplayView, { open = clip, playlist = null, tab = 'clips' }: { open?: Clip | null; playlist?: PlaylistCtl | null; tab?: 'clips' | 'playlist' } = {}) {
   const { client, send } = fakeReplayClient(v)
-  const r = render(<OutputPanel client={client} view={v} clipping={{ open }} playlist={playlist} tab={tab} tally={false} />)
+  const r = render(<OutputPanel client={client} view={v} clipping={{ open }} playlist={playlist} tab={tab} />)
   return { send, ...r }
 }
 const select = () => screen.getByLabelText('At clip end') as HTMLSelectElement
@@ -73,6 +73,13 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('the Output panel', () => {
+  it('has the heading Output only, with no ON AIR light', () => {
+    const r = setup(viewOf({}))
+    expect(r.container.querySelector('.phead h2')!.textContent).toBe('Output')
+    expect(r.container.querySelector('.phead')!.textContent).toBe('Output')
+    expect(screen.queryByText(/ON AIR/i)).toBeNull()
+  })
+
   it('offers exactly Hold last frame, Back to live and Loop, with Hold the default and 1 second after', () => {
     setup(viewOf({}))
     expect([...select().options].map((o) => o.textContent)).toEqual(['Hold last frame', 'Back to live', 'Loop'])

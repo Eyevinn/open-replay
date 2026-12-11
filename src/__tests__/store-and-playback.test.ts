@@ -176,6 +176,24 @@ describe('a replay started before sources had their own video', () => {
   });
 });
 
+describe('the live margin in the status', () => {
+  it('is the margin the replay was built with (the clip players\' live_margin_ms), not the backend default', async () => {
+    const flows = { flows: [{ id: 'f1', gst_state: 'Playing', blocks: [
+      { id: 'cama1', block_definition_id: 'builtin.media_player', name: 'A', properties: { group: 'studio-g-1' } },
+      { id: 'clipa', block_definition_id: 'builtin.media_player', name: 'Clip', properties: { group: 'studio-g-1-a', live_margin_ms: 1500 } },
+    ] }] };
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => new Response(JSON.stringify(String(url).endsWith('/state') ? { program_input: 0, preview_input: 1 } : flows), { status: 200 })) as unknown as typeof fetch;
+    try {
+      const app = await buildServer(base, db, { strom: new StromClient({ url: 'http://strom.test', key: undefined }), liveMarginMs: 2000 });
+      const body = (await app.inject('/api/v1/groups/g-1/playback')).json();
+      expect(body.liveMarginMs).toBe(1500);
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});
+
 describe('a replay that has source videos but no program video', () => {
   it('is outdated too, since it could not show its program', async () => {
     const flows = { flows: [{ id: 'f1', blocks: [

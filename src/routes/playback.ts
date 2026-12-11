@@ -248,6 +248,12 @@ async function stripOf(strom: StromClient, flow: StromFlow, base: string): Promi
  * group, strip, mixer and clip player in the answer are that group's. The program and preview videos are the buses', so they are the same
  * whichever group is on air.
  */
+/** The live margin a flow was built with, from its clip players' `live_margin_ms`. */
+const marginOfFlow = (blocks: NonNullable<StromFlow['blocks']>): number | undefined => {
+  const v = blocks.find((b) => b.id === clipBlockOf('a'))?.properties?.['live_margin_ms'];
+  return typeof v === 'number' ? v : undefined;
+};
+
 async function describe(strom: StromClient, flow: StromFlow | undefined, roles: Resolved, liveMarginMs: number | undefined, keys: Map<string, string> = new Map()): Promise<Playback> {
   if (!flow) return { running: false };
   const { base, side, screen } = roles;
@@ -275,7 +281,8 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, roles: 
     cameras: players.map((b, i) => ({ index: i, label: b.name ?? `Source ${i + 1}`, flowId: flowIdOf(b), key: keys.get(flowIdOf(b) ?? '') ?? null })),
     mixer,
     clipPlayers,
-    liveMarginMs: liveMarginMs ?? null,
+    // The margin this replay runs with: the clip players carry it as a block property (the backend default is only the fallback for a flow without it).
+    liveMarginMs: marginOfFlow(blocks) ?? liveMarginMs ?? null,
     srtUri: typeof srt === 'string' ? srt : null,
     // A flow from before the strip switcher, or from before a replay was one flow with two groups (ADR-0019), has to be started again.
     outdated: players.length > 0 && (!current || strip === null || !hasProgram),

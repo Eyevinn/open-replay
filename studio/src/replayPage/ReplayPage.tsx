@@ -170,7 +170,7 @@ export function ReplayPage({
     swapNotes.current()
   }, [take?.onAir]) // eslint-disable-line react-hooks/exhaustive-deps
   const prvPlayer = prvClipId !== null ? clientB : prvClient !== undefined ? prvClient : prvClip ? clientB : null
-  const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active })
+  const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active, onAir: take?.onAir })
   const { view, speed, setSpeed } = players.pgm
   const outputSettings = useOutputSettings(view.grid.outputFrameNs)
   const secondsAfter = Math.min(10, outputSettings.seconds) // what a single clip runs past its Out (the Output panel's setting); the API takes up to 10 s

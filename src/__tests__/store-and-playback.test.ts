@@ -203,7 +203,7 @@ describe('the strip and the program video in the status', () => {
   const current = [
     player('cama1', 'A', 'studio-g-1'), player('cama2', 'B', 'studio-g-1'), player('clipa', 'Clip', 'studio-g-1-a'),
     player('camb1', 'A', 'studio-g-1-prv'), player('camb2', 'B', 'studio-g-1-prv'), player('clipb', 'Clip', 'studio-g-1-prv-a'),
-    blk('sw', 'builtin.strip_switcher', { buses: 2, strip_sets: 2 }), blk('enc_strip', 'builtin.videoenc'),
+    blk('sw', 'builtin.strip_switcher', { buses: 2, strip_sets: 2, num_inputs: 6, strip_inputs: 2 }), blk('enc_strip', 'builtin.videoenc'),
     blk('whep_strip', 'builtin.whep_output'), blk('whep_pgm', 'builtin.whep_output'), blk('whep_prv', 'builtin.whep_output'),
   ];
   const status = async (b: object[], id = 'g-1', onAir?: 'a' | 'b', sw = { program: 1, preview: 3, strip_set: 0 }) => {
@@ -285,6 +285,12 @@ describe('the strip and the program video in the status', () => {
     const { body, asked } = await status(first);
     expect(body).toMatchObject({ running: true, outdated: true, strip: null, mixer: { program: null } });
     expect(asked.some((u) => u.includes('/blocks/'))).toBe(false);
+  });
+  it('reports an earlier one-flow `sw` (one strip set, or not 2N+2 inputs) as outdated, so no strip move fails with a 502', async () => {
+    for (const props of [{ buses: 2, strip_sets: 1, num_inputs: 6 }, { buses: 2, strip_sets: 2, num_inputs: 4 }, { buses: 2, strip_sets: 2 }]) {
+      const odd = current.map((b) => (b.id === 'sw' ? blk('sw', 'builtin.strip_switcher', props) : b));
+      expect((await status(odd)).body).toMatchObject({ running: true, outdated: true });
+    }
   });
   it('reports a `sw` without two buses as outdated', async () => {
     const odd = current.map((b) => (b.id === 'sw' ? blk('sw', 'builtin.strip_switcher', { buses: '1' }) : b));

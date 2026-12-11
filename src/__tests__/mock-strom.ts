@@ -71,6 +71,8 @@ export class MockStrom {
   swGets = 0;
   /** What the flow list reports as `gst_state`; set to `Paused` to see a flow that is not playing. */
   flowState = 'Playing';
+  /** The `num_inputs` the flow list reports for `sw`: with one camera per group, 2*1+2. */
+  swInputs = 4;
   /** Refuse the next PATCH of `sw` (a status code), once. */
   failSw: { status: number } | null = null;
   /** Never answer the next PATCH of `sw` this many times (a hung Strom), then answer again. */
@@ -195,7 +197,7 @@ export class MockStrom {
         const side = /-prv(-a)?$/.test(g.name) ? 'b' : 'a';
         f.blocks.push({ id: clip ? `clip${side}` : `cam${side}1`, block_definition_id: 'builtin.media_player', properties: { group: g.name, mode: 'timeline', ...(clip ? {} : { source: 'tams+https://gw.test/flows/cam-flow-1' }) } });
         if (!f.blocks.some((b) => (b as { id: string }).id === 'sw')) {
-          f.blocks.push({ id: 'sw', block_definition_id: 'builtin.strip_switcher', properties: { buses: 2, strip_sets: 2 } });
+          f.blocks.push({ id: 'sw', block_definition_id: 'builtin.strip_switcher', properties: { buses: 2, strip_sets: 2, strip_inputs: 1, num_inputs: this.swInputs } });
           f.blocks.push({ id: 'enc_strip', block_definition_id: 'builtin.videoenc', properties: {} });
           for (const id of ['whep_pgm', 'whep_prv', 'whep_strip']) f.blocks.push({ id, block_definition_id: 'builtin.whep_output', properties: {} });
         }

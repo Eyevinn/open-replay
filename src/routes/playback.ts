@@ -96,11 +96,13 @@ export const camerasOf = (flow: StromFlow, side: Side): StromBlock[] =>
 /** How many cameras each group has: N in the switcher's input order (`switcher.ts`). */
 export const cameraCount = (flow: StromFlow) => camerasOf(flow, 'a').length;
 
-/** A replay of the current layout: ONE switcher `sw` with two buses (and a strip encoder and WHEP). One started before (two flows, four switchers, or the first one-flow layout with `ssa`) has to be started again. */
+/** A replay of the current layout: ONE switcher `sw` with two buses, two strip sets and 2N+2 inputs (and a strip encoder and WHEP). One started before (two flows, four switchers, or the first one-flow layout with `ssa`) has to be started again. */
 export const hasSwitcher = (flow: StromFlow) => {
   const blocks = flow.blocks ?? [];
   const sw = blocks.find((b) => b.id === SW && b.block_definition_id === 'builtin.strip_switcher');
-  return !!sw && String(sw.properties?.['buses']) === '2' && [STRIP_ENC, STRIP_WHEP].every((id) => blocks.some((b) => b.id === id)) && !blocks.some((b) => b.id === 'ssa' || b.id === 'busP');
+  // The inputs a replay of this layout needs: N cameras per group, twice, and a clip player each. An earlier one-flow layout had fewer and fails every strip move.
+  const inputsNeeded = 2 * cameraCount(flow) + 2;
+  return !!sw && String(sw.properties?.['buses']) === '2' && String(sw.properties?.['strip_sets']) === '2' && String(sw.properties?.['num_inputs']) === String(inputsNeeded) && [STRIP_ENC, STRIP_WHEP].every((id) => blocks.some((b) => b.id === id)) && !blocks.some((b) => b.id === 'ssa' || b.id === 'busP');
 };
 
 /** The screen's group and which screen it is: what a cut needs. */

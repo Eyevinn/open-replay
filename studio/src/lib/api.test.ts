@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError } from './api'
+import { api, API_URL, ApiError } from './api'
 
 const redirected = () => ({ type: 'opaqueredirect', ok: false, status: 0, statusText: '', json: async () => ({}) }) as unknown as Response
 
@@ -22,7 +22,7 @@ describe('api behind a sign-in gate', () => {
   it('sends the whole page through the sign-in address when the gate redirects', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => redirected()))
     void api('/x') // waits for the page to leave
-    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/api/v1/signin'))
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(`${API_URL}/api/v1/signin`))
   })
 
   it('does not loop: a second redirect straight after fails with a message', async () => {

@@ -157,7 +157,8 @@ export function ReplayPage({
   const [pgmClipId, setPgmClipId] = useState<string | null>(null)
   // A clip loaded in PRV by a double-click makes its clip player PRV's player at once, before the status says that player is on PRV's program.
   // The key T takes. Not while a Take is running: a second one would swap them back.
-  usePageKeys(take ? { t: () => (take.busy ? undefined : void take.run()) } : {})
+  // Only where the Take button is: both screens on view, in the main window. Not on key repeat (a held key would swap back), nor in a popped-out panel.
+  usePageKeys(take && !panel && screens.mode === 'both' ? { t: (e) => (take.busy || e.repeat ? undefined : void take.run()) } : {})
   // After a Take the clip held on each screen's clip player is the other screen's: the page's own notes of them go with the groups. The clip PRV's
   // own edit held went to PGM, so that edit is dropped (nothing is sent: the player it was on is PGM's now); the clip that came from PGM is PRV's
   // cued clip now, so it is adopted into PRV's edit, which keeps the id from being forgotten below.

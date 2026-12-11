@@ -105,15 +105,35 @@ describe('the Take button', () => {
 })
 
 describe('the key T', () => {
-  it('takes, in any view mode, once per press', () => {
-    for (const mode of ['both', 'pgm', 'prv'] as const) {
+  it('takes once per press, where the Take button is: both screens on view', () => {
+    const run = vi.fn()
+    page({ mode: 'both', take: { run, busy: false, onAir: 'a' } })
+    fireEvent.keyDown(window, { key: 't' })
+    fireEvent.keyDown(window, { key: 'T' })
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+  it('does nothing when only one screen is on view (no Take button there)', () => {
+    for (const mode of ['pgm', 'prv'] as const) {
       const run = vi.fn()
       page({ mode, take: { run, busy: false, onAir: 'a' } })
       fireEvent.keyDown(window, { key: 't' })
-      fireEvent.keyDown(window, { key: 'T' })
-      expect(run).toHaveBeenCalledTimes(2)
+      expect(run).not.toHaveBeenCalled()
       cleanup()
     }
+  })
+  it('ignores key repeat: a held T would swap back and forth', () => {
+    const m = page()
+    fireEvent.keyDown(window, { key: 't' })
+    fireEvent.keyDown(window, { key: 't', repeat: true })
+    fireEvent.keyDown(window, { key: 't', repeat: true })
+    expect(m.run).toHaveBeenCalledTimes(1)
+  })
+  it('does nothing in a popped-out panel', () => {
+    const run = vi.fn()
+    localStorage.setItem('open-replay.replay.view', 'both')
+    render(<ReplayPage title="G" client={fakeReplayClient().client} panel="screens" take={{ run, busy: false, onAir: 'a' }} />)
+    fireEvent.keyDown(window, { key: 't' })
+    expect(run).not.toHaveBeenCalled()
   })
   it('is not taken from a text field, nor with Ctrl or Meta held', () => {
     const m = page()

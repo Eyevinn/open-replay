@@ -10,9 +10,17 @@ export { plural as clips }
 /** The entry's clip, or undefined while the clip is not loaded. */
 export const clipOf = (clips: readonly Clip[], clipId: string): Clip | undefined => clips.find((c) => c.id === clipId)
 
-/** One entry's length in ms of wall clock: the clip's length at the entry's speed. An unknown clip counts 0. */
-export const entryMs = (item: Pick<Playlist['items'][number], 'clipId' | 'speed'>, clips: readonly Clip[]): number =>
-  Math.round((clipOf(clips, item.clipId)?.durationMs ?? 0) / ((item.speed ?? 1) > 0 ? (item.speed ?? 1) : 1))
+/** The speed a clip or entry plays at: the entry's own, else its clip's, else 100 % (ADR-0015). */
+export const effectiveSpeed = (item: { speed?: number } | undefined, clip: { speed?: number } | undefined): number => {
+  const s = item?.speed ?? clip?.speed ?? 1
+  return s > 0 ? s : 1
+}
+
+/** One entry's length in ms of wall clock: the clip's length at the effective speed (`entry.speed ?? clip.speed`). An unknown clip counts 0. */
+export const entryMs = (item: Pick<Playlist['items'][number], 'clipId' | 'speed'>, clips: readonly Clip[]): number => {
+  const clip = clipOf(clips, item.clipId)
+  return Math.round((clip?.durationMs ?? 0) / effectiveSpeed(item, clip))
+}
 
 /** Whether a run plays the entry: a skipped entry has `enabled: false`; absent means on (ADR-0016). */
 export const isOn = (item: { enabled?: boolean }): boolean => item.enabled !== false

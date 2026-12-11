@@ -30,7 +30,7 @@ describe('the library on the API', () => {
     const lib = await libraryApi.load()
     expect(lib.marks[0]).toEqual({ id: 'mark:1', groupId: 'g1', t: '1800000000123456789', at: 1799999963123 })
     expect(lib.clips[0]).toMatchObject({ inT: '1800000000000000000', outT: '1800000008000000000', durationMs: 8000, number: 7, tags: ['Goal', 'Offside'] })
-    expect(lib.clips[0]).not.toHaveProperty('speed')
+    expect(lib.clips[0]!.speed).toBe(1) // the API's own default, 100 %
     expect(lib.clips[0]).not.toHaveProperty('starred')
     expect(lib.clips[0]).not.toHaveProperty('tag')
     expect(lib.playlists[0]).toEqual({ id: 'playlist:1', name: 'Highlights', items: [{ clipId: 'clip:1', speed: 0.5, audioTracks: [true, true, false, false] }], autoPlay: true, endAction: 'loop' })

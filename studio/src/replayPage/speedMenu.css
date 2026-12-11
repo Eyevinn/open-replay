@@ -1,0 +1,8 @@
+/* The speed dropdown (#87): plain text after the clip name, in the angle line's font. The menu reuses .angmenu (angleMenu.css). */
+.rp .nrow{display:flex;align-items:baseline;gap:8px;min-width:0}
+.rp .nrow .n,.rp .nrow .nedit{min-width:0;flex:0 1 auto}
+.rp .spm{flex:none;display:inline-flex}
+.rp .spmbtn{padding:1px 5px;border:1px solid transparent;border-radius:5px;background:none;font:500 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;cursor:pointer}
+.rp .spmbtn.muted{color:var(--dim)}
+.rp .spmbtn.teal{color:var(--teal)}
+.rp .spmbtn:hover{border-color:var(--line2);background:#ffffff0a}

@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { diffMs } from '../lib/replayV3/ns'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { ReplayView } from '../lib/replayV3/types'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
@@ -8,7 +7,7 @@ import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
-import { chipTitle, clipOf, clips as clipsText, enabledFrom, entryMs, isOn, NEW_PLAYLIST, nextAfterMove, nextAfterRemove, playedMs, stepNext, totalMs } from './playlistTabLogic'
+import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, enabledFrom, entryMs, isOn, NEW_PLAYLIST, nextAfterMove, nextAfterRemove, playedMs, stepNext, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
 import { RowName } from './RowName'
 import type { PrvLoad } from './ClipsTab'
@@ -16,6 +15,7 @@ import type { CardCtl } from './useCardClip'
 import type { ClippingCtl } from './useClipping'
 import { openOf, type PlaylistCtl } from './usePlaylistCtl'
 import { AngleMenu } from './AngleMenu'
+import { SpeedMenu } from './SpeedMenu'
 import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import './playlistTab.css'
 
@@ -67,7 +67,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   const afterNow = now !== null ? enabledFrom(items, now + 1) : null
   const shownNext = now !== null ? (afterNow !== null ? items[afterNow] : undefined) : nextEntry
   const shownClip = now !== null ? (shownNext ? clipOf(clips, shownNext.clipId) : undefined) : nextClip
-  const nextText = shownClip ? `Next: ${shownClip.name} (${mmss(shownClip.durationMs)})` : 'Next: –'
+  const nextText = shownClip ? `Next: ${shownClip.name} (${mmss(shownNext ? entryMs(shownNext, clips) : shownClip.durationMs)})` : 'Next: –'
   const total = open ? totalMs(open, clips) : 0
   const durations = items.map((i) => (isOn(i) ? entryMs(i, clips) : 0))
   const played = Math.min(total, Math.max(0, playedMs(durations, now, ctl.finished, ctl.elapsedMs)))
@@ -211,13 +211,16 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
             <SkipBox on={isOn(r.item)} onChange={(on) => open && actions.setItemEnabled(open.id, r.index, on)} label={`Play ${r.clip.name}`} />
             <div className="thumb" />
             <div className="mid">
-              <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />
+              <div className="nrow">
+                <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />
+                <SpeedMenu speed={effectiveSpeed(r.item, r.clip)} label={`Speed of ${r.clip.name}`} onPick={(s) => open && actions.setItemSpeed(open.id, r.index, s)} />
+              </div>
               <div className="c">
                 <AngleMenu variant="entry" cameras={cameras} streamId={streamOf(r)} name={cameraName(streamOf(r))} canAdd={nextCamera(cameras, streamOf(r)) !== null} onPick={(sid) => open && actions.setItemCamera(open.id, r.index, sid)} onAdd={() => addAngle(r)} />
                 {!isOn(r.item) && <span className="skipnote"> · skipped</span>}
               </div>
             </div>
-            <span className="mono">{mmss(diffMs(r.clip.outT, r.clip.inT))}</span>
+            <span className="mono">{mmss(entryMs(r.item, clips))}</span>
             <div className="trks">
               {r.item.audioTracks.map((on, t) => (
                 <button key={t} type="button" className={`ck${on ? ' on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Track ${t + 1}`} title={`Audio track ${t + 1}`} onClick={() => open && actions.setItemTrack(open.id, r.index, t, !on)}>

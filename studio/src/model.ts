@@ -85,6 +85,8 @@ export interface Clip {
   at: number
   durationMs: number
   tags: string[]
+  /** The speed the clip is saved at (1, 0.5 or 0.25, ADR-0015). Absent only in old fixtures: read it as `speed ?? 1`. */
+  speed?: number
   /** When the server stored the clip (ISO 8601); a clip not yet answered has the browser's time. Orders clips with the same In (#57). Absent only in old fixtures. */
   createdAt?: string
 }
@@ -151,4 +153,4 @@ export interface UserData {
   openPlaylists?: Record<string, string>
 }
 
-export const SPEEDS = [0.25, 0.5, 0.75, 1] as const
+export const SPEEDS = [0.25, 0.5, 1] as const

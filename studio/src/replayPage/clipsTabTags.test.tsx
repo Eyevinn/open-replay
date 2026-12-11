@@ -500,10 +500,10 @@ describe('the + panel', () => {
       fireEvent.click(within(pv(box, 'Tags')).getByText('Zed'))
       await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/clips/clip%3A3', json: { tags: ['Zed'] } }]))
     })
-    it('a playlist tap applies at once: the clip goes in at entry speed 1, the panel stays open, and #10 hears of it', async () => {
+    it('a playlist tap applies at once: the clip goes in with no speed of its own, the panel stays open, and #10 hears of it', async () => {
       const box = await open()
       fireEvent.click(within(pv(box, 'Playlist')).getByText('Highlights'))
-      await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { items: [{ clipId: 'clip:1', enabled: true, speed: 1, audioTracks: [true, true, false, false] }] } }]))
+      await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { items: [{ clipId: 'clip:1', enabled: true, audioTracks: [true, true, false, false] }] } }]))
       await vi.waitFor(() => expect(within(pv(box, 'Playlist')).getByText('✓ Highlights')).toBeTruthy())
       expect(hooks.onPlaylistJoin).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' }))
       expect(panelOf('clip:1')).toBe(box)
@@ -539,7 +539,7 @@ describe('the + panel', () => {
       expect(post!.path).toBe('/playlists')
       expect(post!.json).toMatchObject({ name: 'Best of', groupId: 'g1', autoPlay: true, items: [] })
       const created = (post!.json as { id: string }).id
-      expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: `/playlists/${encodeURIComponent(created)}`, json: { items: [{ clipId: 'clip:1', enabled: true, speed: 1, audioTracks: [true, true, false, false] }] } })
+      expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: `/playlists/${encodeURIComponent(created)}`, json: { items: [{ clipId: 'clip:1', enabled: true, audioTracks: [true, true, false, false] }] } })
       expect(getOverlayState().toast.text).toBe('Clip 1 → Best of')
     })
     it('"+ Playlist" matches an existing name without regard to case: no new playlist', async () => {
@@ -550,7 +550,7 @@ describe('the + panel', () => {
       fireEvent.keyDown(input, { key: 'Enter' })
       await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
       expect(calls('POST')).toHaveLength(0)
-      expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: '/playlists/p2', json: { items: [{ clipId: 'clip:3', speed: 1, audioTracks: [true, true, false, false] }, { clipId: 'clip:1', enabled: true, speed: 1, audioTracks: [true, true, false, false] }] } })
+      expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: '/playlists/p2', json: { items: [{ clipId: 'clip:3', speed: 1, audioTracks: [true, true, false, false] }, { clipId: 'clip:1', enabled: true, audioTracks: [true, true, false, false] }] } })
     })
     it('"+ Playlist" does not match a playlist of another group', async () => {
       const box = await open()

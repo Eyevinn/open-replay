@@ -151,7 +151,9 @@ export interface PlaylistRun {
   /** Where the player is, in ms at the entry's speed (ADR-0005); null while Strom has no cursor. Only on a read. */
   playhead?: { entryElapsedMs: number; entryRemainingMs: number; playlistRemainingMs: number } | null
   playlistId?: string
-  /** The item playing, from 0. */
+  /** The `entryId` of the entry playing, which survives a reorder (ADR-0016); null before the first starts. Absent from a backend that predates it. */
+  entryId?: string | null
+  /** Its position in the playlist as it is now, from 0. */
   index?: number | null
   total?: number
   queued?: number

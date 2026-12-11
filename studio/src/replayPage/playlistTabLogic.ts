@@ -93,19 +93,27 @@ export function reconcileNext(prev: readonly string[], cur: readonly string[], n
 /** How often the tab asks the backend how the run is going, ms. The runner moves on at clip speed: seconds, not frames. */
 export const RUN_POLL_MS = 1000
 
-/** The entry of the open playlist that plays now, or null. `index` is the runner's position in the playlist as it was when the run started (`snapshot`, clip ids). */
-export function nowIndex(index: number | null | undefined, ids: readonly string[], snapshot: readonly string[] | null): number | null {
-  if (index === null || index === undefined || index < 0) return null
-  if (!snapshot) return index < ids.length ? index : null
-  const id = snapshot[index]
-  if (id === undefined) return null
-  if (ids[index] === id) return index
-  // The entries were dragged during the run: the nearest entry of the same clip.
-  let best: number | null = null
-  ids.forEach((x, i) => {
-    if (x === id && (best === null || Math.abs(i - index) < Math.abs(best - index))) best = i
-  })
-  return best
+/**
+ * The entry of the open playlist that plays now. The run reports the playing entry's `entryId` (ADR-0016), so the row is found by it wherever
+ * a reorder put it. A backend that reports no `entryId` at all is read by its `index` in the list as it is now.
+ */
+export function playingIndex(items: readonly { entryId?: string }[], run: { entryId?: string | null; index?: number | null }): number | null {
+  if (run.entryId === undefined) {
+    const i = run.index
+    return i === null || i === undefined || i < 0 || i >= items.length ? null : i
+  }
+  if (run.entryId === null) return null
+  const at = items.findIndex((i) => i.entryId === run.entryId)
+  return at >= 0 ? at : null
+}
+
+/** What the run has done with the rows above the playing one: it played them, or passed them (skipped, or moved there without playing). */
+export type PassMark = 'played' | 'passed'
+
+/** The mark of the row at `index`: only rows above the playing one (`now`) have one. `seen` holds the `entryId`s that were the playing entry in this pass. */
+export function passMark(item: { entryId?: string }, index: number, now: number | null, seen: ReadonlySet<string>): PassMark | null {
+  if (now === null || index >= now) return null
+  return item.entryId !== undefined && seen.has(item.entryId) ? 'played' : 'passed'
 }
 
 /**

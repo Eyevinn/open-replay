@@ -77,13 +77,25 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   // The program and preview videos are the switcher's two outputs and the strip is one stream: they keep their connections. Only the controllers and the strip's cameras follow the new groups.
   const [taking, setTaking] = useState(false)
   // The button comes back after a failure, and after 12 s whatever happens, with the error shown (guardedTake).
+  // Only the Take call itself can fail the Take. A status read that fails after a good Take must not read as a failed Take: the operator would try again and swap back.
+  const refresh = async () => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return onStatus(await replayStatus(groupId))
+      } catch {
+        if (attempt >= 1) return void toast('Taken, but could not read the new state. Reload the page if the screens look wrong.')
+        await new Promise((r) => setTimeout(r, 1000))
+      }
+    }
+  }
   const take = () =>
     guardedTake(
       async () => {
         await takeReplay(groupId)
-        onStatus(await replayStatus(groupId))
+        await refresh()
       },
-      { setBusy: setTaking, onError: (message) => toast(message) },
+      // After 12 s the Take may still have landed late: read the status once more before the button allows another.
+      { setBusy: setTaking, onError: (message) => toast(message), afterTimeout: () => replayStatus(groupId).then(onStatus) },
     )
   const mixer = mixers.pgm
   const phys = usePhysicalClients(status, prvStatus)

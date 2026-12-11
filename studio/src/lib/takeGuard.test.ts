@@ -32,3 +32,25 @@ describe('guardedTake: the Take button always comes back', () => {
     expect(errors[0]).toMatch(/did not finish within 12 s/)
   })
 })
+
+describe('guardedTake: after the limit', () => {
+  it('runs afterTimeout once before the button comes back, and ignores its failure', async () => {
+    const order: string[] = []
+    const run = guardedTake(() => new Promise(() => undefined), {
+      setBusy: (b) => order.push(`busy:${b}`),
+      onError: () => order.push('error'),
+      afterTimeout: async () => {
+        order.push('reread')
+        throw new Error('down')
+      },
+    })
+    await vi.advanceTimersByTimeAsync(TAKE_LIMIT_MS + 1)
+    expect(await run).toBe(false)
+    expect(order).toEqual(['busy:true', 'error', 'reread', 'busy:false'])
+  })
+  it('does not run afterTimeout for an ordinary failure', async () => {
+    const again = vi.fn(async () => 1)
+    await guardedTake(() => Promise.reject(new Error('no')), { setBusy: () => {}, onError: () => {}, afterTimeout: again })
+    expect(again).not.toHaveBeenCalled()
+  })
+})

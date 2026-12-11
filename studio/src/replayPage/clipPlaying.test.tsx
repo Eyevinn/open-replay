@@ -222,7 +222,9 @@ describe('a playing clip (#60)', () => {
       const m = setup({ prvView: playerView(1, 102) })
       await act(async () => {})
       const stop = btn(m, 'Clip 1', 'Stop')!
-      expect(stop.title).toBe('Stop')
+      expect(stop.title).toBe('Stop (PRV)') // the screen in words: the colour alone does not say it
+      expect(m.row('Clip 1').title).toBe('Playing on PRV')
+      expect(m.row('Clip 2').title).toBe('')
       expect(stop.querySelector('rect')).not.toBeNull()
       expect(btn(m, 'Clip 1', 'Play')).toBeNull()
       expect(btn(m, 'Clip 2', 'Play')).not.toBeNull()

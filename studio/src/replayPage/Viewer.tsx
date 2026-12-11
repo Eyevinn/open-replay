@@ -267,8 +267,8 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
           {mode !== 'prv' && meter('pgm')}
         </div>
       )}
-      <Timeline client={ctl.client} view={ctl.view} clip={clipWindow} marks={ctl.marks} clipping={ctl.clipping} />
-      <Transport client={ctl.client} view={ctl.view} resumeSpeed={ctl.resumeSpeed} setResumeSpeed={ctl.setResumeSpeed} marks={ctl.marks} clipping={ctl.clipping} />
+      <Timeline client={ctl.client} view={ctl.view} clip={clipWindow} marks={ctl.marks} clipping={ctl.clipping} screen={active} />
+      <Transport client={ctl.client} view={ctl.view} resumeSpeed={ctl.resumeSpeed} setResumeSpeed={ctl.setResumeSpeed} marks={ctl.marks} clipping={ctl.clipping} screen={active} />
     </>
   )
 }

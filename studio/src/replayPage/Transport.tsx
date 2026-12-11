@@ -25,10 +25,12 @@ export interface TransportProps {
   marks?: MarksCtl
   /** Mark In and Mark Out (#7): the two buttons and the keys I and O. Without it neither is there. */
   clipping?: ClippingCtl
+  /** The screen these controls drive, said in words in the Play button's title (its colour alone is not enough). */
+  screen?: 'pgm' | 'prv'
 }
 
 /** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). */
-export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, clipping }: TransportProps) {
+export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, clipping, screen }: TransportProps) {
   const { live, speed } = view.motion
   const isLive = live === true
   const playing = isLive || (speed !== null && speed !== 0)
@@ -169,7 +171,7 @@ export function Transport({ client, view, resumeSpeed, setResumeSpeed, marks, cl
       <button type="button" onClick={() => jump(-1_000)}>
         -1 s
       </button>
-      <button type="button" className="play" id="playBtn" title="Play / pause (Space)" aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
+      <button type="button" className="play" id="playBtn" title={`Play / pause (Space)${screen ? ` · drives ${screen.toUpperCase()}` : ''}`} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
         <RpIcon name={playing ? 'pause' : 'play'} size={20} />
       </button>
       <button type="button" onClick={() => jump(1_000)}>

@@ -25,10 +25,12 @@ export interface TimelineProps {
   marks?: MarksCtl
   /** Mark In / Mark Out and the group's clips (#7), drawn as the range, the flags and the clip bars. */
   clipping?: ClippingCtl
+  /** The screen whose time this is, said in words in the timeline's title (its colour alone is not enough). */
+  screen?: 'pgm' | 'prv'
 }
 
 /** The timeline row: start time, the bar you scrub, end time, and the window menu. */
-export function Timeline({ client, view, clip: clipProp = null, entry = null, marks, clipping }: TimelineProps) {
+export function Timeline({ client, view, clip: clipProp = null, entry = null, marks, clipping, screen }: TimelineProps) {
   const [winS, setWinS] = useState(loadWindow)
   /** While dragging: the pointer's time (ms from the start), so the knob follows at once. */
   const [dragMs, setDragMs] = useState<number | null>(null)
@@ -180,7 +182,7 @@ export function Timeline({ client, view, clip: clipProp = null, entry = null, ma
   }
 
   return (
-    <div className="rp-scrub">
+    <div className="rp-scrub" title={screen ? `${screen.toUpperCase()} timeline` : undefined}>
       <span id="barL">{known && start ? clockAt(start.utc, w[0]) : '--:--:--'}</span>
       <div id="bar" className={`rp-bar${off ? ' off' : ''}`} ref={bar} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <div className="track" />

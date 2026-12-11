@@ -372,7 +372,7 @@ export function ReplayPage({
   const speedPanel = (
     <section className={`rp-panel speed ${shown.screens ? 'a-speed' : 'a-spd'}`}>
       <span className="lbl">Speed</span>
-      <SpeedFader key={drive.screen} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} />
+      <SpeedFader key={drive.screen} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} screen={drive.screen} />
     </section>
   )
 

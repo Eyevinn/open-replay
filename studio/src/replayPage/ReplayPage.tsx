@@ -27,7 +27,8 @@ import { actions, useData } from '../state/store'
 import { stickyFor } from './stickyLogic'
 import { useWentLive } from './useWentLive'
 import { cueClip, cutToProgram, stopReplay, type ReplayStatus } from '../lib/replayApi'
-import { clipOnPlayer, clipRun, pickRun, playSpeed, type ClipRun } from './clipsTabLogic'
+import { effectiveSpeed } from './playlistTabLogic'
+import { clipOnPlayer, clipRun, pickRun, savedSpeed, type ClipRun } from './clipsTabLogic'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
 import { ask, toast } from './overlays/overlayStore'
 import './replayPage.css'
@@ -217,16 +218,20 @@ export function ReplayPage({
   // Returns false on a replay without clip players, where the Clips tab plays through the cameras as before.
   const playHere = async (clip: Clip): Promise<boolean> => {
     if (screens.mode === 'both' && screens.active === 'prv' && prv && clientB) {
-      await loadInPrv(clip, { play: true, speed: Math.min(1, playSpeed(players.prv.speed)) })
+      // A clip plays at its saved speed, and the fader moves to it (ADR-0015).
+      const saved = savedSpeed(clip)
+      await loadInPrv(clip, { play: true, speed: saved })
+      players.prv.setSpeed(saved)
       return true
     }
     if (!pgmPlayerId) return false
-    const speed = Math.min(1, playSpeed(players.pgm.speed))
+    const speed = savedSpeed(clip) // the clip's saved speed, not the fader's (ADR-0015)
     try {
       await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: true, speed, program: true, endAction, secondsAfter })
     } catch (e) {
       return toast(`Could not play the clip: ${e instanceof Error ? e.message : String(e)}`), true
     }
+    players.pgm.setSpeed(speed)
     setPgmClipId(clip.id)
     if (screens.mode === 'prv') toast(`Playing ${clip.name} on PGM`)
     return true
@@ -266,10 +271,49 @@ export function ReplayPage({
   const stopRun = async (screenOf: 'pgm' | 'prv') => {
     try {
       await players[screenOf].client.send({ cmd: 'pause' })
+      players[screenOf].setSpeed(1) // Stop: the fader goes back to 100 % (ADR-0015)
     } catch (e) {
       toast(`Could not stop the clip: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
+  // The speed fader follows what plays (ADR-0015). A playlist run: it moves to each entry's effective speed (the entry's own, else its clip's) when the
+  // entry starts, so a move during one entry never reaches the next, and goes back to 100 % when the run ends or is stopped. The run is on the screen
+  // that was selected when it started.
+  const playlistCtl = output?.playlist ?? null
+  const entryNow = playlistCtl && playlistCtl.now !== null ? (playlistCtl.open?.items[playlistCtl.now] ?? null) : null
+  const entrySpeed = entryNow ? effectiveSpeed(entryNow, allClips.find((c) => c.id === entryNow.clipId)) : null
+  const entryKey = playlistCtl?.open && playlistCtl.now !== null ? `${playlistCtl.open.id}:${playlistCtl.now}` : null
+  const runScreen = useRef<'pgm' | 'prv'>('pgm')
+  const entrySpeedRef = useRef(entrySpeed)
+  entrySpeedRef.current = entrySpeed
+  const setters = useRef({ pgm: players.pgm.setSpeed, prv: players.prv.setSpeed })
+  setters.current = { pgm: players.pgm.setSpeed, prv: players.prv.setSpeed }
+  const screenNow = useRef<'pgm' | 'prv'>('pgm')
+  screenNow.current = screens.mode === 'both' && screens.active === 'prv' ? 'prv' : 'pgm'
+  const entryWas = useRef<string | null>(null)
+  useEffect(() => {
+    if (entryKey !== null) {
+      if (entryWas.current === null) runScreen.current = screenNow.current
+      setters.current[runScreen.current](entrySpeedRef.current ?? 1)
+    } else if (entryWas.current !== null) {
+      setters.current[runScreen.current](1)
+    }
+    entryWas.current = entryKey
+  }, [entryKey])
+  // A single clip that reaches its end puts the fader back to 100 % (a looping clip does not end).
+  const clipEnded = useRef({ pgm: false, prv: false })
+  const endedNow = (k: 'pgm' | 'prv') => {
+    const { cursor, cue } = players[k].view.motion
+    return !!cursor && !!cue && BigInt(cursor.at.t) >= BigInt(cue.out.t)
+  }
+  const pgmEnded = endedNow('pgm')
+  const prvEnded = endedNow('prv')
+  useEffect(() => {
+    for (const [k, ended] of [['pgm', pgmEnded], ['prv', prvEnded]] as const) {
+      if (ended && !clipEnded.current[k] && endAction !== 'loop' && entryKey === null && (k === 'pgm' ? pgmRun : prvRun) !== null) setters.current[k](1)
+      clipEnded.current[k] = ended
+    }
+  }, [pgmEnded, prvEnded])
   const clipRunNow = pickRun(screens.active === 'prv' ? [prvRun, pgmRun] : [pgmRun, prvRun])
   const prvMarks = useMarks(prv?.groupId ?? '', players.prv.client, players.prv.view)
   const onPrv = drive.screen === 'prv'
@@ -334,6 +378,10 @@ export function ReplayPage({
   const activeMarks = marksFor(drive, viewer.marks, prv ? prvMarks : undefined)
 
   // Beside the screens, or (screens hidden) a column of its own at the page's full height (#46).
+  // Space on the clip that is open on the active screen plays it at its saved speed (ADR-0015); with none open, at 1x (#73).
+  const driveClipping = clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined)
+  const openClipId = driveClipping?.open?.id ?? (drive.screen === 'pgm' ? pgmRun : prvRun)?.clipId ?? null
+  const spaceSpeed = savedSpeed(allClips.find((c) => c.id === openClipId))
   const speedPanel = (
     <section className={`rp-panel speed ${shown.screens ? 'a-speed' : 'a-spd'}`}>
       <span className="lbl">Speed</span>
@@ -343,7 +391,7 @@ export function ReplayPage({
 
   const progPanel = (
     <section className="rp-panel" id="prog">
-              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} onSendToPgm={prv ? () => void sendToPgm() : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: clippingFor(drive, viewer.clipping, prv ? prvClipping : undefined) }} />
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} onSendToPgm={prv ? () => void sendToPgm() : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: driveClipping, clipSpeed: spaceSpeed }} />
     </section>
   )
   const clipPanel = (

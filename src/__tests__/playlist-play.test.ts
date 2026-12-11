@@ -357,13 +357,22 @@ describe('cueing one clip', () => {
     expect(mock.commands[0]).toMatchObject({ cmd: 'cue', source: 'tams+https://gw.test/flows/cam-1', in: { t: sec(T0) }, out: { t: sec(T0 + 4) } });
   });
 
-  it('takes the speed from the request, 1 by default, and not from the clip', async () => {
+  it('takes the speed from the request when sent, else from the clip\'s saved speed, else 1', async () => {
     const { a } = await library();
     await app.inject({ method: 'PUT', url: clipUrl(), payload: { clipId: a, play: true } });
-        expect(mock.commands[1]).toMatchObject({ cmd: 'play', speed: 1 }); // Strom's cue takes no speed; play carries it
+    expect(mock.commands[1]).toMatchObject({ cmd: 'play', speed: 1 }); // Strom's cue takes no speed; play carries it
     mock.commands.length = 0;
     await app.inject({ method: 'PUT', url: clipUrl(), payload: { clipId: a, play: true, speed: 0.25 } });
-        expect(mock.commands[1]).toMatchObject({ cmd: 'play', speed: 0.25 });
+    expect(mock.commands[1]).toMatchObject({ cmd: 'play', speed: 0.25 });
+    // The clip is saved at 50 %: it plays at 50 % when the request carries no speed, and the request's speed (the fader) still wins.
+    expect((await app.inject({ method: 'PATCH', url: `/api/v1/clips/${a}`, payload: { speed: 0.5 } })).statusCode).toBe(200);
+    mock.commands.length = 0;
+    await app.inject({ method: 'PUT', url: clipUrl(), payload: { clipId: a, play: true } });
+    expect(mock.commands.map((c) => c['cmd'])).toEqual(['cue', 'play']);
+    expect(mock.commands[1]).toMatchObject({ cmd: 'play', speed: 0.5 });
+    mock.commands.length = 0;
+    await app.inject({ method: 'PUT', url: clipUrl(), payload: { clipId: a, play: true, speed: 1 } });
+    expect(mock.commands[1]).toMatchObject({ cmd: 'play', speed: 1 });
     for (const speed of [0, 1.5, -1]) {
       expect((await app.inject({ method: 'PUT', url: clipUrl(), payload: { clipId: a, speed } })).statusCode).toBe(400);
     }

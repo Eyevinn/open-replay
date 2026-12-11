@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { replayStatus, type Mixer, type ReplayStatus } from './replayApi'
+import { ownTakeActive } from './ownTake'
 
 type Running = Extract<ReplayStatus, { running: true }>
 
@@ -33,7 +34,7 @@ export function useMixerPoll(groupId: string, status: Running, everyMs = 3000): 
   useEffect(() => {
     const id = setInterval(() => {
       const began = epoch.current
-      replayStatus(groupId).then((s) => s.running && began === epoch.current && setMixers({ pgm: s.mixer, prv: s.prv?.mixer ?? { program: null } }), () => {})
+      replayStatus(groupId).then((s) => s.running && began === epoch.current && !ownTakeActive() && setMixers({ pgm: s.mixer, prv: s.prv?.mixer ?? { program: null } }), () => {})
     }, everyMs)
     return () => clearInterval(id)
   }, [groupId, everyMs])

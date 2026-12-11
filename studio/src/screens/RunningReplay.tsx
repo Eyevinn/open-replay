@@ -8,6 +8,7 @@ import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/r
 import { prvGroupOf, replayStatus, type FlowStatus, type Mixer, type ReplayStatus, type Side } from '../lib/replayApi'
 import { moveStrip, takeReplay } from '../lib/replaySetsApi'
 import { guardedTake } from '../lib/takeGuard'
+import { beginOwnTake, endOwnTake } from '../lib/ownTake'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import type { ReplayView } from '../lib/replayV3/types'
 import { useProgramMeters } from '../lib/meters/useProgramMeters'
@@ -88,15 +89,18 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       }
     }
   }
-  const take = () =>
-    guardedTake(
+  const take = () => {
+    // The status polls may see the swap before this answer is handled: they must not call it a Take from somewhere else.
+    beginOwnTake()
+    return guardedTake(
       async () => {
         await takeReplay(groupId)
         await refresh()
       },
       // After 12 s the Take may still have landed late: read the status once more before the button allows another.
       { setBusy: setTaking, onError: (message) => toast(message), afterTimeout: () => replayStatus(groupId).then(onStatus) },
-    )
+    ).finally(endOwnTake)
+  }
   const mixer = mixers.pgm
   const phys = usePhysicalClients(status, prvStatus)
   const pgm = screenPlayers(status, mixers.pgm, phys, 'pgm')

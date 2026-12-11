@@ -47,8 +47,9 @@ vi.mock('../state/store', () => ({
   useData: () => ({ settings: {}, marks: [], clips: [], playlists: [], library: { status: 'loading' }, sets: [{ id: 'g1', name: 'Semi-final', gateway: 'tams.test', selector: { kind: 'tags', tags: ['a=b'] }, cameras: {}, ...(saved.uri ? { outputUri: saved.uri } : {}), createdAt: '' }], setsState: { status: 'ok', error: '' }, outputs: [{ id: 'o1', name: 'Slot 1', uri: 'srt://127.0.0.1:5031?mode=caller' }] }),
 }))
 
-import { resetOverlays } from '../replayPage/overlays/overlayStore'
+import { getOverlayState, resetOverlays } from '../replayPage/overlays/overlayStore'
 import { Replay } from './Replay'
+import { resetOwnTake } from '../lib/ownTake'
 import { replayStatus, stopReplay } from '../lib/replayApi'
 import { StartRefused, moveStrip, startReplay, takeReplay } from '../lib/replaySetsApi'
 
@@ -61,6 +62,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   apiVersion.v = 2
   saved.uri = undefined
+  resetOwnTake()
 })
 afterEach(() => {
   cleanup()
@@ -296,6 +298,50 @@ describe('Take (ADR-0016)', () => {
     expect(vi.mocked(replayStatus).mock.calls.length).toBe(before)
     // The button is back after the failure, so the operator can try again.
     await waitFor(() => expect((screen.getByRole('button', { name: 'Take' }) as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  describe('the "swapped from somewhere else" notice', () => {
+    const notice = 'PGM and PRV were swapped by a Take from somewhere else.'
+    const poll = async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3100)
+      })
+    }
+    beforeEach(() => vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] }))
+    afterEach(() => vi.useRealTimers())
+
+    it('is shown when the poll finds the roles swapped and this page did not Take', async () => {
+      vi.mocked(replayStatus).mockResolvedValue(running)
+      render(<Replay groupId="g1" />)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10)
+      })
+      vi.mocked(replayStatus).mockResolvedValue(swapped)
+      await poll()
+      expect(getOverlayState().toast.text).toBe(notice)
+    })
+
+    it('is not shown for this page\'s own Take, which the poll sees land before its answer is handled', async () => {
+      vi.mocked(replayStatus).mockResolvedValue(running)
+      let done: () => void = () => {}
+      vi.mocked(takeReplay).mockReturnValue(new Promise((r) => (done = () => r({ onAir: 'b', roles: { pgm: 'b', prv: 'a' } }))))
+      render(<Replay groupId="g1" />)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10)
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Take' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      vi.mocked(replayStatus).mockResolvedValue(swapped) // Strom has swapped; the Take has not answered yet
+      await poll()
+      expect(getOverlayState().toast.text).toBe('')
+      await act(async () => done())
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(getOverlayState().toast.text).toBe('')
+    })
   })
 
   it('is taken by the key T too, once, and not again while it runs', async () => {

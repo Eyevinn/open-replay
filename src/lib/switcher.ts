@@ -93,11 +93,13 @@ export interface SwitcherSet {
 
 /**
  * Set properties of the switcher in ONE call (Strom applies them in the order program, preview, strip_set). Answers the resulting values, which
- * Strom returns; where its answer lacks one, the value sent is taken. Throws when Strom refuses or does not answer within `timeoutMs`.
+ * Strom returns (`{properties, rejected}`; a non-empty `rejected` is an error); where its answer lacks one, the value sent is taken. Throws when Strom refuses or does not answer within `timeoutMs`.
  */
 export async function setSwitcher(strom: StromClient, flowId: string, set: SwitcherSet, timeoutMs = limits.requestMs): Promise<SwitcherState> {
   const r = await strom.request(propsPath(flowId), { method: 'PATCH', json: { properties: set }, timeoutMs });
   if (!r.ok) throw new Error(`Strom would not set the switcher (${r.status}): ${JSON.stringify(r.body).slice(0, 160)}`);
+  const rejected = r.body['rejected'];
+  if (rejected && typeof rejected === 'object' && Object.keys(rejected).length > 0) throw new Error(`Strom rejected ${Object.keys(rejected).join(', ')} of the switcher: ${JSON.stringify(rejected).slice(0, 160)}`);
   const got = stateOf(r.body['properties'] as Record<string, unknown> | undefined);
   return { program: got.program ?? set.program ?? null, preview: got.preview ?? set.preview ?? null, stripSet: got.stripSet ?? set.strip_set ?? null };
 }

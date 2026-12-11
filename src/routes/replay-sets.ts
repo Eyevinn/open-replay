@@ -223,7 +223,7 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
           }
         } catch (err) {
           // The roles could not be kept: swap back, so what Strom shows and what the screens are mapped by still agree.
-          await swapBuses(strom, flow.id, cameras, swapped.onAir).catch(() => undefined);
+          await swapBuses(strom, flow.id, cameras, swapped.onAir).catch((e: unknown) => req.log.warn({ err: e instanceof Error ? e.message : String(e) }, 'take: could not swap back after the roles could not be kept; the status will follow Strom\'s program'));
           throw err;
         }
         return { ok: true, onAir: swapped.onAir };

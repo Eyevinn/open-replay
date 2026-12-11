@@ -222,16 +222,20 @@ export class MockStrom {
           return send(status, { error: 'refused' });
         }
         const set = (JSON.parse(text) as { properties?: Record<string, unknown> }).properties ?? {};
+        const rejected: Record<string, string> = {};
         this.swPatches.push(set);
         // In the order Strom applies them: program, preview, strip_set.
+        // Strom answers `{block_id, properties, rejected}`: an unknown or non-live property is in `rejected` and the rest of the batch is applied.
+        for (const k of Object.keys(set)) if (!['program', 'preview', 'strip_set'].includes(k)) rejected[k] = 'not a live property of this block';
         for (const k of ['program', 'preview', 'strip_set'] as const) {
           const v = set[k];
           if (typeof v !== 'number') continue;
           if (k !== 'strip_set') this.mixerCalls.push(`${k} ${v}`);
           this.sw[k] = v;
         }
+        return send(200, { block_id: 'sw', properties: { ...this.sw }, rejected });
       }
-      return send(200, { block_id: 'sw', properties: { ...this.sw } });
+      return send(200, { block_id: 'sw', properties: { ...this.sw }, rejected: {} });
     }
     const g = this.find(path);
     if (!g) return send(404, { error: 'no such group' });

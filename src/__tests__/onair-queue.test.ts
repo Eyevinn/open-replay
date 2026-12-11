@@ -82,3 +82,12 @@ describe('onAir follows Strom\'s switcher', () => {
     expect((await app.inject('/api/v1/groups/g1/playback')).json()).toMatchObject({ onAir: 'a' });
   });
 });
+
+describe('the switcher\'s PATCH answer', () => {
+  it('is {properties, rejected}, and a rejected property is an error', async () => {
+    const { setSwitcher } = await import('../lib/switcher.js');
+    const strom = new StromClient({ url: `http://127.0.0.1:${(mock as any).server.address().port}`, key: undefined });
+    expect(await setSwitcher(strom, 'f1', { program: 1 })).toMatchObject({ program: 1 });
+    await expect(setSwitcher(strom, 'f1', { bogus: 1 } as never)).rejects.toThrow(/rejected bogus/);
+  });
+});

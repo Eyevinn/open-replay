@@ -313,7 +313,7 @@ function fakeStrom(opts: FakeOptions = {}) {
             for (const k of ['program', 'preview', 'strip_set'] as const) if (typeof set[k] === 'number') sw[k] = set[k]!;
           }
         }
-        return { ok: true, status: 200, body: { block_id: 'sw', properties: { ...sw } } };
+        return { ok: true, status: 200, body: { block_id: 'sw', properties: { ...sw }, rejected: {} } };
       }
       if (path.endsWith('/strip-layout')) return { ok: true, status: 200, body: { width: 960, height: 270, columns: 2, rows: 1, tiles: [0, 1].map((i) => ({ input: i, x: i * 480, y: 0, width: 480, height: 270 })) } };
       return { ok: true, status: 200, body: { program_input: 0, preview_input: 1, properties: { program: 0 }, range: { start: { t: '1' }, live_edge: { t: '9' } }, motion: { speed: 1, live: true, cursor: { at: { t: '5' } } } } };

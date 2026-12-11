@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Playlist } from '../model'
+import type { Playlist, PlaylistItem } from '../model'
 import { actions, useData } from '../state/store'
 import type { CardRowHooks } from './CardRows'
 import type { PlaylistActions } from './chipMenus'
 import { toast } from './overlays'
-import { enabledFrom, NEW_PLAYLIST, nextAfterMove, nextAfterRemove, nowIndex, reconcileNext, stepNext } from './playlistTabLogic'
+import { enabledFrom, NEW_PLAYLIST, nextAfterMove, nextAfterRemove, playingIndex, reconcileNext, stepNext } from './playlistTabLogic'
 import type { PlayerId } from '../lib/replayApi'
 import { usePlaylistRun } from './usePlaylistRun'
 
@@ -18,8 +18,12 @@ export interface PlaylistCtl {
   next: number | null
   /** True while the backend is playing this playlist (the run's state is `running`). */
   isPlaying: (p: Playlist) => boolean
-  /** The entry of the open playlist that plays now, from the run's `index`; null when the open playlist is not running. */
+  /** The entry of the open playlist that plays now, found by the run's `entryId` so a reorder does not lose it; null when the open playlist is not running. */
   now: number | null
+  /** The run is paused (the playing entry stays marked, its progress stops). */
+  paused: boolean
+  /** The `entryId`s that have been the playing entry in this pass of this run. A row above the playing one is "played" if it is in here, else "passed". Cleared by Stop, a restart and, with loop, a new pass. */
+  seen: ReadonlySet<string>
   /** The run of the open playlist has ended by itself and holds the last frame. */
   finished: boolean
   /** How far into the playing entry the playhead is, ms at the entry's speed (also while paused or held); null without a run or a playhead. */
@@ -37,8 +41,10 @@ export interface PlaylistCtl {
   step: (by: -1 | 1) => void
   /** The entry at `from` lands above the entry that was at `target`; Next follows its entry. */
   moveAbove: (from: number, target: number) => void
-  /** Takes the entry at `index` out; Next stays on its entry. */
+  /** Takes the entry at `index` out; Next stays on its entry. The playing entry is refused (nothing happens); any other leaves the run going (ADR-0016). */
   removeEntry: (index: number) => void
+  /** Undo of `removeEntry`: the same entry (its `entryId`, speed and skip state) goes back at `index`, and Next is where it was (`next`, as it was before the removal). */
+  restoreEntry: (index: number, item: PlaylistItem, next: number | null) => void
   /** Empties the open playlist. */
   clear: () => void
   /** For `CardRows` and the + box: the open playlist's Next pointer rules. */
@@ -104,8 +110,6 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   const runCtl = usePlaylistRun(runGroup ?? groupId, runs, player ?? 'a', takes)
   const playerRef = useRef(player)
   playerRef.current = player
-  // The clips of the open playlist as they were when Play was pressed: the runner's `index` is a position in that snapshot.
-  const snapshot = useRef<{ playlistId: string; ids: string[] } | null>(null)
   const runRef = useRef(runCtl)
   runRef.current = runCtl
   const afterRef = useRef(secondsAfter)
@@ -114,7 +118,20 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   playingRef.current = playing
   const isPlaying = useCallback((p: Playlist) => playingRef.current?.(p) ?? (runRef.current.active && runRef.current.run?.playlistId === p.id), [])
   const state = runCtl.run?.playlistId === open?.id ? runCtl.run : null
-  const now = open && state?.running ? nowIndex(state.index, ids(open), snapshot.current?.playlistId === open.id ? snapshot.current.ids : null) : null
+  const now = open && state?.running ? playingIndex(open.items, state) : null
+  const paused = now !== null && state?.state === 'paused'
+  // Which entries have played in this pass, for the "played" and "passed" rows. Worked out here from the run's reports (the run reports only the playing entry), so it
+  // does not survive a reload. Updated while rendering so a row never shows "passed" for a frame before it shows "played".
+  const [seenState, setSeenState] = useState<{ round: number; ids: string[] }>({ round: 0, ids: [] })
+  const nowId = now !== null ? (open?.items[now]?.entryId ?? null) : null
+  const round = state?.round ?? 0
+  let seenNow = seenState
+  if (nowId === null) {
+    if (seenState.ids.length) seenNow = { round: 0, ids: [] } // Stop, a finished run or another playlist: nothing is kept
+  } else if (seenState.round !== round) seenNow = { round, ids: [nowId] } // a new pass
+  else if (!seenState.ids.includes(nowId)) seenNow = { round, ids: [...seenState.ids, nowId] }
+  if (seenNow !== seenState) setSeenState(seenNow)
+  const playedIds = useMemo<ReadonlySet<string>>(() => new Set(seenNow.ids), [seenNow])
   const finished = state?.state === 'finished'
   const elapsedMs = now !== null ? (state?.playhead?.entryElapsedMs ?? null) : null
   const failed = runCtl.failure && (!runCtl.failure.playlistId || runCtl.failure.playlistId === open?.id) ? runCtl.failure.error : null
@@ -126,14 +143,13 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     if (!o) return
     if (!o.items.length) return void toast('The playlist is empty')
     if (playerRef.current === null) return void toast('PRV has no clip player to play a playlist on.')
-    const ids0 = ids(o)
     runRef.current.dismissFailure()
     // Earlier edits go to the server first: the runner reads the playlist from there.
     void actions
       .settled()
       .then(() => runRef.current.play(o.id, afterRef.current, startIndex))
       .then((started) => {
-        if (started) snapshot.current = { playlistId: o.id, ids: ids0 }
+        if (started) setSeenState({ round: 0, ids: [] }) // from the top (or the picked row): nothing of an earlier run is kept
       })
   }, [])
   const stop = useCallback(() => {
@@ -188,10 +204,23 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     (index: number) => {
       const { open: o, next: n } = live.current
       if (!o || !o.items[index]) return
-      if (nowRef.current === index) void runRef.current.stop() // the playing entry is gone: the run ends
+      if (nowRef.current === index) return // the playing entry stays: the backend would refuse the save (ADR-0016)
       seen.current = { id: o.id, clips: ids(o).filter((_, i) => i !== index) }
       setNext(nextAfterRemove(n, index, o.items.length - 1))
       actions.removeItem(o.id, index)
+    },
+    [setNext],
+  )
+
+  const restoreEntry = useCallback(
+    (index: number, item: PlaylistItem, nextBefore: number | null) => {
+      const o = live.current.open
+      if (!o) return
+      const clips = ids(o)
+      clips.splice(Math.min(index, clips.length), 0, item.clipId)
+      seen.current = { id: o.id, clips }
+      setNext(nextBefore)
+      actions.restoreItem(o.id, index, item)
     },
     [setNext],
   )
@@ -212,16 +241,14 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
         const { open: o, next: n } = live.current
         if (o && p.id === o.id && n === null) setNext(0)
       },
-      // A clip was taken out of the playlist from the card or the + box: a run of that playlist ends.
-      onPlaylistLeave: (p) => {
-        if (isPlaying(p)) void runRef.current.stop()
-      },
+      // A clip was taken out of the playlist from the card or the + box. A run goes on: the backend refuses a save that drops the playing entry, and takes any other (ADR-0016).
+      onPlaylistLeave: () => undefined,
       // After a delete, the first playlist that is left opens when the open one was deleted.
       afterPlaylistDelete: (deleted, remaining) => {
         if (live.current.open?.id === deleted.id && remaining[0]) actions.openPlaylist(groupId, remaining[0].id)
       },
     }),
-    [groupId, setNext, isPlaying],
+    [groupId, setNext],
   )
 
   const menus = useMemo<PlaylistActions>(
@@ -235,5 +262,5 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     [isPlaying, hooks],
   )
 
-  return { playlists, open, next, isPlaying, now, finished, elapsedMs, failed, play, stop, switchTo, setNext, step, moveAbove, removeEntry, clear, hooks, menus }
+  return { playlists, open, next, isPlaying, now, paused, seen: playedIds, finished, elapsedMs, failed, play, stop, switchTo, setNext, step, moveAbove, removeEntry, restoreEntry, clear, hooks, menus }
 }

@@ -12,7 +12,8 @@
 .rp .a-pl .prow .num{font:500 14px var(--mono);color:var(--dim)}
 .rp .a-pl .prow .num.playing{color:var(--teal)}
 .rp .a-pl .prow .num .ic{width:14px;height:14px}
-.rp .a-pl .prow.now{border-color:var(--red);background:#ef4b4b12;box-shadow:inset 3px 0 0 var(--red)}
+.rp .a-pl .prow{position:relative}
+.rp .a-pl .prow.now{background:#ef4b4b12;box-shadow:inset 3px 0 0 var(--red)}
 .rp .a-pl .prow.drop{border-top:2px solid var(--teal)}
 .rp .a-pl .prow.sel{border-color:#1ec8c866;background:#1ec8c80f}
 .rp .a-pl .prow .thumb{width:72px;height:40px;border-radius:5px;background:#000;outline:1px solid #ffffff14}
@@ -67,3 +68,19 @@
 .rp .a-pl .prow .skipbox:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 .rp .a-pl .prow.skipped .thumb,.rp .a-pl .prow.skipped .mid,.rp .a-pl .prow.skipped .mono,.rp .a-pl .prow.skipped .trks{opacity:.4}
 .rp .a-pl .prow.skipped .n{text-decoration:line-through}
+
+/* Editing while it plays (#90, ADR-0016). Playing row: 3 px red bar and a faint red ground (above), a PLAYING / PAUSED label and a thin red progress bar along the bottom edge. */
+.rp .a-pl .prow .tag{flex:none;padding:1px 6px;border-radius:4px;font:700 10px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.rp .a-pl .prow .tag.live{background:var(--red);color:#fff}
+.rp .a-pl .prow .tag.add{background:var(--teal);color:var(--tealText)}
+.rp .a-pl .prow .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--red);pointer-events:none}
+.rp .a-pl .prow.now:not(.paused) .prog{transition:width 1s linear}
+/* Rows the run has passed. */
+.rp .a-pl .prow.past{opacity:.45}
+.rp .a-pl .prow.added{background:#1ec8c812}
+/* The drop line: 2 px teal above the slot the row will land in; below the last row for the end. */
+.rp .a-pl .prow.dropend{border-bottom:2px solid var(--teal)}
+/* The bar after a removal. */
+.rp .a-pl .undobar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;margin-top:8px;padding:6px 8px 6px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--panel2);font-size:14px}
+.rp .a-pl .undobar span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp .a-pl .undobar button{flex:none;color:var(--teal);font-weight:600}

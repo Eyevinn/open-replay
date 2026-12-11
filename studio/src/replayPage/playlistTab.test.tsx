@@ -1,7 +1,7 @@
 // The Playlist tab, part A (#10): chips, the dialogs, rows, drag, Next, Clear, Save as and Cue.
 // Runs the real store, the real library client and the real controller against a small in-memory fake of the API
 // (`../lib/api`), so what is asserted on the wire is what the page would send. Nothing here plays a playlist: that is part B.
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Doc = Record<string, unknown> & { id: string }
@@ -94,7 +94,7 @@ import { replaySetsApi } from '../lib/replaySetsApi'
 import { OverlayHost } from './overlays'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { SidePanel } from './ClipsTab'
-import { chipTitle, effectiveSpeed, enabledFrom, entryMs, totalMs, stepNext, nextAfterMove, nextAfterRemove, nowIndex, playedMs, reconcileNext } from './playlistTabLogic'
+import { chipTitle, effectiveSpeed, enabledFrom, entryMs, totalMs, stepNext, nextAfterMove, nextAfterRemove, playingIndex, passMark, playedMs, reconcileNext } from './playlistTabLogic'
 import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
@@ -146,6 +146,10 @@ const dialog = () => screen.getByRole('dialog')
 const loaded = () => vi.waitFor(() => expect(chips().length).toBeGreaterThan(0))
 const nextText = () => document.querySelector('.nextl .box span')!.textContent
 const times = () => [...document.querySelectorAll('.times b')].map((b) => b.textContent)
+const removeItem = (at = 1) => {
+  fireEvent.click(rows()[at]!.querySelector('.more')!)
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from playlist' }))
+}
 const press = (key: string) => fireEvent.keyDown(document.body, { key })
 
 const run = (over: Record<string, unknown> = {}) => (srv.run = { running: true, state: 'running', playlistId: 'p1', index: 1, total: 3, queued: 1, round: 0, ...over })
@@ -240,7 +244,7 @@ describe('playing a playlist (part B)', () => {
     fireEvent.doubleClick(rows()[1]!.querySelector('.n')!)
     expect(screen.getByLabelText('Clip name')).toBeTruthy()
     fireEvent.doubleClick(screen.getByLabelText('Clip name'))
-    fireEvent.doubleClick(rows()[1]!.querySelector('button[title="Take out of the playlist"]')!)
+    fireEvent.doubleClick(rows()[1]!.querySelector('button[aria-label^="More"]')!)
     await act(async () => {})
     expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toEqual([])
   })
@@ -302,7 +306,7 @@ describe('playing a playlist (part B)', () => {
     expect(rows()[1]!.querySelector('.num')!.classList.contains('playing')).toBe(true)
     expect(rows()[1]!.querySelector('.num')!.querySelector('svg')).not.toBeNull()
     expect(rows()[1]!.querySelector('.num')!.textContent).toBe('')
-    expect(rows()[1]!.children).toHaveLength(8)
+    expect(rows()[1]!.children).toHaveLength(9) // grip, number, box, thumb, name, length, tracks, menu, progress bar
     expect(chip('Highlights').querySelector('svg')).not.toBeNull()
     expect(chip('Replays').querySelector('svg')).toBeNull()
     expect(nextText()).toBe('Next: Clip 3 (00:10)')
@@ -374,18 +378,6 @@ describe('playing a playlist (part B)', () => {
     await vi.waitFor(() => expect(times()).toEqual(['01:20', '01:20', '00:00']))
     expect(nowRows()).toEqual([])
     expect(playBtn().textContent).toContain('Play playlist')
-  })
-  it('the marker follows its entry when a row is dragged during the run', async () => {
-    await setup()
-    await loaded()
-    fireEvent.click(playBtn()) // started here, so the tab knows which clips the run was started with
-    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
-    const dt = { setData: vi.fn(), effectAllowed: '' }
-    fireEvent.dragStart(rows()[0]!, { dataTransfer: dt })
-    fireEvent.dragOver(rows()[2]!, { dataTransfer: dt })
-    fireEvent.drop(rows()[2]!, { dataTransfer: dt })
-    await vi.waitFor(() => expect(rowNames()).toEqual(['Clip 2', 'Clip 1', 'Clip 3']))
-    expect(nowRows()).toEqual([1])
   })
 })
 
@@ -459,27 +451,25 @@ describe('a run and the rest of the page', () => {
     fireEvent.click(chip('Replays'))
     expect(openChip()).toBe('Replays')
   })
-  it('onPlaylistLeave ends the run of that playlist, and only that one', async () => {
+  it('onPlaylistLeave leaves the run going: an edit never stops it (ADR-0016)', async () => {
     run({ index: 0 })
     const { usePlaylistCtl } = await import('./usePlaylistCtl')
     await prepare()
     const { result } = renderHook(() => usePlaylistCtl('g1'))
     await vi.waitFor(() => expect(result.current.isPlaying(result.current.open!)).toBe(true))
-    const [p1, p2] = [result.current.playlists[0]!, result.current.playlists[1]!]
-    act(() => result.current.hooks.onPlaylistLeave?.(p2))
+    await act(async () => result.current.hooks.onPlaylistLeave?.(result.current.playlists[0]!))
     expect(calls('DELETE')).toEqual([])
-    await act(async () => result.current.hooks.onPlaylistLeave?.(p1))
-    expect(calls('DELETE').length).toBe(1)
-    await vi.waitFor(() => expect(result.current.isPlaying(p1)).toBe(false))
+    expect(result.current.isPlaying(result.current.open!)).toBe(true)
   })
-  it('taking a clip out from the Last clip card ends the run through the hook', async () => {
+  it('the playing entry cannot be removed: nothing is sent and the run goes on', async () => {
     run({ index: 0 })
     const { usePlaylistCtl } = await import('./usePlaylistCtl')
     await prepare()
     const { result } = renderHook(() => usePlaylistCtl('g1'))
     await vi.waitFor(() => expect(result.current.now).toBe(0))
     await act(async () => result.current.removeEntry(0)) // the playing entry
-    expect(calls('DELETE').length).toBe(1)
+    expect(calls('DELETE')).toEqual([])
+    expect(calls('PATCH')).toEqual([])
   })
   it('taking out another entry, or Clear on a run, behave: other entry keeps the run, Clear ends it', async () => {
     run({ index: 0 })
@@ -662,12 +652,22 @@ describe('logic', () => {
 })
 
 describe('run logic', () => {
-  it('maps the runner index to the entry, also after a drag', () => {
-    expect(nowIndex(null, ['a'], null)).toBeNull()
-    expect(nowIndex(1, ['a', 'b'], null)).toBe(1)
-    expect(nowIndex(5, ['a', 'b'], null)).toBeNull()
-    expect(nowIndex(0, ['b', 'a', 'c'], ['a', 'b', 'c'])).toBe(1)
-    expect(nowIndex(0, ['b', 'c'], ['a', 'b', 'c'])).toBeNull()
+  it('finds the playing entry by its entryId, wherever a reorder put it; a backend with no entryId is read by index', () => {
+    const items = [{ entryId: 'b' }, { entryId: 'a' }, { entryId: 'c' }]
+    expect(playingIndex(items, { entryId: 'a', index: 0 })).toBe(1)
+    expect(playingIndex(items, { entryId: 'gone', index: 0 })).toBeNull()
+    expect(playingIndex(items, { entryId: null, index: null })).toBeNull()
+    expect(playingIndex(items, { index: 2 })).toBe(2)
+    expect(playingIndex(items, { index: 5 })).toBeNull()
+  })
+  it('marks only the rows above the playing one: played when seen as playing, else passed', () => {
+    const seen = new Set(['a'])
+    expect(passMark({ entryId: 'a' }, 0, 2, seen)).toBe('played')
+    expect(passMark({ entryId: 'z' }, 1, 2, seen)).toBe('passed')
+    expect(passMark({ entryId: 'a' }, 2, 2, seen)).toBeNull()
+    expect(passMark({ entryId: 'a' }, 3, 2, seen)).toBeNull()
+    expect(passMark({ entryId: 'a' }, 0, null, seen)).toBeNull()
+    expect(passMark({}, 0, 1, seen)).toBe('passed')
   })
   it('sums the entries before the playing one', () => {
     expect(playedMs([5, 6, 7], 2, false)).toBe(11)
@@ -944,7 +944,7 @@ describe('rows', () => {
       ['3', 'Clip 2', 'Camera 1▾', '01:05'],
     ])
     expect(rows()[0]!.querySelector('.n')!.getAttribute('title')).toBe('Double-click to rename')
-    expect(rows()[0]!.querySelector('.more')!.getAttribute('title')).toBe('Take out of the playlist')
+    expect(rows()[0]!.querySelector('.more')!.getAttribute('aria-label')).toBe('More for Clip 1')
     expect(rows()[0]!.querySelector('[data-icon="grip"]')).toBeTruthy()
     expect(rows()[0]!.querySelectorAll('.trks > .ck')).toHaveLength(4)
     expect([...rows()[0]!.querySelectorAll('.ck')].map((b) => [b.textContent, b.getAttribute('aria-label'), b.getAttribute('title'), b.querySelector('svg')])).toEqual([
@@ -1074,20 +1074,20 @@ describe('rows', () => {
     expect(calls('PATCH')[0]!.json).toEqual({ items: [{ clipId: 'clip:2', enabled: true, audioTracks: TRACKS }] })
     await vi.waitFor(() => expect(rows()).toHaveLength(1))
   })
-  it('⋯ asks "Take … out of the playlist?" and removes only that entry', async () => {
+  it('⋯ opens a menu with "Remove from playlist": the row goes at once, with no dialog, and only that entry', async () => {
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     fireEvent.click(rows()[1]!.querySelector('.more')!)
-    expect(screen.queryByRole('menu')).toBeNull() // no menu
-    const d = dialog()
-    expect(within(d).getByText('Take "Clip 2" out of the playlist?')).toBeTruthy()
-    expect(within(d).getByText('The clip stays under Clips.')).toBeTruthy()
-    fireEvent.click(within(d).getByText('Cancel'))
+    expect(screen.getByRole('menuitem', { name: 'Remove from playlist' })).toBeTruthy()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
     expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
     fireEvent.click(rows()[1]!.querySelector('.more')!)
-    fireEvent.click(within(dialog()).getByText('Take out'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from playlist' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(rowNames()).toEqual(['Clip 1', 'Clip 3'])
+    expect(screen.getByText('Clip 2 removed')).toBeTruthy()
     await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
     expect((calls('PATCH')[0]!.json as { items: Item[] }).items.map((i) => i.clipId)).toEqual(['clip:1', 'clip:3'])
     expect(srv.clips).toHaveLength(3) // the clip stays
@@ -1229,11 +1229,9 @@ describe('Next line', () => {
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     fireEvent.click(screen.getByLabelText('Make the following one next')) // Clip 2
-    fireEvent.click(rows()[1]!.querySelector('.more')!)
-    fireEvent.click(within(dialog()).getByText('Take out'))
+    removeItem()
     expect(nextText()).toBe('Next: Clip 3 (00:10)')
-    fireEvent.click(rows()[1]!.querySelector('.more')!)
-    fireEvent.click(within(dialog()).getByText('Take out'))
+    removeItem()
     expect(nextText()).toBe('Next: –')
   })
   it('a clip taken out from the card or the + box (a change from outside) keeps Next on its entry', async () => {
@@ -1366,8 +1364,7 @@ describe('footer', () => {
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     fireEvent.click(screen.getByLabelText('Make the previous one next'))
-    fireEvent.click(rows()[2]!.querySelector('.more')!)
-    fireEvent.click(within(dialog()).getByText('Take out')) // Next was the last: now none
+    removeItem(2) // Next was the last: now none
     expect(nextText()).toBe('Next: –')
     fireEvent.click(document.querySelector('#cuePl')!)
     await vi.waitFor(() => expect(toastText()).toBe('Cued Clip 1. Space rolls it.'))
@@ -1561,5 +1558,259 @@ describe('the angle menu on an entry (#57)', () => {
     fireEvent.click(menuItems()[3]!)
     await vi.waitFor(() => expect(calls('POST').some((c) => c.path === '/clips')).toBe(true))
     expect((calls('POST').find((c) => c.path === '/clips')!.json as { streamId: string }).streamId).toBe('cam-1')
+  })
+})
+
+describe('editing a running playlist (#90, ADR-0016)', () => {
+  const withIds = (items: Item[] = [item(1), item(2), item(3)]) => (srv.playlists[0]!.items = items.map((it, i) => ({ entryId: `e${i + 1}`, enabled: true, ...it })))
+  const playing = (entryId: string, over: Record<string, unknown> = {}) => run({ entryId, index: 0, ...over })
+  const pastRows = () => rows().flatMap((r, i) => (r.classList.contains('past') ? [i] : []))
+  const dtx = () => ({ dataTransfer: { setData: vi.fn(), effectAllowed: '' } })
+  const dragOnto = (from: number, to: number) => {
+    const t = dtx()
+    fireEvent.dragStart(rows()[from]!, t)
+    fireEvent.dragOver(rows()[to]!, t)
+    return t
+  }
+  const ready90 = async () => {
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+  }
+
+  it('finds the playing row by entryId (not by index), marks it with PLAYING, shows no drag handle and is not draggable', async () => {
+    withIds()
+    playing('e2', { index: 0 }) // the index is stale on purpose
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    const r = rows()[1]!
+    expect(r.querySelector('.tag.live')!.textContent).toBe('PLAYING')
+    expect(r.querySelector('.tag.live')!.previousElementSibling).not.toBeNull() // after the name
+    expect((r.querySelector('.grip') as HTMLElement).style.visibility).toBe('hidden') // the space stays
+    expect(r.getAttribute('draggable')).toBe('false')
+    expect(rows()[0]!.getAttribute('draggable')).toBe('true')
+    expect(rows()[0]!.querySelector('.tag.live')).toBeNull()
+  })
+  it('the progress bar follows the playhead and starts empty; PAUSED replaces the label and the bar stays put', async () => {
+    withIds()
+    playing('e1', { playhead: { entryElapsedMs: 2500, entryRemainingMs: 2500, playlistRemainingMs: 80000 } }) // Clip 1 is 5 s
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    expect(rows()[0]!.querySelector<HTMLElement>('.prog')!.style.width).toBe('50%')
+    expect(rows()[1]!.querySelector('.prog')).toBeNull()
+    expect(rows()[0]!.className).not.toContain('paused')
+    cleanup()
+    withIds()
+    playing('e1', { state: 'paused', playhead: { entryElapsedMs: 1000, entryRemainingMs: 4000, playlistRemainingMs: 80000 } })
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    expect(rows()[0]!.querySelector('.tag.live')!.textContent).toBe('PAUSED')
+    expect(rows()[0]!.className).toContain('paused')
+    expect(rows()[0]!.querySelector<HTMLElement>('.prog')!.style.width).toBe('20%')
+  })
+  it('rows above the playing one are dimmed and say passed; one that played says played; Stop clears it', async () => {
+    withIds()
+    playing('e1')
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    expect(pastRows()).toEqual([])
+    playing('e3') // the run went to the last entry; e1 played, e2 was never played
+    await vi.waitFor(() => expect(nowRows()).toEqual([2]), { timeout: 4000 })
+    expect(pastRows()).toEqual([0, 1])
+    expect(rows().map((r) => r.querySelector('.c .skipnote')?.textContent ?? '')).toEqual([' · played', ' · passed', ''])
+  }, 15000)
+  it('a row above the playing one that played says played', async () => {
+    withIds()
+    playing('e1')
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    playing('e2')
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]), { timeout: 4000 })
+    expect(rows()[0]!.className).toContain('past')
+    expect(rows()[0]!.querySelector('.skipnote')!.textContent).toBe(' · played')
+    // Stop: the marks go
+    fireEvent.click(playBtn())
+    await vi.waitFor(() => expect(playBtn().textContent).toContain('Play playlist'))
+    expect(pastRows()).toEqual([])
+    expect(document.querySelector('.skipnote')).toBeNull()
+  }, 15000)
+  it('a skipped row above the playing one says passed', async () => {
+    withIds([item(1, { enabled: false }), item(2)])
+    playing('e2')
+    await ready90().catch(() => undefined)
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    expect(rows()[0]!.querySelector('.skipnote')!.textContent).toBe(' · passed')
+  })
+  it('a row dragged from below the playing one to above it is passed; one dragged from above to below is no longer dimmed', async () => {
+    withIds()
+    playing('e2')
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    expect(pastRows()).toEqual([0])
+    dragOnto(2, 0) // Clip 3 above the top row
+    fireEvent.drop(rows()[0]!, dtx())
+    await vi.waitFor(() => expect(rowNames()).toEqual(['Clip 3', 'Clip 1', 'Clip 2']))
+    expect(nowRows()).toEqual([2]) // still the same entry
+    expect(pastRows()).toEqual([0, 1])
+    // Clip 3 (row 0) back below the playing row: the bottom half of the last row
+    const t = dtx()
+    fireEvent.dragStart(rows()[0]!, t)
+    const low = (type: 'dragOver' | 'drop') => {
+      const ev = createEvent[type](rows()[2]!, t)
+      Object.defineProperty(ev, 'clientY', { value: 1 }) // jsdom rows have no height: any y > 0 is the bottom half
+      fireEvent(rows()[2]!, ev)
+    }
+    low('dragOver')
+    expect(rows()[2]!.className).toContain('dropend')
+    low('drop')
+    await vi.waitFor(() => expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3']))
+    expect(nowRows()).toEqual([1])
+    expect(pastRows()).toEqual([0])
+  })
+  it('a drop can land directly above or below the playing row, shown by the drop line, and the playing row cannot be dragged', async () => {
+    withIds()
+    playing('e2')
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    dragOnto(2, 1) // top half of the playing row: above it
+    expect(rows()[1]!.className).toContain('drop')
+    fireEvent.drop(rows()[1]!, dtx())
+    await vi.waitFor(() => expect(rowNames()).toEqual(['Clip 1', 'Clip 3', 'Clip 2']))
+    expect(nowRows()).toEqual([2])
+    // the playing row's own dragStart is refused
+    const t = dtx()
+    const ev = new Event('dragstart', { bubbles: true, cancelable: true })
+    Object.assign(ev, t)
+    rows()[2]!.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+    expect(document.querySelector('.prow.drop')).toBeNull()
+  })
+  it('Remove is greyed out on the playing row with the hint "Playing now"; other rows have it in red and no dialog', async () => {
+    withIds()
+    playing('e2')
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    fireEvent.click(rows()[1]!.querySelector('.more')!)
+    const mi = screen.getByRole('menuitem', { name: /Remove from playlist/ }) as HTMLButtonElement
+    expect(mi.disabled).toBe(true)
+    expect(mi.textContent).toContain('Playing now')
+    fireEvent.click(mi)
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    fireEvent.click(rows()[0]!.querySelector('.more')!)
+    expect((screen.getByRole('menuitem') as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.getByRole('menuitem').className).toContain('danger')
+  })
+  it('removing another row does not stop the run; Undo puts it back in place with its entryId, speed and checkbox', async () => {
+    withIds([item(1), item(2), item(3, { speed: 0.5, enabled: false })])
+    playing('e1')
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    removeItem(2)
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 2'])
+    expect(calls('DELETE')).toEqual([]) // the run goes on
+    expect(playBtn().textContent).toContain('Stop')
+    expect(screen.getByText('Clip 3 removed')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
+    expect(screen.queryByText('Clip 3 removed')).toBeNull()
+    expect(rows()[2]!.className).not.toContain('added') // an Undo is not an add
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(2))
+    const last = (calls('PATCH')[1]!.json as { items: (Item & { entryId: string })[] }).items
+    expect(last.map((i) => i.entryId)).toEqual(['e1', 'e2', 'e3'])
+    expect(last[2]).toMatchObject({ speed: 0.5, enabled: false })
+    expect(rows()[2]!.querySelector('[role="checkbox"]')!.getAttribute('aria-checked')).toBe('false')
+  })
+  it('Undo of a row in the middle puts it back in the middle', async () => {
+    withIds()
+    playing('e1')
+    await ready90()
+    removeItem(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
+  })
+  it('the Undo bar goes after 5 seconds', async () => {
+    withIds()
+    playing('e1')
+    await ready90()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      removeItem(2)
+      expect(screen.getByText('Clip 3 removed')).toBeTruthy()
+      await act(async () => void vi.advanceTimersByTime(4900))
+      expect(screen.queryByText('Clip 3 removed')).not.toBeNull()
+      await act(async () => void vi.advanceTimersByTime(200))
+      expect(screen.queryByText('Clip 3 removed')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('Next, Total, Played and Left follow an edit made while the playlist plays', async () => {
+    withIds()
+    playing('e1', { playhead: { entryElapsedMs: 0, entryRemainingMs: 5000, playlistRemainingMs: 80000 } })
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    expect(nextText()).toBe('Next: Clip 2 (01:05)')
+    expect(times()).toEqual(['01:20', '00:00', '01:20'])
+    removeItem(1)
+    expect(nextText()).toBe('Next: Clip 3 (00:10)')
+    expect(times()).toEqual(['00:15', '00:00', '00:15'])
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(nextText()).toBe('Next: Clip 2 (01:05)')
+    removeItem(2)
+    removeItem(1)
+    expect(nextText()).toBe('Next: –') // nothing after the playing one: the playlist ends with it
+  })
+  it('a clip added while the playlist plays goes at the end and shows ADDED for 3 seconds', async () => {
+    withIds()
+    playing('e1')
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => void (await actions.addItem('p1', 'clip:2')))
+      expect(rows()).toHaveLength(4)
+      expect(rows()[3]!.querySelector('.tag.add')!.textContent).toBe('ADDED')
+      expect(rows()[3]!.className).toContain('added')
+      expect(rows()[0]!.querySelector('.tag.add')).toBeNull()
+      await act(async () => void vi.advanceTimersByTime(2900))
+      expect(document.querySelector('.tag.add')).not.toBeNull()
+      await act(async () => void vi.advanceTimersByTime(3100))
+      expect(document.querySelector('.tag.add')).toBeNull()
+      expect(rows()[3]!.className).not.toContain('added')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('nothing is ADDED when the playlist is not playing', async () => {
+    withIds()
+    await ready90()
+    await act(async () => void (await actions.addItem('p1', 'clip:2')))
+    expect(rows()).toHaveLength(4)
+    expect(document.querySelector('.tag.add')).toBeNull()
+  })
+  it('+ Add another angle while the playlist plays puts the new entry at the end', async () => {
+    withIds()
+    playing('e1')
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    fireEvent.click(rows()[0]!.querySelector('.c .angbtn')!)
+    fireEvent.click(screen.getAllByRole('menuitem').find((m) => m.textContent === '+ Add another angle')!)
+    await vi.waitFor(() => expect(rows()).toHaveLength(4))
+    expect(rowNames().slice(0, 3)).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
+    expect(rows()[3]!.querySelector('.tag.add')).not.toBeNull()
+  })
+  it('the speed menu and the skip box still work on the playing row', async () => {
+    withIds()
+    playing('e1')
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
+    fireEvent.click(rows()[0]!.querySelector('[role="checkbox"]')!)
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+    expect((calls('PATCH')[0]!.json as { items: Item[] }).items[0]).toMatchObject({ entryId: 'e1', enabled: false })
+    fireEvent.click(screen.getByLabelText('Speed of Clip 1'))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /50%/ }))
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(2))
+    expect((calls('PATCH')[1]!.json as { items: Item[] }).items[0]).toMatchObject({ entryId: 'e1', speed: 0.5 })
   })
 })

@@ -555,14 +555,17 @@ export const actions = {
     // A new entry has no speed of its own: it follows its clip (ADR-0015).
     return editItems(playlistId, (items) => [...items, { clipId, enabled: true, audioTracks: [...DEFAULT_AUDIO_TRACKS] }])
   },
-  /** A new entry for `clipId` right below the entry at `index`, with that entry's Track choices and no speed of its own (it follows its clip, ADR-0015) (#57). Nothing else moves. */
-  addItemAfter(playlistId: string, index: number, clipId: string): Promise<void> {
+  /**
+   * A new entry for `clipId` right below the entry at `index`, with that entry's Track choices and no speed of its own (it follows its clip, ADR-0015) (#57). Nothing else moves.
+   * `atEnd`: it goes at the end of the list instead (while the playlist plays, ADR-0016); the Tracks are still the entry at `index`'s.
+   */
+  addItemAfter(playlistId: string, index: number, clipId: string, atEnd = false): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
     return editItems(playlistId, (items) => {
       const at = items[index]
       if (!at) return items
       const next = [...items]
-      next.splice(index + 1, 0, { clipId, enabled: true, audioTracks: [...at.audioTracks] })
+      next.splice(atEnd ? next.length : index + 1, 0, { clipId, enabled: true, audioTracks: [...at.audioTracks] })
       return next
     })
   },
@@ -572,6 +575,14 @@ export const actions = {
   },
   removeItem(playlistId: string, index: number) {
     editItems(playlistId, (items) => items.filter((_, i) => i !== index))
+  },
+  /** Undo of `removeItem` (ADR-0016): the same entry object goes back at `index` (or the end), so its `entryId`, speed and skip state come back and the server keeps the id. */
+  restoreItem(playlistId: string, index: number, item: Playlist['items'][number]) {
+    editItems(playlistId, (items) => {
+      const next = [...items]
+      next.splice(Math.min(Math.max(0, index), next.length), 0, item)
+      return next
+    })
   },
   moveItem(playlistId: string, index: number, by: -1 | 1) {
     editItems(playlistId, (items) => {

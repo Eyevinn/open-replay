@@ -158,14 +158,16 @@ export function ReplayPage({
   // A clip loaded in PRV by a double-click makes its clip player PRV's player at once, before the status says that player is on PRV's program.
   // The key T takes. Not while a Take is running: a second one would swap them back.
   usePageKeys(take ? { t: () => (take.busy ? undefined : void take.run()) } : {})
-  // After a Take the clip held on each screen's clip player is the other screen's: the page's own notes of them go with the groups.
+  // After a Take the clip held on each screen's clip player is the other screen's: the page's own notes of them go with the groups. The clip PRV's
+  // own edit held went to PGM, so that edit is dropped (nothing is sent: the player it was on is PGM's now); the clip that came from PGM is PRV's
+  // cued clip now, so it is adopted into PRV's edit, which keeps the id from being forgotten below.
+  // (`prvClipping` is declared further down; the effect runs after render, when it exists.)
   const lastOnAir = useRef(take?.onAir)
+  const swapNotes = useRef<() => void>(() => undefined)
   useEffect(() => {
     if (!take || lastOnAir.current === take.onAir) return
     lastOnAir.current = take.onAir
-    const pgmHeld = pgmClipId
-    setPgmClipId(prvClipId)
-    setPrvClipId(pgmHeld)
+    swapNotes.current()
   }, [take?.onAir]) // eslint-disable-line react-hooks/exhaustive-deps
   const prvPlayer = prvClipId !== null ? clientB : prvClient !== undefined ? prvClient : prvClip ? clientB : null
   const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active })
@@ -197,6 +199,14 @@ export function ReplayPage({
   useEffect(() => {
     if (prvClipId !== null && prvClipping.open === null) setPrvClipId(null)
   }, [prvClipId, prvClipping.open])
+  swapNotes.current = () => {
+    const pgmHeld = pgmClipId
+    prvClipping.forget?.()
+    setPgmClipId(prvClipId)
+    const moved = pgmHeld ? allClips.find((c) => c.id === pgmHeld) : undefined
+    if (moved) prvClipping.adopt?.(moved)
+    setPrvClipId(moved ? pgmHeld : null)
+  }
   const loadInPrv = async (clip: Clip, o: { play?: boolean; speed?: number } = {}) => {
     if (!prv) return void toast('PRV is not available here')
     if (!prvCanLoad) return void toast('PRV has no clip player to load a clip on.')

@@ -720,6 +720,27 @@ describe('starting a replay from a set', () => {
     expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(1);
   });
 
+  it('says what Strom answered when the switcher never takes its values, and warns when the running cameras could not be stored', async () => {
+    const refusing = fakeStrom({ forgetsBuild: true });
+    refusing.state.failSw = { times: 1000 };
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom: refusing.strom, ...ready }));
+    const set = (await create(app)).json();
+    const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: {} });
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error).toMatch(/would not set the program.*last answer: Strom would not set the switcher \(500\)/);
+
+    const db = fakeDb();
+    const docs = db.docs as unknown as { insert: (d: Record<string, unknown>) => Promise<unknown> };
+    const real = docs.insert.bind(docs);
+    const { strom } = fakeStrom();
+    const app2 = await buildServer(base, db, services(twoCameras(), { strom, ...ready }));
+    const set2 = (await create(app2)).json();
+    docs.insert = async (d) => { if (d['running']) throw Object.assign(new Error('conflict'), { statusCode: 409 }); return real(d); };
+    const ok = await app2.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set2.id}/playback`, payload: {} });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().warning).toMatch(/could not be saved/);
+  });
+
   it('gives no camera keys once the running flow is not the one the set started', async () => {
     const { strom } = fakeStrom();
     const db = fakeDb();

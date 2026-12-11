@@ -49,10 +49,11 @@ const shows = (state: SwitcherState | null, want: { program: number; preview: nu
 export async function settleSwitcher(strom: StromClient, flowId: string, onAir: Side, cameras: number, timing: Timing = START_TIMING): Promise<void> {
   const want = startingSwitcher(onAir, cameras);
   const deadline = Date.now() + timing.timeoutMs;
+  let lastError = '';
   for (;;) {
-    await setSwitcher(strom, flowId, want, limits.requestMs).catch(() => undefined);
+    await setSwitcher(strom, flowId, want, limits.requestMs).catch((err: unknown) => { lastError = err instanceof Error ? err.message : String(err); });
     if (shows(await readSwitcher(strom, flowId, limits.requestMs), want)) return;
-    if (Date.now() >= deadline) throw new Error('Strom would not set the program, preview and strip of the replay.');
+    if (Date.now() >= deadline) throw new Error(`Strom would not set the program, preview and strip of the replay${lastError ? ` (last answer: ${lastError})` : ''}.`);
     await sleep(timing.pollMs);
   }
 }

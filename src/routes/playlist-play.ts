@@ -336,7 +336,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         // The player shows its old source until the new one is decoded: cut to it and play only then, so the clip starts on its first frame.
         await link.settle();
         // The clip's own audio switch (ADR-0015). Best effort: a Strom without the command still plays the clip.
-        await link.setAudio(clip['audio'] !== false).catch(() => undefined);
+        await link.setAudio(clip['audio'] !== false).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not switch the clip player\'s audio'));
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
       // A cued clip is not shown yet: the strip stays live until it plays or is paused (Strom's `live_while_held`).

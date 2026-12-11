@@ -134,7 +134,7 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
         srtUri: z.string().regex(/^srt:\/\/\S+$/, 'An SRT address, such as srt://127.0.0.1:5031?mode=caller').optional(),
         liveMarginMs: z.number().int().min(0).max(10_000).optional().describe('How far behind the live edge the replay plays, in ms. Without it the backend default (REPLAY_LIVE_MARGIN_MS) is used.'),
       }),
-      response: { 200: z.object({ flowId: z.string(), cameras: z.array(z.object({ key: z.string(), label: z.string(), flowId: z.string() })) }), 404: error, 409: z.object({ error: z.string(), report: setReport }), 502: error, 503: error },
+      response: { 200: z.object({ flowId: z.string(), cameras: z.array(z.object({ key: z.string(), label: z.string(), flowId: z.string() })), warning: z.string().optional() }), 404: error, 409: z.object({ error: z.string(), report: setReport }), 502: error, 503: error },
     },
   }, async (req, reply) => {
     if (!strom) return reply.code(503).send({ error: 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to run replays.' });
@@ -155,14 +155,20 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
     try {
       const { flowId } = await startReplayFlow(opts.services, { groupId: set._id, name: set.name, onAir: set.onAir === 'b' ? 'b' : 'a', tams, srtUri: req.body.srtUri, liveMarginMs: req.body.liveMarginMs, members: cameras.map((c) => ({ streamId: c.flowId, label: c.label, key: c.key })) }, (m) => req.log.info(m));
       // Remember which camera key each running camera has, so the status can say it. A set edited meanwhile is read again.
-      for (let attempt = 0; attempt < 2; attempt++) {
+      let saved = false;
+      for (let attempt = 0; attempt < 2 && !saved; attempt++) {
         const cur = (await load(set._id)) ?? set;
         try {
           await docs.insert({ ...cur, running: { flowId, cameras } });
-          break;
+          saved = true;
         } catch (err) {
           if (!isConflict(err)) throw err;
         }
+      }
+      if (!saved) {
+        // The replay runs; only the camera keys are not stored (a set edited at the same moment twice).
+        req.log.warn({ flowId, set: set._id }, 'replay start: the set changed twice while it was being saved; the running cameras were not stored');
+        return { flowId, cameras, warning: 'The replay is running, but its camera keys could not be saved because the set was changed at the same time. The status will not name them until it is started again.' };
       }
       return { flowId, cameras };
     } catch (err) {

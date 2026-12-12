@@ -420,3 +420,12 @@ describe('goLiveWhenReady', () => {
     expect(commands).toEqual([]);
   });
 });
+
+describe('the sign-in address', () => {
+  it('sends the page on to the Studio, with no API key needed', async () => {
+    const app = await buildServer({ ...base, apiKey: 'secret' }, db);
+    const res = await app.inject('/api/v1/signin');
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe('/');
+  });
+});

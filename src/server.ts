@@ -47,6 +47,10 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
 
   await app.register(healthRoutes, { db });
 
+  // Behind a sign-in gate (OSC puts one in front of /api), a script request cannot follow the redirect to the sign-in page. The Studio sends the
+  // browser here instead: a whole-page visit passes the gate, and this sends it on to the Studio. Outside the key check, and not in the API docs.
+  app.get('/api/v1/signin', { schema: { hide: true } }, async (_req, reply) => reply.redirect('/'));
+
   await app.register(async (v1) => {
     if (config.apiKey) {
       const expected = config.apiKey;

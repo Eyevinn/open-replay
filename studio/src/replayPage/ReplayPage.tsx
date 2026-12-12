@@ -463,9 +463,21 @@ export function ReplayPage({
       {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} run={clipRunNow} stopRun={stopRun} marks={activeMarks} marksTab={marksOn} {...side} />}
     </section>
   )
+  // The Output panel reports the roles: PGM's clip is the one its player holds; without clip players it is the cameras' open clip.
+  const pgmOpen = pgmPlayerId || programPlayer !== null ? (pgmRun ? (allClips.find((c) => c.id === pgmRun.clipId) ?? null) : null) : (viewer.clipping?.open ?? null)
+  // A playlist run is on the screen that was selected when it started; the entry that starts it is on that screen from its first render.
+  const playlistScreen = entryWas.current === null ? screenNow.current : runScreen.current
   const outputPanel = (
     <section className="rp-panel a-ut">
-      <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} />
+      <OutputPanel
+        client={client}
+        view={view}
+        clipping={{ open: pgmOpen }}
+        prv={{ view: players.prv.view, open: prvClipping.open }}
+        runOnAir={playlistScreen === 'pgm'}
+        playlist={output?.playlist ?? null}
+        tab={output?.tab ?? 'clips'}
+      />
     </section>
   )
 

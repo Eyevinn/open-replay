@@ -955,3 +955,72 @@ describe('Take (ADR-0019, one switcher)', () => {
     });
   });
 });
+
+describe('Stop during a start', () => {
+  // A start that would wait a minute for the flow to play: the tests finish in well under that only when Stop cancels it.
+  const slow = { oscAccessToken: 'tok', startTiming: { timeoutMs: 60_000, pollMs: 5 } };
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 500 && !ok(); i++) await new Promise((r) => setTimeout(r, 5)); expect(ok()).toBe(true); };
+
+  it('answers Stop at once while the flow never plays, leaves no flow, and the start answers an error and does not bring the flow back', async () => {
+    const fake = fakeStrom({ neverPlaying: true });
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom: fake.strom, ...slow }));
+    const set = (await create(app)).json();
+    const start = app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
+    await until(() => fake.calls.filter((c) => c.path === '/api/flows' && c.method === 'GET').length >= 2);
+    expect(fake.created).toHaveLength(1);
+
+    const began = Date.now();
+    const stop = await app.inject({ method: 'DELETE', url: `/api/v1/groups/${set.id}/playback` });
+    expect(stop.statusCode).toBe(200);
+    expect(stop.json()).toEqual({ running: false });
+    expect(Date.now() - began).toBeLessThan(5000);
+    expect(fake.created).toHaveLength(0);
+    // Stop first, then delete (the cancelled start may repeat both, so only the first of each is compared).
+    const own = fake.calls.filter((c) => /^\/api\/flows\/flow-1(\/stop)?$/.test(c.path) && c.method !== 'GET').map((c) => `${c.method} ${c.path}`);
+    expect(own.indexOf('POST /api/flows/flow-1/stop')).toBeGreaterThanOrEqual(0);
+    expect(own.indexOf('POST /api/flows/flow-1/stop')).toBeLessThan(own.indexOf('DELETE /api/flows/flow-1'));
+
+    const res = await start;
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error).toMatch(/stopped while it was starting/);
+    expect(Date.now() - began).toBeLessThan(5000);
+    expect(fake.created).toHaveLength(0);
+    expect(fake.calls.filter((c) => c.path === '/api/flows' && c.method === 'POST')).toHaveLength(1);
+    expect(fake.calls.some((c) => c.method === 'PATCH')).toBe(false);
+    expect((await app.inject(`/api/v1/groups/${set.id}/playback`)).json()).toEqual({ running: false });
+  });
+
+  it('leaves no flow when Stop comes before the start has created its flow', async () => {
+    const fake = fakeStrom();
+    const real = fake.strom.request.bind(fake.strom);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    let creating = false;
+    (fake.strom as unknown as { request: typeof fake.strom.request }).request = async (path, init) => {
+      if (path === '/api/flows' && init?.method === 'POST') { creating = true; await gate; }
+      return real(path, init);
+    };
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom: fake.strom, ...slow }));
+    const set = (await create(app)).json();
+    const start = app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
+    await until(() => creating);
+    // The start is creating its flow: Stop finds none, answers, and the start takes the new one down when it sees the cancel.
+    const stop = await app.inject({ method: 'DELETE', url: `/api/v1/groups/${set.id}/playback` });
+    expect(stop.statusCode).toBe(200);
+    release();
+    const res = await start;
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error).toMatch(/stopped while it was starting/);
+    expect(fake.created).toHaveLength(0);
+    expect(fake.calls.some((c) => c.path.endsWith('/start'))).toBe(false);
+  });
+
+  it('does not cancel a start begun after the Stop', async () => {
+    const fake = fakeStrom();
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom: fake.strom, ...slow }));
+    const set = (await create(app)).json();
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/groups/${set.id}/playback` })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } })).statusCode).toBe(200);
+    expect(fake.created).toHaveLength(1);
+  });
+});

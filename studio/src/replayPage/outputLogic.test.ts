@@ -111,4 +111,3 @@ describe('Cued and Playing clip follow the roles (#106)', () => {
     expect(outputState(rolling, null, { now: 'A', next: 'B', onAir: false }, { view: liveView(), open: null })).toEqual({ cued: { text: 'B', amber: false }, playing: '–' })
   })
 })
-

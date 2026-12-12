@@ -53,9 +53,18 @@ export interface MockOptions {
   holdAtEnd?: boolean;
   /** A source Strom cannot switch to: starting an item with it sends `source_failed` and stops the chain. */
   failSource?: string;
+  /** The `exposed_properties` its `builtin.strip_switcher` definition lists; the current ones when absent. Give an older list to play an old Strom. */
+  switcherProperties?: string[];
 }
 
 const MS = 1_000_000n;
+
+/** The properties of `builtin.strip_switcher` a current Strom lists, and those of the build before the two-bus switcher. */
+export const CURRENT_SWITCHER_PROPERTIES = ['num_inputs', 'strip_inputs', 'strip_sets', 'buses', 'audio', 'columns', 'tile_width', 'tile_height', 'strip_framerate', 'pgm_resolution', 'pgm_framerate', 'latency', 'program', 'preview'];
+export const OLD_SWITCHER_PROPERTIES = ['num_inputs', 'strip_inputs', 'columns', 'tile_width', 'tile_height', 'strip_framerate', 'pgm_resolution', 'pgm_framerate', 'latency', 'program'];
+
+/** What Strom's `GET /api/blocks/builtin.strip_switcher` answers: `{ block: { id, exposed_properties: [{ name }] } }`. */
+export const switcherDefinition = (names: string[] = CURRENT_SWITCHER_PROPERTIES) => ({ block: { id: 'builtin.strip_switcher', name: 'Strip Switcher', exposed_properties: names.map((name) => ({ name, label: name })) } });
 
 export class MockStrom {
   readonly commands: Record<string, unknown>[] = [];
@@ -88,6 +97,7 @@ export class MockStrom {
   private readonly features: string[];
   private readonly holdAtEnd: boolean;
   private readonly failSource: string | undefined;
+  private readonly switcherProperties: string[];
   /** The end of the recording, which every group reports as `range.live_edge`. */
   liveEdge = '1800000100000000000';
   private readonly groups = new Map<string, Group>();
@@ -105,6 +115,7 @@ export class MockStrom {
     this.features = opts.features ?? ['source_switch', 'cue_next'];
     this.holdAtEnd = opts.holdAtEnd ?? true;
     this.failSource = opts.failSource;
+    this.switcherProperties = opts.switcherProperties ?? CURRENT_SWITCHER_PROPERTIES;
   }
 
   addGroup(flowId: string, name: string): void {
@@ -188,6 +199,7 @@ export class MockStrom {
       res.end(JSON.stringify(body));
     };
     if (path === '/api/replay') return send(200, { api_version: 2, features: this.features, groups: [...this.groups.values()].map((g) => ({ flow_id: g.flowId, group: g.name })) });
+    if (path === '/api/blocks/builtin.strip_switcher') return send(200, switcherDefinition(this.switcherProperties));
     if (path === '/api/flows') {
       const flows = new Map<string, { id: string; gst_state: string; blocks: unknown[] }>();
       for (const g of this.groups.values()) {

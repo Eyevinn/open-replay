@@ -10,7 +10,7 @@ import { goLiveWhenReady } from '../lib/replay-live.js';
 import { readOnAir, resolveScreen, screenIdOfSide, writeOnAir, type Resolved } from '../lib/roles.js';
 import { limits, busProperty, localInput, onAirOfProgram, readSwitcher, setSwitcher, SW, switcherInput } from '../lib/switcher.js';
 import { cancelStarts, registerStart, serialised, settleSwitcher, START_TIMING, throwIfStopped, waitPlaying, withTimeout, type Timing } from '../lib/take.js';
-import type { StromClient } from '../lib/strom.js';
+import { requireSwitcherDefinition, type StromClient } from '../lib/strom.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
 
@@ -412,7 +412,7 @@ export interface StartRequest {
  * Builds and starts the replay flow of a group, replacing the one that runs (or the two of a replay from before ADR-0019): one flow with two
  * groups, both put on the live edge once ready. Waits until the flow plays, then sets the switcher (program on the group on air's first camera, preview on the other group's, the strip on the group on air)
  * in one call and reads it back. When any step fails the flow is removed: there is no half-started replay.
- * Throws when Strom cannot be reached or refuses; answers the flow id and the status of the PGM screen.
+ * Throws a `StromTooOldError` (before anything is created) when Strom lacks the switcher's properties, and an error when Strom cannot be reached or refuses; answers the flow id and the status of the PGM screen.
  */
 export async function startReplayFlow(services: Services, req: StartRequest, log: (msg: string) => void = () => undefined): Promise<{ flowId: string; status: Playback }> {
   const { strom, oscAccessToken, encoderPreference } = services;
@@ -431,6 +431,9 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
   const id = await serialised(base, async () => {
     // Registered until the work itself ends, also when `serialised` has stopped waiting for it (it cannot be cancelled otherwise).
     try {
+      throwIfStopped(signal);
+      // Before anything is removed or created: a Strom without the two-bus switcher cannot serve PGM and PRV (a `StromTooOldError`).
+      await requireSwitcherDefinition(strom, limits.requestMs);
       throwIfStopped(signal);
       const before = await listFlows(strom);
       const old = new Set([req.groupId, prvGroupOf(req.groupId)].flatMap((gid) => { const f = flowOf(before, gid); return f ? [f.id] : []; }));

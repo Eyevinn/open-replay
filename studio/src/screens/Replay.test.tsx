@@ -51,6 +51,7 @@ import { getOverlayState, resetOverlays } from '../replayPage/overlays/overlaySt
 import { Replay } from './Replay'
 import { resetOwnTake } from '../lib/ownTake'
 import { replayStatus, stopReplay } from '../lib/replayApi'
+import { ApiError } from '../lib/api'
 import { StartRefused, moveStrip, startReplay, takeReplay } from '../lib/replaySetsApi'
 
 class FakeResizeObserver {
@@ -212,6 +213,16 @@ describe('starting a stopped replay', () => {
     expect(await screen.findByText('The replay was not started: a camera failed the check.')).toBeTruthy()
     expect(screen.getByText('The stream has no recording yet.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Start replay' })).toBeTruthy()
+  })
+
+  it('shows the message of a 409 from an old Strom and stays on the start screen, never Running', async () => {
+    const message = 'This Strom cannot run a replay yet: its strip switcher has no buses, strip_sets, audio properties. Update Strom to a build with the two-bus strip switcher (buses, strip_sets, audio). Nothing was started.'
+    vi.mocked(startReplay).mockRejectedValue(new ApiError(message, 409, { error: message }))
+    await chooseAndStart()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(message)
+    expect(screen.getByRole('button', { name: 'Start replay' })).toBeTruthy()
+    expect(screen.queryByText('Connected')).toBeNull()
   })
 })
 

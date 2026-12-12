@@ -325,15 +325,24 @@ export function ReplayPage({
   const screenNow = useRef<'pgm' | 'prv'>('pgm')
   screenNow.current = screens.mode === 'both' && screens.active === 'prv' ? 'prv' : 'pgm'
   const entryWas = useRef<string | null>(null)
+  // Where the run started: the screen selected then, and which group was on air then. Kept as state (not read from a ref in render) so the Output
+  // panel can follow the roles: a Take mid-run moves the group the run is on from PGM to PRV or back (ADR-0019).
+  const onAirNow = take?.onAir ?? 'a'
+  const screenSel: 'pgm' | 'prv' = screens.mode === 'both' && screens.active === 'prv' ? 'prv' : 'pgm'
+  const [runStart, setRunStart] = useState<{ screen: 'pgm' | 'prv'; onAir: 'a' | 'b' } | null>(null)
   useEffect(() => {
     if (entryKey !== null) {
-      if (entryWas.current === null) runScreen.current = screenNow.current
+      if (entryWas.current === null) {
+        runScreen.current = screenNow.current
+        setRunStart({ screen: screenNow.current, onAir: onAirNow })
+      }
       setters.current[runScreen.current](entrySpeedRef.current ?? 1)
     } else if (entryWas.current !== null) {
       setters.current[runScreen.current](1)
+      setRunStart(null)
     }
     entryWas.current = entryKey
-  }, [entryKey])
+  }, [entryKey]) // eslint-disable-line react-hooks/exhaustive-deps
   // A single clip that reaches its end puts the fader back to 100 % (a looping clip does not end).
   const clipEnded = useRef({ pgm: false, prv: false })
   const endedNow = (k: 'pgm' | 'prv') => {
@@ -463,9 +472,24 @@ export function ReplayPage({
       {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} run={clipRunNow} stopRun={stopRun} marks={activeMarks} marksTab={marksOn} {...side} />}
     </section>
   )
+  // The Output panel reports the roles: PGM's clip is the one its player holds; without clip players it is the cameras' open clip.
+  const pgmOpen = pgmPlayerId || programPlayer !== null ? (pgmRun ? (allClips.find((c) => c.id === pgmRun.clipId) ?? null) : null) : (viewer.clipping?.open ?? null)
+  // A playlist run is on the screen that was selected when it started (the entry that starts it is on that screen from its first render, before
+  // the effect has noted it), and it stays on that group: after a Take it is on air only if that group is the program group now.
+  const started = runStart ?? { screen: screenSel, onAir: onAirNow }
+  const runGroup = started.screen === 'pgm' ? started.onAir : started.onAir === 'a' ? 'b' : 'a'
+  const runIsOnAir = runGroup === onAirNow
   const outputPanel = (
     <section className="rp-panel a-ut">
-      <OutputPanel client={client} view={view} clipping={viewer.clipping ?? { open: null }} playlist={output?.playlist ?? null} tab={output?.tab ?? 'clips'} />
+      <OutputPanel
+        client={client}
+        view={view}
+        clipping={{ open: pgmOpen }}
+        prv={{ view: players.prv.view, open: prvClipping.open }}
+        runOnAir={runIsOnAir}
+        playlist={output?.playlist ?? null}
+        tab={output?.tab ?? 'clips'}
+      />
     </section>
   )
 

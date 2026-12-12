@@ -74,3 +74,40 @@ describe('Cued and Playing clip, from state', () => {
     expect(outputState(makeView(), null, { now: 'A', next: 'B' })).toEqual({ cued: { text: 'B', amber: false }, playing: 'A' })
   })
 })
+
+describe('Cued and Playing clip follow the roles (#106)', () => {
+  const clip2 = { id: 'c2', name: 'Heelflip', inT: '2000000000', outT: '5000000000' } as Clip
+  const cued1 = () => makeView({ motion: { cue: cueOf(), speed: 0, live: false, cursor: { at: inst('1000000000'), frame: null } } })
+  const cued2 = () => makeView({ motion: { cue: cueOf('2000000000'), speed: 0, live: false, cursor: { at: inst('2000000000'), frame: null } } })
+  const playing1 = () => makeView({ motion: { cue: cueOf(), speed: 1, live: false, cursor: { at: inst('1500000000'), frame: null } } })
+  const liveView = () => makeView({ motion: { live: true, speed: 1 } })
+  const dash = { text: '–', amber: false }
+
+  it('PRV cue shows in Cued when PGM has none, and PGM wins when both are cued', () => {
+    expect(outputState(liveView(), null, NO_RUN, { view: cued1(), open: clip })).toEqual({ cued: { text: 'Kickflip', amber: true }, playing: '–' })
+    expect(outputState(cued2(), clip2, NO_RUN, { view: cued1(), open: clip }).cued).toEqual({ text: 'Heelflip', amber: true })
+  })
+  it('a clip playing on PRV is in neither cell', () => {
+    expect(outputState(liveView(), null, NO_RUN, { view: playing1(), open: clip })).toEqual({ cued: dash, playing: '–' })
+  })
+  it('a clip playing on PGM is Playing clip; PGM live clears it', () => {
+    expect(outputState(playing1(), clip, NO_RUN, { view: liveView(), open: null }).playing).toBe('Kickflip')
+    expect(outputState(liveView(), clip, NO_RUN, { view: liveView(), open: null }).playing).toBe('–')
+  })
+  it('cue then play on PGM moves the name from Cued to Playing clip', () => {
+    expect(outputState(cued1(), clip, NO_RUN)).toEqual({ cued: { text: 'Kickflip', amber: true }, playing: '–' })
+    expect(outputState(playing1(), clip, NO_RUN)).toEqual({ cued: dash, playing: 'Kickflip' })
+  })
+  it('a Take swaps the roles, and the cells swap with them', () => {
+    const before = outputState(playing1(), clip, NO_RUN, { view: cued2(), open: clip2 })
+    expect(before).toEqual({ cued: { text: 'Heelflip', amber: true }, playing: 'Kickflip' })
+    const after = outputState(cued2(), clip2, NO_RUN, { view: playing1(), open: clip })
+    expect(after).toEqual({ cued: { text: 'Heelflip', amber: true }, playing: '–' })
+  })
+  it('a run on PGM names the entry playing and the next; a run on PRV only the next', () => {
+    expect(outputState(liveView(), null, { now: 'A', next: 'B', onAir: true }, { view: liveView(), open: null })).toEqual({ cued: { text: 'B', amber: false }, playing: '–' })
+    const rolling = makeView({ motion: { live: false, speed: 1 } })
+    expect(outputState(rolling, null, { now: 'A', next: 'B', onAir: true }, { view: liveView(), open: null })).toEqual({ cued: { text: 'B', amber: false }, playing: 'A' })
+    expect(outputState(rolling, null, { now: 'A', next: 'B', onAir: false }, { view: liveView(), open: null })).toEqual({ cued: { text: 'B', amber: false }, playing: '–' })
+  })
+})

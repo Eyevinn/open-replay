@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { ReplayView } from '../lib/replayV3/types'
-import type { EndAction } from '../model'
+import type { Clip, EndAction } from '../model'
 import { actions, useData } from '../state/store'
 import type { ClippingCtl } from './useClipping'
 import type { PlaylistCtl } from './usePlaylistCtl'
@@ -18,12 +18,32 @@ const OPTIONS: [EndAction, string][] = [
 ]
 
 /**
- * The Output panel (#11): what is cued, what plays, what happens at a clip's end and how long a clip runs past Out.
+ * The Output panel (#11), reporting the program (on-air) role (#106): what is cued, what plays, what happens at a clip's end and how long a clip runs past Out.
  * Worked out from Strom's state (`motion.cue`, `live`, `speed`, the cursor), the open clip and the playlist run's `index`.
  * With the Playlist tab showing, or a run going, "At clip end" is the open playlist's own `endAction` (kept on the server and
  * read once when the run starts); otherwise it is the per-browser setting for a single clip.
  */
-export function OutputPanel({ client, view, clipping, playlist = null, tab }: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; clipping: Pick<ClippingCtl, 'open'>; playlist?: PlaylistCtl | null; tab: SideTab }) {
+export function OutputPanel({
+  client,
+  view,
+  clipping,
+  playlist = null,
+  tab,
+  prv = null,
+  runOnAir = true,
+}: {
+  client: Pick<ReplayV3Client, 'send'>
+  /** PGM's player (the program role). */
+  view: ReplayView
+  /** The clip PGM holds. */
+  clipping: Pick<ClippingCtl, 'open'>
+  playlist?: PlaylistCtl | null
+  tab: SideTab
+  /** PRV's player and the clip it holds; Cued falls back to PRV's cue when PGM has none. */
+  prv?: { view: ReplayView; open: Clip | null } | null
+  /** False when the playlist run is on PRV: it is not on air, so Playing clip does not name its entry. */
+  runOnAir?: boolean
+}) {
   const set = useOutputSettings(view.grid.outputFrameNs)
   const { clips } = useData()
   const open = clipping.open
@@ -38,7 +58,7 @@ export function OutputPanel({ client, view, clipping, playlist = null, tab }: { 
   const now = running ? playlist!.now : null
   const len = pl?.items.length ?? 0
   const nextIndex = now === null ? null : now + 1 < len ? now + 1 : pl?.endAction === 'loop' && len > 0 ? 0 : null
-  const state = outputState(view, open, { now: now === null ? null : names(now), next: nextIndex === null ? null : names(nextIndex) })
+  const state = outputState(view, open, { now: now === null ? null : names(now), next: nextIndex === null ? null : names(nextIndex), onAir: runOnAir }, prv)
 
   const end: EndAction = inPlaylist ? (pl!.endAction ?? 'freeze') : set.endAction
 

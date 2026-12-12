@@ -47,27 +47,45 @@ export interface OutputState {
   playing: string
 }
 
-/**
- * What the Cued and Playing clip cells say, from Strom's state and the Studio's own: the open clip, and while a run goes the
- * entry playing and the one after it.
- * - Cued: the open clip when Strom holds a cue at its In, paused and with the playhead within 0.05 s of In (amber). Else the next
- *   entry of a running playlist (normal colour). Else a dash.
- * - Playing clip: the open clip when it is not cued, or the entry the run is playing. A dash when live.
- */
-export function outputState(view: ReplayView, open: Clip | null, run: { now: string | null; next: string | null }): OutputState {
-  const { cue, speed, live, cursor } = view.motion
-  let cued = false
-  if (open && cue && speed === 0) {
-    try {
-      cued = BigInt(cue.in.t) === BigInt(open.inT) && (!cursor || abs(BigInt(cursor.at.t) - BigInt(cue.in.t)) <= CUE_SLACK_NS)
-    } catch {
-      cued = false
-    }
+/** What a screen holds: its player's state and the clip the Studio put on it (null when none). */
+export interface ScreenClip {
+  view: ReplayView
+  open: Clip | null
+}
+
+/** A cue is held at the clip's In: paused, with the playhead within 0.05 s of In. */
+function isCued(view: ReplayView, open: Clip | null): boolean {
+  const { cue, speed, cursor } = view.motion
+  if (!open || !cue || speed !== 0) return false
+  try {
+    return BigInt(cue.in.t) === BigInt(open.inT) && (!cursor || abs(BigInt(cursor.at.t) - BigInt(cue.in.t)) <= CUE_SLACK_NS)
+  } catch {
+    return false
   }
+}
+
+/**
+ * What the Cued and Playing clip cells say, from Strom's state and the Studio's own. The panel reports the program (on-air) role.
+ * - Playing clip: PGM only. The clip PGM holds when it is not cued, or the entry a run on PGM is playing. A dash when PGM is live.
+ *   A clip or a run playing on PRV is not on air, so it shows here as a dash.
+ * - Cued: PGM's cue at In (amber), else PRV's cue at In (amber), else the entry after the one a run is playing (normal colour, whichever
+ *   screen the run is on), else a dash.
+ * `pgm` and `prv` are the roles as they are now, so after a Take the cells follow them. `run.onAir` is false for a run on PRV (default true).
+ */
+export function outputState(
+  view: ReplayView,
+  open: Clip | null,
+  run: { now: string | null; next: string | null; onAir?: boolean },
+  prv: ScreenClip | null = null,
+): OutputState {
   const dash = '–'
+  const pgmCued = isCued(view, open)
+  const prvCued = prv !== null && isCued(prv.view, prv.open)
+  const onAir = run.onAir !== false
+  const cued = pgmCued && open ? { text: open.name, amber: true } : prvCued && prv?.open ? { text: prv.open.name, amber: true } : { text: run.next ?? dash, amber: false }
   return {
-    cued: cued && open ? { text: open.name, amber: true } : { text: run.next ?? dash, amber: false },
-    playing: live === true ? dash : open && !cued ? open.name : (run.now ?? dash),
+    cued,
+    playing: view.motion.live === true ? dash : open && !pgmCued ? open.name : onAir ? (run.now ?? dash) : dash,
   }
 }
 

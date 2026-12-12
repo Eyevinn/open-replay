@@ -18,19 +18,57 @@ export const START_TIMING: Timing = { timeoutMs: 60_000, pollMs: 500 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** What a start answers when a Stop cancelled it. */
+export const STOPPED_WHILE_STARTING = 'The replay was stopped while it was starting.';
+
+/** Throws when `signal` says the start was cancelled (a Stop). */
+export function throwIfStopped(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new Error(STOPPED_WHILE_STARTING);
+}
+
+/** A pause that ends early, with the cancel error, when `signal` aborts. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return sleep(ms) as Promise<void>;
+  return new Promise((resolve, reject) => {
+    const onAbort = () => { clearTimeout(timer); reject(new Error(STOPPED_WHILE_STARTING)); };
+    const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * The starts of each replay that run or wait now. A Stop aborts them (it does not wait in the replay's queue behind them); a start checks its
+ * signal in its wait loops and after it creates the flow, and takes the flow down again when it was cancelled.
+ */
+const starts = new Map<string, Set<AbortController>>();
+export function registerStart(key: string): { signal: AbortSignal; done: () => void } {
+  const controller = new AbortController();
+  const set = starts.get(key) ?? new Set<AbortController>();
+  set.add(controller);
+  starts.set(key, set);
+  return { signal: controller.signal, done: () => { set.delete(controller); if (set.size === 0 && starts.get(key) === set) starts.delete(key); } };
+}
+/** Cancel every start of the replay `key` that has not finished. */
+export function cancelStarts(key: string): void {
+  for (const c of starts.get(key) ?? []) c.abort();
+}
+
 /** Wait until the flow's pipeline is playing. Throws when it is not within the time. A property set before that does not stick (spike, 2026-12-10). */
-export async function waitPlaying(strom: StromClient, flowId: string, timing: Timing = START_TIMING): Promise<void> {
+export async function waitPlaying(strom: StromClient, flowId: string, timing: Timing = START_TIMING, signal?: AbortSignal): Promise<void> {
   const deadline = Date.now() + timing.timeoutMs;
   let last = 'not listed';
   for (;;) {
+    throwIfStopped(signal);
     const r = await strom.request('/api/flows', { timeoutMs: limits.requestMs }).catch(() => null);
+    throwIfStopped(signal);
     const flow = (r?.body['flows'] as { id: string; gst_state?: string }[] | undefined)?.find((f) => f.id === flowId);
     if (flow) {
       last = flow.gst_state ?? 'unknown';
       if (/^playing$/i.test(last)) return;
     }
     if (Date.now() >= deadline) throw new Error(`The replay flow did not reach playing within ${Math.round(timing.timeoutMs / 1000)} s (it is ${last}).`);
-    await sleep(timing.pollMs);
+    await pause(timing.pollMs, signal);
   }
 }
 
@@ -46,15 +84,18 @@ const shows = (state: SwitcherState | null, want: { program: number; preview: nu
  * Set the switcher in one call and read it back, again until it shows what was asked: right after a start the first call may not stick. Throws
  * when it never does within the time.
  */
-export async function settleSwitcher(strom: StromClient, flowId: string, onAir: Side, cameras: number, timing: Timing = START_TIMING): Promise<void> {
+export async function settleSwitcher(strom: StromClient, flowId: string, onAir: Side, cameras: number, timing: Timing = START_TIMING, signal?: AbortSignal): Promise<void> {
   const want = startingSwitcher(onAir, cameras);
   const deadline = Date.now() + timing.timeoutMs;
   let lastError = '';
   for (;;) {
+    throwIfStopped(signal);
     await setSwitcher(strom, flowId, want, limits.requestMs).catch((err: unknown) => { lastError = err instanceof Error ? err.message : String(err); });
-    if (shows(await readSwitcher(strom, flowId, limits.requestMs), want)) return;
+    const now = await readSwitcher(strom, flowId, limits.requestMs);
+    throwIfStopped(signal);
+    if (shows(now, want)) return;
     if (Date.now() >= deadline) throw new Error(`Strom would not set the program, preview and strip of the replay${lastError ? ` (last answer: ${lastError})` : ''}.`);
-    await sleep(timing.pollMs);
+    await pause(timing.pollMs, signal);
   }
 }
 

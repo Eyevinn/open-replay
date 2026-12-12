@@ -55,6 +55,17 @@ describe('the replay screen: cameras and Stop replay', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   })
 
+  it('shows the error when Stop fails or times out, and offers Stop again', async () => {
+    replayStatus.mockResolvedValue(running)
+    stopReplay.mockRejectedValue(new Error('The API did not answer within 40 s.'))
+    render(<GroupDetail id="g1" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop replay' }))
+    fireEvent.click(screen.getByRole('alertdialog').querySelector('button.danger')!)
+    expect(await screen.findByText('The API did not answer within 40 s.')).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Stop replay' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
   it('does not stop when cancelled', async () => {
     replayStatus.mockResolvedValue(running)
     render(<GroupDetail id="g1" />)

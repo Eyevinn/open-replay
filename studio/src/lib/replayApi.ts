@@ -141,7 +141,13 @@ export const replayStatus = async (groupId: string) => {
 /** The ids of the replays running on Strom now, in one call. */
 export const runningReplays = async (): Promise<string[]> => (await api<{ groups: string[] }>('/playback/running')).groups
 
-export const stopReplay = async (groupId: string) => resolve(await api<Playback>(path(groupId), { method: 'DELETE' }))
+/**
+ * How long the Studio waits for a Stop. The API gives up on its own Stop after 30 s (`limits.workMs`), so this is longer and an answer from the API,
+ * an error included, arrives before the Studio gives up.
+ */
+export const STOP_TIMEOUT_MS = 40_000
+
+export const stopReplay = async (groupId: string) => resolve(await api<Playback>(path(groupId), { method: 'DELETE', timeoutMs: STOP_TIMEOUT_MS }))
 
 /**
  * Cut a source of a flow straight to its program: what a camera click does. Address PGM's flow by the replay's id and PRV's by

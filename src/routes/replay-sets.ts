@@ -11,6 +11,7 @@ import type { Services } from '../services.js';
 import { moveStrip, serialised, swapBuses } from '../lib/take.js';
 import { sideOfScreen } from '../lib/roles.js';
 import type { Side } from '../lib/replay-flow.js';
+import { StromTooOldError } from '../lib/strom.js';
 import { cameraCount, flowOf, hasSwitcher, listFlows, startReplayFlow, type StromFlow } from './playback.js';
 
 const error = z.object({ error: z.string() });
@@ -128,13 +129,13 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   r.put('/replay-sets/:id/playback', {
     schema: {
       tags: ['replay-sets'],
-      description: 'Start the replay of a set, replacing one that is running. Without `srtUri` the flow has no SRT output: the program is only on the replay page. The cameras are found and checked first; when any camera fails, nothing is started and the answer is 409 with the report. Takes about 10 seconds to come up.',
+      description: 'Start the replay of a set, replacing one that is running. Without `srtUri` the flow has no SRT output: the program is only on the replay page. The cameras are found and checked first; when any camera fails, nothing is started and the answer is 409 with the report. When Strom lacks the two-bus strip switcher (`buses`, `strip_sets`, `audio`), nothing is started either and the answer is 409 with a message and no report; when the block definition of Strom cannot be read the answer is 502. Takes about 10 seconds to come up.',
       params: idParams,
       body: z.object({
         srtUri: z.string().regex(/^srt:\/\/\S+$/, 'An SRT address, such as srt://127.0.0.1:5031?mode=caller').optional(),
         liveMarginMs: z.number().int().min(0).max(10_000).optional().describe('How far behind the live edge the replay plays, in ms. Without it the backend default (REPLAY_LIVE_MARGIN_MS) is used.'),
       }),
-      response: { 200: z.object({ flowId: z.string(), cameras: z.array(z.object({ key: z.string(), label: z.string(), flowId: z.string() })), warning: z.string().optional() }), 404: error, 409: z.object({ error: z.string(), report: setReport }), 502: error, 503: error },
+      response: { 200: z.object({ flowId: z.string(), cameras: z.array(z.object({ key: z.string(), label: z.string(), flowId: z.string() })), warning: z.string().optional() }), 404: error, 409: z.object({ error: z.string(), report: setReport.optional() }), 502: error, 503: error },
     },
   }, async (req, reply) => {
     if (!strom) return reply.code(503).send({ error: 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to run replays.' });
@@ -172,6 +173,8 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
       }
       return { flowId, cameras };
     } catch (err) {
+      // A Strom that lacks the switcher's properties: nothing was created, and there is no camera report to send.
+      if (err instanceof StromTooOldError) return reply.code(409).send({ error: err.message });
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
   });

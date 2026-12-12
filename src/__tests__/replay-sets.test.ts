@@ -7,6 +7,7 @@ import { checkCameras, checkSet, resolveCameras, STALE_AFTER_MS, type StoreReade
 import type { StromClient } from '../lib/strom.js';
 import type { TamsClient } from '../lib/tams.js';
 import { buildServer } from '../server.js';
+import { switcherDefinition } from './mock-strom.js';
 
 // The real goLiveWhenReady, watched: a test reads the margin it was given.
 vi.mock('../lib/replay-live.js', async (orig) => {
@@ -261,6 +262,10 @@ interface FakeOptions {
   neverPlaying?: boolean;
   /** The switcher starts on program 0, preview 1, strip set 0 whatever it was built with, as if a property set before the flow plays were lost. */
   forgetsBuild?: boolean;
+  /** The properties its `builtin.strip_switcher` lists; the current ones when absent. */
+  switcherProperties?: string[];
+  /** What reading the definition answers instead: a status, or `throw` for a Strom that cannot be reached. */
+  definition?: { status: number } | 'throw';
 }
 
 /** A Strom that records what it is asked, answers a flow list from what was created, keeps the one switcher's values, and reports a moving group so the live call ends at once. */
@@ -278,6 +283,11 @@ function fakeStrom(opts: FakeOptions = {}) {
     request: async (path: string, init?: { method?: string; json?: unknown }) => {
       const method = init?.method ?? 'GET';
       calls.push({ path, method, json: init?.json });
+      if (path === '/api/blocks/builtin.strip_switcher') {
+        if (opts.definition === 'throw') throw new Error('connect ECONNREFUSED');
+        if (opts.definition) return { ok: false, status: opts.definition.status, body: { error: 'x' } };
+        return { ok: true, status: 200, body: switcherDefinition(opts.switcherProperties) };
+      }
       if (path === '/api/flows' && method === 'POST') {
         const id = `flow-${calls.filter((c) => c.path === '/api/flows' && c.method === 'POST').length}`;
         const flow = init!.json as { blocks: { id: string; properties: Record<string, unknown> }[] };
@@ -533,6 +543,53 @@ describe('starting a replay from a set', () => {
     expect(res.statusCode).toBe(409);
     expect(res.json().report).toMatchObject({ ok: false, cameras: [{ key: 'video_in_0', ok: true }, { key: 'video_in_1', ok: false, reason: 'no_footage' }] });
     expect(calls).toEqual([]);
+  });
+
+  describe('a Strom that may be too old for the two-bus switcher', () => {
+    const OLD = ['num_inputs', 'strip_inputs', 'columns', 'program'];
+    const startOn = async (opts: Parameters<typeof fakeStrom>[0]) => {
+      const f = fakeStrom(opts);
+      const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom: f.strom, ...ready }));
+      const set = (await create(app)).json();
+      const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
+      return { ...f, res };
+    };
+
+    it('answers 409 with a message naming what is missing, and creates and removes no flow', async () => {
+      const { res, calls } = await startOn({ switcherProperties: OLD });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().report).toBeUndefined();
+      expect(res.json().error).toMatch(/This Strom cannot run a replay yet.*no buses, strip_sets, audio properties.*Update Strom/);
+      expect(calls.some((c) => c.path === '/api/flows' || c.method === 'DELETE')).toBe(false);
+    });
+
+    it('names only the property that is missing', async () => {
+      const { res } = await startOn({ switcherProperties: ['buses', 'strip_sets', 'program'] });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toMatch(/no audio property/);
+    });
+
+    it('answers 409 when Strom does not know the block at all', async () => {
+      const { res, calls } = await startOn({ definition: { status: 404 } });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toMatch(/no builtin\.strip_switcher block.*Update Strom/);
+      expect(calls.some((c) => c.path === '/api/flows')).toBe(false);
+    });
+
+    it('answers 502, not a pass, when the definition cannot be read, and creates nothing', async () => {
+      for (const definition of [{ status: 500 }, 'throw'] as const) {
+        const { res, calls } = await startOn({ definition });
+        expect(res.statusCode).toBe(502);
+        expect(res.json().error).toMatch(/Could not check what this Strom can do.*Nothing was started/);
+        expect(calls.some((c) => c.path === '/api/flows')).toBe(false);
+      }
+    });
+
+    it('starts as before on a Strom with the current switcher', async () => {
+      const { res, calls } = await startOn({});
+      expect(res.statusCode).toBe(200);
+      expect(calls.findIndex((c) => c.path === '/api/blocks/builtin.strip_switcher')).toBeLessThan(calls.findIndex((c) => c.path === '/api/flows' && c.method === 'POST'));
+    });
   });
 
   it('starts the replay on the resolved cameras, in order, and the status names their keys', async () => {

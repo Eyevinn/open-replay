@@ -84,6 +84,10 @@ export interface Config {
   encoderPreference: 'auto' | 'hardware' | 'software';
   /** How far behind the live edge a replay starts playing, in ms (Strom's `live` command). */
   liveMarginMs?: number;
+  /** The GPU pool this service's replays run on (osc-gpu-usage/v1). GPU metering is on only when it is set. */
+  gpuPool?: string;
+  /** The GPU class reported with the usage; `shared` is the metered class. */
+  gpuClass?: string;
   /** The built Studio this service serves at `/` (ADR-0010): the `public` folder next to `dist`, when it exists. Not a setting: the image puts the Studio there. */
   studioDir?: string;
 }
@@ -100,6 +104,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     }
     // Optional (ADR-0010): behind OSC's proxy the instance is already closed to anyone without a token, and the Studio sends no key. main.ts warns when it is unset.
     const apiKey = optional('API_KEY');
+    const gpuPool = optional('GPU_POOL');
     return {
       port,
       logLevel: optional('LOG_LEVEL') ?? 'info',
@@ -115,6 +120,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       tamsAllowLocal: flag('TAMS_ALLOW_LOCAL', optional('TAMS_ALLOW_LOCAL')),
       encoderPreference: encoderPreference(optional('ENCODER_PREFERENCE')),
       liveMarginMs: liveMargin(optional('REPLAY_LIVE_MARGIN_MS')),
+      ...(gpuPool ? { gpuPool } : {}),
+      gpuClass: optional('GPU_CLASS') ?? 'shared',
       ...(existsSync(PUBLIC_DIR) ? { studioDir: PUBLIC_DIR } : {}),
     };
   } finally {

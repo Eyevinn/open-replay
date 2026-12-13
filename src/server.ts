@@ -3,7 +3,7 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type onRequestAsyncHookHandler } from 'fastify';
 import {
   jsonSchemaTransform, serializerCompiler, validatorCompiler,
 } from 'fastify-type-provider-zod';
@@ -18,6 +18,7 @@ import { playlistPlayRoutes } from './routes/playlist-play.js';
 import { playbackRoutes, STROM_PROXY_PREFIX } from './routes/playback.js';
 import { replayRoutes } from './routes/replays.js';
 import { replaySetRoutes } from './routes/replay-sets.js';
+import { metricsRoutes, usageRoutes } from './routes/usage.js';
 import { streamRoutes } from './routes/streams.js';
 import { tamsConnectionRoutes } from './routes/tams-connections.js';
 import { Connections } from './lib/tams-connections.js';
@@ -32,7 +33,18 @@ function keyMatches(given: string | undefined, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' | 'logLevel'> & { studioDir?: string }, db: Db, services: Services = {}): Promise<FastifyInstance> {
+/** The shared-key check, for every surface that takes the key (`/api/v1` and `/metrics`): Bearer or `X-API-Key`. */
+function keyHook(expected: string): onRequestAsyncHookHandler {
+  return async (req, reply) => {
+    const bearer = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+    const header = req.headers['x-api-key'];
+    if (!keyMatches(bearer, expected) && !keyMatches(typeof header === 'string' ? header : undefined, expected)) {
+      return reply.code(401).send({ error: 'unauthorized' });
+    }
+  };
+}
+
+export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' | 'logLevel'> & Partial<Pick<Config, 'gpuPool' | 'gpuClass'>> & { studioDir?: string }, db: Db, services: Services = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: config.logLevel } });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
@@ -47,17 +59,16 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
 
   await app.register(healthRoutes, { db });
 
+  const gpu = { gpuPool: config.gpuPool, gpuClass: config.gpuClass ?? 'shared' };
+
+  // /metrics is a top-level path, outside the /api/v1 hook, so it takes the same key check here (else it would be served anonymously).
+  await app.register(async (m) => {
+    if (config.apiKey) m.addHook('onRequest', keyHook(config.apiKey));
+    await m.register(metricsRoutes, { db, gpu });
+  });
+
   await app.register(async (v1) => {
-    if (config.apiKey) {
-      const expected = config.apiKey;
-      v1.addHook('onRequest', async (req, reply) => {
-        const bearer = req.headers.authorization?.replace(/^Bearer\s+/i, '');
-        const header = req.headers['x-api-key'];
-        if (!keyMatches(bearer, expected) && !keyMatches(typeof header === 'string' ? header : undefined, expected)) {
-          return reply.code(401).send({ error: 'unauthorized' });
-        }
-      });
-    }
+    if (config.apiKey) v1.addHook('onRequest', keyHook(config.apiKey));
     await v1.register(configRoutes, { services });
     await v1.register(replayRoutes, { db });
     // One set of playlist runs per API: the library (edits reach a run), the play routes and the playback routes (a stopped replay ends its runs) share it.
@@ -69,6 +80,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     await v1.register(replaySetRoutes, { db, services, connections });
     await v1.register(playbackRoutes, { services, db });
     await v1.register(meterRoutes, { services });
+    await v1.register(usageRoutes, { db, gpu });
     await v1.register(playlistPlayRoutes, { db, services, connections, runs });
     // Strom for the browser: the operator screen's WebSocket and WHEP video go through here, so the key stays on this side.
     if (services.strom) {

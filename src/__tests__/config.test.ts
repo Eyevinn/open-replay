@@ -74,3 +74,12 @@ describe('serving the Studio', () => {
     expect((await app.inject('/')).statusCode).toBe(404);
   });
 });
+
+describe('GPU metering settings', () => {
+  it('is off without GPU_POOL, and the class defaults to shared', () => {
+    const c = loadConfig(env());
+    expect(c.gpuPool).toBeUndefined();
+    expect(c.gpuClass).toBe('shared');
+    expect(loadConfig(env({ GPU_POOL: 'fra-1', GPU_CLASS: 'dedicated' }))).toMatchObject({ gpuPool: 'fra-1', gpuClass: 'dedicated' });
+  });
+});

@@ -59,9 +59,12 @@ export async function readBuckets(db: Db): Promise<GpuHourDoc[]> {
   return [...out.values()].filter((d) => d.type === 'gpu-hour' && parseInstant(d.hour) !== undefined && typeof d.resource === 'string');
 }
 
-/** The usage response: closed hours only (`hour + 1h <= settledThrough`), after `since` when given. */
-export function buildUsage(buckets: readonly GpuHourDoc[], now: number, since?: number) {
-  const settled = hourStart(now);
+/**
+ * The usage response: closed hours only (`hour + 1h <= settledThrough`), after `since` when given.
+ * `settledCap`: the meter's own horizon (the hour of its last complete look); an hour it has not finished is not reported even when it has ended.
+ */
+export function buildUsage(buckets: readonly GpuHourDoc[], now: number, since?: number, settledCap?: number) {
+  const settled = settledCap === undefined ? hourStart(now) : Math.min(hourStart(now), settledCap);
   const hours: GpuHourRow[] = buckets
     .filter((b) => {
       const h = parseInstant(b.hour)!;

@@ -2,11 +2,14 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
+import type { GpuMeter } from '../lib/gpu-meter.js';
 import { buildMetrics, buildUsage, emptyUsage, parseInstant, readBuckets, type GpuSettings } from '../lib/gpu-usage.js';
 
 interface Opts {
   db: Db;
   gpu: GpuSettings;
+  /** Present when metering is on: its live seconds and active count go to `/metrics`, its horizon caps the usage report. */
+  meter?: GpuMeter;
 }
 
 const error = z.object({ error: z.string() });
@@ -39,7 +42,7 @@ export async function usageRoutes(app: FastifyInstance, opts: Opts) {
     const now = Date.now();
     if (opts.gpu.gpuPool === undefined) return emptyUsage(now);
     try {
-      return buildUsage(await readBuckets(opts.db), now, since);
+      return buildUsage(await readBuckets(opts.db), now, since, opts.meter ? (opts.meter.settledThrough() ?? 0) : undefined);
     } catch (err) {
       req.log.error(err);
       return reply.code(503).send({ error: unavailable(err) });
@@ -60,6 +63,6 @@ export async function metricsRoutes(app: FastifyInstance, opts: Opts) {
         return reply.code(503).type('text/plain').send(unavailable(err));
       }
     }
-    return reply.type('text/plain; version=0.0.4; charset=utf-8').send(buildMetrics(buckets, opts.gpu));
+    return reply.type('text/plain; version=0.0.4; charset=utf-8').send(buildMetrics(buckets, opts.gpu, { liveSeconds: opts.meter?.liveSeconds(), active: opts.meter?.active() }));
   });
 }

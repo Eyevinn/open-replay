@@ -137,8 +137,7 @@ describe('the GPU meter', () => {
     const app = await serve(db, meter);
     clock('10:59:40');
     await meter.tick();
-    clock('11:00:05'); // the hour has ended; the meter has not yet finished it
-    expect((await app.inject('/api/v1/usage/gpu')).json().hours).toEqual([]);
+    clock('11:00:05');
     await meter.tick();
     clock('11:00:20');
     await meter.tick();
@@ -211,7 +210,7 @@ describe('the GPU meter', () => {
     expect(buckets(map)).toEqual({ [`s1@${HOUR('10')}`]: 40 });
     // A persisted run older than the enablement is clamped to it.
     const other = fakeDb();
-    other.map.set('gpu-meter-state', { _id: 'gpu-meter-state', _rev: '1-x', type: 'gpu-meter-state', enabledAt: '2026-10-13T10:30:00.000Z', tickedAt: '2026-10-13T10:30:00.000Z', running: { s1: { flowId: 'f-s1', countedUntil: '2026-10-13T08:00:00.000Z' } } });
+    other.map.set('gpu-meter-state', { _id: 'gpu-meter-state', _rev: '1-x', type: 'gpu-meter-state', enabledAt: '2026-10-13T10:30:00.000Z', running: { s1: { flowId: 'f-s1', countedUntil: '2026-10-13T08:00:00.000Z' } } });
     clock('10:31:00');
     await meterOn(other.db).tick();
     expect(buckets(other.map)).toEqual({ [`s1@${HOUR('10')}`]: 60 });
@@ -355,17 +354,42 @@ describe('the GPU meter', () => {
     expect(buckets(map)).toEqual({ [`s1@${HOUR('10')}`]: 45 });
   });
 
-  it('does not move its horizon while a write fails', async () => {
-    const { db, state } = fakeDb();
+  it('reports settledThrough as the top of the current UTC hour while a replay is playing', async () => {
+    const { db } = fakeDb();
     replay('s1');
     const meter = meterOn(db);
+    const app = await serve(db, meter);
     clock('10:10:00');
     await meter.tick();
-    const horizon = meter.settledThrough();
-    state.failHours = true;
-    clock('11:10:00');
+    clock('10:40:00');
     await meter.tick();
-    expect(meter.settledThrough()).toBe(horizon);
+    const body = (await app.inject('/api/v1/usage/gpu')).json();
+    expect(body.settledThrough).toBe(HOUR('10'));
+    expect(body.hours).toEqual([]);
+  });
+
+  it('settles the closed hour at a look aligned to the top of the hour', async () => {
+    const { db, map } = fakeDb();
+    replay('s1');
+    const meter = meterOn(db, { intervalMs: 3_600_000 * 24 });
+    // Capture the timers the meter sets; the clock is injected, so nothing waits.
+    const timers: { fn: () => void; ms: number }[] = [];
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      timers.push({ fn, ms: ms ?? 0 });
+      return { unref: () => undefined, hasRef: () => false } as unknown as NodeJS.Timeout;
+    }) as never);
+    clock('10:59:30');
+    await meter.start();
+    spy.mockRestore();
+    // 30 s to the boundary, plus the moment after it.
+    expect(timers.map((t) => t.ms)).toEqual([31_000]);
+    clock('11:00:01');
+    timers[0]!.fn();
+    await meter.stop();
+    expect(buckets(map)).toEqual({ [`s1@${HOUR('10')}`]: 30, [`s1@${HOUR('11')}`]: 1 });
+    const app = await serve(db, undefined);
+    const body = (await app.inject('/api/v1/usage/gpu')).json();
+    expect(body.hours.map((h: { hour: string; seconds: number }) => [h.hour, h.seconds])).toEqual([[HOUR('10'), 30]]);
   });
 
   it('keeps its timer from holding the process, and clears it when the app closes', async () => {
@@ -375,7 +399,9 @@ describe('the GPU meter', () => {
     await meter.start();
     const timer = (meter as unknown as { timer: NodeJS.Timeout }).timer;
     expect(timer.hasRef()).toBe(false);
+    expect((meter as unknown as { boundaryTimer: NodeJS.Timeout }).boundaryTimer.hasRef()).toBe(false);
     await app.close();
     expect((meter as unknown as { timer?: NodeJS.Timeout }).timer).toBeUndefined();
+    expect((meter as unknown as { boundaryTimer?: NodeJS.Timeout }).boundaryTimer).toBeUndefined();
   });
 });

@@ -8,6 +8,8 @@ import type { StromClient } from './strom.js';
 export const METER_INTERVAL_MS = 15_000;
 
 const HOUR_MS = 3_600_000;
+/** The look at each top of the hour comes this long after it, so the hour has ended by the meter's clock. */
+const BOUNDARY_LOOK_DELAY_MS = 1000;
 const SECOND_MS = 1000;
 /** The one document the meter keeps its own state in. */
 const STATE_ID = 'gpu-meter-state';
@@ -29,8 +31,6 @@ export interface GpuMeterStateDoc {
   type: 'gpu-meter-state';
   /** When metering was first enabled here (ISO). Nothing before it is ever counted. Written once. */
   enabledAt: string;
-  /** The last look at Strom that settled everything it had to (ISO). Hours that end by then are final. */
-  tickedAt: string;
   /** The replays counted now: set id -> flow and the instant counted up to (ISO). */
   running: Record<string, { flowId: string; countedUntil: string }>;
 }
@@ -82,7 +82,7 @@ export class GpuMeter {
   private readonly clock: () => number;
   private readonly intervalMs: number;
   private enabledAt = 0;
-  private tickedAt: number | undefined;
+  private boundaryTimer: NodeJS.Timeout | undefined;
   private rev: string | undefined;
   private loaded = false;
   private queue: Promise<unknown> = Promise.resolve();
@@ -105,18 +105,32 @@ export class GpuMeter {
     return this.clock();
   }
 
-  /** Looks once now, then every interval. The timer does not keep the process alive. */
+  /** Looks once now, then every interval and a moment after each top of the hour. The timers do not keep the process alive. */
   async start(): Promise<void> {
     if (this.timer) return;
     this.timer = setInterval(() => void this.tick(), this.intervalMs);
     this.timer.unref();
+    this.scheduleBoundaryLook();
     await this.tick();
   }
 
-  /** Stops the timer and waits for the work in hand. */
+  /** A look just after the next top of the hour (by the meter's clock), so the hour that closed is settled moments after it closes. */
+  private scheduleBoundaryLook(): void {
+    const now = this.clock();
+    const delay = hourStart(now) + HOUR_MS - now + BOUNDARY_LOOK_DELAY_MS;
+    this.boundaryTimer = setTimeout(() => {
+      void this.tick();
+      if (this.timer) this.scheduleBoundaryLook();
+    }, delay);
+    this.boundaryTimer.unref();
+  }
+
+  /** Stops the timers and waits for the work in hand. */
   async stop(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
+    if (this.boundaryTimer) clearTimeout(this.boundaryTimer);
     this.timer = undefined;
+    this.boundaryTimer = undefined;
     await this.queue;
   }
 
@@ -135,14 +149,6 @@ export class GpuMeter {
   /** How many replays are counted now. */
   active(): number {
     return [...this.runs.values()].filter((r) => r.endAt === undefined).length;
-  }
-
-  /**
-   * The start of the hour up to which every bucket is final: the hour of the last complete look. `undefined` before the state is read.
-   * The usage report lists no hour that ends after it, so a bucket is not written once it has been reported.
-   */
-  settledThrough(): number | undefined {
-    return this.tickedAt === undefined ? undefined : hourStart(this.tickedAt);
   }
 
   /** Looks at Strom's flow list: counts what plays, settles what stopped or vanished. Never throws. */
@@ -175,7 +181,7 @@ export class GpuMeter {
       }
       // A replay seen playing for the first time counts from now: nothing before it was seen.
       for (const [set, flowId] of playing) if (!this.runs.has(set)) this.runs.set(set, { flowId, countedUntil: Math.max(at, this.enabledAt) });
-      if (ok && (await this.save(at))) this.tickedAt = at;
+      if (ok) await this.save();
     });
   }
 
@@ -234,13 +240,11 @@ export class GpuMeter {
       }
       const now = wholeSecond(this.clock());
       if (!doc) {
-        doc = { _id: STATE_ID, type: 'gpu-meter-state', enabledAt: new Date(now).toISOString(), tickedAt: new Date(now).toISOString(), running: {} };
+        doc = { _id: STATE_ID, type: 'gpu-meter-state', enabledAt: new Date(now).toISOString(), running: {} };
         this.rev = (await this.docs.insert(doc)).rev;
       } else this.rev = doc._rev;
       const enabledAt = Date.parse(doc.enabledAt);
       this.enabledAt = Number.isFinite(enabledAt) ? enabledAt : now;
-      const ticked = Date.parse(doc.tickedAt);
-      this.tickedAt = Number.isFinite(ticked) ? ticked : this.enabledAt;
       for (const [set, r] of Object.entries(doc.running ?? {})) {
         const t = Date.parse(r.countedUntil);
         // Never before the enablement: time from before metering was on is not counted.
@@ -254,15 +258,14 @@ export class GpuMeter {
     }
   }
 
-  /** Writes the state. `tickedAt` moves only on a complete look (`complete`). False when it could not be written. */
-  private async save(complete?: number): Promise<boolean> {
+  /** Writes the state. False when it could not be written. */
+  private async save(): Promise<boolean> {
     const running: GpuMeterStateDoc['running'] = {};
     for (const [set, r] of this.runs) running[set] = { flowId: r.flowId, countedUntil: new Date(r.countedUntil).toISOString() };
     const doc: GpuMeterStateDoc = {
       _id: STATE_ID,
       type: 'gpu-meter-state',
       enabledAt: new Date(this.enabledAt).toISOString(),
-      tickedAt: new Date(complete ?? this.tickedAt ?? this.enabledAt).toISOString(),
       running,
       ...(this.rev ? { _rev: this.rev } : {}),
     };

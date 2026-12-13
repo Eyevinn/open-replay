@@ -8,7 +8,7 @@ import { buildMetrics, buildUsage, emptyUsage, parseInstant, readBuckets, type G
 interface Opts {
   db: Db;
   gpu: GpuSettings;
-  /** Present when metering is on: its live seconds and active count go to `/metrics`, its horizon caps the usage report. */
+  /** Present when metering is on: its live seconds and active count go to `/metrics`. */
   meter?: GpuMeter;
 }
 
@@ -42,7 +42,7 @@ export async function usageRoutes(app: FastifyInstance, opts: Opts) {
     const now = Date.now();
     if (opts.gpu.gpuPool === undefined) return emptyUsage(now);
     try {
-      return buildUsage(await readBuckets(opts.db), now, since, opts.meter ? (opts.meter.settledThrough() ?? 0) : undefined);
+      return buildUsage(await readBuckets(opts.db), now, since);
     } catch (err) {
       req.log.error(err);
       return reply.code(503).send({ error: unavailable(err) });

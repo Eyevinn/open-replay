@@ -156,6 +156,7 @@ describe('the GPU meter', () => {
     await meter.tick();
     clock('10:10:45');
     expect((await app.inject({ method: 'DELETE', url: '/api/v1/groups/s1/playback' })).statusCode).toBe(200);
+    await meter.idle();
     expect(buckets(map)).toEqual({ [`s1@${HOUR('10')}`]: 45 });
     expect(meter.active()).toBe(0);
     clock('10:20:00');
@@ -282,11 +283,13 @@ describe('the GPU meter', () => {
     await start();
     clock('10:20:00');
     await app.inject({ method: 'DELETE', url: '/api/v1/groups/s1/playback' });
+    await meter.idle();
     expect(buckets(map)).toEqual({ [`s1@${HOUR('10')}`]: 1200 });
     clock('10:30:00');
     await start();
     clock('10:40:00');
     await app.inject({ method: 'DELETE', url: '/api/v1/groups/s1/playback' });
+    await meter.idle();
     expect(buckets(map)).toEqual({ [`s1@${HOUR('10')}`]: 1800 });
     // The bucket never leaves 0..3600, whatever is added to it.
     clock('10:59:59');
@@ -306,11 +309,13 @@ describe('the GPU meter', () => {
     const first = await start();
     clock('10:10:00');
     const second = await start();
+    await meter.idle();
     expect(second.flowId).not.toBe(first.flowId);
     expect(buckets(map)).toEqual({ [`s1@${HOUR('10')}`]: 600 });
     expect(meter.active()).toBe(1);
     clock('10:15:00');
     await app.inject({ method: 'DELETE', url: '/api/v1/groups/s1/playback' });
+    await meter.idle();
     expect(buckets(map)).toEqual({ [`s1@${HOUR('10')}`]: 900 });
   });
 
@@ -329,11 +334,41 @@ describe('the GPU meter', () => {
     }) as StromClient['request'];
     const services = { strom, tams: noTams, gpuMeter: meter, startTiming: { timeoutMs: 60, pollMs: 2 } } as never;
     clock('10:00:00');
+    await meter.tick(); // the first look reads the state, which fixes the enablement time before the clock moves
     await expect(startReplayFlow(services, { groupId: 's1', name: 'Cup', tams: noTams, onAir: 'b', members: [{ streamId: 'cam-1', label: 'A' }] })).rejects.toThrow();
+    await meter.idle();
     // Counted from the moment the flow was seen playing to the moment it was taken down, and no further.
     expect(now).toBeGreaterThan(at('10:00:00'));
     expect(buckets(map)).toEqual({ [`s1@${HOUR('10')}`]: (now - at('10:00:00')) / 1000 });
     expect(meter.active()).toBe(0);
+  });
+
+  it.each([
+    ['never answers', true],
+    ['throws', false],
+  ])('does not make a stop or a start wait for a store that %s', async (_name, hangsAtFirst) => {
+    let hangs = hangsAtFirst;
+    const { db } = fakeDb();
+    const docs = (db as unknown as { docs: Record<string, unknown> }).docs;
+    const hung: ((e: Error) => void)[] = [];
+    const broken = () => new Promise<never>((_ok, no) => { if (hangs) hung.push(no); else no(new Error('couch down')); });
+    for (const k of ['insert', 'get', 'find']) docs[k] = broken;
+    const logs: string[] = [];
+    const meter = meterOn(db, { log: (m) => logs.push(m) });
+    const services = { strom, tams: noTams, gpuMeter: meter, startTiming: { timeoutMs: 300, pollMs: 2 } } as never;
+    const app = await serve(db, meter);
+    const started = await Promise.race([startReplayFlow(services, { groupId: 's1', name: 'Cup', tams: noTams, members: [{ streamId: 'cam-1', label: 'A' }] }), new Promise((r) => setTimeout(() => r('slow'), 1000))]);
+    expect(started).not.toBe('slow');
+    // A start that replaces the running replay is not held either.
+    const again = await Promise.race([startReplayFlow(services, { groupId: 's1', name: 'Cup', tams: noTams, members: [{ streamId: 'cam-1', label: 'A' }] }), new Promise((r) => setTimeout(() => r('slow'), 1000))]);
+    expect(again).not.toBe('slow');
+    const res = await Promise.race([app.inject({ method: 'DELETE', url: '/api/v1/groups/s1/playback' }), new Promise((r) => setTimeout(() => r('slow'), 1000))]);
+    expect(res).not.toBe('slow');
+    expect((res as { statusCode: number }).statusCode).toBe(200);
+    // Let the hung calls end and fail the rest at once, so that closing the app (which waits for the meter) does not.
+    hangs = false;
+    for (const no of hung) no(new Error('released'));
+    await meter.idle();
   });
 
   it('retries the final seconds of a stop whose write failed', async () => {

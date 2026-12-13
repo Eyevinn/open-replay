@@ -97,7 +97,11 @@ export class GpuMeter {
     return this.opts.db.docs as unknown as DocumentScope<GpuHourDoc | GpuMeterStateDoc>;
   }
   private log(message: string) {
-    this.opts.log?.(message);
+    try {
+      this.opts.log?.(message);
+    } catch {
+      // A failing logger must not turn the meter's promises into rejections: callers do not await them.
+    }
   }
 
   /** The meter's clock, so a stop path can take the instant before it acts. */
@@ -123,6 +127,11 @@ export class GpuMeter {
       if (this.timer) this.scheduleBoundaryLook();
     }, delay);
     this.boundaryTimer.unref();
+  }
+
+  /** Resolves when the work queued so far is done. Never rejects. */
+  idle(): Promise<void> {
+    return this.queue.then(() => undefined);
   }
 
   /** Stops the timers and waits for the work in hand. */

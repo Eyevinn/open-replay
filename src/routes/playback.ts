@@ -355,8 +355,8 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
         const flows = await listFlows(strom);
         const ids = new Set([base, prvGroupOf(base)].flatMap((id) => { const f = flowOf(flows, id); return f ? [f.id] : []; }));
         for (const id of ids) await removeFlow(strom, id);
-        // The final partial hour is settled at the moment of the stop.
-        await meter?.stopped(base, stoppedAt);
+        // The final partial hour is settled at the moment of the stop. Not awaited: the meter's queue keeps the order and never throws, and a slow store must not slow or fail a stop.
+        void meter?.stopped(base, stoppedAt);
         await runnersOf(opts.services).clearReplay(base);
       })(), limits.workMs, 'Stopping the replay');
       return { running: false as const };
@@ -448,7 +448,7 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
         removing = true;
         const replacedAt = meter?.now();
         for (const oldId of old) { await removeFlow(strom, oldId); throwIfStopped(signal); }
-        if (old.size > 0) await meter?.stopped(base, replacedAt);
+        if (old.size > 0) void meter?.stopped(base, replacedAt);
         // A runner of the old flow is dead: it must not go on saying `running`.
         await runnersOf(services).clearReplay(base);
         const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: limits.requestMs });
@@ -463,7 +463,7 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
         // A property set on a block right after the start does not stick: wait for the pipeline to play, then set the switcher and read it back.
         await waitPlaying(strom, newId, timing, signal);
         // The start path has seen the flow playing: counting starts here.
-        await meter?.started(base, newId);
+        void meter?.started(base, newId);
         await settleSwitcher(strom, newId, onAir, req.members.length, timing, signal);
         throwIfStopped(signal);
         return newId;
@@ -472,7 +472,7 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
         if (newId) {
           const failedAt = meter?.now();
           await removeFlow(strom, newId).catch(() => undefined);
-          await meter?.stopped(base, failedAt);
+          void meter?.stopped(base, failedAt);
         }
         const msg = err instanceof Error ? err.message : String(err);
         throw new Error(removing && old.size > 0 ? `${msg} The previous replay had already been removed, so none is running now.` : msg);

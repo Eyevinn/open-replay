@@ -44,3 +44,25 @@ export function isNotFound(err: unknown): boolean {
 export function isConflict(err: unknown): boolean {
   return (err as { statusCode?: number }).statusCode === 409;
 }
+
+/**
+ * One closed-or-open hour of GPU time for one resource (osc-gpu-usage/v1). Its own document, not part of a replay set,
+ * so it outlives a deleted set. The accrual (#71) writes it; the usage routes read it.
+ */
+export interface GpuHourDoc {
+  /** `gpu-hour:<hour>:<resource>`: one per (hour, resource). */
+  _id: string;
+  _rev?: string;
+  type: 'gpu-hour';
+  /** ISO 8601 UTC, the top of the hour. */
+  hour: string;
+  resource: string;
+  gpuPool: string;
+  gpuClass: string;
+  /** Integer, 0 to 3600. */
+  seconds: number;
+}
+
+export function gpuHourId(hour: string, resource: string): string {
+  return `gpu-hour:${hour}:${resource}`;
+}

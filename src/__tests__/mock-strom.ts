@@ -80,6 +80,12 @@ export class MockStrom {
   swGets = 0;
   /** What the flow list reports as `gst_state`; set to `Paused` to see a flow that is not playing. */
   flowState = 'Playing';
+  /** Every request, as `METHOD path`, in order. */
+  readonly requests: string[] = [];
+  /** A flow's own `gst_state`, which wins over `flowState`. */
+  readonly flowStates = new Map<string, string>();
+  /** The flows `POST /api/flows` created, as `flow-<n>`. */
+  private created = 0;
   /** The `num_inputs` the flow list reports for `sw`: with one camera per group, 2*1+2. */
   swInputs = 4;
   /** Refuse the next PATCH of `sw` (a status code), once. */
@@ -120,6 +126,17 @@ export class MockStrom {
 
   addGroup(flowId: string, name: string): void {
     this.groups.set(`${flowId}/${name}`, { flowId, name, current: null, playing: false, cursor: 0n, since: 0, live: false, queue: [], seq: 0, sockets: new Set() });
+  }
+
+  /** Take a flow away, as a stop through the proxy or a Strom restart does. */
+  removeFlow(flowId: string): void {
+    for (const [k, g] of this.groups) {
+      if (g.flowId !== flowId) continue;
+      if (g.timer) clearTimeout(g.timer);
+      for (const s of g.sockets) s.terminate();
+      this.groups.delete(k);
+    }
+    this.flowStates.delete(flowId);
   }
 
   async listen(port = 0): Promise<string> {
@@ -194,16 +211,17 @@ export class MockStrom {
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = new URL(req.url ?? '/', 'http://x').pathname;
+    this.requests.push(`${req.method} ${path}`);
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     };
     if (path === '/api/replay') return send(200, { api_version: 2, features: this.features, groups: [...this.groups.values()].map((g) => ({ flow_id: g.flowId, group: g.name })) });
     if (path === '/api/blocks/builtin.strip_switcher') return send(200, switcherDefinition(this.switcherProperties));
-    if (path === '/api/flows') {
+    if (path === '/api/flows' && req.method !== 'POST') {
       const flows = new Map<string, { id: string; gst_state: string; blocks: unknown[] }>();
       for (const g of this.groups.values()) {
-        const f = flows.get(g.flowId) ?? { id: g.flowId, gst_state: this.flowState, blocks: [] as unknown[] };
+        const f = flows.get(g.flowId) ?? { id: g.flowId, gst_state: this.flowStates.get(g.flowId) ?? this.flowState, blocks: [] as unknown[] };
         // A flow is one flow with two groups (ADR-0019): group `studio-x` is a, `studio-x-prv` is b, and each has `-a` appended for its clip player.
         const clip = /-a$/.test(g.name);
         const side = /-prv(-a)?$/.test(g.name) ? 'b' : 'a';
@@ -219,6 +237,22 @@ export class MockStrom {
         flows.set(g.flowId, f);
       }
       return send(200, { flows: [...flows.values()] });
+    }
+    // Flow life cycle: create (one group per block that has a `group`), start and stop answer 200, delete removes the flow.
+    if (path === '/api/flows' && req.method === 'POST') {
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      const id = `flow-${++this.created}`;
+      for (const b of (JSON.parse(text) as { blocks?: { properties?: Record<string, unknown> }[] }).blocks ?? []) {
+        const group = b.properties?.['group'];
+        if (typeof group === 'string') this.addGroup(id, group);
+      }
+      return send(200, { flow: { id } });
+    }
+    const life = /^\/api\/flows\/([^/]+)(\/start|\/stop)?$/.exec(path);
+    if (life) {
+      if (req.method === 'DELETE') this.removeFlow(life[1]!);
+      return send(200, {});
     }
     const sw = /^\/api\/flows\/[^/]+\/blocks\/sw\/(properties|strip-layout)$/.exec(path);
     if (sw) {

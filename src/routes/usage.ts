@@ -2,11 +2,14 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
+import type { GpuMeter } from '../lib/gpu-meter.js';
 import { buildMetrics, buildUsage, emptyUsage, parseInstant, readBuckets, type GpuSettings } from '../lib/gpu-usage.js';
 
 interface Opts {
   db: Db;
   gpu: GpuSettings;
+  /** Present when metering is on: its live seconds and active count go to `/metrics`. */
+  meter?: GpuMeter;
 }
 
 const error = z.object({ error: z.string() });
@@ -60,6 +63,6 @@ export async function metricsRoutes(app: FastifyInstance, opts: Opts) {
         return reply.code(503).type('text/plain').send(unavailable(err));
       }
     }
-    return reply.type('text/plain; version=0.0.4; charset=utf-8').send(buildMetrics(buckets, opts.gpu));
+    return reply.type('text/plain; version=0.0.4; charset=utf-8').send(buildMetrics(buckets, opts.gpu, { liveSeconds: opts.meter?.liveSeconds(), active: opts.meter?.active() }));
   });
 }

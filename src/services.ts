@@ -1,4 +1,5 @@
 import type { Config } from './config.js';
+import type { GpuMeter } from './lib/gpu-meter.js';
 import { StromClient } from './lib/strom.js';
 import { StromEvents } from './lib/strom-events.js';
 import { DEFAULT_SERVICE_ID } from './lib/tams-connections.js';
@@ -14,6 +15,8 @@ export interface Services {
   oscAccessToken?: string;
   /** A TAMS connection may be a local gateway (`TAMS_ALLOW_LOCAL=true`). Off when absent. */
   allowLocalGateways?: boolean;
+  /** The GPU meter (#71), present only when `GPU_POOL` is set. The stop and start paths tell it; the usage routes read it. */
+  gpuMeter?: GpuMeter;
   /** Encoder preference written into replay flows. */
   encoderPreference?: 'auto' | 'hardware' | 'software';
   /** How far behind the live edge a started replay plays, in ms. */

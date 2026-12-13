@@ -349,10 +349,14 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
       // Not in the replay's queue: a start may hold it for minutes. A start that is running is cancelled (it takes down a flow it creates after
       // this) and the flows that are there now are removed here, stop first and then delete. The playlist runs on the replay's players end with it.
       cancelStarts(base);
+      const meter = opts.services.gpuMeter;
+      const stoppedAt = meter?.now();
       await withTimeout((async () => {
         const flows = await listFlows(strom);
         const ids = new Set([base, prvGroupOf(base)].flatMap((id) => { const f = flowOf(flows, id); return f ? [f.id] : []; }));
         for (const id of ids) await removeFlow(strom, id);
+        // The final partial hour is settled at the moment of the stop. Not awaited: the meter's queue keeps the order and never throws, and a slow store must not slow or fail a stop.
+        void meter?.stopped(base, stoppedAt);
         await runnersOf(opts.services).clearReplay(base);
       })(), limits.workMs, 'Stopping the replay');
       return { running: false as const };
@@ -422,6 +426,7 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
   const onAir = req.onAir ?? 'a';
   const timing = req.timing ?? services.startTiming ?? START_TIMING;
   const base = baseGroupOf(req.groupId);
+  const meter = services.gpuMeter;
   // The new flow is built first, so a mistake in the request costs nothing; the old one is removed only right before the new one is created.
   const flow = buildReplayFlow({ groupId: req.groupId, name: req.name, members: req.members, onAir, ...(liveMarginMs !== undefined ? { liveMarginMs } : {}), ...(req.srtUri ? { srtUri: req.srtUri } : {}) }, tams, encoderPreference);
   // One at a time with a Take and a strip move of the same replay, and every call to Strom bounded. The work may run as long as the start may wait.
@@ -441,7 +446,9 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
       let newId: string | undefined;
       try {
         removing = true;
+        const replacedAt = meter?.now();
         for (const oldId of old) { await removeFlow(strom, oldId); throwIfStopped(signal); }
+        if (old.size > 0) void meter?.stopped(base, replacedAt);
         // A runner of the old flow is dead: it must not go on saying `running`.
         await runnersOf(services).clearReplay(base);
         const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: limits.requestMs });
@@ -455,12 +462,18 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
         if (!started.ok) throw new Error(`Strom would not start the replay (${started.status}).`);
         // A property set on a block right after the start does not stick: wait for the pipeline to play, then set the switcher and read it back.
         await waitPlaying(strom, newId, timing, signal);
+        // The start path has seen the flow playing: counting starts here.
+        void meter?.started(base, newId);
         await settleSwitcher(strom, newId, onAir, req.members.length, timing, signal);
         throwIfStopped(signal);
         return newId;
       } catch (err) {
         // One flow to start and stop: a failed start takes it down rather than leave it half there.
-        if (newId) await removeFlow(strom, newId).catch(() => undefined);
+        if (newId) {
+          const failedAt = meter?.now();
+          await removeFlow(strom, newId).catch(() => undefined);
+          void meter?.stopped(base, failedAt);
+        }
         const msg = err instanceof Error ? err.message : String(err);
         throw new Error(removing && old.size > 0 ? `${msg} The previous replay had already been removed, so none is running now.` : msg);
       }

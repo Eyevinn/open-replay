@@ -58,13 +58,18 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
   await app.register(swaggerUi, { routePrefix: '/docs' });
 
   await app.register(healthRoutes, { db });
+  // The meter's timer must not outlive the app.
+  if (services.gpuMeter) {
+    const meter = services.gpuMeter;
+    app.addHook('onClose', async () => meter.stop());
+  }
 
   const gpu = { gpuPool: config.gpuPool, gpuClass: config.gpuClass ?? 'shared' };
 
   // /metrics is a top-level path, outside the /api/v1 hook, so it takes the same key check here (else it would be served anonymously).
   await app.register(async (m) => {
     if (config.apiKey) m.addHook('onRequest', keyHook(config.apiKey));
-    await m.register(metricsRoutes, { db, gpu });
+    await m.register(metricsRoutes, { db, gpu, meter: services.gpuMeter });
   });
 
   await app.register(async (v1) => {
@@ -80,7 +85,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     await v1.register(replaySetRoutes, { db, services, connections });
     await v1.register(playbackRoutes, { services, db });
     await v1.register(meterRoutes, { services });
-    await v1.register(usageRoutes, { db, gpu });
+    await v1.register(usageRoutes, { db, gpu, meter: services.gpuMeter });
     await v1.register(playlistPlayRoutes, { db, services, connections, runs });
     // Strom for the browser: the operator screen's WebSocket and WHEP video go through here, so the key stays on this side.
     if (services.strom) {

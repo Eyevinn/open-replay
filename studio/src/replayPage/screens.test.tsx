@@ -29,6 +29,7 @@ function viewOf(speed: number, at = 1800, live: boolean | null = false): ReplayV
 
 beforeEach(() => {
   localStorage.clear()
+  localStorage.setItem('open-replay.replay.view', 'both')
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
 })
 afterEach(() => {

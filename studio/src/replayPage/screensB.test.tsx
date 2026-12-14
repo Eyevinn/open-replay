@@ -44,6 +44,7 @@ let addMark: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   localStorage.clear()
+  localStorage.setItem('open-replay.replay.view', 'both')
   api.length = 0
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   // Each screen is a flow of its own (ADR-0013): PGM's is addressed by the group id, PRV's by the id with `-prv`.

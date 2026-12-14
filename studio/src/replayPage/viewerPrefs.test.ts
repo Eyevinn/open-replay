@@ -31,14 +31,14 @@ describe('dbToVolume', () => {
 })
 
 describe('the remembered view', () => {
-  it('is Both by default', () => expect(loadViewMode()).toBe('both'))
+  it('is PRV only by default', () => expect(loadViewMode()).toBe('prv'))
   it('keeps the choice under an open-replay.replay key', () => {
     saveViewMode('prv')
     expect(loadViewMode()).toBe('prv')
     expect(localStorage.getItem('open-replay.replay.view')).toBe('prv')
   })
-  it('falls back to Both on a value it does not know', () => {
+  it('falls back to PRV only on a value it does not know', () => {
     localStorage.setItem('open-replay.replay.view', 'quad')
-    expect(loadViewMode()).toBe('both')
+    expect(loadViewMode()).toBe('prv')
   })
 })

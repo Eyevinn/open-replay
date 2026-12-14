@@ -60,6 +60,7 @@ class FakeResizeObserver {
 }
 
 beforeEach(() => {
+  localStorage.setItem('open-replay.replay.view', 'both')
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   apiVersion.v = 2
   saved.uri = undefined

@@ -151,10 +151,10 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       const ext = extents.get(p.streamId);
       if (ext === 'unknown' || ext === undefined) continue;
       const label = async () => { const l = await streamLabel(client, p.streamId); return l ? `"${l}" (${p.streamId})` : p.streamId; };
-      if (ext === null) return `Clip "${p.name}" cannot play: its stream ${await label()} no longer exists or has no footage.`;
+      if (ext === null) return `Clip "${p.name}" cannot play: its source ${await label()} no longer exists or has no footage.`;
       if (BigInt(p.inT) < ext.start || BigInt(p.outT) > ext.end) {
         const iso = (ns: bigint) => new Date(Number(ns / 1_000_000n)).toISOString();
-        return `Clip "${p.name}" cannot play: its range is outside what stream ${await label()} holds (${iso(ext.start)} to ${iso(ext.end)}).`;
+        return `Clip "${p.name}" cannot play: its range is outside what source ${await label()} holds (${iso(ext.start)} to ${iso(ext.end)}).`;
       }
     }
     return null;

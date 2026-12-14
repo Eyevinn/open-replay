@@ -113,7 +113,7 @@ describe('resolveCameras', () => {
   });
 
   it('reports a set that finds nothing, and one with too many cameras', async () => {
-    expect((await resolveCameras(store({ [`/flows?tag.production=${PRODUCTION}`]: [] }), productionSet)).problems).toEqual(['No stream in the store carries this tag.']);
+    expect((await resolveCameras(store({ [`/flows?tag.production=${PRODUCTION}`]: [] }), productionSet)).problems).toEqual(['No source in the store carries this tag.']);
     const flows = Array.from({ length: 15 }, (_, i) => multi(`f${i}`, i, `Cam ${i}`));
     const { problems } = await resolveCameras(store({ [`/flows?tag.production=${PRODUCTION}`]: flows }), productionSet);
     expect(problems[0]).toMatch(/at most 10 cameras; this set has 15/);
@@ -192,6 +192,17 @@ describe('checkCameras', () => {
     expect((await run(s)).cameras[1]).toMatchObject({ ok: false, reason: 'no_video' });
   });
 
+  it('words the refusals the Studio shows with "source", never "stream"', async () => {
+    const s = twoCameras();
+    const orig = s.get;
+    s.get = (async (p: string) => (p === '/flows/f-b' ? { ...multi('f-b', 1, 'Cam B'), flow_collection: [{ id: 'f-b-a', role: 'audio-0' }] } : orig(p))) as typeof s.get;
+    const noVideo = (await run(s)).cameras[1]!;
+    expect(noVideo).toMatchObject({ reason: 'no_video', message: 'The source holds no video.' });
+    const gone = store({ '/flows/gone': new Error('the store answered 404 for /flows/gone') });
+    const [missing] = (await checkCameras(gone, await resolveCameras(gone, { selector: { kind: 'endpoints', flowIds: ['gone'] }, cameras: {} }), NOW)).cameras;
+    expect(missing).toMatchObject({ reason: 'not_found', message: 'The store has no such source.' });
+  });
+
   it('says a gateway failure is the gateway, not the camera', async () => {
     const s = twoCameras();
     const orig = s.get;
@@ -210,7 +221,7 @@ describe('checkCameras', () => {
   });
 
   it('is not ok when the set found no camera', async () => {
-    const report = await checkCameras(store({}), { cameras: [], problems: ['No stream in the store carries this tag.'] }, NOW);
+    const report = await checkCameras(store({}), { cameras: [], problems: ['No source in the store carries this tag.'] }, NOW);
     expect(report).toMatchObject({ ok: false, cameras: [] });
   });
 });

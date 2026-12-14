@@ -73,8 +73,8 @@
 .rp .a-pl .prow .tag{flex:none;padding:1px 6px;border-radius:4px;font:700 10px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase}
 .rp .a-pl .prow .tag.live{background:var(--rp-play,var(--red));color:#fff}
 .rp .a-pl .prow .tag.add{background:var(--teal);color:var(--tealText)}
-.rp .a-pl .prow .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--rp-play,var(--red));pointer-events:none}
-.rp .a-pl .prow.now:not(.paused) .prog{transition:width 1s linear}
+.rp .a-pl :is(.prow,.crow) .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--rp-play,var(--red));pointer-events:none}
+.rp .a-pl :is(.prow.now:not(.paused),.crow.playing) .prog{transition:width 1s linear}
 /* Rows the run has passed. */
 .rp .a-pl .prow.past{opacity:.45}
 .rp .a-pl .prow.added{background:#d4d8de12}

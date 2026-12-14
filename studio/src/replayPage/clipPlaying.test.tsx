@@ -299,3 +299,28 @@ describe('a playing clip (#60)', () => {
     })
   })
 })
+
+describe('the playing clip\'s progress bar (#122)', () => {
+  const width = (el: HTMLElement) => el.querySelector<HTMLElement>('.prog')?.style.width
+
+  it('PRV rolling clip 1 at 50 %, 2 s in: the bar is on that row only, at Played / Total (4 s of 20 s)', async () => {
+    const m = setup({ prvView: playerView(0.5, 102) })
+    await act(async () => {})
+    expect(width(m.row('Clip 1'))).toBe('20%')
+    expect(m.row('Clip 2').querySelector('.prog')).toBeNull()
+    expect(m.bar()).toEqual(['00:20', '00:04', '00:16']) // the footer's Played agrees
+  })
+
+  it('PGM rolling clip 2: the bar is on its row, not on clip 1', async () => {
+    const m = setup({ mode: 'pgm', pgmView: playerView(1, 202, 200, 203) })
+    await act(async () => {})
+    expect(m.row('Clip 2').querySelector('.prog')).not.toBeNull()
+    expect(m.row('Clip 1').querySelector('.prog')).toBeNull()
+  })
+
+  it('paused or at the end: no bar on any row', async () => {
+    const m = setup({ prvView: playerView(0, 103) })
+    await act(async () => {})
+    expect(m.out.container.querySelector('.crow .prog')).toBeNull()
+  })
+})

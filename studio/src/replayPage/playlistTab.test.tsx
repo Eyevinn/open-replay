@@ -143,7 +143,6 @@ const calls = (method: string) => srv.calls.filter((c) => c.method === method)
 const toastText = () => getOverlayState().toast.text
 const dialog = () => screen.getByRole('dialog')
 const loaded = () => vi.waitFor(() => expect(chips().length).toBeGreaterThan(0))
-const nextText = () => document.querySelector('.nextl .box span')!.textContent
 const times = () => [...document.querySelectorAll('.times b')].map((b) => b.textContent)
 const removeItem = (at = 1) => {
   fireEvent.click(rows()[at]!.querySelector('.more')!)
@@ -184,7 +183,7 @@ describe('playing a playlist (part B)', () => {
     await vi.waitFor(() => expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toHaveLength(1))
     expect(calls('PUT').find((c) => c.path.includes('/playback/'))!.json).toEqual({ playlistId: 'p1', program: true, secondsAfter: 1 })
   })
-  it('a click selects only the clicked row, also with the same clip twice, and Next follows it', async () => {
+  it('a click selects only the clicked row, also with the same clip twice', async () => {
     srv.playlists[0]!.items = [item(1), item(2), item(1)]
     await setup()
     await loaded()
@@ -193,14 +192,10 @@ describe('playing a playlist (part B)', () => {
     expect(sel()).toEqual([])
     fireEvent.click(rows()[2]!.querySelector('.thumb')!)
     expect(sel()).toEqual([2])
-    expect(nextText()).toBe('Next: Clip 1 (00:05)')
     fireEvent.click(rows()[1]!)
     expect(sel()).toEqual([1])
-    expect(nextText()).toBe('Next: Clip 2 (01:05)')
-    fireEvent.click(screen.getByLabelText('Make the following one next'))
-    expect(sel()).toEqual([2]) // the arrows move the selection too
     fireEvent.click(rows()[0]!.querySelector('.more')!) // a button does not select
-    expect(sel()).toEqual([2])
+    expect(sel()).toEqual([1])
   })
   it('a double-click on the thumbnail loads the clip on PRV, marks the row edited, shows the notice and plays nothing', async () => {
     const load = vi.fn(() => Promise.resolve())
@@ -295,7 +290,7 @@ describe('playing a playlist (part B)', () => {
     const order = srv.calls.map((c) => `${c.method} ${c.path.split('?')[0]}`)
     expect(order).toEqual(['PATCH /playlists/p1', 'PUT /groups/g1/playback/playlist'])
   })
-  it('marks the row the GET says plays (now style and marker), the open chip gets the play icon, and Next is the entry after it', async () => {
+  it('marks the row the GET says plays (now style and marker), and the open chip gets the play icon', async () => {
     run({ index: 1 })
     await setup()
     await vi.waitFor(() => expect(nowRows()).toEqual([1]))
@@ -308,7 +303,6 @@ describe('playing a playlist (part B)', () => {
     expect(rows()[1]!.children).toHaveLength(9) // grip, number, box, thumb, name, length, tracks, menu, progress bar
     expect(chip('Highlights').querySelector('svg')).not.toBeNull()
     expect(chip('Replays').querySelector('svg')).toBeNull()
-    expect(nextText()).toBe('Next: Clip 3 (00:10)')
   })
   it('the time bar has the playing class while the playlist plays and loses it when no entry plays (#65)', async () => {
     run({ index: 1 })
@@ -329,11 +323,10 @@ describe('playing a playlist (part B)', () => {
     expect(rows()[1]!.classList.contains('sel')).toBe(false)
     expect(rows()[1]!.querySelector('.num')!.classList.contains('playing')).toBe(true) // the marker stays
   })
-  it('after the last entry Next is empty; a run of another playlist marks nothing here', async () => {
+  it('a run of another playlist marks nothing here', async () => {
     run({ index: 2 })
     await setup()
     await vi.waitFor(() => expect(nowRows()).toEqual([2]))
-    expect(nextText()).toBe('Next: –')
     cleanup()
     run({ playlistId: 'p2', index: 0 })
     await setup(undefined, true)
@@ -553,25 +546,12 @@ describe('skip box (#86)', () => {
     expect(calls('DELETE')).toHaveLength(0)
     expect(nowRows()).toEqual([0])
   })
-  it('Total and Left leave out skipped entries; Next shows the next entry that plays', async () => {
+  it('Total and Left leave out skipped entries', async () => {
     srv.playlists[0]!.items = [item(1), item(2, { enabled: false }), item(3)]
     await setup()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     expect(total()).toBe('00:15')
     expect(times()[2]).toBe('00:15')
-    press('Escape')
-    const down = () => screen.getByLabelText('Make the following one next')
-    fireEvent.click(down())
-    expect(nextText()).toBe('Next: Clip 3 (00:10)')
-    fireEvent.click(down())
-    expect(nextText()).toBe('Next: Clip 1 (00:05)')
-  })
-  it('Next while a run plays skips a skipped entry', async () => {
-    srv.playlists[0]!.items = [item(1), item(2, { enabled: false }), item(3)]
-    run({ index: 0 })
-    await setup()
-    await vi.waitFor(() => expect(nowRows()).toEqual([0]))
-    expect(nextText()).toBe('Next: Clip 3 (00:10)')
   })
   it('a new entry is enabled, the angle copy too', async () => {
     srv.playlists[1]!.items = []
@@ -707,15 +687,6 @@ describe('chips', () => {
     await loaded()
     expect(openChip()).toBe('Highlights')
   })
-  it('opening a playlist makes its first entry Next', async () => {
-    await setup()
-    await loaded()
-    fireEvent.click(screen.getByLabelText('Make the following one next'))
-    expect(nextText()).toBe('Next: Clip 2 (01:05)')
-    fireEvent.click(chip('Replays'))
-    fireEvent.click(chip('Highlights'))
-    expect(nextText()).toBe('Next: Clip 1 (00:05)')
-  })
   it('a group with no playlist gets one called "Playlist 1" with Auto-play on', async () => {
     srv.playlists = []
     await setup()
@@ -745,7 +716,6 @@ describe('chips', () => {
     expect(toastText()).toBe('Created "Goals"')
     expect(openChip()).toBe('Goals')
     await vi.waitFor(() => expect(calls('POST')[0]).toMatchObject({ path: '/playlists', json: { name: 'Goals', groupId: 'g1', autoPlay: true, items: [] } }))
-    expect(nextText()).toBe('Next: –')
   })
   it('"+" pre-fills the lowest free number of this replay, skipping a taken one', async () => {
     srv.playlists = [plDoc('p1', 'Playlist 1', []), plDoc('p3', 'Playlist 3', []), plDoc('px', 'Playlist 2', [], 'g2')]
@@ -1123,13 +1093,12 @@ describe('rows', () => {
     expect(send).not.toHaveBeenCalled()
     expect(srv.calls).toEqual([])
   })
-  it('shows the empty text, 00:00 totals and "Next: –" for an empty playlist', async () => {
+  it('shows the empty text, 00:00 totals for an empty playlist', async () => {
     srv.playlists[0]!.items = []
     await setup()
     await loaded()
     expect(screen.getByText('The playlist is empty. Add clips from Clips.')).toBeTruthy()
     expect(times()).toEqual(['00:00', '00:00', '00:00'])
-    expect(nextText()).toBe('Next: –')
   })
 })
 
@@ -1184,72 +1153,9 @@ describe('drag and drop', () => {
     fireEvent.dragEnd(rows()[0]!)
     expect(document.querySelector('.drop')).toBeNull()
   })
-  it('Next still points at the same clip after the drag', async () => {
-    await setup()
-    await loaded()
-    await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    fireEvent.click(screen.getByLabelText('Make the following one next')) // Next: Clip 2
-    expect(nextText()).toBe('Next: Clip 2 (01:05)')
-    drag(2, 0) // [3 1 2]
-    fireEvent.drop(rows()[0]!, dt())
-    expect(rowNames()).toEqual(['Clip 3', 'Clip 1', 'Clip 2'])
-    expect(nextText()).toBe('Next: Clip 2 (01:05)')
-    drag(1, 3 - 1) // [3 1 2] -> 1 dropped above 2: no change in order
-    fireEvent.drop(rows()[2]!, dt())
-    expect(nextText()).toBe('Next: Clip 2 (01:05)')
-  })
 })
 
-describe('Next line', () => {
-  it('shows the first entry, and ↑ ↓ move it and wrap at the ends', async () => {
-    await setup()
-    await loaded()
-    await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    const up = screen.getByLabelText('Make the previous one next')
-    const down = screen.getByLabelText('Make the following one next')
-    expect(up.getAttribute('title')).toBe('Make the previous one next')
-    expect(down.getAttribute('title')).toBe('Make the following one next')
-    expect(nextText()).toBe('Next: Clip 1 (00:05)')
-    fireEvent.click(up)
-    expect(nextText()).toBe('Next: Clip 3 (00:10)')
-    fireEvent.click(down)
-    expect(nextText()).toBe('Next: Clip 1 (00:05)')
-    fireEvent.click(down)
-    fireEvent.click(down)
-    expect(nextText()).toBe('Next: Clip 3 (00:10)')
-    fireEvent.click(down)
-    expect(nextText()).toBe('Next: Clip 1 (00:05)')
-  })
-  it('does nothing in an empty playlist', async () => {
-    srv.playlists[0]!.items = []
-    await setup()
-    await loaded()
-    fireEvent.click(screen.getByLabelText('Make the following one next'))
-    fireEvent.click(screen.getByLabelText('Make the previous one next'))
-    expect(nextText()).toBe('Next: –')
-  })
-  it('taking out the Next entry moves Next to the one after it; after the last it is empty', async () => {
-    await setup()
-    await loaded()
-    await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    fireEvent.click(screen.getByLabelText('Make the following one next')) // Clip 2
-    removeItem()
-    expect(nextText()).toBe('Next: Clip 3 (00:10)')
-    removeItem()
-    expect(nextText()).toBe('Next: –')
-  })
-  it('a clip taken out from the card or the + box (a change from outside) keeps Next on its entry', async () => {
-    await setup()
-    await loaded()
-    await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    fireEvent.click(screen.getByLabelText('Make the following one next')) // Clip 2
-    fireEvent.click(screen.getByLabelText('Make the following one next')) // Clip 3
-    await act(async () => {
-      await actions.removeClipFromPlaylist('p1', 'clip:1')
-    })
-    expect(rowNames()).toEqual(['Clip 2', 'Clip 3'])
-    expect(nextText()).toBe('Next: Clip 3 (00:10)')
-  })
+describe('Next entry', () => {
   it('the join hook gives an open playlist with no Next its first entry, and leaves a Next alone', async () => {
     await prepare()
     const { usePlaylistCtl } = await import('./usePlaylistCtl')
@@ -1268,7 +1174,7 @@ describe('Next line', () => {
 })
 
 describe('footer', () => {
-  it('Clear: nothing with no entries; with entries it asks, Cancel keeps them, Clear empties and Next goes', async () => {
+  it('Clear: nothing with no entries; with entries it asks, Cancel keeps them, Clear empties', async () => {
     srv.playlists[0]!.items = []
     await setup()
     await loaded()
@@ -1288,7 +1194,6 @@ describe('footer', () => {
     fireEvent.click(screen.getByText('Clear'))
     fireEvent.click(within(dialog()).getByText('Clear', { selector: 'button' }))
     expect(rows()).toHaveLength(0)
-    expect(nextText()).toBe('Next: –')
     expect(times()).toEqual(['00:00', '00:00', '00:00'])
     await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { items: [] } }]))
     expect(srv.clips).toHaveLength(3)
@@ -1339,12 +1244,12 @@ describe('footer', () => {
     expect(toastText()).toBe('The playlist is empty')
     expect(send).not.toHaveBeenCalled()
   })
-  it('Cue parks on the Next entry (paused on In), on the entry\'s own camera, toasts, and Next stays', async () => {
+  it('Cue parks on the selected entry (paused on In), on the entry\'s own camera, and toasts', async () => {
     srv.playlists[0]!.items = [item(1), item(2, { streamId: 'cam-2' })]
     const { send } = await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(2))
-    fireEvent.click(screen.getByLabelText('Make the following one next')) // Clip 2
+    fireEvent.click(rows()[1]!) // select Clip 2
     fireEvent.click(document.querySelector('#cuePl')!)
     await vi.waitFor(() => expect(toastText()).toBe('Cued Clip 2. Space rolls it.'))
     expect(cutToProgram).toHaveBeenCalledWith('g1', 1) // the entry's camera cam-2, not the clip's cam-1, cut straight to program
@@ -1352,7 +1257,6 @@ describe('footer', () => {
     expect(cmds[0]).toMatchObject({ cmd: 'cue', in: { t: ns(200) } })
     expect(cmds[1]).toMatchObject({ cmd: 'seek', to: { t: ns(200) }, speed: 0 })
     expect(cmds.some((c) => c.cmd === 'play')).toBe(false)
-    expect(nextText()).toBe('Next: Clip 2 (01:05)')
   })
   it('Cue cues on PGM whichever screen is active: the Cue button is always PGM\'s (#42)', async () => {
     srv.playlists[0]!.items = [item(1)]
@@ -1363,13 +1267,10 @@ describe('footer', () => {
     await vi.waitFor(() => expect(toastText()).toBe('Cued Clip 1. Space rolls it.'))
     expect(send.mock.calls.map((c) => (c[0] as { cmd: string }).cmd)).toEqual(['cue', 'seek'])
   })
-  it('Cue with no Next uses the first entry; with the clip\'s own camera it does not switch', async () => {
+  it('Cue with nothing selected uses the first entry; with the clip\'s own camera it does not switch', async () => {
     const { send } = await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    fireEvent.click(screen.getByLabelText('Make the previous one next'))
-    removeItem(2) // Next was the last: now none
-    expect(nextText()).toBe('Next: –')
     fireEvent.click(document.querySelector('#cuePl')!)
     await vi.waitFor(() => expect(toastText()).toBe('Cued Clip 1. Space rolls it.'))
     expect(send.mock.calls[0]![0]).toMatchObject({ cmd: 'cue', in: { t: ns(100) } })
@@ -1749,21 +1650,15 @@ describe('editing a running playlist (#90, ADR-0016)', () => {
       vi.useRealTimers()
     }
   })
-  it('Next, Total, Played and Left follow an edit made while the playlist plays', async () => {
+  it('Total, Played and Left follow an edit made while the playlist plays', async () => {
     withIds()
     playing('e1', { playhead: { entryElapsedMs: 0, entryRemainingMs: 5000, playlistRemainingMs: 80000 } })
     await ready90()
     await vi.waitFor(() => expect(nowRows()).toEqual([0]))
-    expect(nextText()).toBe('Next: Clip 2 (01:05)')
     expect(times()).toEqual(['01:20', '00:00', '01:20'])
     removeItem(1)
-    expect(nextText()).toBe('Next: Clip 3 (00:10)')
     expect(times()).toEqual(['00:15', '00:00', '00:15'])
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    expect(nextText()).toBe('Next: Clip 2 (01:05)')
-    removeItem(2)
-    removeItem(1)
-    expect(nextText()).toBe('Next: –') // nothing after the playing one: the playlist ends with it
   })
   it('a clip added while the playlist plays goes at the end and shows ADDED for 3 seconds', async () => {
     withIds()

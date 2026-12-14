@@ -1,4 +1,4 @@
-/* The Playlist tab (#10 parts A and B). From the mockup's .plbar, .pltabs, .thead, .prow, .times, .nextl, .foot, .mlist. */
+/* The Playlist tab (#10 parts A and B). From the mockup's .plbar, .pltabs, .thead, .prow, .times, .foot, .mlist. */
 .rp .a-pl .plbar{display:flex;align-items:flex-start;gap:12px;flex:none;margin-bottom:8px}
 .rp .a-pl .plbar .pltabs{flex:1;min-width:0}
 .rp .a-pl .plauto{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);white-space:nowrap;padding-top:1px;cursor:default}
@@ -34,10 +34,6 @@
 .rp .a-pl .times{display:flex;justify-content:space-around;border:1px solid var(--line);border-radius:9px;padding:8px 14px;margin:10px 0;font-size:16px;flex:none}
 .rp .a-pl .times b{font-weight:500;font-variant-numeric:tabular-nums;margin-left:10px;font-size:17px}
 .rp .a-pl .times .sep{width:1px;background:var(--line2)}
-.rp .a-pl .nextl{display:flex;gap:10px;align-items:center;margin-top:8px;flex:none}
-.rp .a-pl .nextl .box{flex:1;display:flex;gap:12px;align-items:center;border:1px solid #d4d8de66;border-radius:9px;padding:9px 16px;background:#d4d8de0d;font-size:16px}
-.rp .a-pl .nextl .box .ic{width:15px;height:15px}
-.rp .a-pl .nextl button.icon{width:42px;height:40px;padding:0;display:grid;place-items:center}
 .rp .a-pl .foot{display:flex;gap:8px;align-items:center;margin-top:14px;min-width:0;flex:none}
 .rp .a-pl .foot button{font-size:15px;padding:9px 13px;min-height:42px;white-space:nowrap;flex-shrink:0}
 .rp .a-pl .foot .sp{flex:1}

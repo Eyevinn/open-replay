@@ -7,7 +7,7 @@ import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
-import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, enabledFrom, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, stepNext, totalMs } from './playlistTabLogic'
+import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
 import { RowName } from './RowName'
 import { RowMenu } from './RowMenu'
@@ -34,7 +34,7 @@ interface Row {
 
 /**
  * The body of the Playlist tab (#10 part A): the playlist chips and Auto-play, the entries as rows, Total / Played / Left,
- * the Next line, and Clear, Save as and Cue; part B adds Play playlist and Stop (the backend's runner, from entry 1), the
+ * and Clear, Save as and Cue; part B adds Play playlist and Stop (the backend's runner, from entry 1), the
  * playing row and marker, and Played / Left from the run's `index`.
  */
 export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = NO_CAMERAS, card, ctl, cue: cueOn, cuedView, prv }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; cameras?: CameraChoice[]; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip) => Promise<void> | void; cuedView?: ReplayView; prv?: PrvLoad }) {
@@ -69,14 +69,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     setDropAt(null)
   }
 
-  const nextEntry = next !== null ? items[next] : undefined
-  const nextClip = nextEntry ? clipOf(clips, nextEntry.clipId) : undefined
-  // While the backend runs the playlist, Next is the entry after the one playing (none after the last).
   const { now, paused, seen } = ctl
-  const afterNow = now !== null ? enabledFrom(items, now + 1) : null
-  const shownNext = now !== null ? (afterNow !== null ? items[afterNow] : undefined) : nextEntry
-  const shownClip = now !== null ? (shownNext ? clipOf(clips, shownNext.clipId) : undefined) : nextClip
-  const nextText = shownClip ? `Next: ${shownClip.name} (${mmss(shownNext ? entryMs(shownNext, clips) : shownClip.durationMs)})` : 'Next: –'
   const total = open ? totalMs(open, clips) : 0
   const durations = items.map((i) => (isOn(i) ? entryMs(i, clips) : 0))
   const played = Math.min(total, Math.max(0, playedMs(durations, now, ctl.finished, ctl.elapsedMs)))
@@ -204,10 +197,6 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     ctl.restoreEntry(removed.index, removed.item, removed.next)
     setRemoved(null)
   }
-  const step = (by: -1 | 1) => {
-    ctl.step(by)
-    if (items.length) select(stepNext(next, by, items.length, items))
-  }
 
   return (
     <>
@@ -314,18 +303,6 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
         <span>
           Left:<b>{mmss(total - played)}</b>
         </span>
-      </div>
-      <div className="nextl">
-        <div className="box">
-          <RpIcon name="play" />
-          <span>{nextText}</span>
-        </div>
-        <button type="button" className="icon" title="Make the previous one next" aria-label="Make the previous one next" onClick={() => step(-1)}>
-          <RpIcon name="chevUp" size={14} strokeWidth={2.6} />
-        </button>
-        <button type="button" className="icon" title="Make the following one next" aria-label="Make the following one next" onClick={() => step(1)}>
-          <RpIcon name="chevDown" size={14} strokeWidth={2.6} />
-        </button>
       </div>
       <div className="foot">
         <button type="button" onClick={clear}>

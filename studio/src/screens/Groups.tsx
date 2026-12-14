@@ -106,26 +106,35 @@ export function Groups({ openNew = false }: { openNew?: boolean }) {
       title="Replays"
       actions={
         <>
-          {runningIds.length > 0 &&
-            (confirmStop === 'all' ? (
-              <span className="confirm">
-                Stop {runningIds.length} running replay{runningIds.length === 1 ? '' : 's'}? Their outputs end.
-                <button className="danger" onClick={() => void stop(runningIds, 'all')}>
-                  Stop all
-                </button>
-                <button onClick={() => setConfirmStop(null)}>Keep</button>
-              </span>
-            ) : (
-              <button disabled={stopping !== null} onClick={() => setConfirmStop('all')}>
-                {stopping === 'all' ? 'Stopping…' : `Stop all running (${runningIds.length})`}
-              </button>
-            ))}
+          {runningIds.length > 0 && (
+            <button
+              className={confirmStop === 'all' ? 'on' : undefined}
+              aria-pressed={confirmStop === 'all'}
+              disabled={stopping !== null}
+              onClick={() => setConfirmStop(confirmStop === 'all' ? null : 'all')}
+            >
+              {stopping === 'all' ? 'Stopping…' : `Stop all running (${runningIds.length})`}
+            </button>
+          )}
           <button className="primary" onClick={() => setWizard('new')}>
             <Icon name="plus" size={16} /> New replay
           </button>
         </>
       }
     >
+      {runningIds.length > 0 && confirmStop === 'all' && (
+        <div className="confirm-row" role="group" aria-label="Stop all question">
+          <span className="confirm-text">
+            Stop {runningIds.length} running replay{runningIds.length === 1 ? '' : 's'}? Their outputs end.
+          </span>
+          <span className="confirm-btns">
+            <button className="danger" onClick={() => void stop(runningIds, 'all')}>
+              Stop all
+            </button>
+            <button onClick={() => setConfirmStop(null)}>Keep</button>
+          </span>
+        </div>
+      )}
       {setsState.status === 'error' && (
         <p className="notice" role="alert">
           The replays could not be read: {setsState.error}
@@ -211,25 +220,32 @@ export function Groups({ openNew = false }: { openNew?: boolean }) {
                     )}
                   </button>
                   <button onClick={() => setWizard(g)}>Edit</button>
-                  {isRunning &&
-                    (confirmStop === g.id ? (
-                      <span className="confirm">
-                        Stop this replay? Its output ends.
-                        <button className="danger" onClick={() => void stop([g.id], g.id)}>
-                          Stop replay
-                        </button>
-                        <button onClick={() => setConfirmStop(null)}>Keep</button>
-                      </span>
-                    ) : (
-                      <button disabled={stopping !== null} onClick={() => setConfirmStop(g.id)}>
-                        {stopping === g.id ? 'Stopping…' : 'Stop replay'}
-                      </button>
-                    ))}
+                  {isRunning && (
+                    <button
+                      className={confirmStop === g.id ? 'on' : undefined}
+                      aria-pressed={confirmStop === g.id}
+                      disabled={stopping !== null}
+                      onClick={() => setConfirmStop(confirmStop === g.id ? null : g.id)}
+                    >
+                      {stopping === g.id ? 'Stopping…' : 'Stop replay'}
+                    </button>
+                  )}
                   <span className="spacer" />
                   <button className="ghost" aria-label={`Delete ${g.name}`} onClick={() => setConfirmDelete(g)}>
                     <Icon name="trash" size={16} />
                   </button>
                 </div>
+                {isRunning && confirmStop === g.id && (
+                  <div className="confirm-row" role="group" aria-label="Stop replay question">
+                    <span className="confirm-text">Stop this replay? Its output ends.</span>
+                    <span className="confirm-btns">
+                      <button className="danger" onClick={() => void stop([g.id], g.id)}>
+                        Stop replay
+                      </button>
+                      <button onClick={() => setConfirmStop(null)}>Keep</button>
+                    </span>
+                  </div>
+                )}
                 {problems.length > 0 && (
                   <ul className="card-problems" role="alert">
                     {problems.map((p, i) => (

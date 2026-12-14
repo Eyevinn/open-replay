@@ -111,12 +111,25 @@ describe('logic', () => {
 })
 
 describe('tabs', () => {
-  it('opens the Playlist tab on a first visit, with no counts on the tabs', () => {
+  it('opens the Clips tab on a first visit, with no counts on the tabs', () => {
     setup()
-    expect(document.querySelector('#tPl')!.className).toContain('on')
-    expect(document.querySelector('#sideBody .plbar')).toBeTruthy()
+    expect(document.querySelector('#tClips')!.className).toContain('on')
+    expect(document.querySelector('#tPl')!.className).not.toContain('on')
+    expect(document.querySelector('#sideBody .plbar')).toBeFalsy()
     expect(document.querySelector('#tClips')!.textContent?.trim()).toBe('Clips')
     expect(document.querySelectorAll('.tabs button')).toHaveLength(2)
+  })
+  it('falls back to Clips for a bad saved value or unreadable storage', () => {
+    localStorage.setItem('open-replay.replay.sideTab', 'nonsense')
+    expect(loadTab()).toBe('clips')
+    localStorage.setItem('open-replay.replay.sideTab', 'playlist')
+    expect(loadTab()).toBe('playlist')
+    const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('denied')
+    })
+    expect(loadTab()).toBe('clips')
+    spy.mockRestore()
+    localStorage.removeItem('open-replay.replay.sideTab')
   })
   it('keeps the open tab across a reload', () => {
     setup()

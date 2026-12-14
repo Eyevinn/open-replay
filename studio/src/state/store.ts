@@ -390,7 +390,7 @@ export const actions = {
     sets = sets.map((x) => (x.id === id ? saved : x))
     publish()
   },
-  /** Delete a set, and the marks and clips that belong to it. The recordings stay. A running replay keeps running: stop it first. */
+  /** Delete a set, and the marks and clips that belong to it. The recordings stay. The API stops a running replay first; when that fails nothing is deleted and this throws. */
   async deleteSet(id: string): Promise<void> {
     await replaySetsApi.remove(id)
     const gone = [...data.marks.filter((m) => m.groupId === id).map((m) => () => libraryApi.deleteMark(m.id)), ...data.clips.filter((c) => c.groupId === id).map((c) => () => libraryApi.deleteClip(c.id))]

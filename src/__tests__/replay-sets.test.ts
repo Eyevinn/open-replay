@@ -739,6 +739,55 @@ describe('starting a replay from a set', () => {
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/api/flows/flow-1']);
   });
 
+  it('stops a running replay, with the second flow of an older one, and then deletes the set', async () => {
+    const { strom, calls, created } = fakeStrom();
+    const cam = (id: string, group: string) => ({ id, block_definition_id: 'builtin.media_player', properties: { group } });
+    const db = fakeDb();
+    const app = await buildServer(base, db, services(twoCameras(), { strom, ...ready }));
+    const set = (await create(app)).json();
+    created.push({ id: 'old-pgm', blocks: [cam('cam1', `studio-${set.id}`)] }, { id: 'old-prv', blocks: [cam('cam1', `studio-${set.id}-prv`)] });
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/replay-sets/${set.id}` })).statusCode).toBe(204);
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path).sort()).toEqual(['/api/flows/old-pgm', '/api/flows/old-prv']);
+    expect(created).toEqual([]);
+    expect((await app.inject(`/api/v1/replay-sets/${set.id}`)).statusCode).toBe(404);
+  });
+
+  it('stops the flow of a replay started from the set before it deletes the set', async () => {
+    const { strom, calls } = fakeStrom();
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
+    const set = (await create(app)).json();
+    await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/replay-sets/${set.id}` })).statusCode).toBe(204);
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/api/flows/flow-1']);
+    expect((await app.inject(`/api/v1/replay-sets/${set.id}`)).statusCode).toBe(404);
+  });
+
+  it('keeps the set and answers 502 when the replay cannot be stopped', async () => {
+    const { strom, calls } = fakeStrom();
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
+    const set = (await create(app)).json();
+    await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
+    const real = strom.request.bind(strom);
+    (strom as unknown as { request: typeof strom.request }).request = async (path, init) => {
+      if (init?.method === 'DELETE') throw new Error('connect ECONNREFUSED');
+      return real(path, init);
+    };
+    const res = await app.inject({ method: 'DELETE', url: `/api/v1/replay-sets/${set.id}` });
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error).toMatch(/ECONNREFUSED/);
+    expect((await app.inject(`/api/v1/replay-sets/${set.id}`)).statusCode).toBe(200);
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+  });
+
+  it('deletes a set that is not running without touching Strom (with no Strom configured the first test above deletes it as before)', async () => {
+    const { strom, calls } = fakeStrom();
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
+    const set = (await create(app)).json();
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/replay-sets/${set.id}` })).statusCode).toBe(204);
+    expect(calls.filter((c) => c.method === 'DELETE')).toEqual([]);
+    expect((await app.inject(`/api/v1/replay-sets/${set.id}`)).statusCode).toBe(404);
+  });
+
   it('forgets the playlist runners of the replay when it is stopped or started again, so the status never says running for a dead flow', async () => {
     const { strom } = fakeStrom();
     const svc = services(twoCameras(), { strom, ...ready });

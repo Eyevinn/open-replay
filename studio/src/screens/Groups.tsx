@@ -257,7 +257,13 @@ export function Groups({ openNew = false }: { openNew?: boolean }) {
           onConfirm={() => {
             const id = confirmDelete.id
             setConfirmDelete(null)
-            actions.deleteSet(id).catch((e) => setError(e instanceof Error ? e.message : String(e)))
+            setRefused(null)
+            // The API stops a running replay before it deletes it. A poll that began before this is stale.
+            own.current += 1
+            actions.deleteSet(id).then(
+              () => setRunning((r) => (r.has(id) ? new Set([...r].filter((x) => x !== id)) : r)),
+              (e) => setRefused({ id, lines: [e instanceof Error ? e.message : String(e)] }), // nothing was deleted: the card stays and shows why
+            )
           }}
           onCancel={() => setConfirmDelete(null)}
         />

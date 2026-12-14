@@ -124,12 +124,12 @@ describe('the page: switch and active screen', () => {
     expect(kids[2]!.id).toBe('layout')
     expect(kids[3]!.className).toBe('sp')
   })
-  it('starts with both toggles lit, PRV active, and shows both screens', () => {
+  it('on a first visit shows only PRV, active, with PGM hidden', () => {
+    expect(localStorage.getItem('open-replay.replay.view')).toBeNull()
     const { container } = page()
-    expect(on()).toEqual(['PRV', 'PGM'])
-    expect(vid(container, 'vid2')).toBeTruthy()
+    expect(on()).toEqual(['PRV'])
     expect(vid(container, 'vid2').className).toContain('act')
-    expect(vid(container, 'vid').className).not.toContain('act')
+    expect(container.querySelector<HTMLElement>('#vid')?.style.display).toBe('none')
   })
   it.each(['both', 'prv', 'pgm'] as const)('restores a saved %s after a remount', (m) => {
     localStorage.setItem('open-replay.replay.view', m)
@@ -137,6 +137,7 @@ describe('the page: switch and active screen', () => {
     expect(on()).toEqual(m === 'both' ? ['PRV', 'PGM'] : [m.toUpperCase()])
   })
   it('saves what the toggles set, and keeps it after a reload', () => {
+    localStorage.setItem('open-replay.replay.view', 'both')
     const first = page()
     fireEvent.click(seg(first.container).getByText('PGM'))
     expect(localStorage.getItem('open-replay.replay.view')).toBe('prv')
@@ -149,6 +150,7 @@ describe('the page: switch and active screen', () => {
     expect(localStorage.getItem('open-replay.replay.view')).toBe('both')
   })
   it('hiding a screen leaves the other active; turning one on makes it active', () => {
+    localStorage.setItem('open-replay.replay.view', 'both')
     const { container } = page()
     const s = seg(container)
     fireEvent.click(s.getByText('PGM'))
@@ -175,6 +177,7 @@ describe('the page: switch and active screen', () => {
     expect(container).toBeTruthy()
   })
   it('makes a screen active on pointer down, but not on a button inside it', () => {
+    localStorage.setItem('open-replay.replay.view', 'both')
     const { container } = page()
     fireEvent.pointerDown(vid(container, 'vid2'))
     expect(vid(container, 'vid2').className).toContain('act')
@@ -235,9 +238,9 @@ describe('the screens', () => {
 })
 
 describe('useViewScreens', () => {
-  it('is Both with PRV active by default', () => {
+  it('is PRV only, active, by default (a first visit)', () => {
     const { result } = renderHook(useViewScreens)
-    expect(result.current.mode).toBe('both')
+    expect(result.current.mode).toBe('prv')
     expect(result.current.active).toBe('prv')
   })
   it('keeps the saved PGM alone as the active one, so a saved choice is not overridden', () => {

@@ -1156,6 +1156,29 @@ describe('drag and drop', () => {
 })
 
 describe('Next entry', () => {
+  const dt = () => ({ dataTransfer: { setData: vi.fn(), effectAllowed: '' } })
+  const drag = (from: number, onto: number) => {
+    fireEvent.dragStart(rows()[from]!, dt())
+    fireEvent.dragOver(rows()[onto]!, dt())
+  }
+  const selRows = () => rows().flatMap((r, i) => (r.classList.contains('sel') ? [i] : []))
+  /** The tab with the real controller in view (the click test's Host), on Highlights [Clip 1, Clip 2, Clip 3]. */
+  const mountCtl = async () => {
+    await prepare()
+    const { usePlaylistCtl } = await import('./usePlaylistCtl')
+    const { client } = fakeReplayClient()
+    let ctl!: ReturnType<typeof usePlaylistCtl>
+    const Host = () => {
+      const clipping = useClipping('g1', client, () => 'cam-1')
+      const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
+      ctl = usePlaylistCtl('g1')
+      return <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id]} cameras={cameraChoices} card={card} playlist={ctl} />
+    }
+    localStorage.setItem('open-replay.replay.sideTab', 'playlist')
+    render(<Host />)
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    return { ctl: () => ctl }
+  }
   it('clicking a playlist entry selects it (the row is highlighted and the controller points at it; no Next bar is drawn)', async () => {
     await prepare()
     const { usePlaylistCtl } = await import('./usePlaylistCtl')
@@ -1179,6 +1202,98 @@ describe('Next entry', () => {
     expect(rows()[1]!.classList.contains('sel')).toBe(true)
     expect(rows()[2]!.classList.contains('sel')).toBe(false)
     expect(document.querySelector('.nextl')).toBeNull()
+  })
+  it('after a drag the selected row follows its clip, and Next with it', async () => {
+    const { ctl } = await mountCtl()
+    fireEvent.click(rows()[1]!) // Clip 2
+    expect(selRows()).toEqual([1])
+    drag(2, 0) // [3 1 2]
+    fireEvent.drop(rows()[0]!, dt())
+    expect(rowNames()).toEqual(['Clip 3', 'Clip 1', 'Clip 2'])
+    expect(selRows()).toEqual([2])
+    expect(ctl().next).toBe(2)
+    drag(1, 2) // 1 dropped above 2: where it already is, no change
+    fireEvent.drop(rows()[2]!, dt())
+    expect(rowNames()).toEqual(['Clip 3', 'Clip 1', 'Clip 2'])
+    expect(selRows()).toEqual([2])
+    expect(ctl().next).toBe(2)
+  })
+  it('taking out a row before the selected one keeps the selection on the same clip', async () => {
+    const { ctl } = await mountCtl()
+    fireEvent.click(rows()[2]!) // Clip 3
+    removeItem(0)
+    expect(rowNames()).toEqual(['Clip 2', 'Clip 3'])
+    expect(selRows()).toEqual([1])
+    expect(ctl().next).toBe(1)
+  })
+  it('taking out the selected row clears the selection and moves Next to the entry after it; after the last Next is empty', async () => {
+    const { ctl } = await mountCtl()
+    fireEvent.click(rows()[1]!) // Clip 2
+    removeItem(1)
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 3'])
+    expect(selRows()).toEqual([]) // the highlight goes with the row
+    expect(ctl().next).toBe(1) // Clip 3
+    fireEvent.click(rows()[1]!)
+    removeItem(1)
+    expect(rowNames()).toEqual(['Clip 1'])
+    expect(selRows()).toEqual([])
+    expect(ctl().next).toBeNull()
+  })
+  it('Undo of a removal puts the row back and Next where it was', async () => {
+    const { ctl } = await mountCtl()
+    fireEvent.click(rows()[1]!) // Clip 2
+    removeItem(1)
+    expect(ctl().next).toBe(1) // Clip 3
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
+    expect(ctl().next).toBe(1) // Clip 2 again
+    removeItem(0) // before Next
+    expect(ctl().next).toBe(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
+    expect(ctl().next).toBe(1)
+  })
+  it('opening another playlist makes its first entry Next', async () => {
+    const { ctl } = await mountCtl()
+    fireEvent.click(rows()[2]!)
+    expect(ctl().next).toBe(2)
+    fireEvent.click(chip('Replays'))
+    expect(ctl().open?.id).toBe('p2')
+    expect(ctl().next).toBe(0)
+    fireEvent.click(chip('Highlights'))
+    expect(ctl().open?.id).toBe('p1')
+    expect(ctl().next).toBe(0)
+  })
+  it('a clip taken out from the card or the + box (a change from outside) keeps Next on its entry', async () => {
+    const { ctl } = await mountCtl()
+    fireEvent.click(rows()[2]!) // Clip 3
+    expect(ctl().next).toBe(2)
+    await act(async () => {
+      await actions.removeClipFromPlaylist('p1', 'clip:1')
+    })
+    expect(rowNames()).toEqual(['Clip 2', 'Clip 3'])
+    expect(ctl().next).toBe(1) // still Clip 3
+  })
+  it('a clip taken out from outside, before the selected row: Next follows its entry, the highlight keeps its index', async () => {
+    const { ctl } = await mountCtl()
+    fireEvent.click(rows()[1]!) // Clip 2
+    await act(async () => {
+      await actions.removeClipFromPlaylist('p1', 'clip:1')
+    })
+    expect(rowNames()).toEqual(['Clip 2', 'Clip 3'])
+    expect(ctl().next).toBe(0) // Next stays on Clip 2
+    expect(selRows()).toEqual([1]) // the highlight is an index and is not reconciled: it now sits on Clip 3 (reported, app code unchanged)
+  })
+  it('+ Add another angle selects the new entry below its row, and Next goes with it (the selection is a click on that entry)', async () => {
+    const { ctl } = await mountCtl()
+    fireEvent.click(rows()[2]!) // Clip 3
+    fireEvent.click(rows()[0]!.querySelector('.angbtn')!)
+    fireEvent.click(screen.getAllByRole('menuitem').find((m) => m.textContent === '+ Add another angle')!)
+    await vi.waitFor(() => expect(rows()).toHaveLength(4))
+    expect(rowNames()[0]).toBe('Clip 1')
+    expect(rowNames()[3]).toBe('Clip 3') // nothing else moved
+    expect(selRows()).toEqual([1]) // the new entry
+    expect(ctl().next).toBe(1)
   })
   it('the join hook gives an open playlist with no Next its first entry, and leaves a Next alone', async () => {
     await prepare()

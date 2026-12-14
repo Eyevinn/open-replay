@@ -715,3 +715,153 @@ describe('a running playlist takes edits', () => {
     expect(mock.commands.length).toBe(before);
   });
 });
+
+// ---- the playlist's end action changes while it runs (#138, ADR-0016) ----
+
+describe('a running playlist takes a change of "At clip end"', () => {
+  beforeEach(() => setup({ timeScale: 0.15 }));
+
+  const names = () => mock.commands.map((c) => c['cmd']);
+  const cues = () => mock.commands.filter((c) => c['cmd'] === 'cue');
+  const plays = () => mock.commands.filter((c) => c['cmd'] === 'play');
+  const cueEnd = async () => ((await strom.request(`/api/replay/f1/${GROUP}/state`)).body as { motion: { cue: { end_action: string } } }).motion.cue.end_action;
+
+  it('first entry playing, freeze to loop: the next pass is queued behind the last queued entry; the playing entry is not cued again or played again', async () => {
+    const runner = new PlaylistRunner(link(), [A, B], { pollMs: 0 });
+    await runner.start();
+    await runner.update([A, B], { endAction: 'loop' });
+    expect(cues()).toHaveLength(1);
+    expect(plays()).toHaveLength(1); // the playing entry is not the last: its cue stays freeze, nothing to send
+    expect(queuedAfterClear()).toEqual(['0:b', '1:a']);
+    await runner.stop();
+  });
+
+  it('first entry playing, loop to freeze: the queued entry of the next pass is cleared', async () => {
+    const runner = new PlaylistRunner(link(), [A, B], { pollMs: 0, endAction: 'loop' });
+    await runner.start();
+    await runner.update([A, B], { endAction: 'freeze' });
+    expect(cues()).toHaveLength(1);
+    expect(plays()).toHaveLength(1);
+    expect(queuedAfterClear()).toEqual(['0:b']);
+    await runner.stop();
+  });
+
+  it('first entry playing, to live: nothing is sent to the playing entry, and the last entry is queued with live', async () => {
+    const runner = new PlaylistRunner(link(), [A, B], { pollMs: 0 });
+    await runner.start();
+    await runner.update([A, B], { endAction: 'live' });
+    expect(cues()).toHaveLength(1);
+    expect(plays()).toHaveLength(1);
+    expect(names()).toEqual(['cue', 'play', 'cue_next', 'clear_queue', 'cue_next']);
+    expect(mock.commands.at(-1)).toMatchObject({ cmd: 'cue_next', end_action: 'live' });
+    await runner.stop();
+  });
+
+  it('last entry playing, live to freeze: a play with the new end action, the speed Strom reports and the entry\'s client_ref; no cue', async () => {
+    const runner = new PlaylistRunner(link(), [A], { pollMs: 0, endAction: 'live' });
+    await runner.start();
+    const ref = mock.commands[0]!['client_ref'];
+    expect(mock.commands[0]).toMatchObject({ end_action: 'live' });
+    await strom.request(`/api/replay/f1/${GROUP}/command`, { method: 'POST', json: { cmd: 'play', speed: 0.5 } }); // the fader moved the speed (ADR-0015)
+    const before = mock.commands.length;
+    await runner.update([A], { endAction: 'freeze' });
+    expect(mock.commands.slice(before)).toEqual([{ cmd: 'play', speed: 0.5, end_action: 'freeze', client_ref: ref }]);
+    expect(cues()).toHaveLength(1);
+    expect(await cueEnd()).toBe('freeze');
+    await until(() => runner.status().state === 'finished');
+    expect(names()).not.toContain('live'); // the end is as the cue says: nothing sends live
+    expect(mock.commands.every((c) => !('until' in c))).toBe(true);
+  });
+
+  it('last entry playing, freeze to live: a play with live, and the end sends no second live', async () => {
+    const runner = new PlaylistRunner(link(), [A], { pollMs: 0 });
+    await runner.start();
+    const ref = mock.commands[0]!['client_ref'];
+    await runner.update([A], { endAction: 'live' });
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'play', speed: 1, end_action: 'live', client_ref: ref });
+    expect(cues()).toHaveLength(1);
+    expect(await cueEnd()).toBe('live');
+    await until(() => runner.status().state === 'finished');
+    expect(names().filter((c) => c === 'live')).toHaveLength(0); // the cue went live by itself in Strom; finishAtEnd saw it as live already
+  });
+
+  it('last entry playing, loop to freeze: no play (its cue was freeze), the queued next pass is cleared; then freeze to live sends the play', async () => {
+    const runner = new PlaylistRunner(link(), [A], { pollMs: 0, endAction: 'loop' });
+    await runner.start();
+    expect(names()).toEqual(['cue', 'play', 'cue_next', 'cue_next']); // the next passes are queued
+    await runner.update([A], { endAction: 'freeze' });
+    expect(plays()).toHaveLength(1);
+    expect(names().at(-1)).toBe('clear_queue');
+    await runner.update([A], { endAction: 'live' });
+    expect(plays()).toHaveLength(2);
+    expect(plays()[1]).toMatchObject({ end_action: 'live' });
+    expect(cues()).toHaveLength(1);
+    await runner.stop();
+  });
+
+  it('last entry playing, freeze to loop: a play when its cue was live, and the first entry of the next pass is queued', async () => {
+    const runner = new PlaylistRunner(link(), [A], { pollMs: 0, endAction: 'live' });
+    await runner.start();
+    await runner.update([A], { endAction: 'loop' });
+    expect(plays()[1]).toMatchObject({ cmd: 'play', end_action: 'freeze' });
+    expect(cues()).toHaveLength(1);
+    expect(queuedAfterClear()).toEqual(['1:a', '2:a']);
+    await runner.stop();
+  });
+
+  it('the same value again sends nothing', async () => {
+    const runner = new PlaylistRunner(link(), [A], { pollMs: 0, endAction: 'live' });
+    await runner.start();
+    const before = mock.commands.length;
+    await runner.update([A], { endAction: 'live' });
+    await runner.update([A]);
+    expect(mock.commands.length).toBe(before);
+    await runner.stop();
+  });
+
+  it('paused: nothing is sent, and the play of resume carries the new end action', async () => {
+    const runner = new PlaylistRunner(link(), [A], { pollMs: 0 });
+    await runner.start();
+    const ref = mock.commands[0]!['client_ref'];
+    await runner.pause();
+    const before = mock.commands.length;
+    await runner.update([A], { endAction: 'live' });
+    expect(mock.commands.slice(before).filter((c) => c['cmd'] === 'play' || c['cmd'] === 'cue')).toEqual([]);
+    await runner.resume();
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'play', speed: 1, end_action: 'live', client_ref: ref });
+    expect(cues()).toHaveLength(1);
+    await until(() => runner.status().state === 'finished');
+    expect(names()).not.toContain('live');
+  });
+
+  it('paused with an unchanged end: resume sends a plain play, as before', async () => {
+    const runner = new PlaylistRunner(link(), [A], { pollMs: 0 });
+    await runner.start();
+    await runner.pause();
+    await runner.update([A], { endAction: 'loop' }); // the last entry holds with loop and with freeze alike
+    await runner.resume();
+    expect(mock.commands.filter((c) => c['cmd'] === 'play').at(-1)).toEqual({ cmd: 'play', speed: 1 });
+    await runner.stop();
+  });
+
+  it('held (auto-play off): nothing is sent, and next reads the current value', async () => {
+    const runner = new PlaylistRunner(link(), [A], { pollMs: 0, autoPlay: false });
+    await runner.start();
+    await until(() => runner.status().state === 'held');
+    const before = mock.commands.length;
+    await runner.update([A], { endAction: 'live' });
+    expect(mock.commands.length).toBe(before);
+    await runner.next();
+    expect(mock.commands.slice(before)).toEqual([{ cmd: 'live' }]);
+    expect(runner.status().state).toBe('finished');
+  });
+
+  it('is not an error when the run is over', async () => {
+    const runner = new PlaylistRunner(link(), [A], { pollMs: 0 });
+    await runner.start();
+    await runner.stop();
+    const before = mock.commands.length;
+    await runner.update([A], { endAction: 'live' });
+    expect(mock.commands.length).toBe(before);
+  });
+});

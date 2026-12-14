@@ -20,8 +20,8 @@ const OPTIONS: [EndAction, string][] = [
 /**
  * The Output panel (#11), reporting the program (on-air) role (#106): what is cued, what plays, what happens at a clip's end and how long a clip runs past Out.
  * Worked out from Strom's state (`motion.cue`, `live`, `speed`, the cursor), the open clip and the playlist run's `index`.
- * With the Playlist tab showing, or a run going, "At clip end" is the open playlist's own `endAction` (kept on the server and
- * read once when the run starts); otherwise it is the per-browser setting for a single clip.
+ * With the Playlist tab showing, or a run going, "At clip end" is the open playlist's own `endAction` (kept on the server; a run
+ * going takes a change at once, ADR-0016); otherwise it is the per-browser setting for a single clip.
  */
 export function OutputPanel({
   client,
@@ -70,7 +70,7 @@ export function OutputPanel({
   }
 
   const onEnd = (a: EndAction) => {
-    if (inPlaylist) return actions.updatePlaylist(pl!.id, { endAction: a }) // a run in progress keeps the one it started with
+    if (inPlaylist) return actions.updatePlaylist(pl!.id, { endAction: a }) // saved on the server, which passes it to a run in progress at once
     set.setEndAction(a)
     resend(a, set.frames)
   }

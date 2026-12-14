@@ -49,8 +49,11 @@ export type LinkEvent = { type: 'item_started' | 'ended' | 'source_failed' | 'li
 export interface ReplayLink {
   /** Cue the item and hold it. Replaces whatever the player had. */
   cue(item: QueueItem): Promise<void>;
-  /** Play the cued item at `speed`. */
-  play(speed: number): Promise<void>;
+  /**
+   * Play the cued item at `speed`. With `endAction` and `clientRef` the cue's end action is changed and the entry keeps its name, without moving
+   * the cue or the cursor (Strom's `play` keeps both). Without them the cue is as it was.
+   */
+  play(speed: number, change?: { endAction?: EndAction; clientRef?: string }): Promise<void>;
   /** Add an item behind the current one. */
   queue(item: QueueItem): Promise<void>;
   /** Audio on or off (ADR-0018). Optional: a player with no audio command is simply not told. */
@@ -153,7 +156,8 @@ interface Sent {
 export class PlaylistRunner {
   private readonly ahead: number;
   private readonly pollMs: number;
-  private readonly endAction: EndAction;
+  /** The playlist's end behaviour. Changes while the run goes on (ADR-0016): `update` sets it. */
+  private endAction: EndAction;
   private readonly autoPlay: boolean;
   private readonly startIndex: number;
   private readonly secondsAfter: number;
@@ -257,7 +261,12 @@ export class PlaylistRunner {
   async resume(): Promise<void> {
     if (this.state !== 'paused') throw new RunnerStateError(`Cannot resume: the playlist is ${this.state}, not paused.`);
     await this.transition(async () => {
-      await this.link.play(this.playing?.item.speed ?? 1);
+      // An end action changed while paused goes with this play: it keeps the cue and the cursor, so the clip goes on from where it stood.
+      const p = this.playing;
+      const wanted = p ? this.endActionOf(p) : null;
+      const change = p && wanted !== null && wanted !== p.item.end_action ? { endAction: wanted, clientRef: p.item.client_ref } : undefined;
+      await this.link.play(p?.item.speed ?? 1, change);
+      if (p && change) p.item.end_action = change.endAction;
       this.idlePolls = 0;
       this.state = 'running';
     });
@@ -284,16 +293,40 @@ export class PlaylistRunner {
   /**
    * Take the playlist as it is saved now. The entry playing goes on; what is queued behind it is cleared and rebuilt from the new
    * list. Resolves when Strom has the new queue. Throws RunnerStateError, changing nothing, if the entry playing is not in the list.
+   * `change.endAction` is the playlist's end action as saved now (ADR-0016). The entry playing is never cued again: when it is the last
+   * enabled one and its end changes, it gets a `play` with the new end action (see `retarget`); the others follow from `rebuild`.
    */
-  update(items: RunnerItem[]): Promise<void> {
+  update(items: RunnerItem[], change: { endAction?: EndAction } = {}): Promise<void> {
     const cur = this.playing;
     if (isActive(this.state) && cur && !items.some((i) => i.entryId === cur.entryId)) {
       throw new RunnerStateError('The entry that is playing cannot be removed from the playlist.');
     }
     this.items = items;
+    const endChanged = change.endAction !== undefined && change.endAction !== this.endAction;
+    if (change.endAction !== undefined) this.endAction = change.endAction;
     if (!isActive(this.state)) return Promise.resolve();
     this.changed();
-    return this.rebuild();
+    if (!endChanged) return this.rebuild();
+    // Both are queued on the chain now, in this order: the playing entry's end first, then what is queued behind it.
+    const retargeted = this.transition(() => this.retarget());
+    const rebuilt = this.rebuild();
+    return retargeted.then(() => rebuilt);
+  }
+
+  /**
+   * The end action of the entry playing, after the playlist's changed. Strom's `play` with an `end_action` changes the cue's end without
+   * moving it (a `cue` would park the player on `in`, and the clip would start again). Paused: nothing is sent, `resume` sends it.
+   * The speed is the one Strom reports, as the fader may have changed it (ADR-0015).
+   */
+  private async retarget(): Promise<void> {
+    const p = this.playing;
+    if (this.state !== 'running' || !p) return;
+    const wanted = this.endActionOf(p);
+    if (wanted === null || wanted === p.item.end_action) return;
+    const s = await this.link.state().catch(() => null);
+    const speed = s?.speed && s.speed > 0 ? s.speed : p.item.speed;
+    await this.link.play(speed, { endAction: wanted, clientRef: p.item.client_ref });
+    p.item.end_action = wanted; // `finishAtEnd` reads it: it neither sends `live` twice nor misses it
   }
 
   /**
@@ -378,9 +411,19 @@ export class PlaylistRunner {
     return `${this.runId}${SEP}${pass}${SEP}${entryId}`;
   }
 
+  /** What the cue of the entry at `idx` does at its end. Only the last item of a playlist that ends may do anything but hold: a runner that falls behind freezes, it never goes live by surprise. With auto-play off it is `next` that goes live, so Strom always holds. */
+  private endActionAt(idx: number): EndAction {
+    return this.autoPlay && idx === this.lastEnabled() && this.endAction === 'live' ? 'live' : 'freeze';
+  }
+
+  /** The end action the entry `s` should have now, or null when it is not in the list. */
+  private endActionOf(s: { entryId: string }): EndAction | null {
+    const idx = this.items.findIndex((i) => i.entryId === s.entryId);
+    return idx < 0 ? null : this.endActionAt(idx);
+  }
+
   private sentFor(idx: number, pass: number): Sent {
     const it = this.items[idx]!;
-    const last = idx === this.lastEnabled() && this.endAction !== 'loop';
     return {
       entryId: it.entryId,
       pass,
@@ -390,9 +433,7 @@ export class PlaylistRunner {
         in: it.inT,
         out: this.outOf(idx),
         speed: it.speed,
-        // Only the last item of a playlist that ends may do anything but hold: a runner that falls behind freezes, it never goes live by surprise.
-        // With auto-play off it is `next` that goes live, so Strom always holds.
-        end_action: this.autoPlay && last && this.endAction === 'live' ? 'live' : 'freeze',
+        end_action: this.endActionAt(idx),
         client_ref: this.ref(pass, it.entryId),
       },
     };

@@ -973,3 +973,37 @@ describe('a running playlist takes edits through the library routes (#95)', () =
     await app.inject({ method: 'DELETE', url: url('') });
   });
 });
+
+describe('a running playlist takes a change of "At clip end" through the library routes (#138)', () => {
+  beforeEach(() => setup(true, undefined, undefined, 0.15));
+
+  const patch = (path: string, payload: object) => app.inject({ method: 'PATCH', url: `/api/v1${path}`, payload });
+  const status = async () => (await app.inject(url(''))).json();
+
+  it('a PATCH of endAction reaches the run: the last entry gets a play with the new end action and nothing is cued again', async () => {
+    const a = await mkClip('A', 'cam-1', 0, 4);
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'One', autoPlay: true, endAction: 'freeze', items: [{ clipId: a }] })).json().id as string;
+    await put({ playlistId: pl });
+    const ref = mock.commands.find((c) => c['cmd'] === 'cue')!['client_ref'];
+    const res = await patch(`/playlists/${pl}`, { endAction: 'live' });
+    expect(res.statusCode).toBe(200);
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'play', speed: 1, end_action: 'live', client_ref: ref });
+    expect(mock.commands.filter((c) => c['cmd'] === 'cue')).toHaveLength(1);
+    expect(await status()).toMatchObject({ state: 'running', index: 0 });
+    await act('pause');
+    expect((await patch(`/playlists/${pl}`, { endAction: 'freeze' })).statusCode).toBe(200);
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'pause' }); // paused: sent with the resume
+    await act('resume');
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'play', speed: 1, end_action: 'freeze', client_ref: ref });
+  });
+
+  it('with auto-play off, next after the change goes live', async () => {
+    const a = await mkClip('A', 'cam-1', 0, 4);
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'One', autoPlay: false, endAction: 'freeze', items: [{ clipId: a }] })).json().id as string;
+    await put({ playlistId: pl });
+    await until(async () => (await status()).state === 'held');
+    await patch(`/playlists/${pl}`, { endAction: 'live' });
+    await act('next');
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'live' });
+  });
+});

@@ -1156,7 +1156,7 @@ describe('drag and drop', () => {
 })
 
 describe('Next entry', () => {
-  it('clicking an entry makes it Next on the playlist controller (no Next bar is drawn for it)', async () => {
+  it('clicking a playlist entry selects it (the row is highlighted and the controller points at it; no Next bar is drawn)', async () => {
     await prepare()
     const { usePlaylistCtl } = await import('./usePlaylistCtl')
     const { client } = fakeReplayClient()
@@ -1173,8 +1173,11 @@ describe('Next entry', () => {
     expect(ctl.next).toBe(0)
     fireEvent.click(rows()[2]!.querySelector('.thumb')!)
     expect(ctl.next).toBe(2)
+    expect(rows()[2]!.classList.contains('sel')).toBe(true)
     fireEvent.click(rows()[1]!)
     expect(ctl.next).toBe(1)
+    expect(rows()[1]!.classList.contains('sel')).toBe(true)
+    expect(rows()[2]!.classList.contains('sel')).toBe(false)
     expect(document.querySelector('.nextl')).toBeNull()
   })
   it('the join hook gives an open playlist with no Next its first entry, and leaves a Next alone', async () => {

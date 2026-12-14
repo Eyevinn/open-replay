@@ -19,10 +19,15 @@
 .rp .a-pl .crow .inpl{opacity:0;transition:opacity .12s;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-flex;align-items:center;gap:2px;margin-left:6px;padding:0 6px;border-radius:999px;background:#d4d8de22;color:var(--teal);font-size:11px;font-weight:600;vertical-align:1px}
 .rp .a-pl .crow:hover .inpl{opacity:1}
 .rp .a-pl .crow .inpl .ic{width:9px;height:9px}
-.rp .a-pl .crow .btns{display:flex}
+.rp .a-pl .crow .btns{display:flex;align-items:center;gap:8px}
 .rp .a-pl .crow .more{background:none;border:none;color:var(--dim);width:30px;height:28px;border-radius:6px;padding:4px 6px;transition:background .12s,color .12s}
 .rp .a-pl .crow .more:hover{background:#ffffff14;color:var(--text)}
 .rp .a-pl .crow .more[data-a="del"]:hover{color:var(--red)}
+.rp .a-pl .crow .more[data-a="del"].armed{display:flex;align-items:center;gap:6px;width:auto;padding:4px 8px;background:var(--red);color:#fff;overflow:hidden}
+.rp .a-pl .crow .more[data-a="del"].armed span{font-weight:600;font-size:13px;white-space:nowrap}
+.rp .a-pl .crow .more[data-a="del"] .lid{transform-origin:4px 6px;transition:transform .15s ease}
+.rp .a-pl .crow .more[data-a="del"].armed .lid{transform:rotate(-22deg) translateY(-1px)}
+@media (prefers-reduced-motion:reduce){.rp .a-pl .crow .more[data-a="del"] .lid{transition:none}}
 .rp .a-pl .nedit{width:100%;font-size:15px;font-weight:500;padding:2px 6px;border-color:var(--teal)}
 .rp .a-pl .empty{color:var(--dim);text-align:center;padding:30px 10px}
 

@@ -738,7 +738,7 @@ describe('the + panel', () => {
       await ready()
       fireEvent.click(addBtn('Clip 2'))
       fireEvent.click(rowOf('Clip 2').querySelector('[data-a="del"]')!)
-      fireEvent.click(screen.getByText('Delete', { selector: 'button.ok' }))
+      fireEvent.click(rowOf('Clip 2').querySelector('[data-a="del"]')!)
       await vi.waitFor(() => expect(rowNames()).toEqual(['Clip 3', 'Clip 1']))
       expect(panels()).toHaveLength(0)
     })

@@ -98,7 +98,6 @@ body.rp-lock{overflow:hidden}
 .rp .lastc:not(.draft) .lccue:not(.on):not(:disabled){border-color:var(--rp-screen)}
 .rp .a-pl #cuePl:not(.on){border-color:var(--rp-screen)}
 .rp[data-screen] .a-pl #playPl{background:var(--rp-play);border-color:var(--rp-play);color:var(--rp-play-text)}
-.rp[data-screen] .a-pl .more[data-a="play"]{margin-left:14px}
 /* The timeline, the speed fader and the transport buttons carry the active screen's colour too (the screen the playhead belongs to). */
 .rp[data-screen] .rp-bar:not(.off) .fill{background:var(--rp-screen)}
 .rp[data-screen] #fader .fil{background:var(--rp-screen)}

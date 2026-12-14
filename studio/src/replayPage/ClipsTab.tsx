@@ -257,6 +257,7 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
           <Fragment key={c.id}>
           <div className={`crow${c.id === selected ? ' sel' : ''}${run?.playing && run.clipId === c.id ? ' playing' : ''}${isOpen(c.id) || closingIds.includes(c.id) ? ' open' : ''}`} data-clip={c.id} title={run?.playing && run.clipId === c.id ? `Playing on ${run.screen.toUpperCase()}` : undefined} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
             <div className="thumb" />
+            {run?.playing && run.clipId === c.id && <i className="prog" style={{ width: `${Math.min(1, Math.max(0, run.playedMs / Math.max(1, run.totalMs))) * 100}%` }} />}
             <div className="mid">
               <div className="nrow">
                 <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />

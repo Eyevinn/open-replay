@@ -6,7 +6,7 @@
 .rp .a-pl .tabs .t .ic{width:17px;height:17px;margin-right:6px;vertical-align:-2px}
 .rp .a-pl .sidebody{flex:1;display:flex;flex-direction:column;min-height:0}
 .rp .a-pl .list{flex:1 1 auto;overflow:auto;min-height:0}
-.rp .a-pl .crow{display:grid;align-items:center;gap:8px;grid-template-columns:72px minmax(0,1fr) 70px auto;padding:6px 8px;border-radius:9px;border:1px solid transparent;cursor:pointer}
+.rp .a-pl .crow{position:relative;display:grid;align-items:center;gap:8px;grid-template-columns:72px minmax(0,1fr) 70px auto;padding:6px 8px;border-radius:9px;border:1px solid transparent;cursor:pointer}
 .rp .a-pl .crow:hover{background:#ffffff08}
 .rp .a-pl .crow.sel{border-color:#d4d8de66;background:#d4d8de0f}
 .rp .a-pl .crow .thumb{width:72px;height:40px;border-radius:5px;background:#000}

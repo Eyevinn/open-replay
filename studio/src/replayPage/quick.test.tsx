@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Clip } from '../model'
 import type { ReplayView } from '../lib/replayV3/types'
@@ -107,7 +107,7 @@ describe('Clip', () => {
       return saved
     })
     setup()
-    fireEvent.change(screen.getByLabelText('Length'), { target: { value: '15' } })
+    fireEvent.click(screen.getByRole('radio', { name: '15 seconds' }))
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: /Clip 15 s/ })))
     const arg = saveClipAction.mock.calls[0]![0]
     expect(arg).toMatchObject({ groupId: 'g1', streamId: 'cam-1', inT: ns(3585), outT: ns(3600), durationMs: 15000 })
@@ -137,16 +137,59 @@ describe('Tag first is gone (#82)', () => {
   })
 })
 
-describe('Length menu', () => {
-  it('updates both labels and survives a reload', () => {
+describe('Length toggle', () => {
+  const radio = (n: number) => screen.getByRole('radio', { name: `${n} seconds` })
+  const group = () => screen.getByRole('radiogroup', { name: 'Length for Replay and Clip' })
+  it('is a labelled group of four radios, 10 checked by default, and no select', () => {
+    setup()
+    expect(within(group()).getAllByRole('radio').map((r) => r.getAttribute('aria-label'))).toEqual(['5 seconds', '10 seconds', '15 seconds', '30 seconds'])
+    expect(radio(10).getAttribute('aria-checked')).toBe('true')
+    expect(radio(5).getAttribute('aria-checked')).toBe('false')
+    expect(document.querySelector('select')).toBeNull()
+    expect(screen.queryByLabelText('Length')).toBeNull()
+  })
+  it('a click checks the length, updates both labels and survives a remount', () => {
     const { r } = setup()
-    fireEvent.change(screen.getByLabelText('Length'), { target: { value: '30' } })
+    fireEvent.click(radio(30))
+    expect(radio(30).getAttribute('aria-checked')).toBe('true')
+    expect(radio(10).getAttribute('aria-checked')).toBe('false')
     expect(screen.getByRole('button', { name: /Replay 30 s/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Clip 30 s/ })).toBeTruthy()
     expect(loadLength()).toBe(30)
     r.unmount()
     setup()
-    expect((screen.getByLabelText('Length') as HTMLSelectElement).value).toBe('30')
+    expect(radio(30).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('button', { name: /Replay 30 s/ })).toBeTruthy()
+  })
+  it('the arrow keys move the checked length and the focus, and wrap', () => {
+    setup()
+    radio(10).focus()
+    fireEvent.keyDown(radio(10), { key: 'ArrowRight' })
+    expect(radio(15).getAttribute('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(radio(15))
+    fireEvent.keyDown(radio(15), { key: 'ArrowLeft' })
+    fireEvent.keyDown(radio(10), { key: 'ArrowLeft' })
+    expect(radio(5).getAttribute('aria-checked')).toBe('true')
+    fireEvent.keyDown(radio(5), { key: 'ArrowLeft' })
+    expect(radio(30).getAttribute('aria-checked')).toBe('true')
+    fireEvent.keyDown(radio(30), { key: 'ArrowRight' })
+    expect(radio(5).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('button', { name: /Replay 5 s/ })).toBeTruthy()
+  })
+  it('an arrow inside the group sends no transport command and is not seen by the page', () => {
+    const { send } = setup()
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    document.addEventListener('keydown', page)
+    const off = () => (window.removeEventListener('keydown', page), document.removeEventListener('keydown', page))
+    try {
+      radio(10).focus()
+      for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown']) fireEvent.keyDown(document.activeElement!, { key })
+      expect(page).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+    } finally {
+      off()
+    }
   })
   it('ignores a bad saved value', () => {
     localStorage.setItem('open-replay.replay.quickLengthS', '7')

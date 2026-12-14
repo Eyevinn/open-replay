@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { diffMs, epochMs } from '../lib/replayV3/ns'
@@ -36,7 +37,7 @@ export interface QuickProps {
 const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-/** The panel under the program viewer (#8): Replay, Clip and the length menu, then the Last clip card. */
+/** The panel under the program viewer (#8): Replay, Clip and the length toggle, then the Last clip card. */
 export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, cameraName, card, clipping, tagStore, hooks = NO_HOOKS, drive, cue }: QuickProps & { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; speed: number; setSpeed: (f: number) => void }) {
   const tags = useMemo(() => tagStore ?? createTagStore(groupId), [tagStore, groupId])
   const { settings } = useData()
@@ -45,6 +46,18 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
   const changeLength = (s: number) => {
     setLength(s)
     saveLength(s)
+  }
+
+  // The arrows move the choice and stop here: ArrowLeft and ArrowRight are the page's transport keys.
+  const lengthKeys = (e: KeyboardEvent<HTMLElement>) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
+    if (!step) return
+    e.stopPropagation()
+    e.preventDefault()
+    const next = LENGTHS[(LENGTHS.indexOf(length as (typeof LENGTHS)[number]) + step + LENGTHS.length) % LENGTHS.length]!
+    changeLength(next)
+    const radios = e.currentTarget.querySelectorAll<HTMLElement>('[role=radio]')
+    radios[LENGTHS.indexOf(next)]?.focus()
   }
 
   const send = async (cmd: Command) => {
@@ -111,13 +124,13 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
               <RpIcon name="cut" /> Clip {length} s
             </button>
           </div>
-          <select id="qlen" aria-label="Length" title="Length for Replay and Clip" value={length} onChange={(e) => changeLength(Number(e.target.value))}>
+          <div id="qlen" role="radiogroup" aria-label="Length for Replay and Clip" onKeyDown={lengthKeys}>
             {LENGTHS.map((s) => (
-              <option key={s} value={s}>
-                {s} s
-              </option>
+              <button key={s} type="button" role="radio" aria-checked={s === length} aria-label={`${s} seconds`} tabIndex={s === length ? 0 : -1} className={s === length ? 'on' : undefined} onClick={() => changeLength(s)}>
+                {s}
+              </button>
             ))}
-          </select>
+          </div>
         </div>
       </div>
       <div className="lastc" id="lastC" ref={lastc}>

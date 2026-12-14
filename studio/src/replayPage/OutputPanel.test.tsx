@@ -216,6 +216,26 @@ describe('a playlist', () => {
     })
   })
 
+  it('a change of "At clip end" during a run is saved on the playlist, sends no command of its own, and Cued follows the saved value (#138)', async () => {
+    srv.clips = [
+      { id: 'clip:1', groupId: 'g1', number: 1, name: 'First', streamId: 'cam-1', inT: NS(1), outT: NS(2), utcMs: 0, tags: [], rev: 'r' },
+      { id: 'clip:2', groupId: 'g1', number: 2, name: 'Second', streamId: 'cam-1', inT: NS(3), outT: NS(4), utcMs: 0, tags: [], rev: 'r' },
+    ]
+    await loadLibrary()
+    srv.playlists = [plDoc() as unknown as Doc]
+    await loadLibrary()
+    const v = viewOf({ live: false, speed: 1 })
+    const run = (endAction: Playlist['endAction']) => ctlOf(plDoc({ endAction }), { isPlaying: () => true, now: 1 })
+    const { send, rerender } = setup(v, { open: null, playlist: run('freeze') })
+    expect(cell('uQ').textContent).toBe('–')
+    fireEvent.change(select(), { target: { value: 'loop' } })
+    await vi.waitFor(() => expect(srv.calls).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { endAction: 'loop' } }]))
+    expect(send).not.toHaveBeenCalled() // the API passes it to the run; a play from here would be a second command
+    const { client } = fakeReplayClient(v)
+    rerender(<OutputPanel client={client} view={v} clipping={{ open: null }} playlist={run('loop')} tab="clips" prv={null} runOnAir />)
+    expect(cell('uQ').textContent).toBe('First')
+  })
+
   it('sends Seconds after (frames x frame ns) with Play playlist', async () => {
     srv.playlists = [plDoc() as unknown as Doc]
     await loadLibrary()

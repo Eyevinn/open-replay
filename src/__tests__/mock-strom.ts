@@ -363,8 +363,13 @@ export class MockStrom {
       case 'play': {
         if (!g.current) return { status: 409, error: 'conflict', message: 'nothing is cued' };
         g.current.speed = typeof cmd['speed'] === 'number' ? cmd['speed'] : 1;
+        // Like Strom's: `play` keeps the cue and the cursor, and may change the cue's end action and name.
+        if (typeof cmd['end_action'] === 'string') g.current.end_action = cmd['end_action'];
+        if (typeof cmd['client_ref'] === 'string') g.current.client_ref = cmd['client_ref'];
         this.pendingAtPlay = this.pendingStates;
-        this.start(g);
+        const was = g.playing;
+        if (was) this.halt(g); // the clock goes on from the cursor at the new speed
+        this.start(g, !was);
         return null;
       }
       case 'cue_next': {
@@ -418,7 +423,7 @@ export class MockStrom {
   }
 
   /** Play the current item and, when it ends, the next one with no gap. */
-  private start(g: Group): void {
+  private start(g: Group, announce = true): void {
     const it = g.current!;
     if (this.failSource && it.source === this.failSource) {
       g.playing = false;
@@ -429,7 +434,7 @@ export class MockStrom {
     if (g.cursor >= BigInt(it.out) || g.cursor < BigInt(it.in)) g.cursor = BigInt(it.in);
     g.playing = true;
     g.since = Date.now();
-    this.emit(g, 'item_started', it.client_ref);
+    if (announce) this.emit(g, 'item_started', it.client_ref);
     const clipMs = Number((BigInt(it.out) - g.cursor) / MS);
     g.timer = setTimeout(() => {
       this.emit(g, 'ended', it.client_ref);

@@ -247,7 +247,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         const l = await loadItems(cur, tams);
         run.skipped = l.skipped;
         run.clipIds = new Set(l.items.map((i) => i.clipId));
-        await runner.update(l.items);
+        await runner.update(l.items, { endAction: (cur['endAction'] as EndAction | undefined) ?? 'freeze' });
       },
     };
     runs.set(keyOf(groupId, player), run);

@@ -210,6 +210,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
         <span className="len">Length</span>
         <span className="trk">Audio</span>
         <span />
+        <span />
       </div>
       <div className="list" ref={listRef}>
         {items.length === 0 && <div className="empty">The playlist is empty. Add clips from Clips.</div>}
@@ -273,6 +274,9 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
                 <RpIcon name="vol" size={15} />
               </button>
             </div>
+            <button type="button" className="bin" data-a="del" disabled={playing} title={playing ? 'Playing now' : 'Remove from playlist'} aria-label={`Remove ${r.clip.name} from the playlist`} onClick={(e) => (e.stopPropagation(), remove(r))}>
+              <RpIcon name="bin" />
+            </button>
             <RowMenu playing={playing} onRemove={() => remove(r)} label={`More for ${r.clip.name}`} />
             {playing && <i className="prog" style={{ width: `${progress * 100}%` }} />}
           </div>

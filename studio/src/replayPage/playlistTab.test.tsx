@@ -300,7 +300,7 @@ describe('playing a playlist (part B)', () => {
     expect(rows()[1]!.querySelector('.num')!.classList.contains('playing')).toBe(true)
     expect(rows()[1]!.querySelector('.num')!.querySelector('svg')).not.toBeNull()
     expect(rows()[1]!.querySelector('.num')!.textContent).toBe('')
-    expect(rows()[1]!.children).toHaveLength(9) // grip, number, box, thumb, name, length, tracks, menu, progress bar
+    expect(rows()[1]!.children).toHaveLength(10) // grip, number, box, thumb, name, length, tracks, bin, menu, progress bar
     expect(chip('Highlights').querySelector('svg')).not.toBeNull()
     expect(chip('Replays').querySelector('svg')).toBeNull()
   })
@@ -922,7 +922,7 @@ describe('rows', () => {
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    expect([...document.querySelectorAll('.thead > span')].map((s) => s.textContent)).toEqual(['', '#', '', 'Clip', 'Length', 'Audio', ''])
+    expect([...document.querySelectorAll('.thead > span')].map((s) => s.textContent)).toEqual(['', '#', '', 'Clip', 'Length', 'Audio', '', ''])
     expect(rows().map((r) => [r.querySelector('.num')!.textContent, r.querySelector('.n')!.textContent, r.querySelector('.c')!.textContent, r.querySelector('.mono')!.textContent])).toEqual([
       ['1', 'Clip 1', 'Camera 1▾', '00:05'],
       ['2', 'Clip 3', 'Camera 1▾', '00:10'], // the entry's own camera wins over the clip's (cam-2)
@@ -1074,6 +1074,23 @@ describe('rows', () => {
     await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
     expect((calls('PATCH')[0]!.json as { items: Item[] }).items.map((i) => i.clipId)).toEqual(['clip:1', 'clip:3'])
     expect(srv.clips).toHaveLength(3) // the clip stays
+  })
+  it('the bin on a row removes it at once, with no dialog and only that entry; Undo puts it back in place', async () => {
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    const bin = rows()[1]!.querySelector<HTMLButtonElement>('.bin')!
+    expect(bin.title).toBe('Remove from playlist')
+    expect(bin.getAttribute('aria-label')).toBe('Remove Clip 2 from the playlist')
+    fireEvent.click(bin)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 3'])
+    expect(screen.getByText('Clip 2 removed')).toBeTruthy()
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+    expect((calls('PATCH')[0]!.json as { items: Item[] }).items.map((i) => i.clipId)).toEqual(['clip:1', 'clip:3'])
+    expect(srv.clips).toHaveLength(3)
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
   })
   it('double-click on the name renames the clip in place: Enter saves with the toast, Esc cancels; the row is not draggable meanwhile', async () => {
     await setup()
@@ -1753,6 +1770,19 @@ describe('editing a running playlist (#90, ADR-0016)', () => {
     fireEvent.click(rows()[0]!.querySelector('.more')!)
     expect((screen.getByRole('menuitem') as HTMLButtonElement).disabled).toBe(false)
     expect(screen.getByRole('menuitem').className).toContain('danger')
+  })
+  it('the bin on the playing row is disabled with the hint "Playing now" and does nothing; other rows have a live bin', async () => {
+    withIds()
+    playing('e2')
+    await ready90()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    const bin = rows()[1]!.querySelector<HTMLButtonElement>('.bin')!
+    expect(bin.disabled).toBe(true)
+    expect(bin.title).toBe('Playing now')
+    fireEvent.click(bin)
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
+    expect(screen.queryByText('Clip 2 removed')).toBeNull()
+    expect(rows()[0]!.querySelector<HTMLButtonElement>('.bin')!.disabled).toBe(false)
   })
   it('removing another row does not stop the run; Undo puts it back in place with its entryId, speed and checkbox', async () => {
     withIds([item(1), item(2), item(3, { speed: 0.5, enabled: false })])

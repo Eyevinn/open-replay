@@ -1156,6 +1156,27 @@ describe('drag and drop', () => {
 })
 
 describe('Next entry', () => {
+  it('clicking an entry makes it Next on the playlist controller (no Next bar is drawn for it)', async () => {
+    await prepare()
+    const { usePlaylistCtl } = await import('./usePlaylistCtl')
+    const { client } = fakeReplayClient()
+    let ctl!: ReturnType<typeof usePlaylistCtl>
+    const Host = () => {
+      const clipping = useClipping('g1', client, () => 'cam-1')
+      const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
+      ctl = usePlaylistCtl('g1')
+      return <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id]} cameras={cameraChoices} card={card} playlist={ctl} />
+    }
+    localStorage.setItem('open-replay.replay.sideTab', 'playlist')
+    render(<Host />)
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    expect(ctl.next).toBe(0)
+    fireEvent.click(rows()[2]!.querySelector('.thumb')!)
+    expect(ctl.next).toBe(2)
+    fireEvent.click(rows()[1]!)
+    expect(ctl.next).toBe(1)
+    expect(document.querySelector('.nextl')).toBeNull()
+  })
   it('the join hook gives an open playlist with no Next its first entry, and leaves a Next alone', async () => {
     await prepare()
     const { usePlaylistCtl } = await import('./usePlaylistCtl')

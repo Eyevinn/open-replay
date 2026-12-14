@@ -55,6 +55,8 @@ export interface MockOptions {
   failSource?: string;
   /** The `exposed_properties` its `builtin.strip_switcher` definition lists; the current ones when absent. Give an older list to play an old Strom. */
   switcherProperties?: string[];
+  /** Answer the start of a flow with a 500 and Strom's `{ error, details }` body (a body of any other shape is sent as is). */
+  failStart?: { error?: string; details?: string } | string;
 }
 
 const MS = 1_000_000n;
@@ -115,7 +117,10 @@ export class MockStrom {
   /** The flows `/api/flows` lists with a `meter_pgm` block, as a replay flow built since ADR-0018 has. */
   readonly meterFlows = new Set<string>();
 
+  private readonly failStart: MockOptions['failStart'];
+
   constructor(opts: MockOptions = {}) {
+    this.failStart = opts.failStart;
     this.timeScale = opts.timeScale ?? 0.02;
     this.dropEvents = opts.dropEvents ?? false;
     this.features = opts.features ?? ['source_switch', 'cue_next'];
@@ -252,6 +257,10 @@ export class MockStrom {
     const life = /^\/api\/flows\/([^/]+)(\/start|\/stop)?$/.exec(path);
     if (life) {
       if (req.method === 'DELETE') this.removeFlow(life[1]!);
+      if (life[2] === '/start' && this.failStart !== undefined) {
+        if (typeof this.failStart === 'string') { res.writeHead(500, { 'content-type': 'text/plain' }); return void res.end(this.failStart); }
+        return send(500, this.failStart);
+      }
       return send(200, {});
     }
     const sw = /^\/api\/flows\/[^/]+\/blocks\/sw\/(properties|strip-layout)$/.exec(path);

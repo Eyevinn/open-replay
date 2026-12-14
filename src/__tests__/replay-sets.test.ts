@@ -4,10 +4,10 @@ import { runnersOf } from '../lib/runner-registry.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
 import type { Db } from '../db/index.js';
 import { checkCameras, checkSet, resolveCameras, STALE_AFTER_MS, type StoreReader } from '../lib/replay-set.js';
-import type { StromClient } from '../lib/strom.js';
+import { StromClient } from '../lib/strom.js';
 import type { TamsClient } from '../lib/tams.js';
 import { buildServer } from '../server.js';
-import { switcherDefinition } from './mock-strom.js';
+import { MockStrom, switcherDefinition } from './mock-strom.js';
 
 // The real goLiveWhenReady, watched: a test reads the margin it was given.
 vi.mock('../lib/replay-live.js', async (orig) => {
@@ -543,6 +543,42 @@ describe('starting a replay from a set', () => {
     expect(res.statusCode).toBe(409);
     expect(res.json().report).toMatchObject({ ok: false, cameras: [{ key: 'video_in_0', ok: true }, { key: 'video_in_1', ok: false, reason: 'no_footage' }] });
     expect(calls).toEqual([]);
+  });
+
+  describe('a Strom that refuses to start the new flow', () => {
+    const startAgainst = async (failStart: ConstructorParameters<typeof MockStrom>[0] extends infer O ? (O extends { failStart?: infer F } ? F : never) : never) => {
+      const mock = new MockStrom({ failStart });
+      try {
+        const strom = new StromClient({ url: await mock.listen(), key: undefined });
+        const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
+        const set = (await create(app)).json();
+        const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
+        return { res, requests: [...mock.requests] };
+      } finally {
+        await mock.close();
+      }
+    };
+
+    it('passes Strom\'s error and details on, and removes the flow it created', async () => {
+      const { res, requests } = await startAgainst({ error: 'Pipeline error', details: 'no NVENC session left' });
+      expect(res.statusCode).toBe(502);
+      expect(res.json().error).toBe('Strom would not start the replay (500): Pipeline error: no NVENC session left');
+      expect(requests.indexOf('POST /api/flows/flow-1/start')).toBeGreaterThan(-1);
+      expect(requests).toContain('DELETE /api/flows/flow-1');
+    });
+
+    it('cuts a long reason to a fixed length', async () => {
+      const { res } = await startAgainst({ error: 'x'.repeat(5000), details: 'y'.repeat(5000) });
+      expect(res.json().error.length).toBeLessThan(500);
+    });
+
+    it('answers with the status code alone when the body has neither field or is not JSON', async () => {
+      for (const body of [{}, 'upstream gone']) {
+        const { res, requests } = await startAgainst(body);
+        expect(res.json().error).toBe('Strom would not start the replay (500).');
+        expect(requests).toContain('DELETE /api/flows/flow-1');
+      }
+    });
   });
 
   describe('a Strom that may be too old for the two-bus switcher', () => {

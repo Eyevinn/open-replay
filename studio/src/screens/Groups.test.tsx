@@ -118,12 +118,14 @@ describe('the replays list', () => {
     expect(h.deleteSet).not.toHaveBeenCalled()
   })
 
-  it('shows on the page why a delete failed', async () => {
-    h.deleteSet.mockRejectedValue(new Error('db down'))
+  it('shows on the card why a delete failed, and keeps the card', async () => {
+    h.deleteSet.mockRejectedValue(new Error('Strom could not be reached: down'))
     render(<Groups />)
     fireEvent.click(screen.getByRole('button', { name: 'Delete Cup final' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete replay' }))
-    expect((await screen.findByRole('alert')).textContent).toBe('db down')
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Strom could not be reached: down')
+    expect(alert.closest('article')?.textContent).toContain('Cup final')
   })
 
   it('says so when the replays cannot be read', () => {

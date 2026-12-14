@@ -12,7 +12,7 @@ import { moveStrip, serialised, swapBuses } from '../lib/take.js';
 import { sideOfScreen } from '../lib/roles.js';
 import type { Side } from '../lib/replay-flow.js';
 import { StromTooOldError } from '../lib/strom.js';
-import { cameraCount, flowOf, hasSwitcher, listFlows, startReplayFlow, type StromFlow } from './playback.js';
+import { cameraCount, flowOf, hasSwitcher, listFlows, startReplayFlow, stopReplay, stromFailed, type StromFlow } from './playback.js';
 
 const error = z.object({ error: z.string() });
 const idParams = z.object({ id: z.string().min(1) });
@@ -91,10 +91,18 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   });
 
   r.delete('/replay-sets/:id', {
-    schema: { tags: ['replay-sets'], description: 'Delete a set. A replay running from it keeps running; stop it first.', params: idParams, response: { 204: z.null(), 404: error } },
+    schema: { tags: ['replay-sets'], description: 'Delete a set. A replay running from it is stopped first (as Stop replay does); if the stop fails, or Strom cannot be reached, nothing is deleted and the answer is 502. Without a Strom configured nothing can be running and the set is just deleted.', params: idParams, response: { 204: z.null(), 404: error, 502: error } },
   }, async (req, reply) => {
     const cur = await load(req.params.id);
     if (!cur) return reply.code(404).send({ error: 'not found' });
+    // Stop first; the document goes only when the stop succeeded.
+    if (strom) {
+      try {
+        await stopReplay(opts.services, strom, cur._id);
+      } catch (err) {
+        return reply.code(502).send({ error: stromFailed(err) });
+      }
+    }
     await docs.destroy(cur._id, cur._rev!);
     return reply.code(204).send(null);
   });

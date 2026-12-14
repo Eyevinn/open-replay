@@ -289,9 +289,33 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, roles: 
   };
 }
 
+export const stromFailed = (err: unknown) => `Strom could not be reached: ${err instanceof Error ? err.message : String(err)}`;
+
 export async function removeFlow(strom: StromClient, id: string) {
   await strom.request(`/api/flows/${id}/stop`, { method: 'POST', timeoutMs: limits.requestMs });
   await strom.request(`/api/flows/${id}`, { method: 'DELETE', timeoutMs: limits.requestMs });
+}
+
+/**
+ * Stop the replay of a group: cancel a start that is pending, remove its flow (and the second flow of a replay started before ADR-0019, when it has one),
+ * settle the GPU meter and end the playlist runners. Does nothing harmful when nothing runs. Throws when Strom cannot be reached or refuses; the callers
+ * answer it (`DELETE /groups/:groupId/playback` and `DELETE /replay-sets/:id`).
+ */
+export async function stopReplay(services: Services, strom: StromClient, groupId: string): Promise<void> {
+  const base = baseGroupOf(groupId);
+  // Not in the replay's queue: a start may hold it for minutes. A start that is running is cancelled (it takes down a flow it creates after
+  // this) and the flows that are there now are removed here, stop first and then delete. The playlist runs on the replay's players end with it.
+  cancelStarts(base);
+  const meter = services.gpuMeter;
+  const stoppedAt = meter?.now();
+  await withTimeout((async () => {
+    const flows = await listFlows(strom);
+    const ids = new Set([base, prvGroupOf(base)].flatMap((id) => { const f = flowOf(flows, id); return f ? [f.id] : []; }));
+    for (const id of ids) await removeFlow(strom, id);
+    // The final partial hour is settled at the moment of the stop. Not awaited: the meter's queue keeps the order and never throws, and a slow store must not slow or fail a stop.
+    void meter?.stopped(base, stoppedAt);
+    await runnersOf(services).clearReplay(base);
+  })(), limits.workMs, 'Stopping the replay');
 }
 
 /** Run the replay of a group on Strom: one flow with two groups and ONE switcher with a program and a preview bus and one strip; the program goes out over SRT. */
@@ -301,7 +325,7 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
   const error = z.object({ error: z.string() });
   const { strom, liveMarginMs } = opts.services;
   const notReady = 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to run replays.';
-  const failed = (err: unknown) => `Strom could not be reached: ${err instanceof Error ? err.message : String(err)}`;
+  const failed = stromFailed;
 
   r.get('/groups/:groupId/playback', {
     schema: { tags: ['playback'], params, response: { 200: playbackSchema, 502: error, 503: error } },
@@ -345,20 +369,7 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
   }, async (req, reply) => {
     if (!strom) return reply.code(503).send({ error: notReady });
     try {
-      const base = baseGroupOf(req.params.groupId);
-      // Not in the replay's queue: a start may hold it for minutes. A start that is running is cancelled (it takes down a flow it creates after
-      // this) and the flows that are there now are removed here, stop first and then delete. The playlist runs on the replay's players end with it.
-      cancelStarts(base);
-      const meter = opts.services.gpuMeter;
-      const stoppedAt = meter?.now();
-      await withTimeout((async () => {
-        const flows = await listFlows(strom);
-        const ids = new Set([base, prvGroupOf(base)].flatMap((id) => { const f = flowOf(flows, id); return f ? [f.id] : []; }));
-        for (const id of ids) await removeFlow(strom, id);
-        // The final partial hour is settled at the moment of the stop. Not awaited: the meter's queue keeps the order and never throws, and a slow store must not slow or fail a stop.
-        void meter?.stopped(base, stoppedAt);
-        await runnersOf(opts.services).clearReplay(base);
-      })(), limits.workMs, 'Stopping the replay');
+      await stopReplay(opts.services, strom, req.params.groupId);
       return { running: false as const };
     } catch (err) {
       return reply.code(502).send({ error: failed(err) });

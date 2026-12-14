@@ -132,3 +132,18 @@ export function playedMs(durations: readonly number[], now: number | null, finis
   if (now === null) return 0
   return durations.slice(0, now).reduce((a, b) => a + b, 0) + Math.max(0, elapsed ?? 0)
 }
+
+/**
+ * The times footer's progress line (#131): one segment per entry a run plays (a zero length, a skipped entry, drops out),
+ * `ms` its length and `fill` how much of it is played, 0..1: whole entries before the playing one 1, the playing one a
+ * fraction, the rest 0. Derived from the same `played` the Played number shows.
+ */
+export function segmentFills(durations: readonly number[], played: number): { ms: number; fill: number }[] {
+  const out: { ms: number; fill: number }[] = []
+  let before = 0
+  for (const ms of durations) {
+    if (ms > 0) out.push({ ms, fill: Math.min(1, Math.max(0, (played - before) / ms)) })
+    before += ms
+  }
+  return out
+}

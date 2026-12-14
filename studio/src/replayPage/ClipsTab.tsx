@@ -22,6 +22,7 @@ import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import { usePageKeys } from './pageKeys'
 import { MarksTab } from './MarksTab'
 import type { MarksCtl } from './useMarks'
+import { TimesFooter } from './TimesFooter'
 import './clipsTab.css'
 
 /** What the Clips tab needs of PRV (#42): load a clip there, and which clip is there (a deleted clip leaves it). */
@@ -300,19 +301,7 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
         )
       })}
       </div>
-      <div className={`times${run?.playing ? ' playing' : ''}`}>
-        <span>
-          Total:<b>{mmss(times.total)}</b>
-        </span>
-        <i className="sep" />
-        <span>
-          Played:<b>{mmss(times.played)}</b>
-        </span>
-        <i className="sep" />
-        <span>
-          Left:<b>{mmss(times.left)}</b>
-        </span>
-      </div>
+      <TimesFooter segments={times.total > 0 ? [{ ms: times.total, fill: Math.min(1, times.played / times.total) }] : []} total={times.total} played={times.played} left={times.left} playing={!!run?.playing} />
     </>
   )
 }

@@ -88,9 +88,9 @@ describe('the cameras of a replay', () => {
 
   it('names a camera that failed the check, and says the replay will not start', async () => {
     replayStatus.mockResolvedValue({ running: false })
-    check.mockResolvedValue({ ok: false, problems: [], cameras: [{ key: 'video_in_0', label: 'Cam A', flowId: 'f-a', ok: false, reason: 'no_footage', message: 'The stream has no recording yet.' }] })
+    check.mockResolvedValue({ ok: false, problems: [], cameras: [{ key: 'video_in_0', label: 'Cam A', flowId: 'f-a', ok: false, reason: 'no_footage', message: 'The source has no recording yet.' }] })
     render(<GroupDetail id="g1" />)
-    expect(await screen.findByText('The stream has no recording yet.')).toBeTruthy()
+    expect(await screen.findByText('The source has no recording yet.')).toBeTruthy()
     expect(screen.getByText('Failed')).toBeTruthy()
     expect(screen.getByText('The replay will not start until every camera passes.')).toBeTruthy()
   })

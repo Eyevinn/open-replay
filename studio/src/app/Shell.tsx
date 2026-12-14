@@ -16,7 +16,7 @@ import { useHideMenu } from '../replayPage/hideMenu'
 
 const NAV: { path: string; label: string; icon: IconName }[] = [
   { path: 'groups', label: 'Replays', icon: 'groups' },
-  { path: 'streams', label: 'Streams', icon: 'streams' },
+  { path: 'sources', label: 'Sources', icon: 'sources' },
   { path: 'outputs', label: 'Outputs', icon: 'outputs' },
 ]
 
@@ -40,7 +40,7 @@ function Screen({ route }: { route: string[] }) {
   if (!a || (a === 'groups' && !b)) return <Groups />
   if (a === 'groups' && b === 'new') return <Groups openNew />
   if (a === 'groups' && b) return <GroupDetail id={b} />
-  if (a === 'streams') return <Streams />
+  if (a === 'sources' || a === 'streams') return <Streams />
   if (a === 'library' || a === 'playlists') return <LegacyRedirect />
   if (a === 'outputs') return <Outputs />
   if (a === 'settings') return <SettingsScreen />
@@ -62,7 +62,8 @@ export function Shell() {
   const hideMenu = useHideMenu()
   // The menu goes only on the replay page itself, never on another screen.
   const noRail = hideMenu && route[0] === 'replay' && !!route[1] && !route[2]
-  const active = !route[0] || route[0] === 'replay' ? 'groups' : route[0]
+  // `#/streams` is the old address of Sources and keeps the rail item lit.
+  const active = !route[0] || route[0] === 'replay' ? 'groups' : route[0] === 'streams' ? 'sources' : route[0]
   useEffect(() => {
     if (!window.location.hash) go('groups')
   }, [])

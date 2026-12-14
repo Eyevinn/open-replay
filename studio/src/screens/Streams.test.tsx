@@ -64,7 +64,7 @@ describe('the Streams page', () => {
 
   it('finds by display name, production name or flow id, case-insensitively', () => {
     render(<Streams />)
-    const box = screen.getByPlaceholderText('Find a stream, production or flow id')
+    const box = screen.getByPlaceholderText('Find a source, production or flow id')
     fireEvent.change(box, { target: { value: 'FLOW-DDD' } })
     expect(screen.getByText('Old thing')).toBeTruthy()
     expect(screen.queryByText('Cam 1')).toBeNull()
@@ -72,7 +72,7 @@ describe('the Streams page', () => {
     expect(screen.getByText('Cam 1')).toBeTruthy()
     expect(screen.queryByText('Old thing')).toBeNull()
     fireEvent.change(box, { target: { value: 'nothing here' } })
-    expect(screen.getByText('No stream matches.')).toBeTruthy()
+    expect(screen.getByText('No source matches.')).toBeTruthy()
   })
 
   it('opens a row to its detail and closes it again', () => {

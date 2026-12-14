@@ -12,8 +12,8 @@ import type { ReplaySet, Selector } from '../model'
 
 /** One line saying where a replay's cameras come from. */
 export function selectorSummary(s: Selector): string {
-  if (s.kind === 'tags') return `Streams tagged ${s.tags.join(' and ')}`
-  return `${s.flowIds.length} named stream${s.flowIds.length === 1 ? '' : 's'}`
+  if (s.kind === 'tags') return `Sources tagged ${s.tags.join(' and ')}`
+  return `${s.flowIds.length} named source${s.flowIds.length === 1 ? '' : 's'}`
 }
 
 /** The home screen: the replays the operator can open (ADR-0006). A replay finds its cameras in the store each time it starts. */

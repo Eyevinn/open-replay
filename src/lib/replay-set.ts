@@ -194,7 +194,7 @@ export async function checkCameras(store: StoreReader, resolved: { cameras: Came
     }
     if (!p.hasVideo) return { ...base, ok: false, reason: 'no_video', message: 'The stream holds no video.' };
     const size = { width: p.width, height: p.height };
-    if (p.end === null) return { ...base, ...size, ok: false, reason: 'no_footage', message: 'The stream has no recording yet.' };
+    if (p.end === null) return { ...base, ...size, ok: false, reason: 'no_footage', message: 'The source has no recording yet.' };
     return { ...base, ...size, ok: true, ...(live && newest - p.end > STALE_AFTER_MS ? { stale: true } : {}) };
   });
   // The time every camera has footage for: from the latest start to the earliest end.

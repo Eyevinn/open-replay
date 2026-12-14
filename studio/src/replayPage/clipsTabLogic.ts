@@ -6,13 +6,13 @@ import type { ReplayView } from '../lib/replayV3/types'
 export type SideTab = 'clips' | 'playlist' | 'marks'
 const TAB_KEY = 'open-replay.replay.sideTab'
 
-/** The open tab; the Playlist tab on a first visit (nothing kept) or when the kept value is not a tab. */
+/** The open tab; the Clips tab on a first visit (nothing kept), when the kept value is not a tab, or when storage cannot be read. */
 export function loadTab(): SideTab {
   try {
     const v = localStorage.getItem(TAB_KEY)
-    return v === 'clips' || v === 'marks' ? v : 'playlist'
+    return v === 'playlist' || v === 'marks' ? v : 'clips'
   } catch {
-    return 'playlist'
+    return 'clips'
   }
 }
 export function saveTab(t: SideTab): void {

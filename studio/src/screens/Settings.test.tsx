@@ -97,7 +97,7 @@ describe('the TAMS stores', () => {
     expect(screen.getByText('Dev store')).toBeTruthy()
     expect(screen.getByText('https://b.eyevinn-tams-gateway.auto.prod-se.osaas.io')).toBeTruthy()
     expect(screen.getAllByText('Default').length).toBeGreaterThan(0)
-    expect(screen.getByText('Showing · 2 streams')).toBeTruthy()
+    expect(screen.getByText('Showing · 2 sources')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Delete Default' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Delete Dev store' })).toBeTruthy()
   })

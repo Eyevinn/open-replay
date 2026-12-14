@@ -747,10 +747,10 @@ describe('checking the stream and range before cueing', () => {
     for (const bad of [early, late]) {
       const pl = await put({ playlistId: await mkPlaylist([{ clipId: ok }, { clipId: bad }]) });
       expect(pl.statusCode).toBe(409);
-      expect(pl.json().error).toMatch(/outside what stream/);
+      expect(pl.json().error).toMatch(/outside what source/);
       const one = await clipPut({ clipId: bad });
       expect(one.statusCode).toBe(409);
-      expect(one.json().error).toMatch(/outside what stream/);
+      expect(one.json().error).toMatch(/outside what source/);
     }
     expect(mock.commands).toEqual([]);
     // Exactly at the edge is fine, and a clip PUT with a missing stream is refused too.

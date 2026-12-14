@@ -53,7 +53,7 @@ describe('the replays list', () => {
     expect(screen.getByText('Cup final')).toBeTruthy()
     expect(screen.getByText('Cam 1')).toBeTruthy()
     expect(screen.getByText('Wide')).toBeTruthy()
-    expect(selectorSummary({ kind: 'tags', tags: ['a=b', 'c=d'] })).toBe('Streams tagged a=b and c=d')
+    expect(selectorSummary({ kind: 'tags', tags: ['a=b', 'c=d'] })).toBe('Sources tagged a=b and c=d')
   })
 
   it('opens the wizard on step 1 from + New replay and from the empty state', () => {
@@ -137,8 +137,8 @@ describe('the replays list', () => {
 
 describe('selectorSummary', () => {
   it('says what each kind of selector means', () => {
-    expect(selectorSummary({ kind: 'endpoints', flowIds: ['a'] })).toBe('1 named stream')
-    expect(selectorSummary({ kind: 'endpoints', flowIds: ['a', 'b'] })).toBe('2 named streams')
+    expect(selectorSummary({ kind: 'endpoints', flowIds: ['a'] })).toBe('1 named source')
+    expect(selectorSummary({ kind: 'endpoints', flowIds: ['a', 'b'] })).toBe('2 named sources')
   })
 })
 

@@ -35,13 +35,24 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('the side menu', () => {
-  it('shows exactly Replays, Streams, Outputs and, at the bottom, Settings', () => {
+  it('shows exactly Replays, Sources, Outputs and, at the bottom, Settings', () => {
     render(<Shell />)
     const links = within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link')
     // The first link is the logo mark; the rest are the menu entries, in order.
-    expect(links.slice(1).map((a) => a.getAttribute('aria-label'))).toEqual(['Replays', 'Streams', 'Outputs', 'Settings'])
+    expect(links.slice(1).map((a) => a.getAttribute('aria-label'))).toEqual(['Replays', 'Sources', 'Outputs', 'Settings'])
     expect(screen.queryByRole('link', { name: 'Library' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Playlists' })).toBeNull()
+  })
+})
+
+describe('the Sources page', () => {
+  it.each(['sources', 'streams'])('opens on #/%s with Sources active in the rail', async (page) => {
+    window.location.hash = `#/${page}`
+    render(<Shell />)
+    expect(await screen.findByText('streams screen')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Sources' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('link', { name: 'Replays' }).getAttribute('aria-current')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Sources' }).getAttribute('href')).toBe('#/sources')
   })
 })
 
@@ -64,7 +75,7 @@ describe('the replay page', () => {
     render(<Shell />)
     expect(await screen.findByText('replay page of g1')).toBeTruthy()
     const links = within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link')
-    expect(links.slice(1).map((a) => a.getAttribute('aria-label'))).toEqual(['Replays', 'Streams', 'Outputs', 'Settings'])
+    expect(links.slice(1).map((a) => a.getAttribute('aria-label'))).toEqual(['Replays', 'Sources', 'Outputs', 'Settings'])
     // The replay belongs to Replays, so that entry is the current one.
     expect(screen.getByRole('link', { name: 'Replays' }).getAttribute('aria-current')).toBe('page')
   })
@@ -80,11 +91,11 @@ describe('the Hide menu switch (#72)', () => {
     expect(rail()).toBeNull()
     expect(container.querySelector('.shell')!.classList.contains('no-rail')).toBe(true)
   })
-  it.each(['settings', 'streams', 'groups', 'outputs'])('keeps the rail on #/%s with the flag on', async (page) => {
+  it.each(['settings', 'sources', 'streams', 'groups', 'outputs'])('keeps the rail on #/%s with the flag on', async (page) => {
     setHideMenu(true)
     window.location.hash = `#/${page}`
     render(<Shell />)
-    expect(await screen.findByText(`${page === 'groups' ? 'groups' : page} screen`)).toBeTruthy()
+    expect(await screen.findByText(`${page === 'sources' ? 'streams' : page} screen`)).toBeTruthy()
     expect(rail()).toBeTruthy()
   })
   it('keeps the rail on the replay page with the flag off', async () => {

@@ -9,11 +9,10 @@ const paths: Record<string, ReactNode> = {
       <rect x="14" y="14" width="7" height="7" rx="1.5" />
     </>
   ),
-  streams: (
+  sources: (
     <>
-      <ellipse cx="12" cy="5" rx="8" ry="3" />
-      <path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" />
-      <path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" />
+      <rect x="2.5" y="6.5" width="13" height="11" rx="2" />
+      <path d="M15.5 10.5 21.5 7v10l-6-3.5z" />
     </>
   ),
   library: <path d="M6 3h12v18l-6-4-6 4z" />,

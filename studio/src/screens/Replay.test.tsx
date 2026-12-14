@@ -206,13 +206,13 @@ describe('starting a stopped replay', () => {
         problems: [],
         cameras: [
           { key: 'video_in_0', label: 'Cam A', flowId: 'f-a', ok: true },
-          { key: 'video_in_1', label: 'Cam B', flowId: 'f-b', ok: false, reason: 'no_footage', message: 'The stream has no recording yet.' },
+          { key: 'video_in_1', label: 'Cam B', flowId: 'f-b', ok: false, reason: 'no_footage', message: 'The source has no recording yet.' },
         ],
       }),
     )
     await chooseAndStart()
     expect(await screen.findByText('The replay was not started: a camera failed the check.')).toBeTruthy()
-    expect(screen.getByText('The stream has no recording yet.')).toBeTruthy()
+    expect(screen.getByText('The source has no recording yet.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Start replay' })).toBeTruthy()
   })
 

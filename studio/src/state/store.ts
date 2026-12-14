@@ -5,14 +5,15 @@ import { libraryApi, libraryId } from '../lib/libraryApi'
 import { setChosenLiveMargin } from '../lib/liveMargin'
 import { replaySetsApi } from '../lib/replaySetsApi'
 import { addMs } from '../lib/replayV3/ns'
+import { nextPlaylistName } from '../replayPage/playlistTabLogic'
 
 /** v2: the earlier prototype kept demo groups under v1, which point at streams that do not exist. */
 const KEY = 'open-replay-studio.v2'
 
-export const DEFAULT_MARK_TAGS = ['Trick', 'Grind', 'Air', 'Slam']
+export const DEFAULT_MARK_TAGS = ['Tag 1', 'Tag 2', 'Tag 3']
 
-/** The first playlist of a new replay. A replay with no playlist at all still gets NEW_PLAYLIST (usePlaylistCtl). */
-export const FIRST_PLAYLIST = 'Best tricks'
+/** The first playlist of a new replay. A replay with no playlist at all gets the same name (usePlaylistCtl). */
+export const FIRST_PLAYLIST = nextPlaylistName([])
 
 /** Ready to choose from when starting a replay: the two replay slots of the local Open Live production. */
 export const DEFAULT_OUTPUTS: Output[] = [

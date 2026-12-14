@@ -2,7 +2,13 @@
 import type { Clip, Playlist } from '../model'
 import { mmss } from './quickLogic'
 
-export const NEW_PLAYLIST = 'New playlist'
+/** The default name for a new playlist: `Playlist <n>`, the lowest n >= 1 that no playlist of the replay already has (exact match). */
+export function nextPlaylistName(taken: readonly string[]): string {
+  const used = new Set(taken)
+  let n = 1
+  while (used.has(`Playlist ${n}`)) n++
+  return `Playlist ${n}`
+}
 
 const plural = (n: number) => `${n} clip${n === 1 ? '' : 's'}`
 export { plural as clips }

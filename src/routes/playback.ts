@@ -423,6 +423,13 @@ export interface StartRequest {
   members: { streamId: string; label: string; key?: string }[];
 }
 
+/** Strom's `ErrorResponse { error, details }` as ": error: details" (each cut to 200 characters), or '.' when the body has neither (or is not JSON). */
+function stromReason(body: Record<string, unknown>): string {
+  const part = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 200) : '');
+  const text = [part(body['error']), part(body['details'])].filter(Boolean).join(': ');
+  return text ? `: ${text}` : '.';
+}
+
 /**
  * Builds and starts the replay flow of a group, replacing the one that runs (or the two of a replay from before ADR-0019): one flow with two
  * groups, both put on the live edge once ready. Waits until the flow plays, then sets the switcher (program on the group on air's first camera, preview on the other group's, the strip on the group on air)
@@ -470,7 +477,7 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
         if (tams.isOsc) await strom.request(`/api/osc/pat/${newId}`, { method: 'PUT', json: { pat: oscAccessToken }, timeoutMs: limits.requestMs });
         throwIfStopped(signal);
         const started = await strom.request(`/api/flows/${newId}/start`, { method: 'POST', timeoutMs: limits.requestMs });
-        if (!started.ok) throw new Error(`Strom would not start the replay (${started.status}).`);
+        if (!started.ok) throw new Error(`Strom would not start the replay (${started.status})${stromReason(started.body)}`);
         // A property set on a block right after the start does not stick: wait for the pipeline to play, then set the switcher and read it back.
         await waitPlaying(strom, newId, timing, signal);
         // The start path has seen the flow playing: counting starts here.

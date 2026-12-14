@@ -716,29 +716,29 @@ describe('chips', () => {
     fireEvent.click(chip('Highlights'))
     expect(nextText()).toBe('Next: Clip 1 (00:05)')
   })
-  it('a group with no playlist gets one called "New playlist" with Auto-play on', async () => {
+  it('a group with no playlist gets one called "Playlist 1" with Auto-play on', async () => {
     srv.playlists = []
     await setup()
     await vi.waitFor(() => expect(calls('POST')).toHaveLength(1))
-    expect(calls('POST')[0]).toMatchObject({ path: '/playlists', json: { name: 'New playlist', groupId: 'g1', autoPlay: true, items: [] } })
-    await vi.waitFor(() => expect(chips()).toEqual(['New playlist 0']))
+    expect(calls('POST')[0]).toMatchObject({ path: '/playlists', json: { name: 'Playlist 1', groupId: 'g1', autoPlay: true, items: [] } })
+    await vi.waitFor(() => expect(chips()).toEqual(['Playlist 1 0']))
     expect(screen.getByText('The playlist is empty. Add clips from Clips.')).toBeTruthy()
   })
-  it('a new replay starts with one empty playlist called "Best tricks"', async () => {
+  it('a new replay starts with one empty playlist called "Playlist 1"', async () => {
     vi.spyOn(replaySetsApi, 'create').mockResolvedValue({ id: 'rs-9', name: 'Match', gateway: 'tams.test', selector: { kind: 'tags', tags: ['a=b'] }, cameras: {}, createdAt: '' })
     const id = await actions.createSet('Match', { kind: 'tags', tags: ['a=b'] })
     await vi.waitFor(() => expect(calls('POST').some((c) => c.path === '/playlists')).toBe(true))
-    expect(calls('POST').find((c) => c.path === '/playlists')!.json).toMatchObject({ name: 'Best tricks', groupId: id, autoPlay: true })
+    expect(calls('POST').find((c) => c.path === '/playlists')!.json).toMatchObject({ name: 'Playlist 1', groupId: id, autoPlay: true })
   })
 
-  it('"+" asks for a name (selected, "New playlist"), Create makes it with Auto-play on, opens it and toasts', async () => {
+  it('"+" asks for a name (selected, "Playlist 1"), Create makes it with Auto-play on, opens it and toasts', async () => {
     await setup()
     await loaded()
     fireEvent.click(document.querySelector('.pltabs .pt.add')!)
     const d = dialog()
     expect(within(d).getByText('New playlist', { selector: 'h3' })).toBeTruthy()
     const field = within(d).getByRole('textbox') as HTMLInputElement
-    expect(field.value).toBe('New playlist')
+    expect(field.value).toBe('Playlist 1')
     expect(within(d).getByText('Cancel')).toBeTruthy()
     fireEvent.change(field, { target: { value: 'Goals' } })
     press('Enter')
@@ -746,6 +746,13 @@ describe('chips', () => {
     expect(openChip()).toBe('Goals')
     await vi.waitFor(() => expect(calls('POST')[0]).toMatchObject({ path: '/playlists', json: { name: 'Goals', groupId: 'g1', autoPlay: true, items: [] } }))
     expect(nextText()).toBe('Next: –')
+  })
+  it('"+" pre-fills the lowest free number of this replay, skipping a taken one', async () => {
+    srv.playlists = [plDoc('p1', 'Playlist 1', []), plDoc('p3', 'Playlist 3', []), plDoc('px', 'Playlist 2', [], 'g2')]
+    await setup()
+    await loaded()
+    fireEvent.click(document.querySelector('.pltabs .pt.add')!)
+    expect((within(dialog()).getByRole('textbox') as HTMLInputElement).value).toBe('Playlist 2')
   })
   it('"+" with an empty field does nothing, and Cancel makes nothing', async () => {
     await setup()

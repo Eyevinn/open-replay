@@ -4,7 +4,7 @@ import { actions, useData } from '../state/store'
 import type { CardRowHooks } from './CardRows'
 import type { PlaylistActions } from './chipMenus'
 import { toast } from './overlays'
-import { enabledFrom, NEW_PLAYLIST, nextAfterMove, nextAfterRemove, playingIndex, reconcileNext, stepNext } from './playlistTabLogic'
+import { enabledFrom, nextAfterMove, nextAfterRemove, nextPlaylistName, playingIndex, reconcileNext, stepNext } from './playlistTabLogic'
 import type { PlayerId } from '../lib/replayApi'
 import { usePlaylistRun } from './usePlaylistRun'
 
@@ -60,7 +60,7 @@ const ids = (p: Playlist | null) => (p ? p.items.map((i) => i.clipId) : [])
 
 /**
  * `ensureOne`: a group always has at least one playlist, so a group that has none (made before playlists existed) gets
- * "New playlist" once the library has loaded. Only one hook of a page should ask for it. `run: false` leaves the backend's run alone (a second
+ * "Playlist 1" once the library has loaded. Only one hook of a page should ask for it. `run: false` leaves the backend's run alone (a second
  * controller that only wants the Next rules). `isPlaying` replaces the run's answer, for tests. `secondsAfter` (#11, seconds, one by default) goes to the backend with Play: it is held after the last entry's Out.
  */
 export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = true, isPlaying: playing, secondsAfter = 1, player = 'a', takes, runGroup }: { ensureOne?: boolean; run?: boolean; isPlaying?: (p: Playlist) => boolean; secondsAfter?: number; player?: PlayerId | null; takes?: boolean; runGroup?: string } = {}): PlaylistCtl {
@@ -81,7 +81,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   useEffect(() => {
     if (!ensureOne || made.current || library.status !== 'ok' || playlists.length > 0) return
     made.current = true
-    actions.createPlaylist(NEW_PLAYLIST, groupId, { autoPlay: true })
+    actions.createPlaylist(nextPlaylistName([]), groupId, { autoPlay: true })
   }, [ensureOne, library.status, playlists.length, groupId])
 
   // Clips taken out of the open playlist from elsewhere: Next stays on its entry. The tab's own edits set `seen` first.

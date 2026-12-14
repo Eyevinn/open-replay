@@ -7,7 +7,7 @@ import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
-import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, enabledFrom, entryMs, isOn, NEW_PLAYLIST, nextAfterMove, nextAfterRemove, passMark, playedMs, stepNext, totalMs } from './playlistTabLogic'
+import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, enabledFrom, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, stepNext, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
 import { RowName } from './RowName'
 import { RowMenu } from './RowMenu'
@@ -390,7 +390,7 @@ function PlaylistChips({ ctl, clips, groupId }: { ctl: PlaylistCtl; clips: Clip[
 
   const rename = (p: Playlist) => renamePlaylist(p, ctl.menus)
   const add = () =>
-    ask({ title: 'New playlist', input: true, value: NEW_PLAYLIST, ok: 'Create' }, (name) => {
+    ask({ title: 'New playlist', input: true, value: nextPlaylistName(playlists.map((p) => p.name)), ok: 'Create' }, (name) => {
       const id = actions.createPlaylist(name, groupId, { autoPlay: true })
       if (ctl.switchTo(id)) toast(`Created "${name}"`)
     })

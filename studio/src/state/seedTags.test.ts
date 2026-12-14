@@ -14,21 +14,21 @@ describe('a new replay starts with the tags in Settings', () => {
     vi.spyOn(libraryApi, 'createTag').mockImplementation(async (g, n) => (created.push([g, n]), { name: n, count: 0 }))
     const id = await actions.createSet('Match', { kind: 'tags', tags: ['a=b'] })
     expect(id).toBe('rs-1')
-    await vi.waitFor(() => expect(created).toHaveLength(4))
-    expect(created).toEqual([[id, 'Trick'], [id, 'Grind'], [id, 'Air'], [id, 'Slam']])
+    await vi.waitFor(() => expect(created).toHaveLength(3))
+    expect(created).toEqual([[id, 'Tag 1'], [id, 'Tag 2'], [id, 'Tag 3']])
   })
   it('a failure is logged and never blocks creating the replay or the other tags', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const created: string[] = []
     vi.spyOn(replaySetsApi, 'create').mockResolvedValue(made('rs-2'))
     vi.spyOn(libraryApi, 'createTag').mockImplementation(async (_g, n) => {
-      if (n === 'Grind') throw new Error('down')
+      if (n === 'Tag 2') throw new Error('down')
       created.push(n)
       return { name: n, count: 0 }
     })
     const id = await actions.createSet('Match 2', { kind: 'tags', tags: ['a=b'] })
     expect(id).toBe('rs-2')
-    await vi.waitFor(() => expect(created).toEqual(['Trick', 'Air', 'Slam']))
+    await vi.waitFor(() => expect(created).toEqual(['Tag 1', 'Tag 3']))
     expect(warn).toHaveBeenCalled()
   })
   it('a set the API refuses is not made, and nothing is seeded', async () => {

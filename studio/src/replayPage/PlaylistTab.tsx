@@ -7,8 +7,9 @@ import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
-import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, totalMs } from './playlistTabLogic'
+import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, segmentFills, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
+import { TimesFooter } from './TimesFooter'
 import { RowName } from './RowName'
 import { RowMenu } from './RowMenu'
 import type { PrvLoad } from './ClipsTab'
@@ -291,19 +292,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
           Editing {editedClip.name}. Changes it everywhere it is used.
         </div>
       )}
-      <div className={`times${running && now !== null ? ' playing' : ''}`}>
-        <span>
-          Total:<b>{mmss(total)}</b>
-        </span>
-        <i className="sep" />
-        <span>
-          Played:<b>{mmss(played)}</b>
-        </span>
-        <i className="sep" />
-        <span>
-          Left:<b>{mmss(total - played)}</b>
-        </span>
-      </div>
+      <TimesFooter segments={segmentFills(durations, played)} total={total} played={played} left={total - played} playing={running && now !== null} />
       <div className="foot">
         <button type="button" onClick={clear}>
           <RpIcon name="bin" /> Clear

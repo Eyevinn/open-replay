@@ -143,7 +143,7 @@ const calls = (method: string) => srv.calls.filter((c) => c.method === method)
 const toastText = () => getOverlayState().toast.text
 const dialog = () => screen.getByRole('dialog')
 const loaded = () => vi.waitFor(() => expect(chips().length).toBeGreaterThan(0))
-const times = () => [...document.querySelectorAll('.times b')].map((b) => b.textContent)
+const times = () => ['total', 'played', 'left'].map((k) => document.querySelector(`.tfoot [data-k="${k}"]`)?.textContent)
 const removeItem = (at = 1) => {
   fireEvent.click(rows()[at]!.querySelector('.more')!)
   fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from playlist' }))
@@ -304,17 +304,17 @@ describe('playing a playlist (part B)', () => {
     expect(chip('Highlights').querySelector('svg')).not.toBeNull()
     expect(chip('Replays').querySelector('svg')).toBeNull()
   })
-  it('the time bar has the playing class while the playlist plays and loses it when no entry plays (#65)', async () => {
+  it('the footer Left is coloured while the playlist plays and loses it when no entry plays (#65)', async () => {
     run({ index: 1 })
     await setup()
     await vi.waitFor(() => expect(nowRows()).toEqual([1]))
-    expect(document.querySelector('.times')!.classList.contains('playing')).toBe(true)
+    expect(document.querySelector('.tfoot [data-k="left"]')!.classList.contains('on')).toBe(true)
     cleanup()
     srv.run = { running: false }
     await setup()
     await loaded()
     expect(nowRows()).toEqual([])
-    expect(document.querySelector('.times')!.classList.contains('playing')).toBe(false)
+    expect(document.querySelector('.tfoot [data-k="left"]')!.classList.contains('on')).toBe(false)
   })
   it('a selected entry that does not play keeps sel, not now (#65)', async () => {
     run({ index: 1 })
@@ -363,6 +363,15 @@ describe('playing a playlist (part B)', () => {
       await setup(undefined, true)
       await vi.waitFor(() => expect(times()).toEqual(want))
     }
+  })
+  it('the footer line has one segment per entry, flex = its ms, filled by what is played (#131)', async () => {
+    run({ index: 1, playhead: { entryElapsedMs: 13_000, entryRemainingMs: 0, playlistRemainingMs: 0 } })
+    await setup(undefined, true)
+    await vi.waitFor(() => expect(times()).toEqual(['01:20', '00:18', '01:02']))
+    const segs = [...document.querySelectorAll<HTMLElement>('.tfoot .tseg .s')]
+    expect(segs.map((e) => parseInt(e.style.flex))).toEqual([5000, 65000, 10000])
+    expect(segs.map((e) => e.querySelector<HTMLElement>('b')?.style.width)).toEqual(['100%', '20%', undefined])
+    expect(document.querySelector('.times')).toBeNull()
   })
   it('a run that finished shows everything played and no now row', async () => {
     run({ running: false, state: 'finished', index: 2 })
@@ -1018,7 +1027,7 @@ describe('rows', () => {
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(2))
     expect(rows().map((r) => r.querySelector('.mono')!.textContent)).toEqual(['00:10', '02:10'])
-    expect(document.body.textContent).toContain('Total:02:20')
+    expect(document.body.textContent).toContain('Total02:20')
   })
   it('a speed picked on a clip in the Clips tab saves the clip and not a playlist', async () => {
     await setup()

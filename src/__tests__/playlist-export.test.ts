@@ -1,0 +1,183 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Db } from '../db/index.js';
+import { StromClient } from '../lib/strom.js';
+import { TamsHttpError, type TamsClient } from '../lib/tams.js';
+import { buildServer } from '../server.js';
+import { MockStrom } from './mock-strom.js';
+
+/** In-memory nano stand-in that honours equality selectors. */
+function fakeDb(): Db {
+  const store = new Map<string, Record<string, unknown>>();
+  let n = 0;
+  const err = (statusCode: number) => Object.assign(new Error(String(statusCode)), { statusCode });
+  const docs = {
+    config: { db: 'test' },
+    insert: async (doc: Record<string, unknown>) => {
+      const cur = store.get(doc['_id'] as string);
+      if (cur && cur['_rev'] !== doc['_rev']) throw err(409);
+      const rev = `${++n}-x`;
+      store.set(doc['_id'] as string, { ...doc, _rev: rev });
+      return { ok: true, id: doc['_id'], rev };
+    },
+    get: async (id: string) => {
+      const d = store.get(id);
+      if (!d) throw err(404);
+      return { ...d };
+    },
+    destroy: async (id: string) => {
+      if (!store.delete(id)) throw err(404);
+      return { ok: true };
+    },
+    find: async ({ selector }: { selector: Record<string, unknown> }) => ({
+      docs: [...store.values()].filter((d) => Object.entries(selector).every(([k, v]) => (typeof v === 'object' && v !== null ? true : d[k] === v))),
+    }),
+  };
+  return { server: { db: { get: async () => ({}) } }, docs } as unknown as Db;
+}
+
+const sec = (s: number) => (BigInt(s) * 1_000_000_000n).toString();
+const T0 = 1_800_000_000;
+const until = async (check: () => Promise<boolean>, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await new Promise((r) => setTimeout(r, 5));
+  }
+};
+
+let mock: MockStrom;
+let db: Db;
+let app: Awaited<ReturnType<typeof buildServer>>;
+type Reply = { statusCode: number; json: () => Record<string, any> };
+const post = async (path: string, payload: object): Promise<Reply> => (await app.inject({ method: 'POST', url: `/api/v1${path}`, payload })) as unknown as Reply;
+
+let mockUrl = '';
+
+async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (path: string) => Promise<unknown>, timeScale = 0.02) {
+  mock = new MockStrom({ timeScale, ...(features ? { features } : {}) });
+  mock.addGroup('f1', 'studio-g1');
+  if (withClipPlayer) {
+    mock.addGroup('f1', 'studio-g1-a');
+  }
+  mockUrl = await mock.listen();
+  const strom = new StromClient({ url: mockUrl, key: undefined });
+  db = fakeDb();
+  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}`, ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
+}
+
+async function library(autoPlay = true) {
+  const clip = async (name: string, streamId: string, from: number, len: number) =>
+    (await post('/clips', { groupId: 'g1', name, streamId, inT: sec(T0 + from), outT: sec(T0 + from + len) })).json().id as string;
+  const a = await clip('A', 'cam-1', 0, 4);
+  const b = await clip('B', 'cam-2', 10, 6);
+  const pl = (await post('/playlists', { groupId: 'g1', name: 'Highlights', autoPlay, items: [{ clipId: a }, { clipId: b, speed: 0.5 }] })).json();
+  return { a, b, playlist: pl.id as string };
+}
+
+afterEach(async () => {
+  await mock?.close();
+});
+
+
+const exp = (p: string) => `/api/v1${p}`;
+const jobState = async (id: string) => (await app.inject(exp(`/exports/${id}`))).json();
+const finished = async (id: string) => until(async () => ['finished', 'failed'].includes((await jobState(id)).state));
+
+describe('exporting a playlist as an MP4', () => {
+  beforeEach(() => setup(true));
+
+  it('plays the enabled entries in a flow of its own, then hands over the file named after the playlist', async () => {
+    const { a, b } = await library();
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'Best tricks', autoPlay: true, items: [{ clipId: a, audio: false }, { clipId: b, speed: 0.5, enabled: false }, { clipId: b, speed: 0.5 }] })).json().id;
+    const started = await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(pl)}/export`) });
+    expect(started.statusCode).toBe(202);
+    const job = started.json();
+    // 4 s at full speed plus 6 s at half speed.
+    expect(job).toMatchObject({ state: 'starting', progress: 0, totalMs: 16_000, playlistId: pl });
+    const mid = await jobState(job.jobId);
+    expect(mid.progress).toBeGreaterThanOrEqual(0);
+    expect(mid.progress).toBeLessThan(1);
+    await finished(job.jobId);
+    expect(await jobState(job.jobId)).toMatchObject({ state: 'finished', progress: 1 });
+
+    // Its own flow, with a recorder that writes one MP4 and no SRT or WHEP: the replay flow `f1` is untouched.
+    expect(mock.createdFlows).toHaveLength(1);
+    const blocks = mock.createdFlows[0]!['blocks'] as { block_definition_id: string; properties: Record<string, unknown> }[];
+    expect(blocks.map((x) => x.block_definition_id).sort()).toEqual(['builtin.audioenc', 'builtin.media_player', 'builtin.recorder', 'builtin.videoenc']);
+    expect(blocks.find((x) => x.block_definition_id === 'builtin.recorder')!.properties).toMatchObject({ container: 'mp4', max_size_time_secs: 0, max_size_mb: 0 });
+    expect(mock.requests).toContain('POST /api/flows/flow-1/start');
+    expect(mock.requests).toContain('DELETE /api/flows/flow-1');
+    // The same cues as a playback would send: disabled entry left out, speed per entry.
+    const cues = mock.commands.filter((c) => c['cmd'] === 'cue' || c['cmd'] === 'cue_next');
+    expect(cues.map((c) => [c['source'], c['speed']])).toEqual([['tams+https://gw.test/flows/cam-1', undefined], ['tams+https://gw.test/flows/cam-2', 0.5]]);
+    expect(cues[1]).toMatchObject({ in: { t: sec(T0 + 10) }, out: { t: sec(T0 + 16) } });
+    // Audio per entry: off for the first, on for the second.
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([false, true]);
+
+    const file = await app.inject(exp(`/exports/${job.jobId}/file`));
+    expect(file.statusCode).toBe(200);
+    expect(file.headers['content-type']).toBe('video/mp4');
+    expect(file.headers['content-disposition']).toContain('filename="Best tricks.mp4"');
+    expect(file.body).toBe('MP4-BYTES');
+  });
+
+  it('refuses a playlist that plays for more than 10 minutes, counting each entry at its speed', async () => {
+    const long = (await post('/clips', { groupId: 'g1', name: 'Long', streamId: 'cam-1', inT: sec(T0), outT: sec(T0 + 400) })).json().id;
+    const ok = (await post('/playlists', { groupId: 'g1', name: 'Ok', items: [{ clipId: long }] })).json().id;
+    const slow = (await post('/playlists', { groupId: 'g1', name: 'Slow', items: [{ clipId: long, speed: 0.5 }] })).json().id;
+    const refused = await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(slow)}/export`) });
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json().error).toMatch(/13 min 20 s.*10 min 0 s/);
+    expect(mock.createdFlows).toHaveLength(0);
+    expect((await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(ok)}/export`) })).statusCode).toBe(202);
+  });
+
+  it('refuses a second export while one runs, and takes one again when it is over', async () => {
+    const { playlist } = await library();
+    const post1 = () => app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(playlist)}/export`) });
+    const first = (await post1()).json();
+    const second = await post1();
+    expect(second.statusCode).toBe(409);
+    expect(second.json().error).toMatch(/Another export is running/);
+    await finished(first.jobId);
+    const third = await post1();
+    expect(third.statusCode).toBe(202);
+    await finished(third.json().jobId);
+    // Only the last export's file is kept.
+    expect([...mock.media.keys()]).toHaveLength(1);
+    expect((await app.inject(exp(`/exports/${first.jobId}`))).statusCode).toBe(404);
+  });
+
+  it('fails with the reason when Strom writes no file, and tears the flow down', async () => {
+    mock.writeNoFile = true;
+    const { playlist } = await library();
+    const job = (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(playlist)}/export`) })).json();
+    await finished(job.jobId);
+    expect(await jobState(job.jobId)).toMatchObject({ state: 'failed', error: 'Strom wrote no file for the export.' });
+    expect(mock.requests).toContain('DELETE /api/flows/flow-1');
+    const file = await app.inject(exp(`/exports/${job.jobId}/file`));
+    expect(file.statusCode).toBe(409);
+    expect(file.json().error).toMatch(/Strom wrote no file/);
+  });
+
+  it('fails when Strom will not start the flow', async () => {
+    await mock.close();
+    mock = new MockStrom({ failStart: { error: 'no encoder' } });
+    mockUrl = await mock.listen();
+    app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom: new StromClient({ url: mockUrl, key: undefined }), tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}` } as unknown as TamsClient });
+    const { playlist } = await library();
+    const job = (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(playlist)}/export`) })).json();
+    await finished(job.jobId);
+    expect(await jobState(job.jobId)).toMatchObject({ state: 'failed', error: expect.stringContaining('would not start the export') });
+    expect(mock.requests).toContain('DELETE /api/flows/flow-1');
+  });
+
+  it('answers 404 for a playlist that is not there and 409 for one with nothing enabled', async () => {
+    expect((await app.inject({ method: 'POST', url: exp('/playlists/playlist:nope/export') })).statusCode).toBe(404);
+    const { a } = await library();
+    const off = (await post('/playlists', { groupId: 'g1', name: 'Off', items: [{ clipId: a, enabled: false }] })).json().id;
+    const res = await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(off)}/export`) });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/no enabled clips/);
+  });
+});

@@ -14,6 +14,7 @@ import { healthRoutes } from './routes/health.js';
 import { libraryRoutes } from './routes/library.js';
 import { meterRoutes } from './routes/meters.js';
 import { runnersOf } from './lib/runner-registry.js';
+import { playlistExportRoutes } from './routes/playlist-export.js';
 import { playlistPlayRoutes } from './routes/playlist-play.js';
 import { playbackRoutes, STROM_PROXY_PREFIX } from './routes/playback.js';
 import { replayRoutes } from './routes/replays.js';
@@ -91,6 +92,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     await v1.register(meterRoutes, { services });
     await v1.register(usageRoutes, { db, gpu, meter: services.gpuMeter });
     await v1.register(playlistPlayRoutes, { db, services, connections, runs });
+    await v1.register(playlistExportRoutes, { db, services, connections });
     // Strom for the browser: the operator screen's WebSocket and WHEP video go through here, so the key stays on this side.
     if (services.strom) {
       await v1.register(httpProxy, {

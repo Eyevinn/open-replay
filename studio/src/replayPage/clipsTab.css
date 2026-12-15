@@ -2,6 +2,9 @@
 .rp .a-pl .side{flex:1;display:flex;flex-direction:column;min-height:0;height:100%}
 .rp .a-pl .tabs{display:flex;gap:6px;align-items:center;margin-bottom:14px;flex:none}
 .rp .a-pl .tabs .t{flex:0 0 auto;padding:10px 34px;font-size:17px;border-radius:9px;border:1px solid var(--line2);background:var(--panel2);font-weight:600;cursor:pointer}
+.rp .a-pl .tabs .t.flash{animation:tabflash .9s ease-out}
+@keyframes tabflash{0%{border-color:var(--teal);box-shadow:0 0 0 3px #1ec8c855}100%{}}
+@media (prefers-reduced-motion:reduce){.rp .a-pl .tabs .t.flash{animation-name:tabflashcolor}@keyframes tabflashcolor{0%{border-color:var(--teal)}100%{}}}
 .rp .a-pl .tabs .t.on{background:var(--teal);border-color:var(--teal);color:var(--tealText)}
 .rp .a-pl .tabs .t .ic{width:17px;height:17px;margin-right:6px;vertical-align:-2px}
 .rp .a-pl .sidebody{flex:1;display:flex;flex-direction:column;min-height:0}

@@ -586,3 +586,51 @@ describe('Cue footer (#153)', () => {
     }
   })
 })
+
+describe('Clips tab flash (#152)', () => {
+  const flashing = () => document.getElementById('tClips')!.classList.contains('flash')
+  function setupFlash(tab: string) {
+    localStorage.setItem('open-replay.replay.sideTab', tab)
+    const { client } = fakeReplayClient()
+    let saveIt: (c: Clip) => void = () => {}
+    const Host = () => {
+      const clipping = useClipping('g1', client, () => 'cam-1')
+      const card = useCardClip(clipping.clips, null)
+      saveIt = card.saved
+      return <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={() => undefined} card={card} />
+    }
+    render(<Host />)
+    return () => act(() => saveIt(mk(9, 1, 2)))
+  }
+  it('flashes the tab when a clip is saved while Playlist shows, and restarts on the next', () => {
+    const save = setupFlash('playlist')
+    expect(flashing()).toBe(false)
+    save()
+    expect(flashing()).toBe(true)
+    const el = document.getElementById('tClips')!
+    const remove = vi.spyOn(el.classList, 'remove')
+    save()
+    expect(remove).toHaveBeenCalledWith('flash')
+    expect(flashing()).toBe(true)
+  })
+  it('does not flash while Clips shows', () => {
+    const save = setupFlash('clips')
+    save()
+    expect(flashing()).toBe(false)
+  })
+  it('does not flash on a tab switch, and a clip saved before the switch does not flash after it', () => {
+    const save = setupFlash('clips')
+    save()
+    fireEvent.click(screen.getByText('Playlist'))
+    expect(flashing()).toBe(false)
+    fireEvent.click(screen.getByText('Clips'))
+    expect(flashing()).toBe(false)
+  })
+  it('does not flash on load, and never switches the tab', () => {
+    const save = setupFlash('playlist')
+    expect(flashing()).toBe(false)
+    save()
+    expect(document.getElementById('tPl')!.className).toContain('on')
+    expect(document.getElementById('tClips')!.className).not.toContain('on')
+  })
+})

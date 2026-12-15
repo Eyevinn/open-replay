@@ -43,7 +43,7 @@ export interface ClipPlayerState {
   switching?: boolean;
 }
 
-export type LinkEvent = { type: 'item_started' | 'ended' | 'source_failed' | 'live'; clientRef: string | null; seq: number | null };
+export type LinkEvent = { type: 'item_started' | 'ended' | 'source_failed' | 'live'; clientRef: string | null; seq: number | null; /** Strom's reason on a `source_failed`. */ error?: string };
 
 /** The runner's view of one clip player. */
 export interface ReplayLink {
@@ -127,6 +127,8 @@ export interface RunnerStatus {
 }
 
 export interface RunnerOptions {
+  /** Where debug lines go (an ignored `source_failed`). Nowhere when absent. */
+  debug?: (message: string) => void;
   /** Items kept queued behind the one playing. */
   ahead?: number;
   /** How often to read the state to catch an event that did not arrive, in ms. 0 turns it off. */
@@ -512,6 +514,9 @@ export class PlaylistRunner {
   }
 
   /** Clear what Strom has queued and queue again from the current list. Serialised with `fill`. */
+  /** The entries the rebuild in flight queues again. */
+  private requeuing = new Set<string>();
+
   private rebuild(): Promise<void> {
     this.inflight++;
     const run = this.busy.then(async () => {
@@ -523,6 +528,7 @@ export class PlaylistRunner {
         if (ref) this.started(ref, false);
         const want = this.extend([]);
         if (JSON.stringify(want.map((w) => w.item)) === JSON.stringify(this.queued.map((q) => q.item))) return; // nothing queued changes
+        this.requeuing = new Set(want.map((w) => w.entryId));
         await this.link.clearQueue(); // the entry playing goes on to its out point
         this.queued = [];
         for (const w of want) {
@@ -531,6 +537,7 @@ export class PlaylistRunner {
         }
         this.changed();
       } finally {
+        this.requeuing = new Set();
         this.inflight--;
       }
     });
@@ -551,6 +558,12 @@ export class PlaylistRunner {
     const ref = this.parse(e.clientRef);
     if (ref === null) return;
     if (e.type === 'source_failed') {
+      // Strom prepares a queued clip on another camera early and drops that lane when the queue is cleared: that is our own rebuild, not a
+      // failure. So is a failure reported for an entry a rebuild in flight queues again.
+      if (e.error === 'its clip left the queue' || e.error === 'replaced by a later switch' || this.requeuing.has(ref.entryId)) {
+        this.opts.debug?.(`ignored source_failed for ${e.clientRef}: ${e.error ?? 'rebuild in flight'}`);
+        return;
+      }
       const it = this.items.find((i) => i.entryId === ref.entryId);
       this.fail(new Error(`Strom could not switch to the source of entry ${this.items.indexOf(it!) + 1} (${it?.name ?? ref.entryId}).`));
     } else if (e.type === 'item_started') {

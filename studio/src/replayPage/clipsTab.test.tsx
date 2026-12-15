@@ -168,12 +168,12 @@ describe('clip rows', () => {
   })
   describe('the speed dropdown (#87)', () => {
     const btn = (name: string) => row(name).querySelector<HTMLElement>('.spmbtn')!
-    it('reads 100% muted and any other speed teal, right after the name, and the length is at that speed', () => {
+    it('reads 100% muted and any other speed amber (not the filled `teal` button), right after the name, and the length is at that speed', () => {
       stored = [mk(1, 0, 2), mk(2, 10, 12, { speed: 0.5 }), mk(3, 20, 22, { speed: 0.25 })]
       setup()
       openClips()
       expect(['Clip 1', 'Clip 2', 'Clip 3'].map((n) => btn(n).textContent)).toEqual(['100% ⌄', '50% ⌄', '25% ⌄'])
-      expect(['Clip 1', 'Clip 2', 'Clip 3'].map((n) => /muted|teal/.exec(btn(n).className)![0])).toEqual(['muted', 'teal', 'teal'])
+      expect(['Clip 1', 'Clip 2', 'Clip 3'].map((n) => /muted|changed/.exec(btn(n).className)![0])).toEqual(['muted', 'changed', 'changed'])
       expect(row('Clip 2').querySelector('.nrow')!.children[0]!.className).toBe('n')
       expect(['Clip 1', 'Clip 2', 'Clip 3'].map((n) => row(n).querySelector('.mono')!.textContent)).toEqual(['00:02', '00:04', '00:08'])
     })

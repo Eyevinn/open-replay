@@ -229,6 +229,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       startIndex: first,
       // Seconds after: the last enabled entry's out is later, so the player holds on the clip's Out and goes on.
       secondsAfter: req.body.secondsAfter,
+      debug: (m) => req.log.debug(m),
     });
     try {
       await runner.start();

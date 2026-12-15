@@ -35,6 +35,12 @@
 .rp .a-pl .prow .bin{background:none;border:none;color:var(--dim);width:30px;height:28px;border-radius:6px;padding:4px 6px;transition:background .12s,color .12s}
 .rp .a-pl .prow .bin:hover:not(:disabled){background:#ffffff14;color:var(--red)}
 .rp .a-pl .prow .bin:disabled{opacity:.35;cursor:not-allowed}
+.rp .a-pl .prow .bin.armed{display:flex;align-items:center;gap:6px;width:auto;padding:4px 8px;background:var(--red);color:#fff;overflow:hidden}
+.rp .a-pl .prow .bin.armed:hover:not(:disabled){background:var(--red);color:#fff}
+.rp .a-pl .prow .bin.armed span{font-weight:600;font-size:13px;white-space:nowrap}
+.rp .a-pl .prow .bin .lid{transform-origin:4px 6px;transition:transform .15s ease}
+.rp .a-pl .prow .bin.armed .lid{transform:rotate(-22deg) translateY(-1px)}
+@media (prefers-reduced-motion:reduce){.rp .a-pl .prow .bin .lid{transition:none}}
 
 .rp .a-pl .foot{display:flex;gap:8px;align-items:center;margin-top:14px;min-width:0;flex:none}
 .rp .a-pl .foot button{font-size:15px;padding:9px 13px;min-height:42px;white-space:nowrap;flex-shrink:0}

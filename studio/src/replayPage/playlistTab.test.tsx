@@ -1086,13 +1086,19 @@ describe('rows', () => {
     expect((calls('PATCH')[0]!.json as { items: Item[] }).items.map((i) => i.clipId)).toEqual(['clip:1', 'clip:3'])
     expect(srv.clips).toHaveLength(3) // the clip stays
   })
-  it('the bin on a row removes it at once, with no dialog and only that entry; Undo puts it back in place', async () => {
+  it('the bin on a row removes it on the second click, with no dialog and only that entry; Undo puts it back in place', async () => {
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     const bin = rows()[1]!.querySelector<HTMLButtonElement>('.bin')!
     expect(bin.title).toBe('Remove from playlist')
     expect(bin.getAttribute('aria-label')).toBe('Remove Clip 2 from the playlist')
+    fireEvent.click(bin)
+    expect(bin.classList.contains('armed')).toBe(true)
+    expect(bin.textContent).toBe('Delete')
+    expect(bin.getAttribute('aria-label')).toBe('Remove Clip 2')
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
+    expect(calls('PATCH')).toHaveLength(0)
     fireEvent.click(bin)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(rowNames()).toEqual(['Clip 1', 'Clip 3'])
@@ -1102,6 +1108,34 @@ describe('rows', () => {
     expect(srv.clips).toHaveLength(3)
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
+  })
+  it('an armed bin disarms after 3 s, on a click elsewhere and on Esc; only one row is armed at a time', async () => {
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    const binOf = (i: number) => rows()[i]!.querySelector<HTMLButtonElement>('.bin')!
+    const isArmed = (i: number) => binOf(i).classList.contains('armed')
+    fireEvent.click(binOf(0))
+    fireEvent.click(binOf(1))
+    expect([isArmed(0), isArmed(1)]).toEqual([false, true])
+    fireEvent.mouseDown(document.body)
+    expect(isArmed(1)).toBe(false)
+    fireEvent.click(binOf(1))
+    expect(isArmed(1)).toBe(true)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(isArmed(1)).toBe(false)
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(binOf(1))
+      expect(isArmed(1)).toBe(true)
+      act(() => void vi.advanceTimersByTime(3000))
+      expect(isArmed(1)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
+    expect(calls('PATCH')).toHaveLength(0)
   })
   it('double-click on the name renames the clip in place: Enter saves with the toast, Esc cancels; the row is not draggable meanwhile', async () => {
     await setup()

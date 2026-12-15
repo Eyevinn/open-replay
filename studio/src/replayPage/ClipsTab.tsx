@@ -20,6 +20,7 @@ import { AngleMenu } from './AngleMenu'
 import { SpeedMenu } from './SpeedMenu'
 import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import { usePageKeys } from './pageKeys'
+import { useArmedDelete } from './useArmedDelete'
 import { MarksTab } from './MarksTab'
 import type { MarksCtl } from './useMarks'
 import { TimesFooter } from './TimesFooter'
@@ -53,8 +54,6 @@ export interface ClipsTabProps {
   onTab?: (t: SideTab) => void
 }
 
-/** How long an armed Delete button waits for its second click. */
-const ARM_MS = 3000
 const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -197,27 +196,13 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
   }
   // Delete takes two clicks on the bin, no dialog: the first arms that row's button (it grows into "Delete"), the second deletes.
   // One row is armed at a time; it disarms after 3 s, on a click elsewhere and on Esc.
-  const [armed, setArmed] = useState<string | null>(null)
-  useEffect(() => {
-    if (armed === null) return
-    const t = setTimeout(() => setArmed(null), ARM_MS)
-    const away = (e: MouseEvent) => {
-      if (!(e.target instanceof Element) || !e.target.closest('.btns [data-a="del"].armed')) setArmed(null)
-    }
-    document.addEventListener('mousedown', away)
-    return () => {
-      clearTimeout(t)
-      document.removeEventListener('mousedown', away)
-    }
-  }, [armed])
-  const del = (c: Clip) => {
-    if (armed !== c.id) return setArmed(c.id)
-    setArmed(null)
+  const { armed, disarm, press } = useArmedDelete()
+  const del = (c: Clip) => press(c.id, () => {
     if (clipping.open?.id === c.id) clipping.leave()
     if (prv?.open?.id === c.id) prv.leave()
     actions.deleteClip(c.id)
     void tags.refresh().catch(() => {}) // the counts change
-  }
+  })
 
   // `+ Add another angle`: a new clip of the same moment from the next camera. Its row is selected and scrolled into view once it is drawn.
   const [reveal, setReveal] = useState<string | null>(null)
@@ -278,7 +263,7 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
   // Esc slides every open panel shut. The page key handler skips Esc from a text field (the "+ Tag" field closes first) and while a menu or box is open,
   // and the map mounted last answers, so the open clip is not left. Without a panel the key is not taken.
   // Esc also disarms an armed Delete button; with a panel open it closes the panel as before.
-  usePageKeys(openIds.length > 0 || armed !== null ? { escape: () => (setArmed(null), openIds.length > 0 ? closePanel() : undefined) } : {})
+  usePageKeys(openIds.length > 0 || armed !== null ? { escape: () => (disarm(), openIds.length > 0 ? closePanel() : undefined) } : {})
 
   return (
     <>

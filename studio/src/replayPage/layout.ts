@@ -112,7 +112,8 @@ export function startFit(app: HTMLElement): () => void {
     // In Both the screens are as wide as the left column allows, so room left under the panels is used by widening the
     // left column (the screens grow, and so do the boxes around them) instead of leaving it empty. The right column keeps a minimum.
     main.style.gridTemplateColumns = ''
-    if (both) {
+    // A split the operator dragged to wins: the left side widens by itself only while the split is the default (#151).
+    if (both && !main.hasAttribute('data-split')) {
       const cols = getComputedStyle(main).gridTemplateColumns.split(' ').map(parseFloat)
       if (cols.length === 2 && cols.every((c) => c > 0)) {
         const maxExtra = Math.max(0, (cols[1]! - MIN_RIGHT) / 2)

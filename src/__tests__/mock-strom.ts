@@ -20,6 +20,8 @@ interface Item {
   speed: number;
   end_action: string;
   client_ref: string;
+  /** Queued behind an item on another source and prepared early (`prepareEarly`). */
+  prepared?: boolean;
 }
 
 interface Group {
@@ -53,6 +55,11 @@ export interface MockOptions {
   holdAtEnd?: boolean;
   /** A source Strom cannot switch to: starting an item with it sends `source_failed` and stops the chain. */
   failSource?: string;
+  /**
+   * Like Strom: a clip queued behind one on another source is prepared early, and when the queue is cleared that lane is dropped, which
+   * Strom reports as `source_failed` with `error: "its clip left the queue"` (not a failure of the source).
+   */
+  prepareEarly?: boolean;
   /** The `exposed_properties` its `builtin.strip_switcher` definition lists; the current ones when absent. Give an older list to play an old Strom. */
   switcherProperties?: string[];
   /** Answer the start of a flow with a 500 and Strom's `{ error, details }` body (a body of any other shape is sent as is). */
@@ -105,6 +112,7 @@ export class MockStrom {
   private readonly features: string[];
   private readonly holdAtEnd: boolean;
   private readonly failSource: string | undefined;
+  private readonly prepareEarly: boolean;
   private readonly switcherProperties: string[];
   /** The end of the recording, which every group reports as `range.live_edge`. */
   liveEdge = '1800000100000000000';
@@ -126,6 +134,7 @@ export class MockStrom {
     this.features = opts.features ?? ['source_switch', 'cue_next'];
     this.holdAtEnd = opts.holdAtEnd ?? true;
     this.failSource = opts.failSource;
+    this.prepareEarly = opts.prepareEarly === true;
     this.switcherProperties = opts.switcherProperties ?? CURRENT_SWITCHER_PROPERTIES;
   }
 
@@ -376,12 +385,16 @@ export class MockStrom {
         if (!g.current) return { status: 409, error: 'conflict', message: 'nothing to queue behind' };
         const it = this.item(cmd, typeof cmd['speed'] === 'number' ? cmd['speed'] : 1);
         if ('status' in it) return it;
+        if (this.prepareEarly && it.source !== (g.queue[g.queue.length - 1] ?? g.current).source) it.prepared = true;
         g.queue.push(it);
         return null;
       }
-      case 'clear_queue':
+      case 'clear_queue': {
+        const dropped = g.queue.filter((q) => q.prepared);
         g.queue = [];
+        for (const q of dropped) this.emit(g, 'source_failed', q.client_ref, 'its clip left the queue');
         return null;
+      }
       case 'seek': { // move the cursor; the cue and the queue stay
         const to = (cmd['to'] as { t?: unknown } | undefined)?.t;
         if (typeof to !== 'string') return { status: 400, error: 'invalid', message: 'to.t is required' };
@@ -451,10 +464,10 @@ export class MockStrom {
     }, Math.max(1, (clipMs / it.speed) * this.timeScale));
   }
 
-  private emit(g: Group, event: 'item_started' | 'ended' | 'source_failed', ref: string): void {
+  private emit(g: Group, event: 'item_started' | 'ended' | 'source_failed', ref: string, error?: string): void {
     this.happened.push(`${event}:${ref}`);
     if (this.dropEvents) return;
-    const msg = JSON.stringify({ type: 'event', event_seq: ++g.seq, event, cause: event === 'ended' ? 'cue_end' : 'cue_end', client_ref: ref, ...(event === 'item_started' ? { waiting: g.queue.length } : {}) });
+    const msg = JSON.stringify({ type: 'event', event_seq: ++g.seq, event, cause: event === 'ended' ? 'cue_end' : 'cue_end', client_ref: ref, ...(event === 'item_started' ? { waiting: g.queue.length } : {}), ...(error ? { error } : {}) });
     for (const s of g.sockets) if (s.readyState === 1) s.send(msg);
   }
 }

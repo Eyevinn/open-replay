@@ -14,7 +14,7 @@ class FakeResizeObserver {
 
 // jsdom measures nothing: give the page the sizes of a 1440 wide window. `main` is 1396 wide (padding 0 in jsdom), so the
 // room is 1384; the left column is `left` px; each transport button is `button` px wide.
-const sizes = { left: 800, button: 10 }
+const sizes = { left: 800, button: 10, tab: 0 }
 const ROOM = 1396 - 12
 const KEY = 'open-replay.replay.split'
 const HIDDEN = 'open-replay.replay.hiddenPanels'
@@ -28,9 +28,10 @@ beforeEach(() => {
   reloadHideMenu()
   sizes.left = 800
   sizes.button = 10
+  sizes.tab = 0
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
-  stub('clientWidth', (el) => (el.tagName === 'MAIN' ? 1396 : el.classList.contains('rp-transport') ? 700 : 0))
-  stub('offsetWidth', (el) => (el.classList.contains('a-top') ? sizes.left : el.parentElement?.classList.contains('rp-transport') ? sizes.button : 0))
+  stub('clientWidth', (el) => (el.tagName === 'MAIN' ? 1396 : el.classList.contains('rp-transport') ? 700 : el.classList.contains('tabs') ? 300 : 0))
+  stub('offsetWidth', (el) => (el.classList.contains('a-top') ? sizes.left : el.parentElement?.classList.contains('rp-transport') ? sizes.button : el.parentElement?.classList.contains('tabs') ? sizes.tab : el.classList.contains('a-pl') ? 340 : 0))
 })
 afterEach(() => {
   cleanup()
@@ -136,6 +137,21 @@ describe('the handle: keys and double-click', () => {
     const { container } = page()
     fireEvent.keyDown(handle(container)!, { key: 'ArrowRight' })
     expect(Number(saved()) * ROOM).toBeCloseTo(ROOM - 440, 4)
+  })
+  it('stops at the right minimum the Library tab row needs, when that is over 440', () => {
+    sizes.tab = 200 // three tabs and two gaps, plus 40 px (the panel's 340 less the row's 300) around them
+    const { container } = page()
+    // The tab row needs a backend-fed side panel to render: give the panel a row of the same shape instead.
+    const row = document.createElement('div')
+    row.className = 'tabs'
+    row.innerHTML = '<button class="t"></button>'.repeat(3)
+    container.querySelector('.a-pl')!.appendChild(row)
+    const n = 3
+    const need = 200 * n + 6 * (n - 1) + 40
+    expect(need).toBeGreaterThan(440)
+    sizes.left = ROOM - need
+    fireEvent.keyDown(handle(container)!, { key: 'ArrowRight' })
+    expect(Number(saved()) * ROOM).toBeCloseTo(ROOM - need, 4)
   })
   it('stops at the left minimum the transport row needs, not a fixed one', () => {
     sizes.button = 130 // the row: its buttons and gaps, plus 100 px (800 less the row's 700) around it: more than the 800 the left side has

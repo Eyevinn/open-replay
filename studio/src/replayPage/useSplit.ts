@@ -7,6 +7,7 @@ import {
   KEY_STEP,
   loadSplit,
   MIN_RIGHT_SIDE,
+  minRight,
   percentLabel,
   saveSplit,
   shareFromDrag,
@@ -20,6 +21,8 @@ interface Measure {
   /** The left column's width now. */
   left: number
   minLeft: number
+  /** What the Library tab row needs on the right (never under the floor). */
+  minRight: number
   /** Where the gap between the columns starts, in `main`'s own px. */
   edge: number
 }
@@ -37,7 +40,16 @@ function measure(app: HTMLElement, speedColumn: boolean): Measure | null {
     const widths = Array.from(row.children).map((c) => (c as HTMLElement).offsetWidth)
     minLeft = transportMinLeft(widths, parseFloat(getComputedStyle(row).columnGap) || 6, top.offsetWidth - row.clientWidth)
   }
-  return { room: splitRoom(content, speedColumn), left: top.offsetWidth, minLeft, edge: top.offsetLeft + top.offsetWidth }
+  // The right side: the Library tab row's tabs and gaps plus the column's padding around the row. Without the row (Library
+  // hidden) the floor applies.
+  let right = MIN_RIGHT_SIDE
+  const panel = app.querySelector<HTMLElement>('.a-pl')
+  const tabs = panel?.querySelector<HTMLElement>('.tabs')
+  if (panel && tabs) {
+    const widths = Array.from(tabs.children).map((c) => (c as HTMLElement).offsetWidth)
+    right = minRight(widths, parseFloat(getComputedStyle(tabs).columnGap) || 6, panel.offsetWidth - tabs.clientWidth)
+  }
+  return { room: splitRoom(content, speedColumn), left: top.offsetWidth, minLeft, minRight: right, edge: top.offsetLeft + top.offsetWidth }
 }
 
 export interface SplitState {
@@ -73,7 +85,7 @@ export function useSplit(app: RefObject<HTMLElement | null>, o: { popped: boolea
   const [now, setNow] = useState(DEFAULT_SHARE)
   const [phone, setPhone] = useState(() => window.innerWidth <= PHONE_WIDTH)
   const [drag, setDrag] = useState<{ stop: 'left' | 'right' | null } | null>(null)
-  const start = useRef<{ x: number; left: number; room: number; minLeft: number } | null>(null)
+  const start = useRef<{ x: number; left: number; room: number; minLeft: number; minRight: number } | null>(null)
   const visible = handleShows(o.shown, o.popped, phone)
   const active = visible && saved !== null
 
@@ -81,7 +93,7 @@ export function useSplit(app: RefObject<HTMLElement | null>, o: { popped: boolea
     setPhone(window.innerWidth <= PHONE_WIDTH)
     const el = app.current
     const m = el && !o.popped ? measure(el, o.speedColumn) : null
-    setShownShare(saved !== null && m ? clampSplit(saved, m.room, m.minLeft, MIN_RIGHT_SIDE).share : saved)
+    setShownShare(saved !== null && m ? clampSplit(saved, m.room, m.minLeft, m.minRight).share : saved)
     if (m && m.room > 0) {
       setEdge(m.edge)
       setNow(m.left / m.room)
@@ -94,7 +106,7 @@ export function useSplit(app: RefObject<HTMLElement | null>, o: { popped: boolea
     const el = app.current
     if (!el || o.popped) return
     const ro = new ResizeObserver(update)
-    for (const sel of ['main', '.a-top', '.rp-transport']) {
+    for (const sel of ['main', '.a-top', '.rp-transport', '.a-pl .tabs']) {
       const n = el.querySelector(sel)
       if (n) ro.observe(n)
     }
@@ -119,13 +131,13 @@ export function useSplit(app: RefObject<HTMLElement | null>, o: { popped: boolea
       const m = measure(app.current, o.speedColumn)
       if (!m || !(m.room > 0)) return
       e.currentTarget.setPointerCapture?.(e.pointerId)
-      start.current = { x: e.clientX, left: m.left, room: m.room, minLeft: m.minLeft }
+      start.current = { x: e.clientX, left: m.left, room: m.room, minLeft: m.minLeft, minRight: m.minRight }
       setDrag({ stop: null })
     },
     onPointerMove: (e) => {
       const s = start.current
       if (!s) return
-      const c = clampSplit(shareFromDrag(s.left, e.clientX - s.x, zoom(), s.room), s.room, s.minLeft, MIN_RIGHT_SIDE)
+      const c = clampSplit(shareFromDrag(s.left, e.clientX - s.x, zoom(), s.room), s.room, s.minLeft, s.minRight)
       commit(c.share)
       setDrag({ stop: c.stop })
     },
@@ -150,7 +162,7 @@ export function useSplit(app: RefObject<HTMLElement | null>, o: { popped: boolea
       const m = app.current ? measure(app.current, o.speedColumn) : null
       if (!m || !(m.room > 0)) return
       const want = shareFromKey(m.left, e.key === 'ArrowLeft' ? -KEY_STEP : KEY_STEP, m.room)
-      commit(clampSplit(want, m.room, m.minLeft, MIN_RIGHT_SIDE).share)
+      commit(clampSplit(want, m.room, m.minLeft, m.minRight).share)
     },
   }
 

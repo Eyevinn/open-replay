@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { clampSplit, DEFAULT_SHARE, handleShows, loadSplit, MIN_RIGHT_SIDE, percentLabel, saveSplit, shareFromDrag, shareFromKey, splitColumns, splitRoom, transportMinLeft } from './splitLogic'
+import { clampSplit, DEFAULT_SHARE, handleShows, loadSplit, MIN_RIGHT_SIDE, minRight, percentLabel, saveSplit, shareFromDrag, shareFromKey, splitColumns, splitRoom, transportMinLeft } from './splitLogic'
 
 afterEach(() => localStorage.clear())
 
@@ -31,6 +31,21 @@ describe('transportMinLeft', () => {
   it('adds the buttons, the gaps between them and what is around the row', () => expect(transportMinLeft([40, 60, 50], 6, 100)).toBe(262))
   it('rounds up and ignores a negative chrome', () => expect(transportMinLeft([10.2], 6, -5)).toBe(11))
   it('an empty row needs nothing but its chrome', () => expect(transportMinLeft([], 6, 30)).toBe(30))
+})
+
+describe('minRight', () => {
+  it('adds the tabs, the gaps between them and the column padding when that is over the floor', () => expect(minRight([150, 160, 170], 6, 60)).toBe(150 + 160 + 170 + 12 + 60))
+  it('is never under the 440 floor', () => expect(minRight([100, 100], 6, 20)).toBe(440))
+  it('no tab row needs only the floor, and the row rounds up', () => {
+    expect(minRight([], 6, 30)).toBe(440)
+    expect(minRight([200.2, 200], 6, 40)).toBe(447)
+  })
+  it('the clamp stops at the measured width', () => {
+    const r = minRight([200, 200, 200], 6, 60)
+    const c = clampSplit(0.95, 1500, 780, r)
+    expect(c.stop).toBe('right')
+    expect(c.share * 1500).toBeCloseTo(1500 - r, 6)
+  })
 })
 
 describe('clampSplit', () => {

@@ -6,7 +6,7 @@ import { read, write } from './viewerPrefs'
 export const SPLIT_GAP = 12
 /** The Speed column when it is a column of its own (`spd`, panelsLogic.ts): outside the split. */
 export const SPEED_COLUMN = 60
-/** The right side is never narrower than this (design px): the Clips list and the Playlist table still fit. */
+/** The right side is never narrower than this (design px), a floor: `minRight` raises it to what the Library tab row needs. */
 export const MIN_RIGHT_SIDE = 440
 /** What an arrow key moves the split, in design px. */
 export const KEY_STEP = 20
@@ -38,6 +38,13 @@ export const splitRoom = (contentWidth: number, speedColumn: boolean): number =>
  */
 export const transportMinLeft = (buttonWidths: number[], gap: number, chrome: number): number =>
   Math.ceil(buttonWidths.reduce((a, b) => a + b, 0) + gap * Math.max(0, buttonWidths.length - 1) + Math.max(0, chrome))
+
+/**
+ * The narrowest the right side can be so that the Library tab row never clips (#159): the larger of the floor
+ * (`MIN_RIGHT_SIDE`) and the tabs side by side with their gaps, plus what the right column has around the row (padding).
+ */
+export const minRight = (tabWidths: number[], gap: number, chrome: number): number =>
+  Math.max(MIN_RIGHT_SIDE, Math.ceil(tabWidths.reduce((a, b) => a + b, 0) + gap * Math.max(0, tabWidths.length - 1) + Math.max(0, chrome)))
 
 export interface Clamped {
   /** The left share to show. */

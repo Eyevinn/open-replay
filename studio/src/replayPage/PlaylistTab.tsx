@@ -253,13 +253,22 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
             <span className="grip" aria-hidden="true" style={playing ? { visibility: 'hidden' } : undefined}>
               <RpIcon name="grip" />
             </span>
-            <span className={`num${playing ? ' playing' : ''}`}>{playing ? <RpIcon name="play" /> : r.index + 1}</span>
+            <span className={`num${playing ? ' playing' : ''}`}>
+              {playing && (ctl.runState === 'running' || ctl.runState === 'paused') ? (
+                <button type="button" className="pp" title={paused ? 'Resume the playlist' : 'Pause the playlist'} aria-label={paused ? 'Resume the playlist' : 'Pause the playlist'} onClick={(e) => (e.stopPropagation(), void (paused ? ctl.resume() : ctl.pause()))} onDoubleClick={(e) => e.stopPropagation()}>
+                  <RpIcon name={paused ? 'play' : 'pause'} />
+                </button>
+              ) : playing ? (
+                <RpIcon name="play" />
+              ) : (
+                r.index + 1
+              )}
+            </span>
             <SkipBox on={isOn(r.item)} onChange={(on) => open && actions.setItemEnabled(open.id, r.index, on)} label={`Play ${r.clip.name}`} />
             <div className="thumb" />
             <div className="mid">
               <div className="nrow">
                 <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />
-                {playing && <span className="tag live">{paused ? 'PAUSED' : 'PLAYING'}</span>}
                 {isAdded && !playing && <span className="tag add">ADDED</span>}
                 <SpeedMenu speed={effectiveSpeed(r.item, r.clip)} label={`Speed of ${r.clip.name}`} onPick={(s) => open && actions.setItemSpeed(open.id, r.index, s)} />
               </div>
@@ -296,7 +305,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
           Editing {editedClip.name}. Changes it everywhere it is used.
         </div>
       )}
-      <TimesFooter segments={segmentFills(durations, played)} total={total} played={played} left={total - played} playing={running && now !== null} />
+      <TimesFooter segments={segmentFills(durations, played)} total={total} played={played} left={total - played} playing={running && now !== null && !paused} />
       <div className="foot">
         <button type="button" onClick={clear}>
           <RpIcon name="bin" /> Clear

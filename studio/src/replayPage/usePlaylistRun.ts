@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { playlistRun, playPlaylist, stopPlaylist, type PlayerId, type PlaylistRun } from '../lib/replayApi'
+import { pausePlaylist, playlistRun, playPlaylist, resumePlaylist, stopPlaylist, type PlayerId, type PlaylistRun } from '../lib/replayApi'
 import { toast } from './overlays'
 import { RUN_POLL_MS } from './playlistTabLogic'
 
@@ -19,6 +19,10 @@ export interface RunCtl {
   play: (playlistId: string, secondsAfter: number, startIndex?: number) => Promise<boolean>
   /** DELETE: ends the run. */
   stop: () => Promise<void>
+  /** POST pause: holds the playing entry. A refusal (409: the run ended meanwhile) re-reads the run and shows nothing. */
+  pause: () => Promise<void>
+  /** POST resume: plays on from where it was held. A refusal re-reads the run like `pause`. */
+  resume: () => Promise<void>
   /** The run ended in `failed` and nobody has dismissed it: the playlist and the backend's words. */
   failure: { playlistId?: string; error: string } | null
   /** Takes the failed note away (Play, Stop and opening another playlist do). */
@@ -111,7 +115,23 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
     }
   }, [groupId, player])
 
+  // Pause and resume go to the player the run is on. A refusal means the run is not in the state the button showed: read it again, no toast.
+  const transport = useCallback(
+    async (call: typeof pausePlaylist) => {
+      epoch.current++
+      try {
+        const r = await call(groupId, player)
+        if (live.current) answered(player, r)
+      } catch {
+        read()
+      }
+    },
+    [groupId, player, read],
+  )
+  const pause = useCallback(() => transport(pausePlaylist), [transport])
+  const resume = useCallback(() => transport(resumePlaylist), [transport])
+
   const dismissFailure = useCallback(() => setFailures((f) => ({ ...f, [player]: null })), [player])
 
-  return { run, active, play, stop, failure, dismissFailure }
+  return { run, active, play, stop, pause, resume, failure, dismissFailure }
 }

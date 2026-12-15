@@ -12,6 +12,8 @@
 .rp .a-pl .prow .num{font:500 14px var(--mono);color:var(--dim)}
 .rp .a-pl .prow .num.playing{color:var(--teal)}
 .rp .a-pl .prow .num .ic{width:14px;height:14px}
+.rp .a-pl .prow .num .pp{background:none;border:none;color:inherit;width:26px;height:26px;border-radius:6px;padding:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:background .12s}
+.rp .a-pl .prow .num .pp:hover{background:#ffffff14}
 .rp .a-pl .prow{position:relative}
 .rp .a-pl .prow.now{border-color:var(--rp-play,var(--red));background:color-mix(in srgb,var(--rp-play,var(--red)) 8%,transparent);box-shadow:inset 3px 0 0 var(--rp-play,var(--red))}
 .rp .a-pl .prow.drop{border-top:2px solid var(--teal)}
@@ -65,7 +67,6 @@
 
 /* Editing while it plays (#90, ADR-0016). Playing row: 3 px bar and a faint ground in the screen's colour (above), a PLAYING / PAUSED label and a thin progress bar in the same colour along the bottom edge. */
 .rp .a-pl .prow .tag{flex:none;padding:1px 6px;border-radius:4px;font:700 10px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase}
-.rp .a-pl .prow .tag.live{background:var(--rp-play,var(--red));color:#fff}
 .rp .a-pl .prow .tag.add{background:var(--teal);color:var(--tealText)}
 .rp .a-pl :is(.prow,.crow) .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--rp-play,var(--red));pointer-events:none}
 .rp .a-pl :is(.prow.now:not(.paused),.crow.playing) .prog{transition:width 1s linear}

@@ -19,6 +19,8 @@ export interface CardRowHooks {
   onPlaylistJoin?: (playlist: Playlist) => void
   /** For the default playlist menu: true while this playlist is playing (#10). */
   isPlaying?: (playlist: Playlist) => boolean
+  /** For the default playlist menu's Save a copy...: opens the copy (the page's `switchTo`). Without it the copy is saved and stays closed. */
+  openPlaylist?: (id: string) => boolean
   /** For the default playlist menu: after a delete (#10 opens the first playlist). */
   afterPlaylistDelete?: PlaylistActions['afterDelete']
 }
@@ -111,6 +113,8 @@ export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks, playl
       isPlaying: (p) => hooks.isPlaying?.(p) ?? false,
       updatePlaylist: actions.updatePlaylist,
       deletePlaylist: actions.deletePlaylist,
+      copyPlaylist: actions.copyPlaylist,
+      open: (id) => hooks.openPlaylist?.(id) ?? true,
       afterDelete: hooks.afterPlaylistDelete,
     }),
     [playlists, hooks],

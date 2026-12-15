@@ -4,7 +4,7 @@ import type { ReplayView } from '../lib/replayV3/types'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import type { Clip, Playlist, PlaylistItem } from '../model'
 import { actions, useData } from '../state/store'
-import { openPlaylistMenu, renamePlaylist } from './chipMenus'
+import { openPlaylistMenu, renamePlaylist, saveCopy } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
 import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, segmentFills, totalMs } from './playlistTabLogic'
@@ -139,18 +139,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     if (!items.length) return
     ask({ title: 'Clear the playlist?', text: 'The clips stay under Clips.', ok: 'Clear', danger: true }, () => ctl.clear())
   }
-  const saveAs = () => {
-    if (!open) return
-    const from = open
-    ask({ title: 'Save the playlist as', text: 'Saves a copy under a new name and opens it. The original stays in the folder.', input: true, value: `${from.name} (copy)`, ok: 'Save' }, (name) => {
-      actions.copyPlaylist(from.id, name).then(
-        (id) => {
-          if (ctl.switchTo(id)) toast(`Saved "${name}"`)
-        },
-        (e: unknown) => toast(`Could not save the playlist: ${why(e)}`),
-      )
-    })
-  }
+  const saveAs = () => open && saveCopy(open, ctl.menus)
   // `+ Add another angle`: a new clip from the next camera, put in as a new entry right below this one with its speed and Tracks; it is selected and scrolled into view.
   const [reveal, setReveal] = useState<number | null>(null)
   const listRef = useRef<HTMLDivElement>(null)

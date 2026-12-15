@@ -13,6 +13,7 @@ import {
   type PlaylistActions,
   playlistMenuItems,
   renamePlaylist,
+  saveCopy,
   renameTag,
   type TagActions,
   tagMenuItems,
@@ -38,6 +39,8 @@ const fakePl = (list: Playlist[], playing = false): PlaylistActions => ({
   isPlaying: vi.fn(() => playing),
   updatePlaylist: vi.fn(),
   deletePlaylist: vi.fn(),
+  copyPlaylist: vi.fn(async () => 'new'),
+  open: vi.fn(() => true),
   afterDelete: vi.fn(),
 })
 const open = (f: () => void) => {
@@ -54,10 +57,10 @@ describe('menu labels', () => {
     expect(items.map((i) => (i === '-' ? '-' : i.label))).toEqual(['Rename tag "Make"', '-', 'Delete tag'])
     expect(items[2]).toMatchObject({ danger: true })
   })
-  it('playlist menu: Rename "X", divider, red Delete playlist', () => {
+  it('playlist menu: Rename "X", Save a copy…, divider, red Delete playlist', () => {
     const items = playlistMenuItems(pl('a', 'Best tricks'), fakePl([]))
-    expect(items.map((i) => (i === '-' ? '-' : i.label))).toEqual(['Rename "Best tricks"', '-', 'Delete playlist'])
-    expect(items[2]).toMatchObject({ danger: true })
+    expect(items.map((i) => (i === '-' ? '-' : i.label))).toEqual(['Rename "Best tricks"', 'Save a copy…', '-', 'Delete playlist'])
+    expect(items[3]).toMatchObject({ danger: true })
   })
   it('a right-click on a chip opens the menu and stops the browser menu', () => {
     const a = fakeTags()
@@ -316,5 +319,39 @@ describe('tag store (the server)', () => {
     const s = await loaded(f)
     await s.create('Foul')
     expect(f.calls.map((c) => c[0])).toEqual(['listTags'])
+  })
+})
+
+describe('save a copy', () => {
+  const run = async (a: PlaylistActions, name?: string) => {
+    open(() => saveCopy(pl('b', 'Slams'), a))
+    if (name !== undefined) fireEvent.change(screen.getByRole('textbox'), { target: { value: name } })
+    click('Save')
+    await act(async () => {})
+  }
+  it('copies the chip\'s playlist under the typed name, opens the copy and toasts', async () => {
+    const a = fakePl([pl('a', 'Open one'), pl('b', 'Slams')])
+    await run(a, 'Slams v2')
+    expect(a.copyPlaylist).toHaveBeenCalledWith('b', 'Slams v2')
+    expect(a.open).toHaveBeenCalledWith('new')
+    expect(toastText()).toBe('Saved "Slams v2"')
+  })
+  it('the prompt starts at "<name> (copy)"', async () => {
+    const a = fakePl([])
+    await run(a)
+    expect(a.copyPlaylist).toHaveBeenCalledWith('b', 'Slams (copy)')
+  })
+  it('a refusal toasts the reason and opens nothing', async () => {
+    const a = fakePl([])
+    vi.mocked(a.copyPlaylist).mockRejectedValue(new Error('name taken'))
+    await run(a, 'X')
+    expect(a.open).not.toHaveBeenCalled()
+    expect(toastText()).toBe('Could not save the playlist: name taken')
+  })
+  it('the menu item starts the flow', () => {
+    const items = playlistMenuItems(pl('b', 'Slams'), fakePl([]))
+    const item = items[1]
+    open(() => void (item && item !== '-' && item.run()))
+    expect(screen.getByRole('textbox')).toHaveProperty('value', 'Slams (copy)')
   })
 })

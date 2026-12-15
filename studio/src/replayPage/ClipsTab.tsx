@@ -97,6 +97,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
             ...hooks,
             onPlaylistJoin: (p) => (hooks.onPlaylistJoin?.(p), own.hooks.onPlaylistJoin?.(p)),
             onPlaylistLeave: (p) => (hooks.onPlaylistLeave?.(p), own.hooks.onPlaylistLeave?.(p)),
+            openPlaylist: (id) => hooks.openPlaylist?.(id) ?? own.hooks.openPlaylist?.(id) ?? false,
             afterPlaylistDelete: (d, r) => (hooks.afterPlaylistDelete?.(d, r), own.hooks.afterPlaylistDelete?.(d, r)),
           },
     [playlist, hooks, own.hooks],

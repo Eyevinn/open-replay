@@ -47,9 +47,8 @@ describe('loadConfig', () => {
     expect(loadConfig(env({ REPLAY_LIVE_MARGIN_MS: 'auto' })).liveMarginMs).toBeUndefined();
   });
 
-  it('refuses a bad margin, retention or encoder', () => {
+  it('refuses a bad margin or encoder', () => {
     expect(() => loadConfig(env({ REPLAY_LIVE_MARGIN_MS: '-1' }))).toThrow(/REPLAY_LIVE_MARGIN_MS/);
-    expect(() => loadConfig(env({ TAMS_RETENTION_MINUTES: '2' }))).toThrow(/TAMS_RETENTION_MINUTES/);
     expect(() => loadConfig(env({ ENCODER_PREFERENCE: 'gpu' }))).toThrow(/ENCODER_PREFERENCE/);
   });
 });

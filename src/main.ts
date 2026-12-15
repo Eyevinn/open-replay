@@ -2,7 +2,6 @@ import { loadConfig } from './config.js';
 import { connectDb, initDb } from './db/index.js';
 import { buildServer } from './server.js';
 import { createGpuMeter } from './lib/gpu-meter.js';
-import { startRetention } from './lib/tams-retention.js';
 import { buildServices } from './services.js';
 
 async function main() {
@@ -21,10 +20,6 @@ async function main() {
   if (meter) {
     await meter.start();
     app.log.info(`GPU metering on: pool ${config.gpuPool}, class ${config.gpuClass}.`);
-  }
-  if (config.tamsRetentionMinutes && services.tams) {
-    startRetention(services.tams, config.tamsRetentionMinutes, (m) => app.log.warn(m));
-    app.log.info(`TAMS retention: segments older than ${config.tamsRetentionMinutes} minutes are deleted every minute.`);
   }
 }
 

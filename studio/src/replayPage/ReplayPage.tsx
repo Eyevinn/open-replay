@@ -450,7 +450,7 @@ export function ReplayPage({
   )
   const clipPanel = (
     <section className="rp-panel a-snab">
-      {quick && <QuickPanel {...quick} cue={cueHere} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
+      {quick && <QuickPanel {...quick} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
     </section>
   )
   // What a camera tile or key also changes (#57): the playlist entry playing on PGM, or the clip loaded on the active screen.

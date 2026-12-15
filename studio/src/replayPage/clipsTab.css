@@ -81,3 +81,14 @@
 .rp .a-pl .crow.playing,.rp .a-pl .crow.open.playing+.cmore{background:color-mix(in srgb,var(--rp-play,var(--red)) 8%,transparent)}
 .rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel{border-bottom-color:transparent}
 .rp .a-pl .crow .more[data-a="audio"]:not(.on){opacity:.45}
+
+/* Cue footer (#153): under the Played / Left / Total bar, at the Playlist footer's height. The name ellipsizes, Cue never shrinks. */
+.rp .a-pl .cfoot{display:flex;gap:8px;align-items:center;margin-top:14px;min-width:0;min-height:42px;flex:none}
+.rp .a-pl .cfoot .csel{flex:1;min-width:0;display:flex;gap:6px;align-items:baseline;font-size:13px;color:var(--dim);white-space:nowrap}
+.rp .a-pl .cfoot .csel.none{display:block;overflow:hidden;text-overflow:ellipsis}
+.rp .a-pl .cfoot .csel b{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--text);font-weight:600}
+.rp .a-pl .cfoot .csel .mono{flex:none}
+.rp .a-pl .cfoot button{font-size:15px;padding:9px 13px;min-height:42px;white-space:nowrap;flex-shrink:0}
+.rp .a-pl .cfoot button:disabled{opacity:.35;cursor:not-allowed}
+.rp .a-pl .cfoot #cueClip .ic{width:14px;height:14px;margin-right:6px}
+.rp .a-pl .cfoot #cueClip.on{background:var(--amber);border-color:var(--amber);color:#2a2000}

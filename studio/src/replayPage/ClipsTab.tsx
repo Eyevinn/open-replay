@@ -10,7 +10,7 @@ import { RowName } from './RowName'
 import { PlaylistTab } from './PlaylistTab'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { usePlaylistCtl } from './usePlaylistCtl'
-import { mmss } from './quickLogic'
+import { isCued, mmss } from './quickLogic'
 import { barTimes, clipMs, filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, savedSpeed, saveTab, sortClips, type ClipRun, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
 import type { ViewMode } from './viewerPrefs'
@@ -119,7 +119,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
         )}
       </div>
       <div id="sideBody" className="sidebody">
-        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} run={run} stopRun={stopRun} />}
+        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} run={run} stopRun={stopRun} cue={cue} cuedView={cuedView} />}
         {tab === 'marks' && marks && <MarksTab marks={marks} />}
         {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} ctl={ctl} cue={cue} cuedView={cuedView} prv={prv} />}
       </div>
@@ -127,7 +127,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
   )
 }
 
-function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tags, hooks, filter, setFilter, playlists }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { run?: ClipRun | null; stopRun?: (screen: 'pgm' | 'prv') => Promise<void> | void; client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; playOn?: (clip: Clip) => Promise<boolean> | boolean; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
+function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tags, hooks, filter, setFilter, playlists, cue, cuedView }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { cue?: (clip: Clip, o?: { fromPlaylist?: boolean }) => Promise<void> | void; cuedView?: ReplayView; run?: ClipRun | null; stopRun?: (screen: 'pgm' | 'prv') => Promise<void> | void; client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; playOn?: (clip: Clip) => Promise<boolean> | boolean; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
   const tagDocs = useSyncExternalStore(tags.subscribe, tags.tags)
   const ordered = useMemo(() => orderTags(tagDocs), [tagDocs])
   const [loaded, setLoaded] = useState(false)
@@ -154,6 +154,16 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
   const rows = frozen.current ?? live
   const selected = card.clip?.id ?? null
   const times = barTimes(run, clipping.clips.find((c) => c.id === selected) ?? null) // the playing clip's, else the selected clip's (#60)
+
+  // The selected clip, even when a tag filter hides its row: Cue acts on it all the same.
+  const selClip = selected === null ? null : (clipping.clips.find((c) => c.id === selected) ?? null)
+  // Same as the Last clip card's Cue was: select the clip, then cue it where the operator works (the page's `cue`), else on the cameras' player.
+  const cueSelected = () => {
+    if (!selClip) return
+    card.pick(selClip.id)
+    void (cue ? Promise.resolve(cue(selClip)) : clipping.openClip(selClip).then(() => toast(`Cued ${selClip.name}. Space rolls it.`)))
+  }
+  const cued = !!selClip && !!cuedView && isCued(cuedView, selClip)
 
   // One click only selects. A double-click loads the clip in PRV. Play follows the selected screen when both are on view and goes to PGM's
   // clip player, cut to program, otherwise (ADR-0013); on a replay without clip players it plays through the cameras' timeline.
@@ -322,6 +332,18 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
       })}
       </div>
       <TimesFooter segments={times.total > 0 ? [{ ms: times.total, fill: Math.min(1, times.played / times.total) }] : []} total={times.total} played={times.played} left={times.left} playing={!!run?.playing} />
+      <div className="cfoot">
+        {selClip ? (
+          <span className="csel" title={`${selClip.name} ${mmss(clipMs(selClip))}`}>
+            Selected <b>{selClip.name}</b> <span className="mono">{mmss(clipMs(selClip))}</span>
+          </span>
+        ) : (
+          <span className="csel none">Select a clip to cue it</span>
+        )}
+        <button type="button" id="cueClip" className={cued ? 'on' : ''} disabled={!selClip} title="Park the output on the selected clip's first frame, ready to roll (Space plays it)" onClick={cueSelected}>
+          <RpIcon name="cue" size={14} /> {cued ? 'Cued' : 'Cue'}
+        </button>
+      </div>
     </>
   )
 }

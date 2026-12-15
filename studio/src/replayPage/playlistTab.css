@@ -1,8 +1,8 @@
-/* The Playlist tab (#10 parts A and B). From the mockup's .plbar, .pltabs, .thead, .prow, .times, .nextl, .foot, .mlist. */
+/* The Playlist tab (#10 parts A and B). From the mockup's .plbar, .pltabs, .thead, .prow, .foot, .mlist. */
 .rp .a-pl .plbar{display:flex;align-items:flex-start;gap:12px;flex:none;margin-bottom:8px}
 .rp .a-pl .plbar .pltabs{flex:1;min-width:0}
 .rp .a-pl .plauto{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);white-space:nowrap;padding-top:1px;cursor:default}
-.rp .a-pl .thead,.rp .a-pl .prow{display:grid;align-items:center;grid-template-columns:12px 20px 20px 72px minmax(0,1fr) 64px 108px 26px;column-gap:8px}
+.rp .a-pl .thead,.rp .a-pl .prow{display:grid;align-items:center;grid-template-columns:12px 20px 20px 72px minmax(0,1fr) 64px 108px 30px 26px;column-gap:8px}
 .rp .a-pl .thead{font:600 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:0 8px 6px;border-bottom:1px solid var(--line);margin-bottom:2px;flex:none}
 .rp .a-pl .thead .len{text-align:right}
 .rp .a-pl .thead .trk{text-align:center;white-space:nowrap}
@@ -12,8 +12,10 @@
 .rp .a-pl .prow .num{font:500 14px var(--mono);color:var(--dim)}
 .rp .a-pl .prow .num.playing{color:var(--teal)}
 .rp .a-pl .prow .num .ic{width:14px;height:14px}
+.rp .a-pl .prow .num .pp{background:none;border:none;color:inherit;width:26px;height:26px;border-radius:6px;padding:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:background .12s}
+.rp .a-pl .prow .num .pp:hover{background:#ffffff14}
 .rp .a-pl .prow{position:relative}
-.rp .a-pl .prow.now{border-color:var(--rp-screen,var(--red));background:color-mix(in srgb,var(--rp-screen,var(--red)) 8%,transparent);box-shadow:inset 3px 0 0 var(--rp-screen,var(--red))}
+.rp .a-pl .prow.now{border-color:var(--rp-play,var(--red));background:color-mix(in srgb,var(--rp-play,var(--red)) 8%,transparent);box-shadow:inset 3px 0 0 var(--rp-play,var(--red))}
 .rp .a-pl .prow.drop{border-top:2px solid var(--teal)}
 .rp .a-pl .prow.sel{border-color:#d4d8de66;background:#d4d8de0f}
 .rp .a-pl .prow .thumb{width:72px;height:40px;border-radius:5px;background:#000;outline:1px solid #ffffff14}
@@ -30,14 +32,10 @@
 .rp .a-pl .grip .ic{width:16px;height:16px}
 .rp .a-pl .prow .more{background:none;border:none;color:var(--dim);border-radius:6px;padding:4px 6px;transition:background .12s,color .12s}
 .rp .a-pl .prow .more:hover{background:#ffffff14;color:var(--text)}
+.rp .a-pl .prow .bin{background:none;border:none;color:var(--dim);width:30px;height:28px;border-radius:6px;padding:4px 6px;transition:background .12s,color .12s}
+.rp .a-pl .prow .bin:hover:not(:disabled){background:#ffffff14;color:var(--red)}
+.rp .a-pl .prow .bin:disabled{opacity:.35;cursor:not-allowed}
 
-.rp .a-pl .times{display:flex;justify-content:space-around;border:1px solid var(--line);border-radius:9px;padding:8px 14px;margin:10px 0;font-size:16px;flex:none}
-.rp .a-pl .times b{font-weight:500;font-variant-numeric:tabular-nums;margin-left:10px;font-size:17px}
-.rp .a-pl .times .sep{width:1px;background:var(--line2)}
-.rp .a-pl .nextl{display:flex;gap:10px;align-items:center;margin-top:8px;flex:none}
-.rp .a-pl .nextl .box{flex:1;display:flex;gap:12px;align-items:center;border:1px solid #d4d8de66;border-radius:9px;padding:9px 16px;background:#d4d8de0d;font-size:16px}
-.rp .a-pl .nextl .box .ic{width:15px;height:15px}
-.rp .a-pl .nextl button.icon{width:42px;height:40px;padding:0;display:grid;place-items:center}
 .rp .a-pl .foot{display:flex;gap:8px;align-items:center;margin-top:14px;min-width:0;flex:none}
 .rp .a-pl .foot button{font-size:15px;padding:9px 13px;min-height:42px;white-space:nowrap;flex-shrink:0}
 .rp .a-pl .foot .sp{flex:1}
@@ -57,8 +55,6 @@
 .rp-ov .dlg .mbox .mrow.sure .mdel{color:var(--red);font-weight:600}
 .rp .a-pl .failnote{margin-top:8px;padding:8px 10px;border-radius:6px;border:1px solid var(--red,#c0392b);color:var(--red,#e5604f);font-size:14px;line-height:1.35;overflow-wrap:anywhere}
 
-/* The bar while the playlist plays (#65): the on-air red. */
-.rp .a-pl .times.playing{border-color:var(--rp-screen,var(--red))}
 .rp .a-pl .prow.edited{box-shadow:inset 3px 0 0 var(--teal)}
 .rp .a-pl .editnote{margin-top:8px;font-size:13px;color:var(--teal);line-height:1.35}
 
@@ -71,10 +67,9 @@
 
 /* Editing while it plays (#90, ADR-0016). Playing row: 3 px bar and a faint ground in the screen's colour (above), a PLAYING / PAUSED label and a thin progress bar in the same colour along the bottom edge. */
 .rp .a-pl .prow .tag{flex:none;padding:1px 6px;border-radius:4px;font:700 10px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase}
-.rp .a-pl .prow .tag.live{background:var(--rp-screen,var(--red));color:#fff}
 .rp .a-pl .prow .tag.add{background:var(--teal);color:var(--tealText)}
-.rp .a-pl .prow .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--rp-screen,var(--red));pointer-events:none}
-.rp .a-pl .prow.now:not(.paused) .prog{transition:width 1s linear}
+.rp .a-pl :is(.prow,.crow) .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--rp-play,var(--red));pointer-events:none}
+.rp .a-pl :is(.prow.now:not(.paused),.crow.playing) .prog{transition:width 1s linear}
 /* Rows the run has passed. */
 .rp .a-pl .prow.past{opacity:.45}
 .rp .a-pl .prow.added{background:#d4d8de12}
@@ -84,3 +79,15 @@
 .rp .a-pl .undobar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;margin-top:8px;padding:6px 8px 6px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--panel2);font-size:14px}
 .rp .a-pl .undobar span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rp .a-pl .undobar button{flex:none;color:var(--teal);font-weight:600}
+
+/* The times footer (#131): a flat segmented progress line and one row of Played / Left / Total. */
+.rp .a-pl .tfoot{flex:none;margin-top:10px}
+.rp .a-pl .tseg{display:flex;gap:3px;margin:0 8px}
+.rp .a-pl .tseg .s{display:block;height:3px;background:#2e2e2e;border-radius:2px;overflow:hidden;min-width:0}
+.rp .a-pl .tseg .s b{display:block;height:3px;background:var(--rp-play,var(--red))}
+.rp .a-pl .trow{display:flex;align-items:center;padding:9px 8px 0}
+.rp .a-pl .trow .lb{color:#9a9a9a;font-size:13px;margin-right:6px}
+.rp .a-pl .trow .n{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.rp .a-pl .trow .n.on{color:#f09595}
+.rp .a-pl .trow .gap{flex:1}
+.rp .a-pl .trow .div{color:#444;margin:0 10px}

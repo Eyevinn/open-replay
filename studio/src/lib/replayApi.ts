@@ -141,7 +141,13 @@ export const replayStatus = async (groupId: string) => {
 /** The ids of the replays running on Strom now, in one call. */
 export const runningReplays = async (): Promise<string[]> => (await api<{ groups: string[] }>('/playback/running')).groups
 
-export const stopReplay = async (groupId: string) => resolve(await api<Playback>(path(groupId), { method: 'DELETE' }))
+/**
+ * How long the Studio waits for a Stop. The API gives up on its own Stop after 30 s (`limits.workMs`), so this is longer and an answer from the API,
+ * an error included, arrives before the Studio gives up.
+ */
+export const STOP_TIMEOUT_MS = 40_000
+
+export const stopReplay = async (groupId: string) => resolve(await api<Playback>(path(groupId), { method: 'DELETE', timeoutMs: STOP_TIMEOUT_MS }))
 
 /**
  * Cut a source of a flow straight to its program: what a camera click does. Address PGM's flow by the replay's id and PRV's by
@@ -183,6 +189,10 @@ export const playPlaylist = (groupId: string, playlistId: string, p: PlayerId = 
     json: { playlistId, ...(o.program ? { program: true } : {}), ...(o.secondsAfter !== undefined ? { secondsAfter: o.secondsAfter } : {}), ...(o.startIndex ? { startIndex: o.startIndex } : {}) },
   })
 export const stopPlaylist = (groupId: string, p: PlayerId = 'a') => api<PlaylistRun>(`${path(groupId)}/playlist${player(p)}`, { method: 'DELETE' })
+/** Holds the playing entry where it is; the queue stays (409 when no run is going or it cannot pause). */
+export const pausePlaylist = (groupId: string, p: PlayerId = 'a') => api<PlaylistRun>(`${path(groupId)}/playlist/pause${player(p)}`, { method: 'POST' })
+/** Plays on from where the run was held, at the entry's speed (409 when it is not paused). */
+export const resumePlaylist = (groupId: string, p: PlayerId = 'a') => api<PlaylistRun>(`${path(groupId)}/playlist/resume${player(p)}`, { method: 'POST' })
 
 /** Put a clip on a clip player: from its own camera, or another camera at the same range. It waits on its first frame unless `play`. */
 export const cueClip = (groupId: string, clipId: string, o: { streamId?: string; play?: boolean; speed?: number; player?: PlayerId; program?: boolean; keepPosition?: boolean; endAction?: 'freeze' | 'live' | 'loop'; secondsAfter?: number } = {}) =>

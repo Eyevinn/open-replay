@@ -4,8 +4,11 @@
 .rp .a-snab .qbtns button{font-size:15px;padding:6px 14px;min-height:36px}
 .rp button.teal{background:var(--teal);border-color:var(--teal);color:var(--tealText);font-weight:600}
 .rp button.teal:hover:not(:disabled){border-color:var(--teal);filter:brightness(1.08)}
-.rp #qlen{min-width:84px;min-height:36px;font-size:15px;appearance:none;padding-right:26px;
-  background:#151515 url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23a0a0a0' stroke-width='1.5'/></svg>") no-repeat right 9px center}
+.rp #qlen{display:inline-flex;align-items:center;box-sizing:border-box;min-height:36px;border:1px solid #3a3a3a;border-radius:9px;padding:3px;gap:2px;background:#141414}
+.rp #qlen button{height:28px;min-width:36px;min-height:0;padding:0 8px;border:0;border-radius:6px;background:none;color:#9a9a9a;font:600 13px ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;cursor:pointer}
+.rp #qlen button:hover{color:#eee;background:none}
+.rp #qlen button.on{background:#d4d8de;color:#141414}
+.rp #qlen button:focus-visible{outline:2px solid var(--teal);outline-offset:1px}
 .rp .ic{width:18px;height:18px;vertical-align:-3px;display:inline-block;flex:0 0 auto}
 
 .rp .lastc{margin-top:0;min-width:0;display:flex;flex-direction:column;gap:7px;padding:8px 12px;border:1px solid var(--line2);border-radius:10px;background:#181818;min-height:40px}

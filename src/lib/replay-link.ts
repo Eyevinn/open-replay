@@ -1,5 +1,5 @@
 import WebSocket from 'ws';
-import type { ClipPlayerState, LinkEvent, QueueItem, ReplayLink } from './playlist-runner.js';
+import type { ClipPlayerState, EndAction, LinkEvent, QueueItem, ReplayLink } from './playlist-runner.js';
 import { replayAudioCommand, type StromClient } from './strom.js';
 
 /**
@@ -50,8 +50,9 @@ export class StromReplayLink implements ReplayLink {
     return this.command(replayAudioCommand(on));
   }
 
-  play(speed: number): Promise<void> {
-    return this.command({ cmd: 'play', speed });
+  /** `end_action` and `client_ref` change the cue's end without moving it (Strom's REPLAY_API.md: `play` keeps the cue and the cursor). Never `until`, which sets a new cue. */
+  play(speed: number, change?: { endAction?: EndAction; clientRef?: string }): Promise<void> {
+    return this.command({ cmd: 'play', speed, ...(change?.endAction ? { end_action: change.endAction } : {}), ...(change?.clientRef ? { client_ref: change.clientRef } : {}) });
   }
 
   queue(item: QueueItem): Promise<void> {

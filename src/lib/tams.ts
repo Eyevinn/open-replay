@@ -94,10 +94,4 @@ export class TamsClient {
     if (!res.ok) throw new TamsHttpError(res.status, path);
     return (await res.json()) as T;
   }
-
-  /** DELETE a path. Returns the HTTP status: the gateway answers 202 for a deletion it will run in the background. */
-  async delete(path: string): Promise<number> {
-    const res = await fetch(`${this.opts.url}${path}`, { method: 'DELETE', headers: await this.authHeaders() });
-    return res.status;
-  }
 }

@@ -69,3 +69,33 @@ export const replayAudioCommand = (on: boolean): Record<string, unknown> => ({ c
 export function setReplayAudio(strom: StromClient, flowId: string, group: string, on: boolean): Promise<StromReply> {
   return strom.request(`/api/replay/${flowId}/${encodeURIComponent(group)}/command`, { method: 'POST', json: replayAudioCommand(on) });
 }
+
+/** The properties of `builtin.strip_switcher` that a replay flow is built with (ADR-0019, ADR-0018): two buses, two strip sets, audio. */
+export const SWITCHER_PROPERTIES = ['buses', 'strip_sets', 'audio'] as const;
+
+/** Strom is too old for the replay flow: it does not have what the switcher needs. Answered as a 409; nothing was created. */
+export class StromTooOldError extends Error {}
+
+/**
+ * Checks that Strom's `builtin.strip_switcher` has the properties a replay flow is built with, before anything is created.
+ * Reads `GET /api/blocks/{id}`, which answers `{ block: { exposed_properties: [{ name }] } }` for built-in blocks too.
+ * Throws `StromTooOldError` when the block is unknown or lacks a property (the message names them and says to update Strom),
+ * and a plain error when the definition cannot be read (Strom unreachable, a timeout or any other status): never a silent pass.
+ */
+export async function requireSwitcherDefinition(strom: StromClient, timeoutMs: number): Promise<void> {
+  const need = SWITCHER_PROPERTIES.join(', ');
+  let res: StromReply;
+  try {
+    res = await strom.request('/api/blocks/builtin.strip_switcher', { timeoutMs });
+  } catch (err) {
+    throw new Error(`Could not check what this Strom can do (reading the strip switcher definition failed: ${err instanceof Error ? err.message : String(err)}). Nothing was started.`);
+  }
+  if (res.status === 404) throw new StromTooOldError(`This Strom cannot run a replay yet: it has no builtin.strip_switcher block. Update Strom to a build with the two-bus strip switcher (${need}). Nothing was started.`);
+  if (!res.ok) throw new Error(`Could not check what this Strom can do: reading the strip switcher definition answered ${res.status}. Nothing was started.`);
+  const block = (res.body['block'] ?? res.body) as { exposed_properties?: unknown };
+  const listed = Array.isArray(block.exposed_properties) ? block.exposed_properties : null;
+  if (!listed) throw new Error('Could not check what this Strom can do: its strip switcher definition lists no properties. Nothing was started.');
+  const have = new Set(listed.map((p) => (p as { name?: unknown } | null)?.name));
+  const missing = SWITCHER_PROPERTIES.filter((p) => !have.has(p));
+  if (missing.length > 0) throw new StromTooOldError(`This Strom cannot run a replay yet: its strip switcher has no ${missing.join(', ')} ${missing.length > 1 ? 'properties' : 'property'}. Update Strom to a build with the two-bus strip switcher (${need}). Nothing was started.`);
+}

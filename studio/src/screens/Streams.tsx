@@ -37,7 +37,7 @@ export function Streams() {
   return (
     <section className="page wide">
       <div className="page-head">
-        <h1>Streams</h1>
+        <h1>Sources</h1>
         <span className="muted small">
           {recording} recording{storeName ? ` · ${storeName}` : ''}
         </span>
@@ -48,7 +48,7 @@ export function Streams() {
             The store could not be read: {store.error}
           </p>
         )}
-        {store.status === 'ok' && all.length === 0 && <p className="muted">The store holds no recordings yet. Streams appear here once something is written to it.</p>}
+        {store.status === 'ok' && all.length === 0 && <p className="muted">The store holds no recordings yet. Sources appear here once something is written to it.</p>}
         {store.status === 'loading' && <p className="muted">Reading the store</p>}
         <div className="filters">
           {connections.length > 1 && (
@@ -70,9 +70,9 @@ export function Streams() {
             </label>
           )}
           <label className="field-inline">
-            <span className="sr-only">Find a stream</span>
+            <span className="sr-only">Find a source</span>
             <Icon name="search" size={16} />
-            <input type="search" placeholder="Find a stream, production or flow id" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input type="search" placeholder="Find a source, production or flow id" value={query} onChange={(e) => setQuery(e.target.value)} />
           </label>
         </div>
         {store.status === 'ok' && all.length > 0 && (
@@ -146,7 +146,7 @@ export function Streams() {
               {shown.length === 0 && (
                 <tr>
                   <td colSpan={7} className="muted center">
-                    No stream matches.
+                    No source matches.
                   </td>
                 </tr>
               )}

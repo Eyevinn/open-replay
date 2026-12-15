@@ -47,9 +47,9 @@ export const dbToVolume = (db: number): number => (db <= MIN_VOLUME_DB ? 0 : Mat
 export type ViewMode = 'both' | 'prv' | 'pgm'
 export const VIEW_MODES: readonly ViewMode[] = ['both', 'prv', 'pgm']
 
-/** The saved choice; Both when nothing valid is saved. */
+/** The saved choice; PRV only when nothing valid is saved (a first visit). */
 export function loadViewMode(): ViewMode {
   const v = read(VIEW_KEY)
-  return VIEW_MODES.find((m) => m === v) ?? 'both'
+  return VIEW_MODES.find((m) => m === v) ?? 'prv'
 }
 export const saveViewMode = (m: ViewMode) => write(VIEW_KEY, m)

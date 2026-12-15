@@ -111,12 +111,25 @@ describe('logic', () => {
 })
 
 describe('tabs', () => {
-  it('opens the Playlist tab on a first visit, with no counts on the tabs', () => {
+  it('opens the Clips tab on a first visit, with no counts on the tabs', () => {
     setup()
-    expect(document.querySelector('#tPl')!.className).toContain('on')
-    expect(document.querySelector('#sideBody .plbar')).toBeTruthy()
+    expect(document.querySelector('#tClips')!.className).toContain('on')
+    expect(document.querySelector('#tPl')!.className).not.toContain('on')
+    expect(document.querySelector('#sideBody .plbar')).toBeFalsy()
     expect(document.querySelector('#tClips')!.textContent?.trim()).toBe('Clips')
     expect(document.querySelectorAll('.tabs button')).toHaveLength(2)
+  })
+  it('falls back to Clips for a bad saved value or unreadable storage', () => {
+    localStorage.setItem('open-replay.replay.sideTab', 'nonsense')
+    expect(loadTab()).toBe('clips')
+    localStorage.setItem('open-replay.replay.sideTab', 'playlist')
+    expect(loadTab()).toBe('playlist')
+    const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('denied')
+    })
+    expect(loadTab()).toBe('clips')
+    spy.mockRestore()
+    localStorage.removeItem('open-replay.replay.sideTab')
   })
   it('keeps the open tab across a reload', () => {
     setup()
@@ -332,7 +345,7 @@ describe('clip rows', () => {
     const { prv } = setup(1, 'both', stored[0])
     openClips()
     fireEvent.click(row('Clip 1').querySelector('[data-a="del"]')!)
-    fireEvent.click(document.querySelector('.ok.danger')!)
+    fireEvent.click(row('Clip 1').querySelector('[data-a="del"]')!)
     expect(prv.leave).toHaveBeenCalled()
   })
   it('Play cues, then plays at the clip\'s saved speed, not the fader\'s, and the fader moves to it', async () => {
@@ -356,27 +369,83 @@ describe('clip rows', () => {
 })
 
 describe('delete', () => {
-  it('asks with the exact texts and deletes on OK, no toast', () => {
+  const bin = (n: string) => row(n).querySelector<HTMLElement>('[data-a="del"]')!
+  const two = (n: string) => stored.length && (fireEvent.click(bin(n)), fireEvent.click(bin(n)))
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+  it('the first click arms the bin: Delete shows, nothing is deleted, no dialog', () => {
     stored = [mk(1, 0, 5)]
     setup()
     openClips()
-    fireEvent.click(row('Clip 1').querySelector('[data-a="del"]')!)
-    const dlg = document.body.textContent!
-    expect(dlg).toContain('Delete "Clip 1"?')
-    expect(dlg).toContain('It also leaves every playlist.')
-    expect(screen.getByText('Cancel')).toBeTruthy()
+    expect(bin('Clip 1').textContent).toBe('')
+    fireEvent.click(bin('Clip 1'))
+    expect(bin('Clip 1').className).toContain('armed')
+    expect(bin('Clip 1').textContent).toBe('Delete')
+    expect(bin('Clip 1').getAttribute('aria-label')).toBe('Delete Clip 1')
+    expect(bin('Clip 1').title).toBe('Delete')
     expect(deleteClip).not.toHaveBeenCalled()
-    fireEvent.click(document.querySelector('.ok.danger')!)
+    expect(document.querySelector('.ok.danger')).toBeNull()
+  })
+  it('the second click deletes, with no dialog and no toast', () => {
+    stored = [mk(1, 0, 5)]
+    setup()
+    openClips()
+    two('Clip 1')
     expect(deleteClip).toHaveBeenCalledWith('clip:1')
+    expect(document.querySelector('.ok.danger')).toBeNull()
     expect(getOverlayState().toast.text).toBe('')
   })
-  it('Cancel deletes nothing', () => {
+  it('disarms after 3 s', () => {
     stored = [mk(1, 0, 5)]
     setup()
     openClips()
-    fireEvent.click(row('Clip 1').querySelector('[data-a="del"]')!)
-    fireEvent.click(screen.getByText('Cancel'))
+    fireEvent.click(bin('Clip 1'))
+    act(() => void vi.advanceTimersByTime(2999))
+    expect(bin('Clip 1').className).toContain('armed')
+    act(() => void vi.advanceTimersByTime(1))
+    expect(bin('Clip 1').className).not.toContain('armed')
+    fireEvent.click(bin('Clip 1'))
     expect(deleteClip).not.toHaveBeenCalled()
+  })
+  it('disarms on a click elsewhere, but not on the armed button', () => {
+    stored = [mk(1, 0, 5)]
+    setup()
+    openClips()
+    fireEvent.click(bin('Clip 1'))
+    fireEvent.mouseDown(bin('Clip 1'))
+    expect(bin('Clip 1').className).toContain('armed')
+    fireEvent.mouseDown(document.body)
+    expect(bin('Clip 1').className).not.toContain('armed')
+  })
+  it('disarms on Esc', () => {
+    stored = [mk(1, 0, 5)]
+    setup()
+    openClips()
+    fireEvent.click(bin('Clip 1'))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(bin('Clip 1').className).not.toContain('armed')
+    expect(deleteClip).not.toHaveBeenCalled()
+  })
+  it('one row is armed at a time', () => {
+    stored = [mk(1, 0, 5), mk(2, 10, 15)]
+    setup()
+    openClips()
+    fireEvent.click(bin('Clip 1'))
+    fireEvent.click(bin('Clip 2'))
+    expect(bin('Clip 1').className).not.toContain('armed')
+    expect(bin('Clip 2').className).toContain('armed')
+    expect(deleteClip).not.toHaveBeenCalled()
+  })
+  it('the clip on PGM and on PRV leave before the delete', () => {
+    stored = [mk(1, 0, 5)]
+    const { prv } = setup(1, 'both', stored[0])
+    openClips()
+    fireEvent.click(bin('Clip 1'))
+    expect(prv.leave).not.toHaveBeenCalled()
+    fireEvent.click(bin('Clip 1'))
+    expect(prv.leave).toHaveBeenCalled()
+    expect(deleteClip).toHaveBeenCalledWith('clip:1')
+    expect(prv.leave.mock.invocationCallOrder[0]!).toBeLessThan(deleteClip.mock.invocationCallOrder[0]!)
   })
 })
 

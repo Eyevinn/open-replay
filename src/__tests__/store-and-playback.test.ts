@@ -56,7 +56,7 @@ describe('buildReplayFlow (ADR-0019: one flow, two groups, ONE switcher)', () =>
     expect(props('clipb')).toMatchObject({ group: 'studio-g-5696da24-prv-a', follow_live: false });
     expect(props('cama1')['source']).toBe('tams+https://tams.example/flows/abc');
     expect(props('camb2')['source']).toBe('tams+https://tams.example/flows/def');
-    for (const p of players) expect(props(String(p['id']))).toMatchObject({ output_framerate: '25/1', audio: true });
+    for (const p of players) expect(props(String(p['id']))).toMatchObject({ output_framerate: '25/1', audio: true, layout_changes: true });
   });
   it('has exactly one switcher, `sw`, and none of the old ssa, ssb, busP, busV', () => {
     expect(flow.blocks.filter((b) => b['block_definition_id'] === 'builtin.strip_switcher').map((b) => b['id'])).toEqual(['sw']);

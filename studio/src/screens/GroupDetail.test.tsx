@@ -55,6 +55,17 @@ describe('the replay screen: cameras and Stop replay', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   })
 
+  it('shows the error when Stop fails or times out, and offers Stop again', async () => {
+    replayStatus.mockResolvedValue(running)
+    stopReplay.mockRejectedValue(new Error('The API did not answer within 40 s.'))
+    render(<GroupDetail id="g1" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop replay' }))
+    fireEvent.click(screen.getByRole('alertdialog').querySelector('button.danger')!)
+    expect(await screen.findByText('The API did not answer within 40 s.')).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Stop replay' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
   it('does not stop when cancelled', async () => {
     replayStatus.mockResolvedValue(running)
     render(<GroupDetail id="g1" />)
@@ -77,9 +88,9 @@ describe('the cameras of a replay', () => {
 
   it('names a camera that failed the check, and says the replay will not start', async () => {
     replayStatus.mockResolvedValue({ running: false })
-    check.mockResolvedValue({ ok: false, problems: [], cameras: [{ key: 'video_in_0', label: 'Cam A', flowId: 'f-a', ok: false, reason: 'no_footage', message: 'The stream has no recording yet.' }] })
+    check.mockResolvedValue({ ok: false, problems: [], cameras: [{ key: 'video_in_0', label: 'Cam A', flowId: 'f-a', ok: false, reason: 'no_footage', message: 'The source has no recording yet.' }] })
     render(<GroupDetail id="g1" />)
-    expect(await screen.findByText('The stream has no recording yet.')).toBeTruthy()
+    expect(await screen.findByText('The source has no recording yet.')).toBeTruthy()
     expect(screen.getByText('Failed')).toBeTruthy()
     expect(screen.getByText('The replay will not start until every camera passes.')).toBeTruthy()
   })

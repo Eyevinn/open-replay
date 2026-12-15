@@ -53,9 +53,20 @@ export interface MockOptions {
   holdAtEnd?: boolean;
   /** A source Strom cannot switch to: starting an item with it sends `source_failed` and stops the chain. */
   failSource?: string;
+  /** The `exposed_properties` its `builtin.strip_switcher` definition lists; the current ones when absent. Give an older list to play an old Strom. */
+  switcherProperties?: string[];
+  /** Answer the start of a flow with a 500 and Strom's `{ error, details }` body (a body of any other shape is sent as is). */
+  failStart?: { error?: string; details?: string } | string;
 }
 
 const MS = 1_000_000n;
+
+/** The properties of `builtin.strip_switcher` a current Strom lists, and those of the build before the two-bus switcher. */
+export const CURRENT_SWITCHER_PROPERTIES = ['num_inputs', 'strip_inputs', 'strip_sets', 'buses', 'audio', 'columns', 'tile_width', 'tile_height', 'strip_framerate', 'pgm_resolution', 'pgm_framerate', 'latency', 'program', 'preview'];
+export const OLD_SWITCHER_PROPERTIES = ['num_inputs', 'strip_inputs', 'columns', 'tile_width', 'tile_height', 'strip_framerate', 'pgm_resolution', 'pgm_framerate', 'latency', 'program'];
+
+/** What Strom's `GET /api/blocks/builtin.strip_switcher` answers: `{ block: { id, exposed_properties: [{ name }] } }`. */
+export const switcherDefinition = (names: string[] = CURRENT_SWITCHER_PROPERTIES) => ({ block: { id: 'builtin.strip_switcher', name: 'Strip Switcher', exposed_properties: names.map((name) => ({ name, label: name })) } });
 
 export class MockStrom {
   readonly commands: Record<string, unknown>[] = [];
@@ -71,6 +82,12 @@ export class MockStrom {
   swGets = 0;
   /** What the flow list reports as `gst_state`; set to `Paused` to see a flow that is not playing. */
   flowState = 'Playing';
+  /** Every request, as `METHOD path`, in order. */
+  readonly requests: string[] = [];
+  /** A flow's own `gst_state`, which wins over `flowState`. */
+  readonly flowStates = new Map<string, string>();
+  /** The flows `POST /api/flows` created, as `flow-<n>`. */
+  private created = 0;
   /** The `num_inputs` the flow list reports for `sw`: with one camera per group, 2*1+2. */
   swInputs = 4;
   /** Refuse the next PATCH of `sw` (a status code), once. */
@@ -88,6 +105,7 @@ export class MockStrom {
   private readonly features: string[];
   private readonly holdAtEnd: boolean;
   private readonly failSource: string | undefined;
+  private readonly switcherProperties: string[];
   /** The end of the recording, which every group reports as `range.live_edge`. */
   liveEdge = '1800000100000000000';
   private readonly groups = new Map<string, Group>();
@@ -99,16 +117,31 @@ export class MockStrom {
   /** The flows `/api/flows` lists with a `meter_pgm` block, as a replay flow built since ADR-0018 has. */
   readonly meterFlows = new Set<string>();
 
+  private readonly failStart: MockOptions['failStart'];
+
   constructor(opts: MockOptions = {}) {
+    this.failStart = opts.failStart;
     this.timeScale = opts.timeScale ?? 0.02;
     this.dropEvents = opts.dropEvents ?? false;
     this.features = opts.features ?? ['source_switch', 'cue_next'];
     this.holdAtEnd = opts.holdAtEnd ?? true;
     this.failSource = opts.failSource;
+    this.switcherProperties = opts.switcherProperties ?? CURRENT_SWITCHER_PROPERTIES;
   }
 
   addGroup(flowId: string, name: string): void {
     this.groups.set(`${flowId}/${name}`, { flowId, name, current: null, playing: false, cursor: 0n, since: 0, live: false, queue: [], seq: 0, sockets: new Set() });
+  }
+
+  /** Take a flow away, as a stop through the proxy or a Strom restart does. */
+  removeFlow(flowId: string): void {
+    for (const [k, g] of this.groups) {
+      if (g.flowId !== flowId) continue;
+      if (g.timer) clearTimeout(g.timer);
+      for (const s of g.sockets) s.terminate();
+      this.groups.delete(k);
+    }
+    this.flowStates.delete(flowId);
   }
 
   async listen(port = 0): Promise<string> {
@@ -183,15 +216,17 @@ export class MockStrom {
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = new URL(req.url ?? '/', 'http://x').pathname;
+    this.requests.push(`${req.method} ${path}`);
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     };
     if (path === '/api/replay') return send(200, { api_version: 2, features: this.features, groups: [...this.groups.values()].map((g) => ({ flow_id: g.flowId, group: g.name })) });
-    if (path === '/api/flows') {
+    if (path === '/api/blocks/builtin.strip_switcher') return send(200, switcherDefinition(this.switcherProperties));
+    if (path === '/api/flows' && req.method !== 'POST') {
       const flows = new Map<string, { id: string; gst_state: string; blocks: unknown[] }>();
       for (const g of this.groups.values()) {
-        const f = flows.get(g.flowId) ?? { id: g.flowId, gst_state: this.flowState, blocks: [] as unknown[] };
+        const f = flows.get(g.flowId) ?? { id: g.flowId, gst_state: this.flowStates.get(g.flowId) ?? this.flowState, blocks: [] as unknown[] };
         // A flow is one flow with two groups (ADR-0019): group `studio-x` is a, `studio-x-prv` is b, and each has `-a` appended for its clip player.
         const clip = /-a$/.test(g.name);
         const side = /-prv(-a)?$/.test(g.name) ? 'b' : 'a';
@@ -207,6 +242,26 @@ export class MockStrom {
         flows.set(g.flowId, f);
       }
       return send(200, { flows: [...flows.values()] });
+    }
+    // Flow life cycle: create (one group per block that has a `group`), start and stop answer 200, delete removes the flow.
+    if (path === '/api/flows' && req.method === 'POST') {
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      const id = `flow-${++this.created}`;
+      for (const b of (JSON.parse(text) as { blocks?: { properties?: Record<string, unknown> }[] }).blocks ?? []) {
+        const group = b.properties?.['group'];
+        if (typeof group === 'string') this.addGroup(id, group);
+      }
+      return send(200, { flow: { id } });
+    }
+    const life = /^\/api\/flows\/([^/]+)(\/start|\/stop)?$/.exec(path);
+    if (life) {
+      if (req.method === 'DELETE') this.removeFlow(life[1]!);
+      if (life[2] === '/start' && this.failStart !== undefined) {
+        if (typeof this.failStart === 'string') { res.writeHead(500, { 'content-type': 'text/plain' }); return void res.end(this.failStart); }
+        return send(500, this.failStart);
+      }
+      return send(200, {});
     }
     const sw = /^\/api\/flows\/[^/]+\/blocks\/sw\/(properties|strip-layout)$/.exec(path);
     if (sw) {
@@ -308,8 +363,13 @@ export class MockStrom {
       case 'play': {
         if (!g.current) return { status: 409, error: 'conflict', message: 'nothing is cued' };
         g.current.speed = typeof cmd['speed'] === 'number' ? cmd['speed'] : 1;
+        // Like Strom's: `play` keeps the cue and the cursor, and may change the cue's end action and name.
+        if (typeof cmd['end_action'] === 'string') g.current.end_action = cmd['end_action'];
+        if (typeof cmd['client_ref'] === 'string') g.current.client_ref = cmd['client_ref'];
         this.pendingAtPlay = this.pendingStates;
-        this.start(g);
+        const was = g.playing;
+        if (was) this.halt(g); // the clock goes on from the cursor at the new speed
+        this.start(g, !was);
         return null;
       }
       case 'cue_next': {
@@ -363,7 +423,7 @@ export class MockStrom {
   }
 
   /** Play the current item and, when it ends, the next one with no gap. */
-  private start(g: Group): void {
+  private start(g: Group, announce = true): void {
     const it = g.current!;
     if (this.failSource && it.source === this.failSource) {
       g.playing = false;
@@ -374,7 +434,7 @@ export class MockStrom {
     if (g.cursor >= BigInt(it.out) || g.cursor < BigInt(it.in)) g.cursor = BigInt(it.in);
     g.playing = true;
     g.since = Date.now();
-    this.emit(g, 'item_started', it.client_ref);
+    if (announce) this.emit(g, 'item_started', it.client_ref);
     const clipMs = Number((BigInt(it.out) - g.cursor) / MS);
     g.timer = setTimeout(() => {
       this.emit(g, 'ended', it.client_ref);

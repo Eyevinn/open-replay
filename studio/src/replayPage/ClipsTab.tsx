@@ -22,6 +22,7 @@ import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import { usePageKeys } from './pageKeys'
 import { MarksTab } from './MarksTab'
 import type { MarksCtl } from './useMarks'
+import { TimesFooter } from './TimesFooter'
 import './clipsTab.css'
 
 /** What the Clips tab needs of PRV (#42): load a clip there, and which clip is there (a deleted clip leaves it). */
@@ -52,13 +53,15 @@ export interface ClipsTabProps {
   onTab?: (t: SideTab) => void
 }
 
+/** How long an armed Delete button waits for its second click. */
+const ARM_MS = 3000
 const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel's tab row and body (#9): Clips and Playlist and the Playlist tab (#10). */
 const NO_CAMERAS: CameraChoice[] = []
 
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false, run = null, stopRun }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView; run?: ClipRun | null; stopRun?: (screen: 'pgm' | 'prv') => Promise<void> | void }) {
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false, run = null, stopRun }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip, o?: { fromPlaylist?: boolean }) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView; run?: ClipRun | null; stopRun?: (screen: 'pgm' | 'prv') => Promise<void> | void }) {
   const [kept, setTab] = useState<SideTab>(loadTab)
   // The Marks tab (#64) is there only while its switch is on; off, a kept `marks` shows Clips.
   const marksOn = marksTab && marks !== undefined
@@ -170,13 +173,29 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
       toast(`Could not send: ${why(e)}`)
     }
   }
-  const del = (c: Clip) =>
-    ask({ title: `Delete "${c.name}"?`, text: 'It also leaves every playlist.', ok: 'Delete', danger: true }, () => {
-      if (clipping.open?.id === c.id) clipping.leave()
-      if (prv?.open?.id === c.id) prv.leave()
-      actions.deleteClip(c.id)
-      void tags.refresh().catch(() => {}) // the counts change
-    })
+  // Delete takes two clicks on the bin, no dialog: the first arms that row's button (it grows into "Delete"), the second deletes.
+  // One row is armed at a time; it disarms after 3 s, on a click elsewhere and on Esc.
+  const [armed, setArmed] = useState<string | null>(null)
+  useEffect(() => {
+    if (armed === null) return
+    const t = setTimeout(() => setArmed(null), ARM_MS)
+    const away = (e: MouseEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest('.btns [data-a="del"].armed')) setArmed(null)
+    }
+    document.addEventListener('mousedown', away)
+    return () => {
+      clearTimeout(t)
+      document.removeEventListener('mousedown', away)
+    }
+  }, [armed])
+  const del = (c: Clip) => {
+    if (armed !== c.id) return setArmed(c.id)
+    setArmed(null)
+    if (clipping.open?.id === c.id) clipping.leave()
+    if (prv?.open?.id === c.id) prv.leave()
+    actions.deleteClip(c.id)
+    void tags.refresh().catch(() => {}) // the counts change
+  }
 
   // `+ Add another angle`: a new clip of the same moment from the next camera. Its row is selected and scrolled into view once it is drawn.
   const [reveal, setReveal] = useState<string | null>(null)
@@ -236,7 +255,8 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
   }, [lone])
   // Esc slides every open panel shut. The page key handler skips Esc from a text field (the "+ Tag" field closes first) and while a menu or box is open,
   // and the map mounted last answers, so the open clip is not left. Without a panel the key is not taken.
-  usePageKeys(openIds.length > 0 ? { escape: () => closePanel() } : {})
+  // Esc also disarms an armed Delete button; with a panel open it closes the panel as before.
+  usePageKeys(openIds.length > 0 || armed !== null ? { escape: () => (setArmed(null), openIds.length > 0 ? closePanel() : undefined) } : {})
 
   return (
     <>
@@ -257,6 +277,7 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
           <Fragment key={c.id}>
           <div className={`crow${c.id === selected ? ' sel' : ''}${run?.playing && run.clipId === c.id ? ' playing' : ''}${isOpen(c.id) || closingIds.includes(c.id) ? ' open' : ''}`} data-clip={c.id} title={run?.playing && run.clipId === c.id ? `Playing on ${run.screen.toUpperCase()}` : undefined} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
             <div className="thumb" />
+            {run?.playing && run.clipId === c.id && <i className="prog" style={{ width: `${Math.min(1, Math.max(0, run.playedMs / Math.max(1, run.totalMs))) * 100}%` }} />}
             <div className="mid">
               <div className="nrow">
                 <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
@@ -289,8 +310,9 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
               <button type="button" className={`more${isOpen(c.id) ? ' on' : ''}`} data-a="add" title={isOpen(c.id) ? 'Close (Esc)' : 'Add to a playlist, set tags'} aria-label={isOpen(c.id) ? 'Close (Esc)' : 'Add to a playlist, set tags'} aria-expanded={isOpen(c.id)} onClick={(e) => (e.stopPropagation(), togglePanel(c))}>
                 <RpIcon name="plus" />
               </button>
-              <button type="button" className="more" data-a="del" title="Delete" aria-label="Delete" onClick={(e) => (e.stopPropagation(), del(c))}>
+              <button type="button" className={`more${armed === c.id ? ' armed' : ''}`} data-a="del" title="Delete" aria-label={armed === c.id ? `Delete ${c.name}` : 'Delete'} onClick={(e) => (e.stopPropagation(), del(c))}>
                 <RpIcon name="bin" />
+                {armed === c.id && <span>Delete</span>}
               </button>
             </span>
           </div>
@@ -299,19 +321,7 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
         )
       })}
       </div>
-      <div className={`times${run?.playing ? ' playing' : ''}`}>
-        <span>
-          Total:<b>{mmss(times.total)}</b>
-        </span>
-        <i className="sep" />
-        <span>
-          Played:<b>{mmss(times.played)}</b>
-        </span>
-        <i className="sep" />
-        <span>
-          Left:<b>{mmss(times.left)}</b>
-        </span>
-      </div>
+      <TimesFooter segments={times.total > 0 ? [{ ms: times.total, fill: Math.min(1, times.played / times.total) }] : []} total={times.total} played={times.played} left={times.left} playing={!!run?.playing} />
     </>
   )
 }

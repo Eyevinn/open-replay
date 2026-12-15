@@ -1,7 +1,7 @@
 import type { CameraEdit, ReplaySet, Selector } from '../model'
 import { api, ApiError } from './api'
 import { chosenLiveMargin } from './liveMargin'
-import { replayStatus, type ReplayStatus } from './replayApi'
+import { replayStatus, STOP_TIMEOUT_MS, type ReplayStatus } from './replayApi'
 
 // The replay sets of the Open Replay API (ADR-0006). The Studio keeps no stream ids: the backend finds a set's cameras
 // in the store, checks them, and starts the replay only when every camera passes.
@@ -52,7 +52,8 @@ export const replaySetsApi = {
   /** `selector` replaces how the cameras are found; `outputUri: null` removes the output. */
   patch: async (id: string, patch: { name?: string; cameras?: Record<string, CameraEdit>; saved?: boolean; selector?: Selector; outputUri?: string | null }): Promise<ReplaySet> =>
     toSet(await api<SetDoc>(`/replay-sets/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch })),
-  remove: (id: string) => api<void>(`/replay-sets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** The API stops a running replay first, so this takes as long as a Stop does. */
+  remove: (id: string) => api<void>(`/replay-sets/${encodeURIComponent(id)}`, { method: 'DELETE', timeoutMs: STOP_TIMEOUT_MS }),
   /** Find and check the cameras of a selector, without saving it. */
   tryOut: (selector: Selector) => api<SetReport>('/replay-sets/resolve', { method: 'POST', json: { selector } }),
   /** Find and check the cameras of a saved set, without starting anything. */

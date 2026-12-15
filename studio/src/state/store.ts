@@ -5,14 +5,15 @@ import { libraryApi, libraryId } from '../lib/libraryApi'
 import { setChosenLiveMargin } from '../lib/liveMargin'
 import { replaySetsApi } from '../lib/replaySetsApi'
 import { addMs } from '../lib/replayV3/ns'
+import { nextPlaylistName } from '../replayPage/playlistTabLogic'
 
 /** v2: the earlier prototype kept demo groups under v1, which point at streams that do not exist. */
 const KEY = 'open-replay-studio.v2'
 
-export const DEFAULT_MARK_TAGS = ['Trick', 'Grind', 'Air', 'Slam']
+export const DEFAULT_MARK_TAGS = ['Tag 1', 'Tag 2', 'Tag 3']
 
-/** The first playlist of a new replay. A replay with no playlist at all still gets NEW_PLAYLIST (usePlaylistCtl). */
-export const FIRST_PLAYLIST = 'Best tricks'
+/** The first playlist of a new replay. A replay with no playlist at all gets the same name (usePlaylistCtl). */
+export const FIRST_PLAYLIST = nextPlaylistName([])
 
 /** Ready to choose from when starting a replay: the two replay slots of the local Open Live production. */
 export const DEFAULT_OUTPUTS: Output[] = [
@@ -389,7 +390,7 @@ export const actions = {
     sets = sets.map((x) => (x.id === id ? saved : x))
     publish()
   },
-  /** Delete a set, and the marks and clips that belong to it. The recordings stay. A running replay keeps running: stop it first. */
+  /** Delete a set, and the marks and clips that belong to it. The recordings stay. The API stops a running replay first; when that fails nothing is deleted and this throws. */
   async deleteSet(id: string): Promise<void> {
     await replaySetsApi.remove(id)
     const gone = [...data.marks.filter((m) => m.groupId === id).map((m) => () => libraryApi.deleteMark(m.id)), ...data.clips.filter((c) => c.groupId === id).map((c) => () => libraryApi.deleteClip(c.id))]

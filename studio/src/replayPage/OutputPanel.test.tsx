@@ -52,9 +52,13 @@ const playing = (speed = 1, frameNs?: number) => viewOf({ cue: { in: inst(10), o
 const plDoc = (extra: Partial<Playlist> = {}): Playlist => ({ id: 'p1', name: 'List', groupId: 'g1', items: [{ clipId: 'clip:1', speed: 1, audio: true }, { clipId: 'clip:2', speed: 1, audio: true }], autoPlay: true, endAction: 'freeze', ...extra })
 const ctlOf = (open: Playlist | null, over: Partial<PlaylistCtl> = {}) => ({ open, isPlaying: () => false, now: null, ...over }) as unknown as PlaylistCtl
 
-function setup(v: ReplayView, { open = clip, playlist = null, tab = 'clips' }: { open?: Clip | null; playlist?: PlaylistCtl | null; tab?: 'clips' | 'playlist' } = {}) {
+type Prv = { view: ReplayView; open: Clip | null } | null
+function setup(
+  v: ReplayView,
+  { open = clip, playlist = null, tab = 'clips', prv = null, runOnAir = true }: { open?: Clip | null; playlist?: PlaylistCtl | null; tab?: 'clips' | 'playlist'; prv?: Prv; runOnAir?: boolean } = {},
+) {
   const { client, send } = fakeReplayClient(v)
-  const r = render(<OutputPanel client={client} view={v} clipping={{ open }} playlist={playlist} tab={tab} tally={false} />)
+  const r = render(<OutputPanel client={client} view={v} clipping={{ open }} playlist={playlist} tab={tab} prv={prv} runOnAir={runOnAir} />)
   return { send, ...r }
 }
 const select = () => screen.getByLabelText('At clip end') as HTMLSelectElement
@@ -73,6 +77,13 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('the Output panel', () => {
+  it('has the heading Output only, with no ON AIR light', () => {
+    const r = setup(viewOf({}))
+    expect(r.container.querySelector('.phead h2')!.textContent).toBe('Output')
+    expect(r.container.querySelector('.phead')!.textContent).toBe('Output')
+    expect(screen.queryByText(/ON AIR/i)).toBeNull()
+  })
+
   it('offers exactly Hold last frame, Back to live and Loop, with Hold the default and 1 second after', () => {
     setup(viewOf({}))
     expect([...select().options].map((o) => o.textContent)).toEqual(['Hold last frame', 'Back to live', 'Loop'])
@@ -191,6 +202,11 @@ describe('a playlist', () => {
       expect(cell('uQ').className).not.toContain('cued')
       expect(cell('uP').textContent).toBe('First')
     })
+    it('a run on PRV is not on air: Playing clip is a dash and Cued still shows the next entry', () => {
+      setup(viewOf({ live: false, speed: 1 }), { open: null, playlist: run(0, 'freeze'), tab: 'clips', runOnAir: false })
+      expect(cell('uQ').textContent).toBe('Second')
+      expect(cell('uP').textContent).toBe('–')
+    })
     it('wraps to the first entry after the last with Loop, else shows a dash', () => {
       const a = setup(viewOf({ live: false, speed: 1 }), { open: null, playlist: run(1, 'loop') })
       expect(cell('uQ').textContent).toBe('First')
@@ -198,6 +214,26 @@ describe('a playlist', () => {
       setup(viewOf({ live: false, speed: 1 }), { open: null, playlist: run(1, 'freeze') })
       expect(cell('uQ').textContent).toBe('–')
     })
+  })
+
+  it('a change of "At clip end" during a run is saved on the playlist, sends no command of its own, and Cued follows the saved value (#138)', async () => {
+    srv.clips = [
+      { id: 'clip:1', groupId: 'g1', number: 1, name: 'First', streamId: 'cam-1', inT: NS(1), outT: NS(2), utcMs: 0, tags: [], rev: 'r' },
+      { id: 'clip:2', groupId: 'g1', number: 2, name: 'Second', streamId: 'cam-1', inT: NS(3), outT: NS(4), utcMs: 0, tags: [], rev: 'r' },
+    ]
+    await loadLibrary()
+    srv.playlists = [plDoc() as unknown as Doc]
+    await loadLibrary()
+    const v = viewOf({ live: false, speed: 1 })
+    const run = (endAction: Playlist['endAction']) => ctlOf(plDoc({ endAction }), { isPlaying: () => true, now: 1 })
+    const { send, rerender } = setup(v, { open: null, playlist: run('freeze') })
+    expect(cell('uQ').textContent).toBe('–')
+    fireEvent.change(select(), { target: { value: 'loop' } })
+    await vi.waitFor(() => expect(srv.calls).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { endAction: 'loop' } }]))
+    expect(send).not.toHaveBeenCalled() // the API passes it to the run; a play from here would be a second command
+    const { client } = fakeReplayClient(v)
+    rerender(<OutputPanel client={client} view={v} clipping={{ open: null }} playlist={run('loop')} tab="clips" prv={null} runOnAir />)
+    expect(cell('uQ').textContent).toBe('First')
   })
 
   it('sends Seconds after (frames x frame ns) with Play playlist', async () => {
@@ -213,5 +249,61 @@ describe('a playlist', () => {
     act(() => result.current.ctl.play())
     await vi.waitFor(() => expect(srv.calls.some((c) => c.method === 'PUT')).toBe(true))
     expect(srv.calls.find((c) => c.method === 'PUT')).toEqual({ method: 'PUT', path: '/groups/g1/playback/playlist?player=a', json: { playlistId: 'p1', program: true, secondsAfter: 0.4 } })
+  })
+})
+
+describe('the Output panel follows the roles (#106)', () => {
+  const clip2 = { ...clip, id: 'clip:2', name: 'Heelflip', inT: NS(20), outT: NS(24) } as Clip
+  const cue2 = (speed: number) => viewOf({ cue: { in: inst(20), out: inst(25), endAction: 'freeze' }, speed, live: false, cursor: { at: inst(20), frame: null } })
+  const live = () => viewOf({ live: true, speed: 1 })
+
+  it('a clip playing on PGM, then PGM back to live: Playing clip clears', () => {
+    const a = setup(playing(), { prv: { view: live(), open: null } })
+    expect(cell('uP').textContent).toBe('Kickflip')
+    a.unmount()
+    setup(live(), { prv: { view: live(), open: null } })
+    expect(cell('uP').textContent).toBe('–')
+    expect(cell('uQ').textContent).toBe('–')
+  })
+
+  it('a clip cued on PGM is Cued in amber, and playing it moves the name to Playing clip', () => {
+    const a = setup(cued())
+    expect(cell('uQ').textContent).toBe('Kickflip')
+    expect(cell('uQ').className).toContain('cued')
+    expect(cell('uP').textContent).toBe('–')
+    a.unmount()
+    setup(playing())
+    expect(cell('uQ').textContent).toBe('–')
+    expect(cell('uP').textContent).toBe('Kickflip')
+  })
+
+  it('a clip cued on PRV only shows as Cued; Playing clip stays a dash', () => {
+    setup(live(), { open: null, prv: { view: cued(), open: clip } })
+    expect(cell('uQ').textContent).toBe('Kickflip')
+    expect(cell('uQ').className).toContain('cued')
+    expect(cell('uP').textContent).toBe('–')
+  })
+
+  it('a clip cued on both screens: PGM wins', () => {
+    setup(cue2(0), { open: clip2, prv: { view: cued(), open: clip } })
+    expect(cell('uQ').textContent).toBe('Heelflip')
+  })
+
+  it('a clip playing on PRV is on neither cell', () => {
+    setup(live(), { open: null, prv: { view: playing(), open: clip } })
+    expect(cell('uQ').textContent).toBe('–')
+    expect(cell('uP').textContent).toBe('–')
+  })
+
+  it('after a Take the cells follow the roles', () => {
+    const before = { open: clip2, prv: { view: cued(), open: clip } as Prv }
+    const a = setup(cue2(1), before) // Heelflip plays on PGM, Kickflip is cued on PRV
+    expect(cell('uP').textContent).toBe('Heelflip')
+    expect(cell('uQ').textContent).toBe('Kickflip')
+    a.unmount()
+    // The Take: PRV's player is now PGM and the other way round.
+    setup(cued(), { open: clip, prv: { view: cue2(1), open: clip2 } })
+    expect(cell('uP').textContent).toBe('–') // Kickflip is only cued on the program now
+    expect(cell('uQ').textContent).toBe('Kickflip')
   })
 })

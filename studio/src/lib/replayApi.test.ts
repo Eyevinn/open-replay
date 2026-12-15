@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { API_URL } from './api'
-import { cutToProgram, prvGroupOf, replayStatus, withoutSharedProduction } from './replayApi'
+import { cutToProgram, prvGroupOf, replayStatus, STOP_TIMEOUT_MS, stopReplay, withoutSharedProduction } from './replayApi'
 import { programLabel } from './useProgramAngle'
 
 const playback = {
@@ -134,5 +134,36 @@ describe('withoutSharedProduction', () => {
     expect(withoutSharedProduction(l('Demo Production – Skate 1'))).toEqual(l('Demo Production – Skate 1'))
     expect(withoutSharedProduction(l('A – Cam 1', 'B – Cam 2'))).toEqual(l('A – Cam 1', 'B – Cam 2'))
     expect(withoutSharedProduction(l('Camera 1', 'Camera 2'))).toEqual(l('Camera 1', 'Camera 2'))
+  })
+})
+
+describe('stopReplay', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('sends DELETE and answers a stopped replay', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ running: false }) }))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await stopReplay('g1')).toEqual({ running: false })
+    expect(fetchMock).toHaveBeenCalledWith(`${API_URL}/api/v1/groups/g1/playback`, expect.objectContaining({ method: 'DELETE' }))
+  })
+
+  it('gives up after its time limit when the API never answers, with an error, and the limit is longer than the API\'s own 30 s', async () => {
+    vi.useFakeTimers()
+    // A fetch that never answers but, like the browser's, rejects when its request is aborted.
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: { signal: AbortSignal }) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))))
+    expect(STOP_TIMEOUT_MS).toBeGreaterThan(30_000)
+    const out = stopReplay('g1').then(() => 'answered', (e: Error) => e.message)
+    await vi.advanceTimersByTimeAsync(STOP_TIMEOUT_MS - 1)
+    let settled = false
+    void out.then(() => { settled = true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await out).toMatch(/did not answer within 40 s/)
+  })
+
+  it('throws the API\'s error message when it answers an error', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 502, statusText: 'Bad Gateway', json: async () => ({ error: 'Strom could not be reached: down' }) })))
+    await expect(stopReplay('g1')).rejects.toThrow('Strom could not be reached: down')
   })
 })

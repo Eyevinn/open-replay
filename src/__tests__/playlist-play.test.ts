@@ -553,6 +553,58 @@ describe('cue a clip with program: the player goes on air held on the first fram
     expect(mock.commands.map((c) => c['cmd'])).toEqual(['source', 'follow']); // switched where it stands: no new cue, so no restart
   });
 
+  // A camera click on PRV while a playlist runs on the player: the angle changes where the player stands and the run is released (not
+  // stopped: `stop` drops the cue and pauses, and the clip would then be cued again from its in point, paused).
+  it('another angle while a playlist plays: the picture changes in place, still playing, and the run is released', async () => {
+    await mock.close();
+    await setup(true, undefined, undefined, 1); // clip time at real time, so the entry is still playing when the angle changes
+    const { a, playlist } = await library();
+    const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });
+    expect((await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, program: true } })).json().running).toBe(true);
+    mock.commands.length = 0;
+    const res = await put({ clipId: a, program: true, streamId: 'cam-2', keepPosition: true });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().playing).toBe(true);
+    const cmds = mock.commands.map((c) => c['cmd']);
+    expect(cmds).toContain('source');
+    expect(cmds).toContain('clear_queue'); // no later entry takes the player over
+    for (const dropped of ['cue', 'uncue', 'pause', 'live']) expect(cmds).not.toContain(dropped);
+    expect(mock.commands.find((c) => c['cmd'] === 'source')).toMatchObject({ source: 'tams+https://gw.test/flows/cam-2' });
+    expect((await app.inject(url(''))).json()).toMatchObject({ running: false, state: 'stopped' });
+  });
+
+  it('another angle while a playlist is paused: the picture changes in place, stays paused, and the run is released', async () => {
+    await mock.close();
+    await setup(true, undefined, undefined, 1);
+    const { a, playlist } = await library();
+    const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });
+    await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, program: true } });
+    expect((await app.inject({ method: 'POST', url: url('/pause') })).statusCode).toBe(200);
+    mock.commands.length = 0;
+    const res = await put({ clipId: a, program: true, streamId: 'cam-2', keepPosition: true });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().playing).toBe(false);
+    const cmds = mock.commands.map((c) => c['cmd']);
+    expect(cmds).toContain('source');
+    for (const dropped of ['cue', 'uncue', 'pause', 'play', 'live']) expect(cmds).not.toContain(dropped);
+    expect((await app.inject(url(''))).json()).toMatchObject({ running: false, state: 'stopped' });
+  });
+
+  it('a clip that is not the one the player holds still replaces a running playlist (stop, then cue)', async () => {
+    await mock.close();
+    await setup(true, undefined, undefined, 1);
+    const { a, b, playlist } = await library();
+    const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });
+    await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: playlist, program: true } }); // plays A
+    mock.commands.length = 0;
+    expect((await put({ clipId: b, program: true, keepPosition: true })).statusCode).toBe(200);
+    const cmds = mock.commands.map((c) => c['cmd']);
+    expect(cmds.slice(0, 3)).toEqual(['clear_queue', 'uncue', 'pause']); // the old behaviour: the run stops, the player is cleared
+    expect(cmds).toContain('cue');
+    expect(a).not.toBe(b);
+    expect((await app.inject(url(''))).json()).toMatchObject({ running: false, state: 'stopped' });
+  });
+
   it('cues the clip with the end action it is given, and holds the last frame by default', async () => {
     const { a: clipId } = await library();
     const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });
@@ -747,10 +799,10 @@ describe('checking the stream and range before cueing', () => {
     for (const bad of [early, late]) {
       const pl = await put({ playlistId: await mkPlaylist([{ clipId: ok }, { clipId: bad }]) });
       expect(pl.statusCode).toBe(409);
-      expect(pl.json().error).toMatch(/outside what stream/);
+      expect(pl.json().error).toMatch(/outside what source/);
       const one = await clipPut({ clipId: bad });
       expect(one.statusCode).toBe(409);
-      expect(one.json().error).toMatch(/outside what stream/);
+      expect(one.json().error).toMatch(/outside what source/);
     }
     expect(mock.commands).toEqual([]);
     // Exactly at the edge is fine, and a clip PUT with a missing stream is refused too.
@@ -971,5 +1023,39 @@ describe('a running playlist takes edits through the library routes (#95)', () =
     expect(res.json()).toMatchObject({ entryId: items[2]!.entryId, index: 1 });
     expect(mock.commands.find((c) => c['cmd'] === 'cue')).toMatchObject({ in: { t: sec(T0 + 20) } });
     await app.inject({ method: 'DELETE', url: url('') });
+  });
+});
+
+describe('a running playlist takes a change of "At clip end" through the library routes (#138)', () => {
+  beforeEach(() => setup(true, undefined, undefined, 0.15));
+
+  const patch = (path: string, payload: object) => app.inject({ method: 'PATCH', url: `/api/v1${path}`, payload });
+  const status = async () => (await app.inject(url(''))).json();
+
+  it('a PATCH of endAction reaches the run: the last entry gets a play with the new end action and nothing is cued again', async () => {
+    const a = await mkClip('A', 'cam-1', 0, 4);
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'One', autoPlay: true, endAction: 'freeze', items: [{ clipId: a }] })).json().id as string;
+    await put({ playlistId: pl });
+    const ref = mock.commands.find((c) => c['cmd'] === 'cue')!['client_ref'];
+    const res = await patch(`/playlists/${pl}`, { endAction: 'live' });
+    expect(res.statusCode).toBe(200);
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'play', speed: 1, end_action: 'live', client_ref: ref });
+    expect(mock.commands.filter((c) => c['cmd'] === 'cue')).toHaveLength(1);
+    expect(await status()).toMatchObject({ state: 'running', index: 0 });
+    await act('pause');
+    expect((await patch(`/playlists/${pl}`, { endAction: 'freeze' })).statusCode).toBe(200);
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'pause' }); // paused: sent with the resume
+    await act('resume');
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'play', speed: 1, end_action: 'freeze', client_ref: ref });
+  });
+
+  it('with auto-play off, next after the change goes live', async () => {
+    const a = await mkClip('A', 'cam-1', 0, 4);
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'One', autoPlay: false, endAction: 'freeze', items: [{ clipId: a }] })).json().id as string;
+    await put({ playlistId: pl });
+    await until(async () => (await status()).state === 'held');
+    await patch(`/playlists/${pl}`, { endAction: 'live' });
+    await act('next');
+    expect(mock.commands.at(-1)).toEqual({ cmd: 'live' });
   });
 });

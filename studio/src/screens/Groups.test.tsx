@@ -53,7 +53,7 @@ describe('the replays list', () => {
     expect(screen.getByText('Cup final')).toBeTruthy()
     expect(screen.getByText('Cam 1')).toBeTruthy()
     expect(screen.getByText('Wide')).toBeTruthy()
-    expect(selectorSummary({ kind: 'tags', tags: ['a=b', 'c=d'] })).toBe('Streams tagged a=b and c=d')
+    expect(selectorSummary({ kind: 'tags', tags: ['a=b', 'c=d'] })).toBe('Sources tagged a=b and c=d')
   })
 
   it('opens the wizard on step 1 from + New replay and from the empty state', () => {
@@ -96,7 +96,7 @@ describe('the replays list', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Changes apply the next time it starts.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Stop replay' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Stop replay' }))
+    fireEvent.click(within(screen.getByRole('group', { name: 'Stop replay question' })).getByRole('button', { name: 'Stop replay' }))
     await waitFor(() => expect(screen.queryByText('Changes apply the next time it starts.')).toBeNull())
   })
 
@@ -118,12 +118,14 @@ describe('the replays list', () => {
     expect(h.deleteSet).not.toHaveBeenCalled()
   })
 
-  it('shows on the page why a delete failed', async () => {
-    h.deleteSet.mockRejectedValue(new Error('db down'))
+  it('shows on the card why a delete failed, and keeps the card', async () => {
+    h.deleteSet.mockRejectedValue(new Error('Strom could not be reached: down'))
     render(<Groups />)
     fireEvent.click(screen.getByRole('button', { name: 'Delete Cup final' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete replay' }))
-    expect((await screen.findByRole('alert')).textContent).toBe('db down')
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Strom could not be reached: down')
+    expect(alert.closest('article')?.textContent).toContain('Cup final')
   })
 
   it('says so when the replays cannot be read', () => {
@@ -135,8 +137,8 @@ describe('the replays list', () => {
 
 describe('selectorSummary', () => {
   it('says what each kind of selector means', () => {
-    expect(selectorSummary({ kind: 'endpoints', flowIds: ['a'] })).toBe('1 named stream')
-    expect(selectorSummary({ kind: 'endpoints', flowIds: ['a', 'b'] })).toBe('2 named streams')
+    expect(selectorSummary({ kind: 'endpoints', flowIds: ['a'] })).toBe('1 named source')
+    expect(selectorSummary({ kind: 'endpoints', flowIds: ['a', 'b'] })).toBe('2 named sources')
   })
 })
 
@@ -175,26 +177,77 @@ describe('running replays', () => {
   it('asks before it stops one replay, then stops it and drops its marker', async () => {
     h.running.mockResolvedValue(['rs-1', 'rs-2'])
     const { container } = render(<Groups />)
-    const confirm = () => within(container.querySelector('.confirm') as HTMLElement)
+    const question = () => within(container.querySelector('.confirm-row') as HTMLElement)
     fireEvent.click((await screen.findAllByRole('button', { name: 'Stop replay' }))[0]!)
     expect(h.stop).not.toHaveBeenCalled()
-    fireEvent.click(confirm().getByRole('button', { name: 'Keep' }))
-    expect(container.querySelector('.confirm')).toBeNull()
+    fireEvent.click(question().getByRole('button', { name: 'Keep' }))
+    expect(container.querySelector('.confirm-row')).toBeNull()
     fireEvent.click(screen.getAllByRole('button', { name: 'Stop replay' })[0]!)
-    fireEvent.click(confirm().getByRole('button', { name: 'Stop replay' }))
+    fireEvent.click(question().getByRole('button', { name: 'Stop replay' }))
     await waitFor(() => expect(h.stop).toHaveBeenCalledWith('rs-1'))
     await waitFor(() => expect(screen.getAllByText('Running')).toHaveLength(1))
   })
 
+  it('keeps the button row as it is while the question is open, and puts the question after it', async () => {
+    h.running.mockResolvedValue(['rs-1'])
+    const { container } = render(<Groups />)
+    const btn = await screen.findByRole('button', { name: 'Stop replay' })
+    const acts = container.querySelector('.card-acts') as HTMLElement
+    const before = acts.innerHTML.replace(/ class="on"| aria-pressed="\w+"/g, '')
+    expect(btn.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(btn)
+    const row = container.querySelector('.confirm-row') as HTMLElement
+    expect(row).toBeTruthy()
+    expect(acts.contains(row)).toBe(false)
+    expect(acts.nextElementSibling).toBe(row)
+    expect(btn.getAttribute('aria-pressed')).toBe('true')
+    expect(btn.className).toContain('on')
+    const inActs = within(acts)
+    for (const n of ['Open replay', 'Edit', 'Stop replay']) expect(inActs.getByRole('button', { name: n })).toBeTruthy()
+    expect(inActs.getByRole('button', { name: 'Delete Cup final' })).toBeTruthy()
+    expect(acts.innerHTML.replace(/ class="on"| aria-pressed="\w+"/g, '')).toBe(before)
+    expect(within(row).getByText('Stop this replay? Its output ends.')).toBeTruthy()
+  })
+
+  it('closes the question on a second click of Stop replay', async () => {
+    h.running.mockResolvedValue(['rs-1'])
+    const { container } = render(<Groups />)
+    const btn = await screen.findByRole('button', { name: 'Stop replay' })
+    fireEvent.click(btn)
+    expect(container.querySelector('.confirm-row')).toBeTruthy()
+    fireEvent.click(btn)
+    expect(container.querySelector('.confirm-row')).toBeNull()
+    expect(btn.getAttribute('aria-pressed')).toBe('false')
+    expect(h.stop).not.toHaveBeenCalled()
+  })
+
   it('stops every running replay after one question', async () => {
     h.running.mockResolvedValue(['rs-1', 'rs-2'])
-    render(<Groups />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Stop all running (2)' }))
+    const { container } = render(<Groups />)
+    const all = await screen.findByRole('button', { name: 'Stop all running (2)' })
+    expect(all.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(all)
     expect(h.stop).not.toHaveBeenCalled()
+    expect(all.getAttribute('aria-pressed')).toBe('true')
+    expect(all.className).toContain('on')
+    expect(container.querySelector('.confirm-row')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Stop all' }))
     await waitFor(() => expect(h.stop).toHaveBeenCalledTimes(2))
     expect(h.stop.mock.calls.map((c) => c[0]).sort()).toEqual(['rs-1', 'rs-2'])
     await waitFor(() => expect(screen.queryByText('Running')).toBeNull())
+  })
+
+  it('closes the Stop all question on a second click and on Keep', async () => {
+    h.running.mockResolvedValue(['rs-1'])
+    const { container } = render(<Groups />)
+    const all = await screen.findByRole('button', { name: 'Stop all running (1)' })
+    fireEvent.click(all)
+    fireEvent.click(all)
+    expect(container.querySelector('.confirm-row')).toBeNull()
+    fireEvent.click(all)
+    fireEvent.click(within(container.querySelector('.confirm-row') as HTMLElement).getByRole('button', { name: 'Keep' }))
+    expect(container.querySelector('.confirm-row')).toBeNull()
+    expect(h.stop).not.toHaveBeenCalled()
   })
 
   it('says which replay could not be stopped, and keeps it marked', async () => {

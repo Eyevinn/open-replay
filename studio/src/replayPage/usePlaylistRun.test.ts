@@ -44,3 +44,31 @@ describe('a playlist run on PRV\'s own flow (ADR-0013)', () => {
     expect(stop).toHaveBeenCalledWith('g1-prv', 'a')
   })
 })
+
+describe('pause and resume (#154)', () => {
+  it('post to the player the run is on and take the answer as the status', async () => {
+    status.a = running('p1')
+    const pause = vi.spyOn(replayApi, 'pausePlaylist').mockImplementation(async () => (status.a = { ...running('p1'), state: 'paused' }))
+    const resume = vi.spyOn(replayApi, 'resumePlaylist').mockImplementation(async () => (status.a = running('p1')))
+    const { result } = renderHook(() => usePlaylistRun('g1-prv', true, 'a'))
+    await waitFor(() => expect(result.current.active).toBe(true))
+    await act(async () => void (await result.current.pause()))
+    expect(pause).toHaveBeenCalledWith('g1-prv', 'a')
+    expect(result.current.run?.state).toBe('paused')
+    await act(async () => void (await result.current.resume()))
+    expect(resume).toHaveBeenCalledWith('g1-prv', 'a')
+    expect(result.current.run?.state).toBe('running')
+  })
+
+  it('a refusal re-reads the run and does not toast', async () => {
+    status.a = running('p1')
+    vi.spyOn(replayApi, 'pausePlaylist').mockImplementation(async () => {
+      status.a = stopped
+      throw new Error('409')
+    })
+    const { result } = renderHook(() => usePlaylistRun('g1', true, 'a'))
+    await waitFor(() => expect(result.current.active).toBe(true))
+    await act(async () => void (await result.current.pause()))
+    await waitFor(() => expect(result.current.active).toBe(false))
+  })
+})

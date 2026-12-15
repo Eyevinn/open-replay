@@ -4,7 +4,7 @@ import { actions, useData } from '../state/store'
 import type { CardRowHooks } from './CardRows'
 import type { PlaylistActions } from './chipMenus'
 import { toast } from './overlays'
-import { enabledFrom, NEW_PLAYLIST, nextAfterMove, nextAfterRemove, playingIndex, reconcileNext, stepNext } from './playlistTabLogic'
+import { enabledFrom, nextAfterMove, nextAfterRemove, nextPlaylistName, playingIndex, reconcileNext, stepNext } from './playlistTabLogic'
 import type { PlayerId } from '../lib/replayApi'
 import { usePlaylistRun } from './usePlaylistRun'
 
@@ -22,6 +22,8 @@ export interface PlaylistCtl {
   now: number | null
   /** The run is paused (the playing entry stays marked, its progress stops). */
   paused: boolean
+  /** The runner's state for the open playlist while it is running, paused or held; null otherwise. The row's Pause / Resume button shows for `running` and `paused` only. */
+  runState: 'running' | 'paused' | 'held' | null
   /** The `entryId`s that have been the playing entry in this pass of this run. A row above the playing one is "played" if it is in here, else "passed". Cleared by Stop, a restart and, with loop, a new pass. */
   seen: ReadonlySet<string>
   /** The run of the open playlist has ended by itself and holds the last frame. */
@@ -34,6 +36,10 @@ export interface PlaylistCtl {
   play: (startIndex?: number) => void
   /** Stop: DELETE the run. */
   stop: () => Promise<void>
+  /** Pause the playing entry (the run's own player). */
+  pause: () => Promise<void>
+  /** Resume a paused run. */
+  resume: () => Promise<void>
   /** Opens a playlist; refused with a toast while the open one is playing out. Answers whether it opened. */
   switchTo: (p: Playlist | string) => boolean
   setNext: (n: number | null) => void
@@ -60,7 +66,7 @@ const ids = (p: Playlist | null) => (p ? p.items.map((i) => i.clipId) : [])
 
 /**
  * `ensureOne`: a group always has at least one playlist, so a group that has none (made before playlists existed) gets
- * "New playlist" once the library has loaded. Only one hook of a page should ask for it. `run: false` leaves the backend's run alone (a second
+ * "Playlist 1" once the library has loaded. Only one hook of a page should ask for it. `run: false` leaves the backend's run alone (a second
  * controller that only wants the Next rules). `isPlaying` replaces the run's answer, for tests. `secondsAfter` (#11, seconds, one by default) goes to the backend with Play: it is held after the last entry's Out.
  */
 export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = true, isPlaying: playing, secondsAfter = 1, player = 'a', takes, runGroup }: { ensureOne?: boolean; run?: boolean; isPlaying?: (p: Playlist) => boolean; secondsAfter?: number; player?: PlayerId | null; takes?: boolean; runGroup?: string } = {}): PlaylistCtl {
@@ -81,7 +87,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   useEffect(() => {
     if (!ensureOne || made.current || library.status !== 'ok' || playlists.length > 0) return
     made.current = true
-    actions.createPlaylist(NEW_PLAYLIST, groupId, { autoPlay: true })
+    actions.createPlaylist(nextPlaylistName([]), groupId, { autoPlay: true })
   }, [ensureOne, library.status, playlists.length, groupId])
 
   // Clips taken out of the open playlist from elsewhere: Next stays on its entry. The tab's own edits set `seen` first.
@@ -120,6 +126,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   const state = runCtl.run?.playlistId === open?.id ? runCtl.run : null
   const now = open && state?.running ? playingIndex(open.items, state) : null
   const paused = now !== null && state?.state === 'paused'
+  const runState = now !== null && (state?.state === 'running' || state?.state === 'paused' || state?.state === 'held') ? state.state : null
   // Which entries have played in this pass, for the "played" and "passed" rows. Worked out here from the run's reports (the run reports only the playing entry), so it
   // does not survive a reload. Updated while rendering so a row never shows "passed" for a frame before it shows "played".
   const [seenState, setSeenState] = useState<{ round: number; ids: string[] }>({ round: 0, ids: [] })
@@ -156,6 +163,9 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     runRef.current.dismissFailure()
     return runRef.current.stop()
   }, [])
+
+  const pause = useCallback(() => runRef.current.pause(), [])
+  const resume = useCallback(() => runRef.current.resume(), [])
 
   const switchTo = useCallback(
     (p: Playlist | string) => {
@@ -262,5 +272,5 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     [isPlaying, hooks],
   )
 
-  return { playlists, open, next, isPlaying, now, paused, seen: playedIds, finished, elapsedMs, failed, play, stop, switchTo, setNext, step, moveAbove, removeEntry, restoreEntry, clear, hooks, menus }
+  return { playlists, open, next, isPlaying, now, paused, runState, seen: playedIds, finished, elapsedMs, failed, play, stop, pause, resume, switchTo, setNext, step, moveAbove, removeEntry, restoreEntry, clear, hooks, menus }
 }

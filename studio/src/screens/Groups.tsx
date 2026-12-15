@@ -12,8 +12,8 @@ import type { ReplaySet, Selector } from '../model'
 
 /** One line saying where a replay's cameras come from. */
 export function selectorSummary(s: Selector): string {
-  if (s.kind === 'tags') return `Streams tagged ${s.tags.join(' and ')}`
-  return `${s.flowIds.length} named stream${s.flowIds.length === 1 ? '' : 's'}`
+  if (s.kind === 'tags') return `Sources tagged ${s.tags.join(' and ')}`
+  return `${s.flowIds.length} named source${s.flowIds.length === 1 ? '' : 's'}`
 }
 
 /** The home screen: the replays the operator can open (ADR-0006). A replay finds its cameras in the store each time it starts. */
@@ -106,26 +106,35 @@ export function Groups({ openNew = false }: { openNew?: boolean }) {
       title="Replays"
       actions={
         <>
-          {runningIds.length > 0 &&
-            (confirmStop === 'all' ? (
-              <span className="confirm">
-                Stop {runningIds.length} running replay{runningIds.length === 1 ? '' : 's'}? Their outputs end.
-                <button className="danger" onClick={() => void stop(runningIds, 'all')}>
-                  Stop all
-                </button>
-                <button onClick={() => setConfirmStop(null)}>Keep</button>
-              </span>
-            ) : (
-              <button disabled={stopping !== null} onClick={() => setConfirmStop('all')}>
-                {stopping === 'all' ? 'Stopping…' : `Stop all running (${runningIds.length})`}
-              </button>
-            ))}
+          {runningIds.length > 0 && (
+            <button
+              className={confirmStop === 'all' ? 'on' : undefined}
+              aria-pressed={confirmStop === 'all'}
+              disabled={stopping !== null}
+              onClick={() => setConfirmStop(confirmStop === 'all' ? null : 'all')}
+            >
+              {stopping === 'all' ? 'Stopping…' : `Stop all running (${runningIds.length})`}
+            </button>
+          )}
           <button className="primary" onClick={() => setWizard('new')}>
             <Icon name="plus" size={16} /> New replay
           </button>
         </>
       }
     >
+      {runningIds.length > 0 && confirmStop === 'all' && (
+        <div className="confirm-row" role="group" aria-label="Stop all question">
+          <span className="confirm-text">
+            Stop {runningIds.length} running replay{runningIds.length === 1 ? '' : 's'}? Their outputs end.
+          </span>
+          <span className="confirm-btns">
+            <button className="danger" onClick={() => void stop(runningIds, 'all')}>
+              Stop all
+            </button>
+            <button onClick={() => setConfirmStop(null)}>Keep</button>
+          </span>
+        </div>
+      )}
       {setsState.status === 'error' && (
         <p className="notice" role="alert">
           The replays could not be read: {setsState.error}
@@ -211,25 +220,32 @@ export function Groups({ openNew = false }: { openNew?: boolean }) {
                     )}
                   </button>
                   <button onClick={() => setWizard(g)}>Edit</button>
-                  {isRunning &&
-                    (confirmStop === g.id ? (
-                      <span className="confirm">
-                        Stop this replay? Its output ends.
-                        <button className="danger" onClick={() => void stop([g.id], g.id)}>
-                          Stop replay
-                        </button>
-                        <button onClick={() => setConfirmStop(null)}>Keep</button>
-                      </span>
-                    ) : (
-                      <button disabled={stopping !== null} onClick={() => setConfirmStop(g.id)}>
-                        {stopping === g.id ? 'Stopping…' : 'Stop replay'}
-                      </button>
-                    ))}
+                  {isRunning && (
+                    <button
+                      className={confirmStop === g.id ? 'on' : undefined}
+                      aria-pressed={confirmStop === g.id}
+                      disabled={stopping !== null}
+                      onClick={() => setConfirmStop(confirmStop === g.id ? null : g.id)}
+                    >
+                      {stopping === g.id ? 'Stopping…' : 'Stop replay'}
+                    </button>
+                  )}
                   <span className="spacer" />
                   <button className="ghost" aria-label={`Delete ${g.name}`} onClick={() => setConfirmDelete(g)}>
                     <Icon name="trash" size={16} />
                   </button>
                 </div>
+                {isRunning && confirmStop === g.id && (
+                  <div className="confirm-row" role="group" aria-label="Stop replay question">
+                    <span className="confirm-text">Stop this replay? Its output ends.</span>
+                    <span className="confirm-btns">
+                      <button className="danger" onClick={() => void stop([g.id], g.id)}>
+                        Stop replay
+                      </button>
+                      <button onClick={() => setConfirmStop(null)}>Keep</button>
+                    </span>
+                  </div>
+                )}
                 {problems.length > 0 && (
                   <ul className="card-problems" role="alert">
                     {problems.map((p, i) => (
@@ -257,7 +273,13 @@ export function Groups({ openNew = false }: { openNew?: boolean }) {
           onConfirm={() => {
             const id = confirmDelete.id
             setConfirmDelete(null)
-            actions.deleteSet(id).catch((e) => setError(e instanceof Error ? e.message : String(e)))
+            setRefused(null)
+            // The API stops a running replay before it deletes it. A poll that began before this is stale.
+            own.current += 1
+            actions.deleteSet(id).then(
+              () => setRunning((r) => (r.has(id) ? new Set([...r].filter((x) => x !== id)) : r)),
+              (e) => setRefused({ id, lines: [e instanceof Error ? e.message : String(e)] }), // nothing was deleted: the card stays and shows why
+            )
           }}
           onCancel={() => setConfirmDelete(null)}
         />

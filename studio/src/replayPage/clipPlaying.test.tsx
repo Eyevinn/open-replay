@@ -115,7 +115,7 @@ function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView
   }
   const out = render(<Host />)
   const row = (name: string) => screen.getByText(name, { selector: '.crow .n' }).closest('.crow') as HTMLElement
-  const bar = () => Array.from(out.container.querySelectorAll('.a-pl .times b')).map((e) => e.textContent)
+  const bar = () => ['total', 'played', 'left'].map((k) => out.container.querySelector('.a-pl .tfoot [data-k="' + k + '"]')?.textContent)
   const vid = (id: 'vid' | 'vid2') => out.container.querySelector<HTMLElement>(`#${id}`)!
   const activate = (id: 'vid' | 'vid2') => fireEvent.pointerDown(vid(id))
   return { row, bar, out, activate, a, b, cam }
@@ -216,7 +216,7 @@ describe('a playing clip (#60)', () => {
 
   describe('Stop (#65)', () => {
     const btn = (m: ReturnType<typeof setup>, name: string, label: string) => m.row(name).querySelector<HTMLElement>(`button[aria-label="${label}"]`)
-    const bar = (m: ReturnType<typeof setup>) => m.out.container.querySelector('.a-pl .times')!
+    const bar = (m: ReturnType<typeof setup>) => m.out.container.querySelector('.a-pl .tfoot [data-k="left"]')!
 
     it('a playing clip shows Stop (square icon, title) and the others Play; after a refresh too (nothing held by the page)', async () => {
       const m = setup({ prvView: playerView(1, 102) })
@@ -282,12 +282,12 @@ describe('a playing clip (#60)', () => {
       expect(btn(m, 'Clip 1', 'Stop')).toBeNull()
     })
 
-    it('the Clips tab bar has the playing class while a clip plays, and not paused or with nothing playing', async () => {
+    it('the Clips tab bar has Left coloured while a clip plays, and not paused or with nothing playing', async () => {
       const m = setup({ prvView: playerView(1, 102) })
       await act(async () => {})
-      expect(bar(m).classList.contains('playing')).toBe(true)
+      expect(bar(m).classList.contains('on')).toBe(true)
       await m.b.set(playerView(0, 103))
-      expect(bar(m).classList.contains('playing')).toBe(false)
+      expect(bar(m).classList.contains('on')).toBe(false)
     })
 
     it('the program cutting away from the clip on PGM ends its Stop', async () => {
@@ -297,5 +297,40 @@ describe('a playing clip (#60)', () => {
       await m.a!.set(playerView(0, 202, 200, 203))
       expect(btn(m, 'Clip 2', 'Play')).not.toBeNull()
     })
+  })
+})
+
+describe('the playing clip\'s progress bar (#122)', () => {
+  const width = (el: HTMLElement) => el.querySelector<HTMLElement>('.prog')?.style.width
+
+  it('PRV rolling clip 1 at 50 %, 2 s in: the bar is on that row only, at Played / Total (4 s of 20 s)', async () => {
+    const m = setup({ prvView: playerView(0.5, 102) })
+    await act(async () => {})
+    expect(width(m.row('Clip 1'))).toBe('20%')
+    expect(m.row('Clip 2').querySelector('.prog')).toBeNull()
+    expect(m.bar()).toEqual(['00:20', '00:04', '00:16']) // the footer's Played agrees
+  })
+
+  it('the footer is one segment filled at Played / Total, and no .times box is left (#131)', async () => {
+    const m = setup({ prvView: playerView(0.5, 102) })
+    await act(async () => {})
+    const segs = m.out.container.querySelectorAll<HTMLElement>('.a-pl .tfoot .tseg .s')
+    expect(segs).toHaveLength(1)
+    expect(segs[0]!.style.flex).toContain('20000')
+    expect(segs[0]!.querySelector<HTMLElement>('b')!.style.width).toBe('20%')
+    expect(m.out.container.querySelector('.times')).toBeNull()
+  })
+
+  it('PGM rolling clip 2: the bar is on its row, not on clip 1', async () => {
+    const m = setup({ mode: 'pgm', pgmView: playerView(1, 202, 200, 203) })
+    await act(async () => {})
+    expect(m.row('Clip 2').querySelector('.prog')).not.toBeNull()
+    expect(m.row('Clip 1').querySelector('.prog')).toBeNull()
+  })
+
+  it('paused or at the end: no bar on any row', async () => {
+    const m = setup({ prvView: playerView(0, 103) })
+    await act(async () => {})
+    expect(m.out.container.querySelector('.crow .prog')).toBeNull()
   })
 })

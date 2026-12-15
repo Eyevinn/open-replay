@@ -98,7 +98,7 @@ export function SettingsScreen() {
             <li key={c.id} className="conn-row">
               <span className="strong">{c.name}</span>
               {c.readOnly && <Pill>Default</Pill>}
-              {c.id === connectionId && store.status === 'ok' && <Pill tone="ok">Showing · {store.streams.length} stream{store.streams.length === 1 ? '' : 's'}</Pill>}
+              {c.id === connectionId && store.status === 'ok' && <Pill tone="ok">Showing · {store.streams.length} source{store.streams.length === 1 ? '' : 's'}</Pill>}
               {c.id === connectionId && store.status === 'error' && <Pill tone="bad">Not reachable</Pill>}
               <span className="muted small conn-url">{c.gatewayUrl}</span>
               <button className="ghost" onClick={() => void test(c.id)} disabled={testing === c.id}>

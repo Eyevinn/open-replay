@@ -128,7 +128,7 @@ export async function resolveCameras(store: StoreReader, set: { selector: Select
   const allPads = found.length > 0 && found.every((c) => c.pad !== null);
   const allInputs = found.length > 0 && found.every((c) => c.input !== null);
   found.sort((a, b) => (allPads ? (a.pad ?? 0) - (b.pad ?? 0) : allInputs ? (a.input ?? 0) - (b.input ?? 0) : 0) || a.label.localeCompare(b.label) || a.flowId.localeCompare(b.flowId));
-  if (found.length === 0) problems.push(selector.kind === 'tags' ? (selector.tags.length > 1 ? 'No stream in the store carries all of these tags.' : 'No stream in the store carries this tag.') : 'No stream was named.');
+  if (found.length === 0) problems.push(selector.kind === 'tags' ? (selector.tags.length > 1 ? 'No source in the store carries all of these tags.' : 'No source in the store carries this tag.') : 'No source was named.');
   if (found.length > MAX_CAMERAS) problems.push(`A replay has at most ${MAX_CAMERAS} cameras; this set has ${found.length}.`);
   return { cameras: found, problems };
 }
@@ -190,11 +190,11 @@ export async function checkCameras(store: StoreReader, resolved: { cameras: Came
     const base = { key: c.key, label: c.label, flowId: c.flowId };
     const p = probes[i]!;
     if ('error' in p) {
-      return { ...base, ok: false, reason: p.error, message: p.error === 'not_found' ? 'The store has no such stream.' : 'The store could not be read.' };
+      return { ...base, ok: false, reason: p.error, message: p.error === 'not_found' ? 'The store has no such source.' : 'The store could not be read.' };
     }
-    if (!p.hasVideo) return { ...base, ok: false, reason: 'no_video', message: 'The stream holds no video.' };
+    if (!p.hasVideo) return { ...base, ok: false, reason: 'no_video', message: 'The source holds no video.' };
     const size = { width: p.width, height: p.height };
-    if (p.end === null) return { ...base, ...size, ok: false, reason: 'no_footage', message: 'The stream has no recording yet.' };
+    if (p.end === null) return { ...base, ...size, ok: false, reason: 'no_footage', message: 'The source has no recording yet.' };
     return { ...base, ...size, ok: true, ...(live && newest - p.end > STALE_AFTER_MS ? { stale: true } : {}) };
   });
   // The time every camera has footage for: from the latest start to the earliest end.
@@ -204,7 +204,7 @@ export async function checkCameras(store: StoreReader, resolved: { cameras: Came
   if (spans.length > 1) {
     overlapMs = Math.min(...spans.map((x) => x.end)) - Math.max(...spans.map((x) => x.start));
     if (overlapMs <= 0) {
-      problems.push('These streams were not recorded at the same time, so there is no moment all cameras have footage for.');
+      problems.push('These sources were not recorded at the same time, so there is no moment all cameras have footage for.');
       overlapMs = 0;
     }
   }

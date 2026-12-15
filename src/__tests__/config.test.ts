@@ -47,9 +47,8 @@ describe('loadConfig', () => {
     expect(loadConfig(env({ REPLAY_LIVE_MARGIN_MS: 'auto' })).liveMarginMs).toBeUndefined();
   });
 
-  it('refuses a bad margin, retention or encoder', () => {
+  it('refuses a bad margin or encoder', () => {
     expect(() => loadConfig(env({ REPLAY_LIVE_MARGIN_MS: '-1' }))).toThrow(/REPLAY_LIVE_MARGIN_MS/);
-    expect(() => loadConfig(env({ TAMS_RETENTION_MINUTES: '2' }))).toThrow(/TAMS_RETENTION_MINUTES/);
     expect(() => loadConfig(env({ ENCODER_PREFERENCE: 'gpu' }))).toThrow(/ENCODER_PREFERENCE/);
   });
 });
@@ -72,5 +71,14 @@ describe('serving the Studio', () => {
   it('serves nothing at / without the folder', async () => {
     const app = await buildServer(base, db);
     expect((await app.inject('/')).statusCode).toBe(404);
+  });
+});
+
+describe('GPU metering settings', () => {
+  it('is off without GPU_POOL, and the class defaults to shared', () => {
+    const c = loadConfig(env());
+    expect(c.gpuPool).toBeUndefined();
+    expect(c.gpuClass).toBe('shared');
+    expect(loadConfig(env({ GPU_POOL: 'fra-1', GPU_CLASS: 'dedicated' }))).toMatchObject({ gpuPool: 'fra-1', gpuClass: 'dedicated' });
   });
 });

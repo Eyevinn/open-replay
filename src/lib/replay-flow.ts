@@ -105,8 +105,9 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
         id,
         block_definition_id: 'builtin.media_player',
         name: m.label,
+        // layout_changes: a camera may change picture size over time (Open Live no longer scales every input to one size), and the Media Player then sends new caps instead of refusing the segment. Needs Strom's feat/replay-strip-block (the property is new there).
         // 25 fps is what the switcher runs at. A 50 or 60 fps source would otherwise push frames it discards into every consumer.
-        properties: { mode: 'timeline', group, source: tams.sourceOf(m.streamId), auth_mode: tams.authMode, output_framerate: '25/1', audio: true },
+        properties: { mode: 'timeline', group, source: tams.sourceOf(m.streamId), auth_mode: tams.authMode, output_framerate: '25/1', audio: true, layout_changes: true },
         position: { x: 100, y: y0 + 80 + i * 160 },
       });
       links.push({ from: `${id}:video_out`, to: `${SW}:video_in_${input}` }, { from: `${id}:audio_out`, to: `${SW}:audio_in_${input}` });
@@ -119,7 +120,7 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
         id,
         block_definition_id: 'builtin.media_player',
         name: 'Clip',
-        properties: { mode: 'timeline', group: clipGroupOf(groupId, p), source: tams.sourceOf(first.streamId), auth_mode: tams.authMode, output_framerate: '25/1', audio: true,
+        properties: { mode: 'timeline', group: clipGroupOf(groupId, p), source: tams.sourceOf(first.streamId), auth_mode: tams.authMode, output_framerate: '25/1', audio: true, layout_changes: true,
           // A clip player is not live: with the default (true), forward play after an uncue or a seek out of the cue could pull its group to live. It starts paused.
           follow_live: false, ...(req.liveMarginMs !== undefined ? { live_margin_ms: req.liveMarginMs } : {}) },
         position: { x: 100, y: y0 + 80 + n * 160 },

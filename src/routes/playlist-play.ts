@@ -330,18 +330,26 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     if (refusal) return reply.code(409).send({ error: refusal });
     const clipSpeed = clip['speed'];
     const speed = req.body.speed ?? (typeof clipSpeed === 'number' && clipSpeed > 0 && clipSpeed <= 1 ? clipSpeed : 1);
-    await release(groupId, player);
     const link = new StromReplayLink(strom, found.flowId, found.group);
+    // Read before the playlist run is released: `stop` drops the cue, and the player would then no longer be seen to hold the clip.
+    const before = req.body.keepPosition ? await link.state().catch(() => null) : null;
+    // The player holds this clip when its reference says so, or its cue is this clip's range: a command of the page's own (Play after the
+    // clip ended) carries a reference of its own, and Strom then reports that one. A playlist entry holds it by its range.
+    const holdsClip = before !== null && (before.currentRef === `clip-${req.body.clipId}` || (before.cueIn !== null && before.cueIn === String(clip['inT'])));
+    if (before && holdsClip) {
+      // Another angle of what the player holds, while a playlist runs on it (cued, playing or paused): the run ends, and the player stays
+      // as it is, so the angle changes in place below. The playlist is released, not stopped: its cue and cursor stay.
+      const run = runs.get(keyOf(groupId, player));
+      if (run && isBusy(groupId, player)) await run.runner.release();
+    } else {
+      await release(groupId, player);
+    }
     let play = req.body.play;
     let sameClip = false;
     let warning: string | undefined;
     try {
       // Another angle of the clip it holds: Strom switches the player's source where it stands, with no new cue, seek or play,
       // so the picture is not flushed and the clip does not move.
-      const before = req.body.keepPosition ? await link.state().catch(() => null) : null;
-      // The player holds this clip when its reference says so, or its cue is this clip's range: a command of the page's own (Play after the
-      // clip ended) carries a reference of its own, and Strom then reports that one.
-      const holdsClip = before !== null && (before.currentRef === `clip-${req.body.clipId}` || (before.cueIn !== null && before.cueIn === String(clip['inT'])));
       if (before && holdsClip) {
         sameClip = true;
         // While the clip player is on program its source takes a moment to change and holds its last picture meanwhile. The cameras follow

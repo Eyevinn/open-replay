@@ -274,3 +274,79 @@ describe('the outlined tile while a clip player is on program', () => {
     expect(on()).toEqual([2])
   })
 })
+
+describe('a playlist cued or playing on PRV: a camera click shows that camera live', () => {
+  const T = '1000000000000000000'
+  const c = (n: number, streamId: string): Clip => ({ id: `clip:${n}`, groupId: 'g', number: n, name: `Clip ${n}`, streamId, inT: T, outT: T, at: 0, durationMs: 0, tags: [] })
+  const ids = ['cam-a', 'cam-b', 'cam-c']
+  const input = (over: Partial<StickyInput> = {}): StickyInput => ({
+    screen: 'prv',
+    indexOf: (s) => (ids.indexOf(s) < 0 ? null : ids.indexOf(s)),
+    streamIdOf: (i) => ids[i] ?? null,
+    playlist: null,
+    clips: [c(1, 'cam-a')],
+    prvClip: null,
+    pgmClip: null,
+    editClip: null,
+    save: { clip: vi.fn(), item: vi.fn() },
+    recuePrv: vi.fn(async () => {}),
+    ...over,
+  })
+
+  it('a clip cued from the playlist on PRV releases the playlist; a plain clip keeps the angle swap', () => {
+    const release = vi.fn(async () => {})
+    const fromPlaylist = stickyFor(input({ prvClip: c(1, 'cam-a'), prvFromPlaylist: true, releasePrv: release }))
+    expect(fromPlaylist.clip).toBeNull()
+    expect(fromPlaylist.playlistLive?.release).toBe(release)
+    const plain = stickyFor(input({ prvClip: c(1, 'cam-a'), prvFromPlaylist: false, releasePrv: release }))
+    expect(plain.playlistLive).toBeUndefined()
+    expect(plain.clip?.where).toBe('prv')
+  })
+
+  it('a playlist running on PRV releases it, with or without a clip on the player', () => {
+    const release = vi.fn(async () => {})
+    expect(stickyFor(input({ prvRunning: true, releasePrv: release })).playlistLive).toBeDefined()
+    expect(stickyFor(input({ prvRunning: true, prvClip: c(1, 'cam-a'), releasePrv: release })).clip).toBeNull()
+  })
+
+  it('PGM is not touched, and without a release function nothing changes', () => {
+    const release = vi.fn(async () => {})
+    expect(stickyFor(input({ screen: 'pgm', prvRunning: true, prvClip: c(1, 'cam-a'), prvFromPlaylist: true, releasePrv: release })).playlistLive).toBeUndefined()
+    expect(stickyFor(input({ prvClip: c(1, 'cam-a'), prvFromPlaylist: true })).playlistLive).toBeUndefined()
+  })
+
+  const pl = (items: Playlist['items']): Playlist => ({ id: 'pl:1', name: 'Goals', groupId: 'g', items, autoPlay: false, endAction: 'freeze' })
+  const entryItem = (clipId: string): Playlist['items'][number] => ({ clipId, speed: 1, audio: true })
+
+  it('PGM: a playlist playing there, or a clip cued from the playlist, releases it; a plain clip on PGM and an idle PGM do not', () => {
+    const release = vi.fn(async () => {})
+    const playing = stickyFor(input({ screen: 'pgm', playlist: { open: pl([entryItem('clip:1')]), now: 0 }, releasePgm: release }))
+    expect(playing.entry).toBeNull()
+    expect(playing.playlistLive?.release).toBe(release)
+    const cued = stickyFor(input({ screen: 'pgm', pgmClip: c(1, 'cam-a'), pgmFromPlaylist: true, releasePgm: release }))
+    expect(cued.playlistLive?.release).toBe(release)
+    expect(stickyFor(input({ screen: 'pgm', pgmClip: c(1, 'cam-a'), pgmFromPlaylist: false, releasePgm: release })).clip?.where).toBe('pgm')
+    expect(stickyFor(input({ screen: 'pgm', releasePgm: release }))).toEqual(NO_STICKY)
+    // Without the release function the old rule holds: the entry saves its camera only.
+    expect(stickyFor(input({ screen: 'pgm', playlist: { open: pl([entryItem('clip:1')]), now: 0 } })).entry).not.toBeNull()
+  })
+
+  it('a click lets the playlist go first, then cuts PRV to the camera, and does not cue the clip again', async () => {
+    const order: string[] = []
+    const release = vi.fn(async () => void order.push('release'))
+    const recue = vi.fn(async () => {})
+    vi.mocked(replayApi.cutToProgram).mockImplementation(async (_g, i) => (order.push(`cut ${i}`), { program: i }))
+    render(<Angles groupId="g" sources={sources} strip={stripFor(sources)} program={3} screen="prv" sticky={{ entry: null, clip: null, playlistLive: { release } }} />)
+    fireEvent.click(tile(2))
+    await waitFor(() => expect(order).toEqual(['release', 'cut 2']))
+    expect(recue).not.toHaveBeenCalled()
+  })
+
+  it('a refused release says so and shows nothing as cut', async () => {
+    const release = vi.fn(async () => Promise.reject(new Error('Strom said no')))
+    render(<Angles groupId="g" sources={sources} strip={stripFor(sources)} program={3} screen="prv" sticky={{ entry: null, clip: null, playlistLive: { release } }} />)
+    fireEvent.click(tile(1))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('Strom said no')))
+    expect(calls).toEqual([])
+  })
+})

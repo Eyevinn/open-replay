@@ -24,13 +24,6 @@ function flag(name: string, v: string | undefined): boolean {
   throw new Error(`${name} must be true or false, got "${v}"`);
 }
 
-function retention(v: string | undefined): number | undefined {
-  if (v === undefined || v === '' || v === '0') return undefined;
-  const n = Number(v);
-  if (!Number.isInteger(n) || n < 5) throw new Error(`TAMS_RETENTION_MINUTES must be a whole number of minutes, 5 or more, got "${v}"`);
-  return n;
-}
-
 /** How far behind the live edge a replay plays when `REPLAY_LIVE_MARGIN_MS` is not set. `auto` leaves it to Strom (ADR-0008). */
 export const DEFAULT_LIVE_MARGIN_MS = 2000;
 
@@ -76,8 +69,6 @@ export interface Config {
   stromUrl: string | undefined;
   /** Key for a Strom that needs one, sent as a Bearer token. Empty for a local Strom without authentication. */
   stromAuthToken: string | undefined;
-  /** Delete every segment in the TAMS store older than this many minutes. Off when unset. For a development store: it removes footage that clips and marks point at. */
-  tamsRetentionMinutes: number | undefined;
   /** Let a TAMS connection added in the Studio point at this machine's own network (localhost, 127.0.0.1, *.local). Off by default: such an address would let a caller reach internal ports (SSRF). */
   tamsAllowLocal: boolean;
   /** Which encoders replay flows ask Strom for: `auto` (hardware first, then software), `hardware` or `software`. */
@@ -116,7 +107,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       oscAccessToken: optional('OSC_ACCESS_TOKEN'),
       stromUrl: optional('STROM_URL')?.replace(/\/+$/, ''),
       stromAuthToken: optional('STROM_AUTH_TOKEN'),
-      tamsRetentionMinutes: retention(optional('TAMS_RETENTION_MINUTES')),
       tamsAllowLocal: flag('TAMS_ALLOW_LOCAL', optional('TAMS_ALLOW_LOCAL')),
       encoderPreference: encoderPreference(optional('ENCODER_PREFERENCE')),
       liveMarginMs: liveMargin(optional('REPLAY_LIVE_MARGIN_MS')),

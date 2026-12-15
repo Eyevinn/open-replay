@@ -28,7 +28,7 @@ import type { PlaylistCtl } from './usePlaylistCtl'
 import { actions, useData } from '../state/store'
 import { stickyFor } from './stickyLogic'
 import { useWentLive } from './useWentLive'
-import { cueClip, stopReplay, type ReplayStatus } from '../lib/replayApi'
+import { clearClip, cueClip, stopReplay, type ReplayStatus } from '../lib/replayApi'
 import { effectiveSpeed } from './playlistTabLogic'
 import { clipOnPlayer, clipRun, pickRun, savedSpeed, type ClipRun } from './clipsTabLogic'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
@@ -156,9 +156,13 @@ export function ReplayPage({
   // Each screen has its own player; the transport, timeline, fader and keys follow the active one.
   // The clip on PRV (#42): put on clip player B by a double-click in the Clips tab. Clip player A and PGM are not touched.
   const [prvClipId, setPrvClipId] = useState<string | null>(null)
+  // The clip on PRV came from the playlist's Cue button: a camera click then shows that camera live and lets the playlist go.
+  const [prvFromPlaylist, setPrvFromPlaylist] = useState(false)
   // The clip put on PGM's clip player (Cue or Play with PGM selected) while that player is on program (#57): a camera click saves its camera and
   // leaves the picture alone, since a player on program is never cued again (ADR-0002).
   const [pgmClipId, setPgmClipId] = useState<string | null>(null)
+  // The clip on PGM's player came from the playlist's Cue button: a camera click shows that camera live and lets the playlist go.
+  const [pgmFromPlaylist, setPgmFromPlaylist] = useState(false)
   // A clip loaded in PRV by a double-click makes its clip player PRV's player at once, before the status says that player is on PRV's program.
   // The key T takes. Not while a Take is running: a second one would swap them back.
   // Only where the Take button is: both screens on view, in the main window. Not on key repeat (a held key would swap back), nor in a popped-out panel.
@@ -213,7 +217,7 @@ export function ReplayPage({
     if (moved) prvClipping.adopt?.(moved)
     setPrvClipId(moved ? pgmHeld : null)
   }
-  const loadInPrv = async (clip: Clip, o: { play?: boolean; speed?: number } = {}) => {
+  const loadInPrv = async (clip: Clip, o: { play?: boolean; speed?: number; fromPlaylist?: boolean } = {}) => {
     if (!prv) return void toast('PRV is not available here')
     if (!prvCanLoad) return void toast('PRV has no clip player to load a clip on.')
     try {
@@ -224,6 +228,7 @@ export function ReplayPage({
     }
     prvClipping.adopt?.(clip)
     setPrvClipId(clip.id)
+    setPrvFromPlaylist(o.fromPlaylist === true)
     // A hidden PRV stays hidden, and the active screen stays; otherwise PRV takes the controls.
     if (screens.mode === 'pgm') toast('Loaded in PRV (hidden: pick Both or PRV to see it)')
     else screens.activate('prv')
@@ -233,10 +238,10 @@ export function ReplayPage({
   // selected the clip is held on its first frame on PRV's own flow. With PGM selected it is held on its first
   // frame on PGM's player, which is cut to program; PRV is not touched. A replay without clip players has no player to cue on, so it is cued
   // on the cameras as before.
-  const cueHere = async (clip: Clip) => {
+  const cueHere = async (clip: Clip, o: { fromPlaylist?: boolean } = {}) => {
     if (screens.active === 'prv' && prv && clientB) {
       if (!prvCanLoad) return void toast('PRV has no clip player to cue on.')
-      await loadInPrv(clip)
+      await loadInPrv(clip, { fromPlaylist: o.fromPlaylist })
       return void toast(`Cued ${clip.name} in PRV. Space rolls it.`)
     }
     if (pgmPlayerId) {
@@ -246,6 +251,7 @@ export function ReplayPage({
         return void toast(`Could not cue the clip: ${e instanceof Error ? e.message : String(e)}`)
       }
       setPgmClipId(clip.id)
+      setPgmFromPlaylist(o.fromPlaylist === true)
       return void toast(`Cued ${clip.name} on PGM. Space rolls it.`)
     }
     await viewer.clipping?.openClip(clip)
@@ -271,6 +277,7 @@ export function ReplayPage({
     }
     players.pgm.setSpeed(speed)
     setPgmClipId(clip.id)
+    setPgmFromPlaylist(false)
     if (screens.mode === 'prv') toast(`Playing ${clip.name} on PGM`)
     return true
   }
@@ -447,6 +454,24 @@ export function ReplayPage({
     </section>
   )
   // What a camera tile or key also changes (#57): the playlist entry playing on PGM, or the clip loaded on the active screen.
+  // A camera click on PRV with a playlist cued or playing there: the run ends (or the cued clip is cleared) so the camera can go live.
+  const releasePrv = async () => {
+    if (playlistCtl && playlistCtl.now !== null) await playlistCtl.stop()
+    else if (prv) await clearClip(prv.flowGroupId ?? prv.groupId, prvPlayerId)
+    // The cameras followed the clip's cursor and stay where it was left: PRV goes back to its live edge, so the camera is shown live.
+    await players.prv.client.send({ cmd: 'live' })
+    prvClipping.leave?.()
+    setPrvClipId(null)
+    setPrvFromPlaylist(false)
+  }
+  // The same on PGM: the run ends (or the cued clip is cleared) and PGM goes back to its live edge, so the camera is shown live.
+  const releasePgm = async () => {
+    if (playlistCtl && playlistCtl.now !== null) await playlistCtl.stop()
+    else if (pgmPlayerId) await clearClip(allClips.find((c) => c.id === pgmClipId)?.groupId ?? session?.groupId ?? '', pgmPlayerId)
+    await players.pgm.client.send({ cmd: 'live' })
+    setPgmClipId(null)
+    setPgmFromPlaylist(false)
+  }
   const sticky =
     angles?.streamIdOf && angles.indexOfStream
       ? stickyFor({
@@ -459,6 +484,11 @@ export function ReplayPage({
           pgmClip: pgmClipId ? (allClips.find((c) => c.id === pgmClipId) ?? null) : null,
           editClip: viewer.clipping?.open ?? null,
           save: { clip: actions.setClipCamera, item: actions.setItemCamera },
+          prvFromPlaylist,
+          pgmFromPlaylist,
+          releasePgm,
+          prvRunning: drive.screen === 'prv' && playlistCtl !== null && playlistCtl.now !== null,
+          releasePrv,
           recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true, keepPosition: true, endAction, secondsAfter }),
         })
       : undefined

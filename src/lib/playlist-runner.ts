@@ -248,6 +248,20 @@ export class PlaylistRunner {
     this.changed();
   }
 
+  /**
+   * End the run and leave the player as it is: its cue, its cursor and whether it plays stay, and the entry playing goes on to its out
+   * point and its end action. Only the queue behind it is cleared, so no later entry takes the player over. A new command of the
+   * operator's that changes the picture in place (another angle) uses this instead of `stop`, which drops the cue and pauses.
+   * Safe to call twice.
+   */
+  async release(): Promise<void> {
+    if (!isActive(this.state)) return;
+    this.state = 'stopped';
+    this.cleanup();
+    await this.link.clearQueue().catch(() => undefined);
+    this.changed();
+  }
+
   /** Hold the current entry where it is, keeping the queue. Only while running. */
   async pause(): Promise<void> {
     if (this.state !== 'running') throw new RunnerStateError(`Cannot pause: the playlist is ${this.state}, not running.`);

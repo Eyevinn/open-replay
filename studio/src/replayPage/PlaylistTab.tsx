@@ -38,7 +38,7 @@ interface Row {
  * and Clear, Save as and Cue; part B adds Play playlist and Stop (the backend's runner, from entry 1), the
  * playing row and marker, and Played / Left from the run's `index`.
  */
-export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = NO_CAMERAS, card, ctl, cue: cueOn, cuedView, prv }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; cameras?: CameraChoice[]; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip) => Promise<void> | void; cuedView?: ReplayView; prv?: PrvLoad }) {
+export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = NO_CAMERAS, card, ctl, cue: cueOn, cuedView, prv }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; cameras?: CameraChoice[]; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip, o?: { fromPlaylist?: boolean }) => Promise<void> | void; cuedView?: ReplayView; prv?: PrvLoad }) {
   const clips = clipping.clips
   const clientView = useReplayView(client)
   // Whether the first entry is cued is read from the screen the clip was cued on, when the page says which.
@@ -130,7 +130,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     card.pick(cueClip.id)
     // The entry's own camera when it has one, else the clip's; Next stays where it is.
     const clip = cueEntry.streamId ? { ...cueClip, streamId: cueEntry.streamId } : cueClip
-    void (cueOn ? Promise.resolve(cueOn(clip)) : clipping.openClip(clip).then(() => toast(`Cued ${cueClip.name}. Space rolls it.`)))
+    void (cueOn ? Promise.resolve(cueOn(clip, { fromPlaylist: true })) : clipping.openClip(clip).then(() => toast(`Cued ${cueClip.name}. Space rolls it.`)))
   }
 
   const clear = () => {

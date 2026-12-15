@@ -22,6 +22,8 @@ export interface PlaylistCtl {
   now: number | null
   /** The run is paused (the playing entry stays marked, its progress stops). */
   paused: boolean
+  /** The runner's state for the open playlist while it is running, paused or held; null otherwise. The row's Pause / Resume button shows for `running` and `paused` only. */
+  runState: 'running' | 'paused' | 'held' | null
   /** The `entryId`s that have been the playing entry in this pass of this run. A row above the playing one is "played" if it is in here, else "passed". Cleared by Stop, a restart and, with loop, a new pass. */
   seen: ReadonlySet<string>
   /** The run of the open playlist has ended by itself and holds the last frame. */
@@ -34,6 +36,10 @@ export interface PlaylistCtl {
   play: (startIndex?: number) => void
   /** Stop: DELETE the run. */
   stop: () => Promise<void>
+  /** Pause the playing entry (the run's own player). */
+  pause: () => Promise<void>
+  /** Resume a paused run. */
+  resume: () => Promise<void>
   /** Opens a playlist; refused with a toast while the open one is playing out. Answers whether it opened. */
   switchTo: (p: Playlist | string) => boolean
   setNext: (n: number | null) => void
@@ -120,6 +126,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   const state = runCtl.run?.playlistId === open?.id ? runCtl.run : null
   const now = open && state?.running ? playingIndex(open.items, state) : null
   const paused = now !== null && state?.state === 'paused'
+  const runState = now !== null && (state?.state === 'running' || state?.state === 'paused' || state?.state === 'held') ? state.state : null
   // Which entries have played in this pass, for the "played" and "passed" rows. Worked out here from the run's reports (the run reports only the playing entry), so it
   // does not survive a reload. Updated while rendering so a row never shows "passed" for a frame before it shows "played".
   const [seenState, setSeenState] = useState<{ round: number; ids: string[] }>({ round: 0, ids: [] })
@@ -156,6 +163,9 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     runRef.current.dismissFailure()
     return runRef.current.stop()
   }, [])
+
+  const pause = useCallback(() => runRef.current.pause(), [])
+  const resume = useCallback(() => runRef.current.resume(), [])
 
   const switchTo = useCallback(
     (p: Playlist | string) => {
@@ -262,5 +272,5 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     [isPlaying, hooks],
   )
 
-  return { playlists, open, next, isPlaying, now, paused, seen: playedIds, finished, elapsedMs, failed, play, stop, switchTo, setNext, step, moveAbove, removeEntry, restoreEntry, clear, hooks, menus }
+  return { playlists, open, next, isPlaying, now, paused, runState, seen: playedIds, finished, elapsedMs, failed, play, stop, pause, resume, switchTo, setNext, step, moveAbove, removeEntry, restoreEntry, clear, hooks, menus }
 }

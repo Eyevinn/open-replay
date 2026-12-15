@@ -14,6 +14,7 @@ const srv = vi.hoisted(() => ({
   /** The backend runner's answer to GET, and what PUT does: `refuse` makes it a 409 with that message. */
   run: { running: false } as Record<string, unknown>,
   refuse: null as string | null,
+  transport409: false,
   gets: 0,
 }))
 
@@ -38,6 +39,15 @@ vi.mock('../lib/api', () => {
       if (method === 'PUT') {
         if (srv.refuse) throw new ApiError(srv.refuse, 409)
         srv.run = { running: true, state: 'running', playlistId: json!.playlistId, index: 0, total: 3, queued: 1, round: 0 }
+        return srv.run
+      }
+      if (method === 'POST') {
+        const t = /playlist\/(pause|resume)/.exec(path)
+        if (srv.transport409) {
+          srv.run = { running: false, state: 'stopped' }
+          throw new ApiError('Clip player A is not running a playlist.', 409)
+        }
+        if (t) srv.run = { ...srv.run, state: t[1] === 'pause' ? 'paused' : 'running' }
         return srv.run
       }
       srv.run = { ...srv.run, running: false, state: 'stopped' }
@@ -507,6 +517,7 @@ beforeEach(() => {
   srv.fail = null
   srv.run = { running: false }
   srv.refuse = null
+  srv.transport409 = false
   srv.gets = 0
   program = 0
   localStorage.clear()
@@ -1631,6 +1642,53 @@ describe('the angle menu on an entry (#57)', () => {
   })
 })
 
+describe('Pause / Resume on the playing row (#154)', () => {
+  const ready = async (over: Record<string, unknown> = {}) => {
+    srv.playlists[0]!.items = [item(1), item(2), item(3)].map((it, i) => ({ entryId: `e${i + 1}`, enabled: true, ...it }))
+    run({ entryId: 'e2', index: 1, ...over })
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+  }
+  const btn = (i = 1) => rows()[i]!.querySelector<HTMLButtonElement>('.num .pp')
+  it('shows a pause button while running, with its title, and no tag', async () => {
+    await ready()
+    expect(btn()!.title).toBe('Pause the playlist')
+    expect(btn()!.querySelector('svg, .ic')).not.toBeNull()
+    expect(rows()[1]!.querySelector('.tag.live')).toBeNull()
+    expect(btn(0)).toBeNull() // other rows keep their number
+    expect(rows()[0]!.querySelector('.num')!.textContent).toBe('1')
+  })
+  it('a click pauses on the backend, turns into a resume button, and does not select the row', async () => {
+    await ready()
+    fireEvent.click(btn()!)
+    await vi.waitFor(() => expect(btn()!.title).toBe('Resume the playlist'))
+    const c = calls('POST').find((x) => x.path.includes('/playlist/pause'))!
+    expect(c.path).toBe('/groups/g1/playback/playlist/pause?player=a')
+    expect(rows()[1]!.className).toContain('paused')
+    expect(rows()[1]!.className).not.toContain('sel')
+    fireEvent.click(btn()!)
+    await vi.waitFor(() => expect(btn()!.title).toBe('Pause the playlist'))
+    expect(calls('POST').some((x) => x.path === '/groups/g1/playback/playlist/resume?player=a')).toBe(true)
+  })
+  it('shows a resume button while paused', async () => {
+    await ready({ state: 'paused' })
+    expect(btn()!.title).toBe('Resume the playlist')
+  })
+  it('has no button while held', async () => {
+    await ready({ state: 'held' })
+    expect(btn()).toBeNull()
+    expect(rows()[1]!.querySelector('.num svg, .num .ic')).not.toBeNull() // keeps its marker
+  })
+  it('a 409 re-reads the run and shows no toast', async () => {
+    await ready()
+    srv.transport409 = true
+    fireEvent.click(btn()!)
+    await vi.waitFor(() => expect(nowRows()).toEqual([]))
+    expect(toastText()).toBe('')
+  })
+})
+
 describe('editing a running playlist (#90, ADR-0016)', () => {
   const withIds = (items: Item[] = [item(1), item(2), item(3)]) => (srv.playlists[0]!.items = items.map((it, i) => ({ entryId: `e${i + 1}`, enabled: true, ...it })))
   const playing = (entryId: string, over: Record<string, unknown> = {}) => run({ entryId, index: 0, ...over })
@@ -1648,20 +1706,19 @@ describe('editing a running playlist (#90, ADR-0016)', () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
   }
 
-  it('finds the playing row by entryId (not by index), marks it with PLAYING, shows no drag handle and is not draggable', async () => {
+  it('finds the playing row by entryId (not by index), marks it with marks it, shows no drag handle and is not draggable', async () => {
     withIds()
     playing('e2', { index: 0 }) // the index is stale on purpose
     await ready90()
     await vi.waitFor(() => expect(nowRows()).toEqual([1]))
     const r = rows()[1]!
-    expect(r.querySelector('.tag.live')!.textContent).toBe('PLAYING')
-    expect(r.querySelector('.tag.live')!.previousElementSibling).not.toBeNull() // after the name
+    expect(r.querySelector('.tag.live')).toBeNull() // no PLAYING tag (#154)
     expect((r.querySelector('.grip') as HTMLElement).style.visibility).toBe('hidden') // the space stays
     expect(r.getAttribute('draggable')).toBe('false')
     expect(rows()[0]!.getAttribute('draggable')).toBe('true')
     expect(rows()[0]!.querySelector('.tag.live')).toBeNull()
   })
-  it('the progress bar follows the playhead and starts empty; PAUSED replaces the label and the bar stays put', async () => {
+  it('the progress bar follows the playhead and starts empty; paused keeps the row and the bar stays put', async () => {
     withIds()
     playing('e1', { playhead: { entryElapsedMs: 2500, entryRemainingMs: 2500, playlistRemainingMs: 80000 } }) // Clip 1 is 5 s
     await ready90()
@@ -1674,7 +1731,7 @@ describe('editing a running playlist (#90, ADR-0016)', () => {
     playing('e1', { state: 'paused', playhead: { entryElapsedMs: 1000, entryRemainingMs: 4000, playlistRemainingMs: 80000 } })
     await ready90()
     await vi.waitFor(() => expect(nowRows()).toEqual([0]))
-    expect(rows()[0]!.querySelector('.tag.live')!.textContent).toBe('PAUSED')
+    expect(rows()[0]!.querySelector('.tag.live')).toBeNull()
     expect(rows()[0]!.className).toContain('paused')
     expect(rows()[0]!.querySelector<HTMLElement>('.prog')!.style.width).toBe('20%')
   })

@@ -74,6 +74,18 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
     setTab(t)
     saveTab(t)
   }
+  // A clip saved while another tab shows: the Clips tab button flashes once (#152). `card.flash` is this window's own count, so a popped-out Library never flashes.
+  const tClips = useRef<HTMLButtonElement>(null)
+  const seenFlash = useRef(card.flash)
+  useEffect(() => {
+    if (card.flash === seenFlash.current) return
+    seenFlash.current = card.flash
+    const el = tClips.current
+    if (!el || tab === 'clips') return
+    el.classList.remove('flash')
+    void el.offsetWidth
+    el.classList.add('flash')
+  }, [card.flash, tab])
   const { playlists } = useData()
   const own = usePlaylistCtl(groupId, { ensureOne: !playlist, run: !playlist })
   const ctl = playlist ?? own
@@ -106,7 +118,7 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
   return (
     <div className="side">
       <div className="tabs">
-        <button type="button" id="tClips" className={`t${tab === 'clips' ? ' on' : ''}`} onClick={() => open('clips')}>
+        <button type="button" id="tClips" ref={tClips} className={`t${tab === 'clips' ? ' on' : ''}`} onClick={() => open('clips')}>
           <RpIcon name="film" /> Clips
         </button>
         <button type="button" id="tPl" className={`t${tab === 'playlist' ? ' on' : ''}`} onClick={() => open('playlist')}>

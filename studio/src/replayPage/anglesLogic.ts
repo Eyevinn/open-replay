@@ -13,6 +13,11 @@ export interface Sticky {
    * player, which is on program (saved only, never cued again); `cursor` it is open in edit mode on the replay playhead (the picture cuts to the camera).
    */
   clip: { name: string; camera: number | null; where: 'prv' | 'pgm' | 'cursor'; save: (index: number) => void; recue?: (index: number) => Promise<unknown> } | null
+  /**
+   * A playlist is cued or playing on the active screen's clip player. A camera click shows that camera live: `release` ends the run and empties
+   * the player (stop, or clear when only cued) and goes back to the live edge, then the camera is cut to the program. The entry's range is not reused.
+   */
+  playlistLive?: { release: () => Promise<unknown> } | null
 }
 
 export const NO_STICKY: Sticky = { clip: null, entry: null }
@@ -54,6 +59,18 @@ export async function switchCamera(
     return { toast: `${clip.name}: ${source.label}`, cut }
   }
   return { toast: null, cut }
+}
+
+/** A camera click while a playlist is cued or playing on the screen: the playlist is released and the camera goes live there. */
+export async function switchPrvLive(
+  groupId: string,
+  source: ReplaySource,
+  release: () => Promise<unknown>,
+  api: { cut: (g: string, i: number) => Promise<unknown> },
+): Promise<{ toast: string | null; cut: boolean }> {
+  await release()
+  await api.cut(groupId, source.index)
+  return { toast: null, cut: true }
 }
 
 let busy: Promise<void> | null = null

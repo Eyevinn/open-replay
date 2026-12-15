@@ -61,7 +61,7 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 /** The panel's tab row and body (#9): Clips and Playlist and the Playlist tab (#10). */
 const NO_CAMERAS: CameraChoice[] = []
 
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false, run = null, stopRun }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView; run?: ClipRun | null; stopRun?: (screen: 'pgm' | 'prv') => Promise<void> | void }) {
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false, run = null, stopRun }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip, o?: { fromPlaylist?: boolean }) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView; run?: ClipRun | null; stopRun?: (screen: 'pgm' | 'prv') => Promise<void> | void }) {
   const [kept, setTab] = useState<SideTab>(loadTab)
   // The Marks tab (#64) is there only while its switch is on; off, a kept `marks` shows Clips.
   const marksOn = marksTab && marks !== undefined

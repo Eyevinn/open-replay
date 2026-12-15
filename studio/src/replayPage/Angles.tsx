@@ -4,7 +4,7 @@ import { WhepVideo } from '../components/WhepVideo'
 import { loudest, type Level } from '../lib/meters/levels'
 import { cutToProgram, type ReplaySource, type Strip } from '../lib/replayApi'
 import { RpIcon, toast } from './overlays'
-import { cutsPicture, NO_STICKY, sticks, switchCamera, switchPrvClip, type Sticky } from './anglesLogic'
+import { cutsPicture, NO_STICKY, sticks, switchCamera, switchPrvClip, switchPrvLive, type Sticky } from './anglesLogic'
 import type { ScreenId } from './viewScreens'
 import { usePageKeys, type KeyMap } from './pageKeys'
 import './angles.css'
@@ -78,6 +78,18 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
 
   const pick = (s: ReplaySource) => {
     if (moving) return // the tiles are still the other group's cameras
+    if (sticky.playlistLive) {
+      // A playlist is cued or playing on this screen: release it and show this camera live (not the entry's range).
+      setOptimistic(s.index)
+      switchPrvLive(groupId, s, sticky.playlistLive.release, { cut: cutToProgram }).then(
+        () => onProgram?.(s.index),
+        (e: unknown) => {
+          setOptimistic(null)
+          toast(`Could not switch to ${s.label}: ${e instanceof Error ? e.message : String(e)}`)
+        },
+      )
+      return
+    }
     if (screen === 'prv') {
       const clip = sticky.clip
       if (clip?.where === 'prv') {

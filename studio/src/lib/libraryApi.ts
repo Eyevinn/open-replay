@@ -1,5 +1,5 @@
 import { type Clip, type Mark, type Playlist, type PlaylistItem } from '../model'
-import { api } from './api'
+import { api, API_URL } from './api'
 
 /**
  * The library on the Open Replay API: marks, clips and playlists.
@@ -53,6 +53,8 @@ const itemFromApi = (i: NonNullable<PlaylistDoc['items']>[number]): PlaylistItem
 const playlistToApi = (p: Playlist): Omit<PlaylistDoc, never> => ({ id: p.id, name: p.name, groupId: p.groupId, items: p.items, ...(p.autoPlay !== undefined ? { autoPlay: p.autoPlay } : {}), ...(p.endAction ? { endAction: p.endAction } : {}) })
 const playlistFromApi = (d: PlaylistDoc): Playlist => ({ id: d.id, name: d.name, groupId: d.groupId, items: d.items.map(itemFromApi), autoPlay: d.autoPlay ?? false, endAction: d.endAction ?? 'freeze' })
 
+/** An export job as the API reports it. `progress` is 0 to 1. */
+export interface ExportJob { jobId: string; playlistId: string; state: 'starting' | 'running' | 'finished' | 'failed'; progress: number; totalMs: number; error?: string }
 export interface TagDoc { name: string; count: number }
 export interface ClipTags { id: string; rev?: string; tags: string[] }
 const tagsPath = (groupId: string) => `/groups/${encodeURIComponent(groupId)}/tags`
@@ -94,6 +96,12 @@ export const libraryApi = {
   async copyPlaylist(id: string, name: string): Promise<Playlist> {
     return playlistFromApi(await api<PlaylistDoc>(`/playlists/${encodeURIComponent(id)}/copy`, { method: 'POST', json: { name } }))
   },
+
+  /** Start exporting the playlist as an MP4 (a job on the API: it plays the playlist in a Strom flow of its own, in real time). Refused with a message when it is over 10 minutes or another export runs. */
+  startExport: (playlistId: string) => api<ExportJob>(`/playlists/${encodeURIComponent(playlistId)}/export`, { method: 'POST' }),
+  exportJob: (jobId: string) => api<ExportJob>(`/exports/${encodeURIComponent(jobId)}`),
+  /** Where the browser fetches the finished file (the API names it after the playlist). */
+  exportFileUrl: (jobId: string) => `${API_URL}/api/v1/exports/${encodeURIComponent(jobId)}/file`,
 
   // Tags of a group (the server holds the list, and `tags[]` on each clip). Renaming to a name that exists is a 409 here.
   listTags: (groupId: string) => api<TagDoc[]>(`${tagsPath(groupId)}`),

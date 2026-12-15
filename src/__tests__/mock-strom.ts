@@ -95,6 +95,7 @@ export class MockStrom {
   readonly flowStates = new Map<string, string>();
   /** The flows `POST /api/flows` created, as `flow-<n>`. */
   private created = 0;
+  private readonly flowBodies = new Map<string, Record<string, any>>();
   /** The `num_inputs` the flow list reports for `sw`: with one camera per group, 2*1+2. */
   swInputs = 4;
   /** Refuse the next PATCH of `sw` (a status code), once. */
@@ -126,6 +127,13 @@ export class MockStrom {
   readonly meterFlows = new Set<string>();
 
   private readonly failStart: MockOptions['failStart'];
+  /** The bodies `POST /api/flows` was given, in order. */
+  readonly createdFlows: Record<string, any>[] = [];
+  /** Strom's media folder: path relative to its root to the file's bytes. A stop of a flow with a `builtin.recorder` writes its file here. */
+  readonly media = new Map<string, Buffer>();
+  /** Make a flow's stop write no file, as a recorder that never got a frame does. */
+  writeNoFile = false;
+
 
   constructor(opts: MockOptions = {}) {
     this.failStart = opts.failStart;
@@ -257,14 +265,35 @@ export class MockStrom {
       let text = '';
       for await (const chunk of req) text += chunk;
       const id = `flow-${++this.created}`;
+      this.createdFlows.push(JSON.parse(text) as Record<string, any>);
+      this.flowBodies.set(id, JSON.parse(text) as Record<string, any>);
       for (const b of (JSON.parse(text) as { blocks?: { properties?: Record<string, unknown> }[] }).blocks ?? []) {
         const group = b.properties?.['group'];
         if (typeof group === 'string') this.addGroup(id, group);
       }
       return send(200, { flow: { id } });
     }
+    if (path === '/api/media' && req.method === 'GET') {
+      const dir = (new URL(req.url ?? '/', 'http://x').searchParams.get('path') ?? '').replace(/\/$/, '');
+      const entries = [...this.media].filter(([p]) => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/')).map(([p, b]) => ({ name: p.split('/').pop()!, path: p, is_directory: false, size: b.length, modified: 0, mime_type: 'video/mp4' }));
+      return send(200, { current_path: dir, entries });
+    }
+    const file = /^\/api\/media\/file\/(.+)$/.exec(path);
+    if (file) {
+      const key = decodeURIComponent(file[1]!);
+      if (req.method === 'DELETE') { this.media.delete(key); return send(200, {}); }
+      const bytes = this.media.get(key);
+      if (!bytes) return send(404, { error: 'File not found' });
+      res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': bytes.length });
+      return void res.end(bytes);
+    }
     const life = /^\/api\/flows\/([^/]+)(\/start|\/stop)?$/.exec(path);
     if (life) {
+      if (life[2] === '/stop' && !this.writeNoFile) {
+        for (const b of (this.flowBodies.get(life[1]!)?.['blocks'] as { block_definition_id: string; properties: Record<string, string> }[] | undefined) ?? []) {
+          if (b.block_definition_id === 'builtin.recorder') this.media.set(`${b.properties['output_dir']}/${b.properties['filename_prefix']}_20261215_120000_00000.mp4`, Buffer.from('MP4-BYTES'));
+        }
+      }
       if (req.method === 'DELETE') this.removeFlow(life[1]!);
       if (life[2] === '/start' && this.failStart !== undefined) {
         if (typeof this.failStart === 'string') { res.writeHead(500, { 'content-type': 'text/plain' }); return void res.end(this.failStart); }

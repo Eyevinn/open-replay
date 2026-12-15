@@ -4,11 +4,12 @@ import type { ReplayView } from '../lib/replayV3/types'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import type { Clip, Playlist, PlaylistItem } from '../model'
 import { actions, useData } from '../state/store'
-import { openPlaylistMenu, renamePlaylist, saveCopy } from './chipMenus'
+import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
 import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, segmentFills, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
+import { startPlaylistExport, useExporting } from './playlistExport'
 import { TimesFooter } from './TimesFooter'
 import { RowName } from './RowName'
 import { RowMenu } from './RowMenu'
@@ -37,7 +38,7 @@ interface Row {
 
 /**
  * The body of the Playlist tab (#10 part A): the playlist chips and Auto-play, the entries as rows, Total / Played / Left,
- * and Clear, Save as and Cue; part B adds Play playlist and Stop (the backend's runner, from entry 1), the
+ * and Clear, Export (an MP4 of the playlist) and Cue; part B adds Play playlist and Stop (the backend's runner, from entry 1), the
  * playing row and marker, and Played / Left from the run's `index`.
  */
 export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = NO_CAMERAS, card, ctl, cue: cueOn, cuedView, prv }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; cameras?: CameraChoice[]; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip, o?: { fromPlaylist?: boolean }) => Promise<void> | void; cuedView?: ReplayView; prv?: PrvLoad }) {
@@ -139,7 +140,8 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     if (!items.length) return
     ask({ title: 'Clear the playlist?', text: 'The clips stay under Clips.', ok: 'Clear', danger: true }, () => ctl.clear())
   }
-  const saveAs = () => open && saveCopy(open, ctl.menus)
+  const exporting = useExporting()
+  const exportPlaylist = () => open && startPlaylistExport(open.id)
   // `+ Add another angle`: a new clip from the next camera, put in as a new entry right below this one with its speed and Tracks; it is selected and scrolled into view.
   const [reveal, setReveal] = useState<number | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -306,8 +308,8 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
         <button type="button" onClick={clear}>
           <RpIcon name="bin" /> Clear
         </button>
-        <button type="button" onClick={saveAs}>
-          <RpIcon name="save" /> Save as…
+        <button type="button" id="exportPl" disabled={exporting !== null || !open || items.length === 0} title="Make an MP4 of the playlist: enabled entries, each at its speed and audio. Takes as long as the playlist plays." onClick={exportPlaylist}>
+          <RpIcon name="save" /> {exporting !== null ? `Exporting… ${exporting} %` : 'Export'}
         </button>
         <span className="sp" />
         <button type="button" id="cuePl" className={cued ? 'on' : ''} title="Park the output on the Next clip's first frame, ready to roll" onClick={cue}>

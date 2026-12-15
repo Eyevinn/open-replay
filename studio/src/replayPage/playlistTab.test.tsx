@@ -1,6 +1,7 @@
 // The Playlist tab, part A (#10): chips, the dialogs, rows, drag, Next, Clear, Save as and Cue.
 // Runs the real store, the real library client and the real controller against a small in-memory fake of the API
 // (`../lib/api`), so what is asserted on the wire is what the page would send. Nothing here plays a playlist: that is part B.
+import { exportPoll } from './playlistExport'
 import { act, cleanup, createEvent, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -16,6 +17,9 @@ const srv = vi.hoisted(() => ({
   refuse: null as string | null,
   transport409: false,
   gets: 0,
+  exportRefuse: null as string | null,
+  exportFail: null as string | null,
+  exportPolls: 0,
 }))
 
 vi.mock('../lib/api', () => {
@@ -65,6 +69,17 @@ vi.mock('../lib/api', () => {
     if (path === '/playlists' && method === 'POST') {
       srv.playlists.push({ ...(json as Doc), items: [], ...(json as object) } as never)
       return json
+    }
+    const exp = /^\/playlists\/(.+)\/export$/.exec(path)
+    if (exp) {
+      if (srv.exportRefuse) throw new ApiError(srv.exportRefuse, 422)
+      srv.exportPolls = 0
+      return { jobId: 'j1', playlistId: decodeURIComponent(exp[1]!), state: 'starting', progress: 0, totalMs: 10000 }
+    }
+    if (path === '/exports/j1') {
+      const n = ++srv.exportPolls
+      if (srv.exportFail && n >= 2) return { jobId: 'j1', playlistId: 'p1', state: 'failed', progress: 0.5, totalMs: 10000, error: srv.exportFail }
+      return n >= 3 ? { jobId: 'j1', playlistId: 'p1', state: 'finished', progress: 1, totalMs: 10000 } : { jobId: 'j1', playlistId: 'p1', state: 'running', progress: 0.4, totalMs: 10000 }
     }
     const copy = /^\/playlists\/(.+)\/copy$/.exec(path)
     if (copy) {
@@ -150,6 +165,7 @@ const openChip = () => document.querySelector('.pltabs .pt.on')?.querySelector('
 const rows = () => [...document.querySelectorAll<HTMLElement>('.prow')]
 const rowNames = () => rows().map((r) => r.querySelector('.n')!.textContent)
 const calls = (method: string) => srv.calls.filter((c) => c.method === method)
+const downloads: string[] = []
 const toastText = () => getOverlayState().toast.text
 const dialog = () => screen.getByRole('dialog')
 const loaded = () => vi.waitFor(() => expect(chips().length).toBeGreaterThan(0))
@@ -519,6 +535,10 @@ beforeEach(() => {
   srv.refuse = null
   srv.transport409 = false
   srv.gets = 0
+  srv.exportRefuse = null
+  srv.exportFail = null
+  downloads.length = 0
+  exportPoll.ms = 1000
   program = 0
   localStorage.clear()
   resetOverlays()
@@ -1409,11 +1429,12 @@ describe('footer', () => {
     expect(srv.clips).toHaveLength(3)
   })
 
-  it('Save as asks with the exact texts and "<name> (copy)", copies on the server, opens the copy and toasts', async () => {
+  it('Save a copy (chip menu) asks with the exact texts and "<name> (copy)", copies on the server, opens the copy and toasts', async () => {
     srv.playlists[0]!.items = [item(1, { streamId: 'cam-2', audio: false }), item(2)]
     await setup()
     await loaded()
-    fireEvent.click(screen.getByText('Save as…'))
+    fireEvent.contextMenu(chip('Highlights'))
+    fireEvent.click(within(screen.getByRole('menu')).getByText('Save a copy…'))
     const d = dialog()
     expect(within(d).getByText('Save the playlist as')).toBeTruthy()
     expect(within(d).getByText('Saves a copy under a new name and opens it. The original stays in the folder.')).toBeTruthy()
@@ -1431,17 +1452,61 @@ describe('footer', () => {
     fireEvent.click(chip('Highlights')) // the original stays
     expect(rowNames()).toEqual(['Clip 1', 'Clip 2'])
   })
-  it('Save as sends earlier edits first, and says why when the server refuses', async () => {
+  it('Save a copy sends earlier edits first, and says why when the server refuses', async () => {
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     fireEvent.click(rows()[0]!.querySelector('.ck')!) // an edit still on its way
     srv.fail = 'boom'
-    fireEvent.click(screen.getByText('Save as…'))
+    fireEvent.contextMenu(chip('Highlights'))
+    fireEvent.click(within(screen.getByRole('menu')).getByText('Save a copy…'))
     fireEvent.click(within(dialog()).getByText('Save'))
     await vi.waitFor(() => expect(toastText()).toBe('Could not save the playlist: boom'))
     expect(srv.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['PATCH /playlists/p1', 'POST /playlists/p1/copy'])
     expect(openChip()).toBe('Highlights')
+  })
+
+  it('the footer has Export where Save as… was', async () => {
+    await setup()
+    await loaded()
+    expect(screen.queryByText('Save as…')).toBeNull()
+    expect(screen.getByRole('button', { name: /Export/ }).hasAttribute('disabled')).toBe(false)
+  })
+  it('Export shows progress, cannot be clicked again, and the browser downloads the file when it is ready', async () => {
+    exportPoll.ms = 150
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.href) })
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    fireEvent.click(screen.getByText('Export'))
+    const btn = () => document.querySelector<HTMLButtonElement>('#exportPl')!
+    await vi.waitFor(() => expect(btn().textContent).toMatch(/Exporting… 40 %/))
+    expect(btn().disabled).toBe(true)
+    fireEvent.click(btn())
+    await vi.waitFor(() => expect(downloads).toEqual(['http://api.test/api/v1/exports/j1/file']))
+    expect(srv.calls.filter((c) => c.path.endsWith('/export'))).toEqual([{ method: 'POST', path: '/playlists/p1/export', json: undefined }])
+    await vi.waitFor(() => expect(btn().textContent).toMatch(/Export$/))
+    expect(btn().disabled).toBe(false)
+    expect(toastText()).toBe('Exported. The download starts.')
+    click.mockRestore()
+  })
+  it('Export says why when the API refuses it', async () => {
+    srv.exportRefuse = 'The playlist plays for 12 min 0 s, which is more than an export takes (10 min 0 s).'
+    await setup()
+    await loaded()
+    fireEvent.click(screen.getByText('Export'))
+    await vi.waitFor(() => expect(toastText()).toBe('Could not export the playlist: The playlist plays for 12 min 0 s, which is more than an export takes (10 min 0 s).'))
+    expect(downloads).toEqual([])
+    expect(document.querySelector<HTMLButtonElement>('#exportPl')!.disabled).toBe(false)
+  })
+  it('Export toasts the reason when the job fails', async () => {
+    exportPoll.ms = 5
+    srv.exportFail = 'Strom wrote no file for the export.'
+    await setup()
+    await loaded()
+    fireEvent.click(screen.getByText('Export'))
+    await vi.waitFor(() => expect(toastText()).toBe('Could not export the playlist: Strom wrote no file for the export.'))
+    expect(downloads).toEqual([])
   })
 
   it('Cue with no entries toasts "The playlist is empty"', async () => {

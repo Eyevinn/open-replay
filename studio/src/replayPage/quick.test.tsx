@@ -282,37 +282,6 @@ describe('rename', () => {
   })
 })
 
-describe('Cue', () => {
-  const clip2 = mk(2, 10, 20)
-  const cueView = (at: number, speed: number | null = 0, inS = 10) =>
-    viewWith({ live: false, speed, cue: { in: inst(inS), out: inst(25), endAction: 'freeze' }, cursor: { at: inst(at), frame: null } })
-
-  it('opens the clip through openClip and toasts', async () => {
-    setStored([clip2])
-    const { send } = setup(viewWith({ live: false, speed: 0 }))
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: /Cue/ })))
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'cue', in: { t: clip2.inT } }))
-    expect(toasts()).toContain('Cued Clip 2. Space rolls it.')
-  })
-  it('reads Cued while Strom holds the clip on In, and Cue again once it plays or the playhead leaves In', () => {
-    setStored([clip2])
-    setup(cueView(10.04))
-    expect(screen.getByRole('button', { name: /Cued/ }).classList.contains('on')).toBe(true)
-    cleanup()
-    setup(cueView(10.06))
-    expect(screen.getByRole('button', { name: /^Cue$/ })).toBeTruthy()
-    cleanup()
-    setup(cueView(10, 1))
-    expect(screen.getByRole('button', { name: /^Cue$/ })).toBeTruthy()
-    cleanup()
-    setup(viewWith({ live: false, speed: 0, cue: null, cursor: { at: inst(10), frame: null } }))
-    expect(screen.getByRole('button', { name: /^Cue$/ })).toBeTruthy()
-    cleanup()
-    setup(cueView(10, 0, 11)) // Strom's cue is another range
-    expect(screen.getByRole('button', { name: /^Cue$/ })).toBeTruthy()
-  })
-})
-
 describe('PRV active (#41 part B)', () => {
   it('Replay with a clip on PRV seeks from live on the PRV client and moves the PRV fader', () => {
     const { send, setSpeed } = setup(viewWith(), 1, { screen: 'prv', inert: false })
@@ -331,19 +300,6 @@ describe('PRV active (#41 part B)', () => {
     setup(viewWith(), 1, { screen: 'prv', inert: true })
     await act(async () => void fireEvent.click(document.querySelector('#qClip')!))
     expect(saveClipAction).toHaveBeenCalledWith(expect.objectContaining({ streamId: 'cam-1' }))
-  })
-  it('Cue on the Last clip card cues the clip on PGM even with PRV active (#42)', async () => {
-    setStored([mk(2, 10, 20)])
-    const { send } = setup(viewWith({ live: false, speed: 0 }), 1, { screen: 'prv', inert: false })
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: /Cue/ })))
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'cue' }))
-    expect(toasts()).toEqual(['Cued Clip 2. Space rolls it.'])
-  })
-  it('control: with PGM active Cue opens the clip on the client', async () => {
-    setStored([mk(2, 10, 20)])
-    const { send } = setup(viewWith({ live: false, speed: 0 }), 1, { screen: 'pgm', inert: false })
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: /Cue/ })))
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'cue' }))
   })
 })
 

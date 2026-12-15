@@ -1,5 +1,6 @@
 // Which panels of the replay page show (#46), and the grid that arranges the ones that do.
 import { read, write } from './viewerPrefs'
+import { splitColumns } from './splitLogic'
 
 /** The six panels of the strip, in the order of the strip. The timeline and transport are never hidden. */
 export const PANELS = ['screens', 'speed', 'clip', 'cameras', 'library', 'output'] as const
@@ -58,8 +59,9 @@ export interface PageGrid {
  * The grid of `main` (rules 1 to 9 of #46). The left column is top (the timeline and transport, with the screens
  * and Speed beside them), Clip and Cameras, minus what is hidden; the right column is Library and Output.
  * `speedColumn`: Speed is its own 60 px column (`spd`) on the far left instead of sitting in `top`.
+ * `split` (#151): the left side's share of the room after the `spd` column; null is the default, left 1.58 : right 1.
  */
-export function gridFor(shown: Pick<Shown, 'clip' | 'cameras' | 'library' | 'output'>, speedColumn: boolean): PageGrid {
+export function gridFor(shown: Pick<Shown, 'clip' | 'cameras' | 'library' | 'output'>, speedColumn: boolean, split: number | null = null): PageGrid {
   const left = ['top', ...(shown.clip ? ['snab'] : []), ...(shown.cameras ? ['ang'] : [])]
   const right = [...(shown.library ? ['pl'] : []), ...(shown.output ? ['ut'] : [])]
   // One panel on the left, two on the right: Library takes the height and Output sits under it at its own height.
@@ -69,7 +71,7 @@ export function gridFor(shown: Pick<Shown, 'clip' | 'cameras' | 'library' | 'out
   const at = (col: string[], i: number) => (col.length === 2 && col.length < n ? col[i === n - 1 ? 1 : 0] : col[Math.min(i, col.length - 1)])
   const areas = Array.from({ length: n }, (_, i) => [...(speedColumn ? ['spd'] : []), at(left, i), ...(right.length ? [at(right, i)] : [])].join(' '))
   const rows = lopsided ? '1fr auto' : [...Array(n - 1).fill('auto'), '1fr'].join(' ')
-  const columns = [...(speedColumn ? ['60px'] : []), ...(right.length ? ['1.58fr', '1fr'] : ['1fr'])].join(' ')
+  const columns = [...(speedColumn ? ['60px'] : []), ...(right.length ? (split === null ? ['1.58fr', '1fr'] : splitColumns(split)) : ['1fr'])].join(' ')
   return { columns, rows, areas }
 }
 

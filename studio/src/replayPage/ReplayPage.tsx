@@ -10,6 +10,8 @@ import { diffMs } from '../lib/replayV3/ns'
 import { startFit, startSoloFit } from './layout'
 import { gridFor, gridVars, onlyShown, PANELS, phoneAreas, popupName, POPUP_SIZE, segmentOf, speedColumnFor, type PanelId } from './panelsLogic'
 import { usePanels } from './usePanels'
+import { useSplit } from './useSplit'
+import { SplitHandle } from './SplitHandle'
 import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
 import { Angles, type AnglesProps } from './Angles'
@@ -149,6 +151,8 @@ export function ReplayPage({
   // Which screens show and which is active live here, so that the controls can follow the active screen (#41).
   const ownScreens = useViewScreens({ popped: panel !== undefined })
   const screens = screensProp ?? ownScreens
+  // The split between the left and the right side (#151); measured again when the panels or the view mode change.
+  const split = useSplit(app, { popped: panel !== undefined, shown, speedColumn: speedColumnFor(shown), deps: [shownKey, screens.mode] })
   // Each screen has its own player; the transport, timeline, fader and keys follow the active one.
   // The clip on PRV (#42): put on clip player B by a double-click in the Clips tab. Clip player A and PGM are not touched.
   const [prvClipId, setPrvClipId] = useState<string | null>(null)
@@ -367,7 +371,7 @@ export function ReplayPage({
   }, [])
   // Fit again when a panel appears or goes: the fit looks for its panels when it starts.
   // A popped-out window is not zoomed to the design (#47): only its Screens panel is fitted, to the window.
-  useLayoutEffect(() => (panel ? (panel === 'screens' ? startSoloFit(app.current!) : undefined) : startFit(app.current!)), [shownKey, panel])
+  useLayoutEffect(() => (panel ? (panel === 'screens' ? startSoloFit(app.current!) : undefined) : startFit(app.current!)), [shownKey, panel, split.share !== null])
   // The title of a popped-out window: `<panel name> · <group name>`.
   const panelName = panel ? PANEL_LABEL[panel].name : ''
   useEffect(() => {
@@ -548,7 +552,7 @@ export function ReplayPage({
             <Icon name="gear" size={17} />
           </a>
         </header>
-        <main style={{ ...gridVars(gridFor(shown, speedColumnFor(shown))), '--rp-phone-areas': phoneAreas(shown) } as CSSProperties}>
+        <main style={{ ...gridVars(gridFor(shown, speedColumnFor(shown), split.share)), '--rp-phone-areas': phoneAreas(shown) } as CSSProperties} data-split={split.share !== null ? '' : undefined}>
           <div className={`a-top${shown.screens && shown.speed ? '' : ' no-speed'}`}>
             {progPanel}
             {shown.screens && shown.speed && speedPanel}
@@ -558,6 +562,7 @@ export function ReplayPage({
           {shown.cameras && camerasPanel}
           {shown.library && libraryPanel}
           {shown.output && outputPanel}
+          <SplitHandle split={split} />
         </main>
       </div>
       <OverlayHost />

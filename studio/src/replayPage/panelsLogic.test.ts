@@ -134,3 +134,21 @@ describe('the Hide menu flag (#72)', () => {
     expect(loadHideMenu()).toBe(false)
   })
 })
+
+describe('gridFor with a split (#151)', () => {
+  it('null is the default 1.58 : 1', () => expect(gridFor(allShown(), false, null).columns).toBe('1.58fr 1fr'))
+  it('a share becomes two fr values of the room', () => expect(gridFor(allShown(), false, 0.62).columns).toBe('62fr 38fr'))
+  it('the Speed column stays outside the share', () => {
+    expect(gridFor(without('screens'), true, 0.62).columns).toBe('60px 62fr 38fr')
+    expect(gridVars(gridFor(without('screens'), true, 0.62))['--rp-cols']).toBe('60px minmax(0,62fr) minmax(0,38fr)')
+  })
+  it('with one column the share is not used and the grid does not change', () => {
+    expect(gridFor(without('library', 'output'), false, 0.62)).toEqual(gridFor(without('library', 'output'), false))
+  })
+  it('hiding Clip or Cameras changes the rows, not the columns', () => {
+    for (const h of [['clip'], ['cameras'], ['clip', 'cameras']] as PanelId[][]) {
+      const s = without(...h)
+      expect(gridFor(s, speedColumnFor(s), 0.7).columns).toBe('70fr 30fr')
+    }
+  })
+})

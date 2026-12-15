@@ -67,6 +67,8 @@ interface Internal {
   playingSince?: number;
   runner?: PlaylistRunner;
   guard?: ReturnType<typeof setTimeout>;
+  /** A failure is being torn down; the state turns `failed` when the flow is gone. */
+  failing?: boolean;
 }
 
 export interface ExportsOptions {
@@ -196,13 +198,20 @@ export class PlaylistExports {
     e.job.state = 'finished';
   }
 
+  /**
+   * The job reads `failed`, and frees the export slot, only once its flow is gone: a new export must not overlap a
+   * dying flow. Until then it keeps its state (`starting` or `running`) and `active()` still counts it.
+   */
   private fail(e: Internal, err: unknown): void {
-    if (e.job.state === 'failed' || e.job.state === 'finished') return;
-    e.job.state = 'failed';
-    e.job.error = err instanceof Error ? err.message : String(err);
+    if (e.failing || e.job.state === 'failed' || e.job.state === 'finished') return;
+    e.failing = true;
     clearTimeout(e.guard);
     void e.runner?.stop().catch(() => undefined);
-    void this.teardown(e);
+    void this.teardown(e).finally(() => {
+      clearTimeout(e.guard);
+      e.job.error = err instanceof Error ? err.message : String(err);
+      e.job.state = 'failed';
+    });
   }
 
   /** The flow of a job ends with it, whatever the outcome. */

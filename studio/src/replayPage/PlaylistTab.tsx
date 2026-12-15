@@ -19,6 +19,8 @@ import { openOf, type PlaylistCtl } from './usePlaylistCtl'
 import { AngleMenu } from './AngleMenu'
 import { SpeedMenu } from './SpeedMenu'
 import { nextCamera, type CameraChoice } from './angleMenuLogic'
+import { usePageKeys } from './pageKeys'
+import { useArmedDelete } from './useArmedDelete'
 import './playlistTab.css'
 
 const NO_CAMERAS: CameraChoice[] = []
@@ -184,6 +186,10 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     if (open && sel !== null) setPick({ pl: open.id, index: sel })
     if (open && editedIdx !== null) setEditedAt({ pl: open.id, index: nextAfterMove(editedIdx, from, from < target ? target - 1 : target, items.length)! })
   }
+  // The bin takes two clicks: the first arms that row's button (it grows into "Delete"), the second removes (with the Undo bar).
+  // It disarms after 3 s, on a click elsewhere and on Esc. The row menu's Remove stays one action.
+  const { armed, disarm, press } = useArmedDelete()
+  usePageKeys(armed !== null ? { escape: disarm } : {})
   const remove = (r: Row) => {
     if (r.index === now) return // the playing row is locked
     const sel = selIdx === r.index ? null : selIdx !== null ? nextAfterRemove(selIdx, r.index, items.length - 1) : null
@@ -283,8 +289,9 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
                 <RpIcon name="vol" size={15} />
               </button>
             </div>
-            <button type="button" className="bin" data-a="del" disabled={playing} title={playing ? 'Playing now' : 'Remove from playlist'} aria-label={`Remove ${r.clip.name} from the playlist`} onClick={(e) => (e.stopPropagation(), remove(r))}>
+            <button type="button" className={`bin${armed === `${open?.id}:${r.index}` ? ' armed' : ''}`} data-a="del" disabled={playing} title={playing ? 'Playing now' : 'Remove from playlist'} aria-label={armed === `${open?.id}:${r.index}` ? `Remove ${r.clip.name}` : `Remove ${r.clip.name} from the playlist`} onClick={(e) => (e.stopPropagation(), press(`${open?.id}:${r.index}`, () => remove(r)))}>
               <RpIcon name="bin" />
+              {armed === `${open?.id}:${r.index}` && <span>Delete</span>}
             </button>
             <RowMenu playing={playing} onRemove={() => remove(r)} label={`More for ${r.clip.name}`} />
             {playing && <i className="prog" style={{ width: `${progress * 100}%` }} />}

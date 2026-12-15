@@ -35,7 +35,7 @@ import { OverlayHost } from './overlays'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { SidePanel } from './ClipsTab'
 import { loadTab, savedSpeed, playlistNamesOf, sortClips } from './clipsTabLogic'
-import { fakeReplayClient } from './testView'
+import { fakeReplayClient, makeView } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
 import type { ViewMode } from './viewerPrefs'
@@ -52,7 +52,7 @@ const setStored = (c: Clip[]) => {
   listeners.forEach((l) => l())
 }
 
-function setup(speed = 1, mode: ViewMode = 'both', onPrv: Clip | null = null) {
+function setup(speed = 1, mode: ViewMode = 'both', onPrv: Clip | null = null, page: { cue?: (c: Clip) => void; cuedView?: ReturnType<typeof makeView> } = {}) {
   const { client, send } = fakeReplayClient()
   const setSpeed = vi.fn()
   const prv = { load: vi.fn(async () => {}), open: onPrv, leave: vi.fn() }
@@ -61,7 +61,7 @@ function setup(speed = 1, mode: ViewMode = 'both', onPrv: Clip | null = null) {
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
-        <SidePanel client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId="g1" cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id === 'cam-2' ? 'Camera 2' : undefined)} cameras={CAMERAS} card={card} prv={prv} mode={mode} />
+        <SidePanel client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId="g1" cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id === 'cam-2' ? 'Camera 2' : undefined)} cameras={CAMERAS} card={card} prv={prv} mode={mode} cue={page.cue} cuedView={page.cuedView} />
         <OverlayHost />
       </>
     )
@@ -71,7 +71,7 @@ function setup(speed = 1, mode: ViewMode = 'both', onPrv: Clip | null = null) {
 }
 const openClips = () => fireEvent.click(screen.getByText('Clips'))
 const names = () => [...document.querySelectorAll('.crow .n')].map((n) => n.textContent)
-const row = (name: string) => screen.getByText(name).closest('.crow') as HTMLElement
+const row = (name: string) => screen.getAllByText(name)[0]!.closest('.crow') as HTMLElement
 
 beforeEach(() => {
   stored = []
@@ -319,7 +319,7 @@ describe('clip rows', () => {
     stored = [mk(1, 0, 5)]
     const { prv } = setup()
     openClips()
-    fireEvent.doubleClick(screen.getByText('Clip 1'))
+    fireEvent.doubleClick(screen.getAllByText('Clip 1')[0]!)
     expect(screen.getByLabelText('Clip name')).toBeTruthy()
     fireEvent.keyDown(screen.getByLabelText('Clip name'), { key: 'Escape' })
     fireEvent.doubleClick(row('Clip 1').querySelector('[data-a="add"]')!)
@@ -450,12 +450,12 @@ describe('delete', () => {
 })
 
 describe('rename', () => {
-  const edit = (name: string) => fireEvent.doubleClick(screen.getByText(name))
+  const edit = (name: string) => fireEvent.doubleClick(screen.getAllByText(name)[0]!)
   it('opens on a double-click after the first click loaded the clip, selected, and Enter saves with the toast', async () => {
     stored = [mk(1, 0, 5), mk(2, 10, 15)]
     setup()
     openClips()
-    const n = screen.getByText('Clip 1')
+    const n = screen.getAllByText('Clip 1')[0]!
     await act(async () => void fireEvent.click(n))
     edit('Clip 1')
     const input = screen.getByLabelText('Clip name') as HTMLInputElement
@@ -476,7 +476,7 @@ describe('rename', () => {
     fireEvent.change(input, { target: { value: 'Other' } })
     fireEvent.keyDown(input, { key: 'Escape' })
     expect(screen.queryByLabelText('Clip name')).toBeNull()
-    expect(screen.getByText('Clip 1')).toBeTruthy()
+    expect(screen.getAllByText('Clip 1')[0]!).toBeTruthy()
     edit('Clip 1')
     input = screen.getByLabelText('Clip name')
     fireEvent.blur(input)
@@ -519,5 +519,70 @@ describe('Play always goes to PGM (#42)', () => {
     await act(async () => void fireEvent.click(row('Clip 1').querySelector('button[title="Play"]')!))
     expect(send.mock.calls.map((c) => (c[0] as { cmd: string }).cmd)).toEqual(['cue', 'seek', 'play'])
     expect(prv.load).not.toHaveBeenCalled()
+  })
+})
+
+describe('Cue footer (#153)', () => {
+  const nsf = (s: number) => (T0 + BigInt(Math.round(s * 1000)) * 1_000_000n + 1n).toString() // fractional seconds, same +1 ns as `ns`
+  const inst = (s: number) => ({ t: nsf(s), utc: new Date(Date.parse('2026-01-01T10:00:00.000Z') + s * 1000).toISOString() })
+  const cueView = (at: number, speed: number | null = 0, inS = 10) => makeView({ motion: { live: false, speed, cue: { in: inst(inS), out: inst(25), endAction: 'freeze' }, cursor: { at: inst(at), frame: null } } })
+  const cueBtn = () => document.querySelector<HTMLButtonElement>('#cueClip')!
+  const label = () => document.querySelector('.cfoot .csel')!.textContent
+
+  it('sits under the Played / Left / Total bar, and is disabled with the dimmed hint when nothing is selected', () => {
+    setup()
+    openClips()
+    const foot = document.querySelector('.cfoot')!
+    expect(foot.previousElementSibling!.className).toContain('tfoot')
+    expect(label()).toBe('Select a clip to cue it')
+    expect(document.querySelector('.csel')!.className).toContain('none')
+    expect(cueBtn().disabled).toBe(true)
+    expect(cueBtn().textContent).toContain('Cue')
+  })
+  it('names the selected clip with its length and follows a click', async () => {
+    stored = [mk(1, 0, 5), mk(2, 10, 25)]
+    setup()
+    openClips()
+    expect(label()).toBe('Selected Clip 2 00:15')
+    await act(async () => void fireEvent.click(row('Clip 1')))
+    expect(label()).toBe('Selected Clip 1 00:05')
+    expect(cueBtn().disabled).toBe(false)
+  })
+  it('Cue opens the clip through openClip and toasts', async () => {
+    stored = [mk(2, 10, 20)]
+    const { send } = setup()
+    openClips()
+    await act(async () => void fireEvent.click(cueBtn()))
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'cue', in: { t: stored[0]!.inT } }))
+    expect(getOverlayState().toast.text).toBe('Cued Clip 2. Space rolls it.')
+  })
+  it('Cue selects the clip and hands it to the page\'s cue, which then owns the toast', async () => {
+    stored = [mk(1, 0, 5), mk(2, 10, 20)]
+    const cue = vi.fn()
+    const { send } = setup(1, 'both', null, { cue })
+    openClips()
+    await act(async () => void fireEvent.click(row('Clip 1')))
+    await act(async () => void fireEvent.click(cueBtn()))
+    expect(cue).toHaveBeenCalledWith(expect.objectContaining({ id: 'clip:1' }))
+    expect(send).not.toHaveBeenCalled()
+    expect(getOverlayState().toast.text).toBe('')
+  })
+  it('reads Cued while Strom holds the clip on In, and Cue again once it plays or the playhead leaves In', () => {
+    stored = [mk(2, 10, 20)]
+    const cued = (v: ReturnType<typeof makeView>) => {
+      setup(1, 'both', null, { cuedView: v })
+      openClips()
+      return cueBtn()
+    }
+    const on = cued(cueView(10.04))
+    expect(on.textContent).toContain('Cued')
+    expect(on.classList.contains('on')).toBe(true)
+    for (const v of [cueView(10.06), cueView(10, 1), cueView(10, 0, 11), makeView({ motion: { live: false, speed: 0, cue: null, cursor: { at: inst(10), frame: null } } })]) {
+      cleanup()
+      const b = cued(v)
+      expect(b.textContent).toContain('Cue')
+      expect(b.textContent).not.toContain('Cued')
+      expect(b.classList.contains('on')).toBe(false)
+    }
   })
 })

@@ -254,11 +254,12 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
       // A clip was taken out of the playlist from the card or the + box. A run goes on: the backend refuses a save that drops the playing entry, and takes any other (ADR-0016).
       onPlaylistLeave: () => undefined,
       // After a delete, the first playlist that is left opens when the open one was deleted.
+      openPlaylist: (id) => switchTo(id),
       afterPlaylistDelete: (deleted, remaining) => {
         if (live.current.open?.id === deleted.id && remaining[0]) actions.openPlaylist(groupId, remaining[0].id)
       },
     }),
-    [groupId, setNext],
+    [groupId, setNext, switchTo],
   )
 
   const menus = useMemo<PlaylistActions>(
@@ -267,6 +268,8 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
       isPlaying: (p) => isPlaying(p),
       updatePlaylist: actions.updatePlaylist,
       deletePlaylist: actions.deletePlaylist,
+      copyPlaylist: actions.copyPlaylist,
+      open: (id) => switchTo(id),
       afterDelete: hooks.afterPlaylistDelete,
     }),
     [isPlaying, hooks],

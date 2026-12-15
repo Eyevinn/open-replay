@@ -23,6 +23,10 @@ export interface PlaylistActions {
   isPlaying(playlist: Playlist): boolean
   updatePlaylist(id: string, patch: { name: string }): void
   deletePlaylist(id: string): void
+  /** The store's `copyPlaylist`: saves a copy under `name` and resolves with the new id. */
+  copyPlaylist(id: string, name: string): Promise<string>
+  /** Opens a playlist; false when the page did not (it is playing, or already open). The page says why. */
+  open(id: string): boolean
   /** After a delete, with the playlists that are left, so the page can open the first one with nothing playing. */
   afterDelete?(deleted: Playlist, remaining: Playlist[]): void
 }
@@ -55,6 +59,21 @@ export function renamePlaylist(playlist: Playlist, actions: PlaylistActions): vo
   ask({ title: 'Rename the playlist', input: true, value: playlist.name, ok: 'Save' }, (name) => {
     actions.updatePlaylist(playlist.id, { name })
   })
+}
+
+/** Save a copy under a new name and open it. The footer's Save as... and the chip menu's Save a copy... both come here. */
+export function saveCopy(playlist: Playlist, actions: PlaylistActions): void {
+  ask(
+    { title: 'Save the playlist as', text: 'Saves a copy under a new name and opens it. The original stays in the folder.', input: true, value: `${playlist.name} (copy)`, ok: 'Save' },
+    (name) => {
+      actions.copyPlaylist(playlist.id, name).then(
+        (id) => {
+          if (actions.open(id)) toast(`Saved "${name}"`)
+        },
+        (e: unknown) => toast(`Could not save the playlist: ${e instanceof Error ? e.message : String(e)}`),
+      )
+    },
+  )
 }
 
 /** Both refusals come before any dialog, from the menu and from the bin in the Playlists box alike. */
@@ -90,6 +109,7 @@ export function tagMenuItems(tag: string, actions: TagActions): MenuItem[] {
 export function playlistMenuItems(playlist: Playlist, actions: PlaylistActions): MenuItem[] {
   return [
     { label: `Rename "${playlist.name}"`, run: () => renamePlaylist(playlist, actions) },
+    { label: 'Save a copy…', run: () => saveCopy(playlist, actions) },
     '-',
     { label: 'Delete playlist', danger: true, run: () => deletePlaylist(playlist, actions) },
   ]

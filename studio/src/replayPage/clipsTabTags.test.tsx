@@ -169,14 +169,14 @@ describe('logic', () => {
 describe('filter row', () => {
   it('lists All plus every tag with counts, most used first then A to Z', async () => {
     setup()
-    await screen.findByText('Clip 1')
+    await screen.findAllByText('Clip 1')
     await vi.waitFor(() => expect(chips()).toEqual(['All 3', 'Goal 2', 'Save 1', 'Foul 0', 'Offside 0', 'Zed 0']))
     expect(document.querySelector('.pltabs .pt.add')!.getAttribute('title')).toBe('New tag')
     expect(document.querySelector('.pltabs .pt.on')!.textContent).toContain('All')
   })
   it('click a tag to filter, All to clear, and "No clips match." when nothing is left', async () => {
     setup()
-    await screen.findByText('Clip 1')
+    await screen.findAllByText('Clip 1')
     await vi.waitFor(() => expect(chip('Goal')).toBeTruthy())
     fireEvent.click(chip('Goal'))
     expect(rowNames()).toEqual(['Clip 2', 'Clip 1'])
@@ -188,6 +188,18 @@ describe('filter row', () => {
     expect(rowNames()).toEqual(['Clip 3', 'Clip 2', 'Clip 1'])
     expect(screen.queryByText('No clips match.')).toBeNull()
   })
+  it('a selected clip hidden by the tag filter still shows in the footer and can be cued (#153)', async () => {
+    setup()
+    await screen.findAllByText('Clip 1')
+    await vi.waitFor(() => expect(chip('Goal')).toBeTruthy())
+    fireEvent.click(chip('Goal')) // Clip 3 (the newest, selected) is not Goal
+    expect(rowNames()).toEqual(['Clip 2', 'Clip 1'])
+    expect(document.querySelector('.cfoot .csel')!.textContent).toBe('Selected Clip 3 00:05')
+    const cue = document.querySelector<HTMLButtonElement>('#cueClip')!
+    expect(cue.disabled).toBe(false)
+    await act(async () => void fireEvent.click(cue))
+    expect(getOverlayState().toast.text).toBe('Cued Clip 3. Space rolls it.')
+  })
   it('says "No clips yet." with no clips, even with tags', async () => {
     srv.clips = []
     setup()
@@ -198,7 +210,7 @@ describe('filter row', () => {
   })
   it('keeps the filter across a switch to the Playlist tab and back', async () => {
     setup()
-    await screen.findByText('Clip 1')
+    await screen.findAllByText('Clip 1')
     await vi.waitFor(() => expect(chip('Goal')).toBeTruthy())
     fireEvent.click(chip('Goal'))
     fireEvent.click(screen.getByText('Playlist'))
@@ -339,7 +351,7 @@ describe('+ New tag', () => {
 describe('tag menus', () => {
   const ready = async () => {
     setup()
-    await screen.findByText('Clip 1')
+    await screen.findAllByText('Clip 1')
     await vi.waitFor(() => expect(chip('Goal')).toBeTruthy())
   }
   it('right-click on a tag chip offers Rename tag and Delete tag; All has no menu', async () => {
@@ -407,7 +419,7 @@ describe('tag menus', () => {
 })
 
 describe('the + panel', () => {
-  const rowOf = (name: string) => screen.getByText(name).closest('.crow') as HTMLElement
+  const rowOf = (name: string) => screen.getAllByText(name)[0]!.closest('.crow') as HTMLElement
   const addBtn = (name: string) => rowOf(name).querySelector<HTMLElement>('[data-a="add"]')!
   const panels = () => [...document.querySelectorAll<HTMLElement>('.cmore')]
   const panelOf = (id: string) => document.querySelector<HTMLElement>(`.cmore[data-for="${id}"]`)
@@ -418,7 +430,7 @@ describe('the + panel', () => {
   }
   const ready = async (leave?: () => void) => {
     setup(leave)
-    await screen.findByText('Clip 1')
+    await screen.findAllByText('Clip 1')
     await vi.waitFor(() => expect(chip('Goal')).toBeTruthy())
   }
   const open = async (name = 'Clip 1') => {
@@ -792,7 +804,7 @@ describe('the + panel', () => {
     })
     it('is hidden with no rows', async () => {
       setup()
-      await screen.findByText('Clip 1')
+      await screen.findAllByText('Clip 1')
       expect(fold()).toBeTruthy()
       cleanup()
       srv.clips = []
@@ -834,7 +846,7 @@ describe('the + panel', () => {
     it('Esc slides every panel shut and does not leave the open clip', async () => {
       const leave = vi.fn()
       setup(leave)
-      await screen.findByText('Clip 1')
+      await screen.findAllByText('Clip 1')
       fireEvent.click(fold()!)
       press('Escape')
       expect(panels().every((p) => p.className.includes('closing'))).toBe(true)

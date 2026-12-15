@@ -987,7 +987,7 @@ describe('rows', () => {
     fireEvent.click(speedBtn(row))
     fireEvent.click(within(screen.getByRole('menu', { name: 'Speed' })).getByText(text))
   }
-  it('shows the entry\'s effective speed after the name: its own, else its clip\'s, muted at 100 % and teal otherwise', async () => {
+  it('shows the entry\'s effective speed after the name: its own, else its clip\'s, muted at 100 % and amber otherwise', async () => {
     srv.clips[1]!.speed = 0.25
     srv.playlists[0]!.items = [item(1, { speed: 0.5 }), item(2, { speed: undefined }), item(3, { speed: undefined })]
     await setup()
@@ -995,7 +995,7 @@ describe('rows', () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     const [a, b, c] = rows().map(speedBtn)
     expect([a!.textContent, b!.textContent, c!.textContent]).toEqual(['50% ⌄', '25% ⌄', '100% ⌄'])
-    expect([a!.className, b!.className, c!.className].map((x) => /teal|muted/.exec(x)![0])).toEqual(['teal', 'teal', 'muted'])
+    expect([a!.className, b!.className, c!.className].map((x) => /changed|muted/.exec(x)![0])).toEqual(['changed', 'changed', 'muted'])
     // the name comes first, the speed right after it
     expect(rows()[0]!.querySelector('.nrow')!.firstElementChild!.className).toBe('n')
   })
@@ -1057,7 +1057,7 @@ describe('rows', () => {
     expect(calls('PATCH')[0]!.json).toEqual({ speed: 0.25 })
     const again = [...document.querySelectorAll<HTMLElement>('.crow')].find((r) => r.querySelector('.n')!.textContent === name)!
     expect(speedBtn(again).textContent).toBe('25% ⌄')
-    expect(speedBtn(again).className).toMatch(/teal/)
+    expect(speedBtn(again).className).toMatch(/changed/)
   })
   it('a new entry added from the + box has audio on and no speed of its own (it follows its clip)', async () => {
     srv.playlists[0]!.items = []

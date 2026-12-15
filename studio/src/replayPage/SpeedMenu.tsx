@@ -14,7 +14,7 @@ const zoomOf = (el: HTMLElement): number => {
 }
 
 /**
- * A clip's or entry's saved speed as plain text, `50% ⌄`, after the name. Muted at 100 %, teal at any other speed. A click opens a menu of
+ * A clip's or entry's saved speed as plain text, `50% ⌄`, after the name. Muted at 100 %, amber and bolder at any other speed. A click opens a menu of
  * 100%, 50% and 25% with a tick on the current one; picking applies at once; a click outside or Escape closes it with no change.
  * Clicks in it never reach the row.
  */
@@ -60,7 +60,7 @@ export function SpeedMenu({ speed, onPick, label = 'Speed' }: { speed: number; o
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
   return (
     <span ref={root} className="spm" onClick={stop} onDoubleClick={stop}>
-      <button ref={button} type="button" className={`spmbtn ${speed === 1 ? 'muted' : 'teal'}`} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className={`spmbtn ${speed === 1 ? 'muted' : 'changed'}`} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         {speedText(speed)} ⌄
       </button>
       {open && (

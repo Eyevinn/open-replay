@@ -23,10 +23,6 @@
 .rp .lastc .lcn input{font-size:14px;padding:2px 6px}
 .rp .lastc .lcsaved{margin-left:auto;color:var(--teal);font-weight:600;opacity:0;transition:opacity .4s}
 .rp .lastc .lcsaved.show{opacity:1;transition:none}
-.rp .lastc .lccue{margin-left:10px;display:inline-flex;align-items:center;gap:6px;padding:4px 12px;font-size:13px;font-weight:600;border-radius:6px;border:1px solid var(--line2);background:var(--panel2);color:var(--text)}
-.rp .lccue .ic{width:14px;height:14px}
-.rp .lastc .lccue:hover{border-color:#666}
-.rp .lastc .lccue.on{background:var(--amber);border-color:var(--amber);color:#2a2000}
 .rp .lastc .none{align-self:center;color:var(--dim);font-size:13px}
 
 /* Tags row and Playlist row (#8 part B). */

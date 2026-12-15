@@ -172,6 +172,6 @@ export function readEvent(text: string): LinkEvent | 'lagged' | null {
   if (str(m['type']) === 'lagged') return 'lagged';
   if (str(m['type']) !== 'event') return null;
   const event = str(m['event']);
-  if (event === 'item_started' || event === 'ended' || event === 'source_failed' || event === 'live') return { type: event, clientRef: str(m['client_ref']), seq: num(m['event_seq']) };
+  if (event === 'item_started' || event === 'ended' || event === 'source_failed' || event === 'live') return { type: event, clientRef: str(m['client_ref']), seq: num(m['event_seq']), ...(str(m['error']) !== null ? { error: str(m['error'])! } : {}) };
   return null;
 }

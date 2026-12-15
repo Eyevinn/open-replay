@@ -450,6 +450,56 @@ const queuedAfterClear = () => {
   return mock.commands.slice(at + 1).filter((c) => c['cmd'] === 'cue_next').map((c) => String(c['client_ref']).replace(/^[a-z0-9]+-/, '').replace(/^(\d+)-e-/, '$1:'));
 };
 
+describe('a reorder while Strom prepares a queued clip on another camera (#155)', () => {
+  const onB = (e: RunnerItem) => mod(e, { source: 'tams+https://g/flows/cam2' });
+
+  it('does not fail the run when clearing the queue drops the prepared lane: source_failed "its clip left the queue"', async () => {
+    await setup({ timeScale: 0.15, prepareEarly: true });
+    const [a, b, c] = [A, onB(B), C];
+    const runner = new PlaylistRunner(link(), [a, b, c], { pollMs: 0 });
+    await runner.start();
+    await runner.update([a, c, b]); // B, prepared on the other camera, leaves the queue and is queued again behind C
+    await until(() => mock.happened.some((h) => h.startsWith('source_failed:')));
+    await new Promise((r) => setTimeout(r, 50)); // the event has reached the runner
+    expect(runner.status().state).toBe('running');
+    expect(runner.status().error).toBeUndefined();
+    await until(() => runner.status().state === 'finished');
+    expect(started()).toEqual(['0:a', '0:c', '0:b']);
+    expect(runner.status().error).toBeUndefined();
+  });
+
+  it('still fails the run on a source_failed with another reason', async () => {
+    await setup({ failSource: onB(B).source });
+    const runner = new PlaylistRunner(link(), [A, onB(B), C], { pollMs: 0 });
+    await runner.start();
+    await until(() => runner.status().state === 'failed');
+    expect(runner.status().error).toMatch(/entry 2 \(B\)/);
+  });
+
+  it('ignores a source_failed that arrives while the rebuild is queueing that entry again', async () => {
+    await setup({ timeScale: 0.15 });
+    const real = link();
+    let handler: ((e: Parameters<Parameters<ReplayLink['subscribe']>[0]>[0]) => void) | null = null;
+    const wrapped: ReplayLink = {
+      ...real,
+      cue: real.cue.bind(real), play: real.play.bind(real), queue: real.queue.bind(real), pause: real.pause.bind(real), live: real.live.bind(real), stop: real.stop.bind(real), state: real.state.bind(real),
+      setAudio: real.setAudio?.bind(real), settle: real.settle?.bind(real),
+      subscribe: (onEvent, onResync) => { handler = onEvent; return real.subscribe(onEvent, onResync); },
+      clearQueue: async () => {
+        await real.clearQueue();
+        const ref = String(mock.commands.filter((c) => c['cmd'] === 'cue_next').map((c) => c['client_ref'])[0]);
+        handler?.({ type: 'source_failed', clientRef: ref, seq: null }); // no reason given, but the entry is being queued again
+      },
+    };
+    const runner = new PlaylistRunner(wrapped, [A, B, C], { pollMs: 0 });
+    await runner.start();
+    await runner.update([A, C, B]);
+    expect(runner.status().state).toBe('running');
+    await until(() => runner.status().state === 'finished');
+    expect(started()).toEqual(['0:a', '0:c', '0:b']);
+  });
+});
+
 describe('a running playlist takes edits', () => {
   beforeEach(() => setup({ timeScale: 0.15 }));
 

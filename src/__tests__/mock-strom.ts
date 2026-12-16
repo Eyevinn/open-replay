@@ -131,6 +131,19 @@ export class MockStrom {
   readonly createdFlows: Record<string, any>[] = [];
   /** Strom's media folder: path relative to its root to the file's bytes. A stop of a flow with a `builtin.recorder` writes its file here. */
   readonly media = new Map<string, Buffer>();
+  /** Folders of the media folder that exist on their own (they stay when their last file is deleted, as in Strom). */
+  readonly mediaDirs = new Set<string>();
+  /** Paths whose deletion Strom refuses with a 500, to test a cleanup that fails. */
+  readonly failDelete = new Set<string>();
+  /** A file in the media folder, with its folders. */
+  putMedia(path: string, bytes = Buffer.from('MP4-BYTES')): void {
+    this.media.set(path, bytes);
+    const parts = path.split('/');
+    for (let i = 1; i < parts.length; i++) this.mediaDirs.add(parts.slice(0, i).join('/'));
+  }
+  private mediaDirExists(dir: string): boolean {
+    return this.mediaDirs.has(dir) || [...this.media.keys()].some((p) => p.startsWith(`${dir}/`));
+  }
   /** Make a flow's stop write no file, as a recorder that never got a frame does. */
   writeNoFile = false;
 
@@ -275,23 +288,42 @@ export class MockStrom {
     }
     if (path === '/api/media' && req.method === 'GET') {
       const dir = (new URL(req.url ?? '/', 'http://x').searchParams.get('path') ?? '').replace(/\/$/, '');
-      const entries = [...this.media].filter(([p]) => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/')).map(([p, b]) => ({ name: p.split('/').pop()!, path: p, is_directory: false, size: b.length, modified: 0, mime_type: 'video/mp4' }));
+      if (dir !== '' && !this.mediaDirExists(dir)) return send(404, { error: 'Directory not found' });
+      const inside = (p: string) => (dir === '' ? p : p.startsWith(`${dir}/`) ? p.slice(dir.length + 1) : null);
+      const files = [...this.media].filter(([p]) => { const r = inside(p); return r !== null && !r.includes('/'); }).map(([p, b]) => ({ name: p.split('/').pop()!, path: p, is_directory: false, size: b.length, modified: 0, mime_type: 'video/mp4' }));
+      const names = new Set<string>();
+      for (const p of [...this.media.keys(), ...this.mediaDirs]) { const r = inside(p); if (r !== null && r !== '' && (r.includes('/') || this.mediaDirs.has(p))) names.add(r.split('/')[0]!); }
+      const entries = [...names].map((n) => ({ name: n, path: dir === '' ? n : `${dir}/${n}`, is_directory: true, size: 0, modified: 0, mime_type: null })).concat(files as never[]);
       return send(200, { current_path: dir, entries });
     }
     const file = /^\/api\/media\/file\/(.+)$/.exec(path);
     if (file) {
       const key = decodeURIComponent(file[1]!);
-      if (req.method === 'DELETE') { this.media.delete(key); return send(200, {}); }
+      if (req.method === 'DELETE') {
+        if (this.failDelete.has(key)) return send(500, { error: 'disk error' });
+        this.media.delete(key);
+        return send(200, {});
+      }
       const bytes = this.media.get(key);
       if (!bytes) return send(404, { error: 'File not found' });
       res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': bytes.length });
       return void res.end(bytes);
     }
+    const dirRoute = /^\/api\/media\/directory\/(.+)$/.exec(path);
+    if (dirRoute && req.method === 'DELETE') {
+      const key = decodeURIComponent(dirRoute[1]!);
+      if (this.failDelete.has(key)) return send(500, { error: 'disk error' });
+      if (!this.mediaDirExists(key)) return send(404, { error: 'Directory not found' });
+      // Strom removes an empty directory only.
+      if ([...this.media.keys()].some((p) => p.startsWith(`${key}/`)) || [...this.mediaDirs].some((d) => d.startsWith(`${key}/`))) return send(400, { error: 'Directory is not empty' });
+      this.mediaDirs.delete(key);
+      return send(200, {});
+    }
     const life = /^\/api\/flows\/([^/]+)(\/start|\/stop)?$/.exec(path);
     if (life) {
       if (life[2] === '/stop' && !this.writeNoFile) {
         for (const b of (this.flowBodies.get(life[1]!)?.['blocks'] as { block_definition_id: string; properties: Record<string, string> }[] | undefined) ?? []) {
-          if (b.block_definition_id === 'builtin.recorder') this.media.set(`${b.properties['output_dir']}/${b.properties['filename_prefix']}_20261215_120000_00000.mp4`, Buffer.from('MP4-BYTES'));
+          if (b.block_definition_id === 'builtin.recorder') this.putMedia(`${b.properties['output_dir']}/${b.properties['filename_prefix']}_20261215_120000_00000.mp4`);
         }
       }
       if (req.method === 'DELETE') this.removeFlow(life[1]!);

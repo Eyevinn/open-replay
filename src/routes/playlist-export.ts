@@ -23,6 +23,8 @@ const jobSchema = z.object({
   error: z.string().optional(),
 });
 
+const EXPIRED = 'That export has expired. Export again.';
+
 /** A file name for the download: the playlist's name, with what a header or a file system cannot take replaced. */
 export const exportFileName = (name: string): string => `${name.replace(/[\u0000-\u001f"\\/:*?<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Playlist'}.mp4`;
 
@@ -36,8 +38,10 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
   const { strom } = opts.services;
   const error = z.object({ error: z.string() });
   const exports = strom
-    ? new PlaylistExports(strom, { encoderPreference: opts.services.encoderPreference, oscAccessToken: opts.services.oscAccessToken, ...(opts.services.startTiming ? { timing: opts.services.startTiming } : {}), debug: (m) => app.log.debug(m) })
+    ? new PlaylistExports(strom, { encoderPreference: opts.services.encoderPreference, oscAccessToken: opts.services.oscAccessToken, ...(opts.services.startTiming ? { timing: opts.services.startTiming } : {}), debug: (m) => app.log.debug(m), warn: (m) => app.log.warn(m) })
     : undefined;
+  // A restart leaves nothing behind (ADR-0023). Not awaited: a failure must not block the start (the cleanup never throws).
+  void exports?.cleanAll();
 
   const getDoc = async (id: string, type: string): Promise<Doc | null> => {
     try {
@@ -76,10 +80,11 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
   });
 
   r.get('/exports/:jobId/file', {
-    schema: { tags: ['playlists'], params: z.object({ jobId: z.string().min(1) }), response: { 404: error, 409: error, 502: error } },
+    schema: { tags: ['playlists'], params: z.object({ jobId: z.string().min(1) }), response: { 404: error, 409: error, 410: error, 502: error } },
   }, async (req, reply) => {
     const job = exports?.get(req.params.jobId);
-    if (!job) return reply.code(404).send({ error: 'No such export.' });
+    if (!job) return reply.code(exports?.expired(req.params.jobId) ? 410 : 404).send({ error: exports?.expired(req.params.jobId) ? EXPIRED : 'No such export.' });
+    if (exports!.expired(job.jobId)) return reply.code(410).send({ error: EXPIRED });
     if (job.state !== 'finished') return reply.code(409).send({ error: job.state === 'failed' ? `The export failed: ${job.error ?? 'unknown reason'}` : 'The export is not finished yet.' });
     const file = await exports!.open(job.jobId).catch(() => null);
     if (!file?.ok || !file.body) return reply.code(502).send({ error: 'Strom could not hand over the file.' });
@@ -88,6 +93,9 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
     reply.header('content-type', 'video/mp4');
     if (length) reply.header('content-length', length);
     reply.header('content-disposition', `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`);
-    return reply.send(Readable.fromWeb(file.body as never) as never);
+    const body = Readable.fromWeb(file.body as never);
+    // Only a download that ended in full deletes the file; an aborted one closes without 'end' and keeps it until its time is up.
+    body.on('end', () => void exports!.downloaded(job.jobId));
+    return reply.send(body as never);
   });
 }

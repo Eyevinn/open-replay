@@ -157,7 +157,7 @@ describe('GET /metrics', () => {
     const res = await app.inject('/metrics');
     expect(res.body).toContain('# TYPE osc_gpu_seconds_total counter');
     expect(res.body).not.toContain('studio');
-    expect((await app.inject('/')).body).toContain('studio');
+    expect((await app.inject('/index.html')).body).toContain('studio');
   });
 });
 

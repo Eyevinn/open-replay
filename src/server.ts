@@ -74,7 +74,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
   });
 
   // Behind a sign-in gate (OSC puts one in front of /api), a script request cannot follow the redirect to the sign-in page. The Studio sends the
-  // browser here instead: a whole-page visit passes the gate, and this sends it on to the Studio. Outside the key check, and not in the API docs.
+  // browser here instead: a whole-page visit passes the gate, and this sends it on to the Studio (at / when it ships, which in turn redirects to /index.html). Outside the key check, and not in the API docs.
   app.get('/api/v1/signin', { schema: { hide: true } }, async (_req, reply) => reply.redirect('/'));
 
   await app.register(async (v1) => {
@@ -111,7 +111,12 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
 
   // The Studio, when this service ships with it (ADR-0010): one origin for the page and the API, so the browser needs no address and no CORS.
   // Its routes are hash routes, so the files are all there is to serve. Registered last: the API's own paths win.
-  if (config.studioDir) await app.register(fastifyStatic, { root: config.studioDir, wildcard: false });
+  // The static plugin's own directory route for / is off (index: false), so that / can redirect to /index.html: behind the OSC sign-in gate a bare
+  // / came back blank, while /index.html is served. Outside the key check, and not in the API docs, like /api/v1/signin.
+  if (config.studioDir) {
+    app.get('/', { schema: { hide: true } }, async (_req, reply) => reply.redirect('/index.html'));
+    await app.register(fastifyStatic, { root: config.studioDir, wildcard: false, index: false });
+  }
 
   return app;
 }

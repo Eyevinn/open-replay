@@ -10,6 +10,8 @@ import {
   type LibraryDoc, type LibraryKind,
 } from '../db/library-types.js';
 import { RunningPlaylists } from '../lib/running-playlists.js';
+import { streamChannels } from '../lib/streams.js';
+import type { Connections } from '../lib/tams-connections.js';
 
 type Doc = LibraryDoc<Record<string, unknown>>;
 
@@ -40,6 +42,8 @@ interface Resource {
   afterDelete?: (id: string) => Promise<void>;
   /** Gives a document its server-given fields before it is stored, on create and on patch. */
   prepare?: (doc: Record<string, unknown>) => Record<string, unknown>;
+  /** An async step after `prepare`, for what needs a lookup (the channels of a playlist's entries). Runs on create, and on a patch that carries the field named here. */
+  fill?: { on: string; run: (doc: Record<string, unknown>) => Promise<Record<string, unknown>> };
   /** A reason to refuse a patch because a running playlist plays what it changes (the route answers 409), or null. */
   blockPatch?: (id: string, next: Record<string, unknown>) => string | null;
   /** A reason to refuse a delete because a running playlist plays the item (the route answers 409), or null. */
@@ -50,7 +54,7 @@ interface Resource {
 
 type Entries = { entryId?: string }[];
 
-export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?: RunningPlaylists }) {
+export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?: RunningPlaylists; connections?: Connections }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<Doc>;
   const runs = opts.runs ?? new RunningPlaylists();
@@ -78,6 +82,39 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
   /** Every entry has an id: one that was sent is kept, one without gets a new one. */
   const withEntryIds = (b: Record<string, unknown>): Record<string, unknown> =>
     Array.isArray(b['items']) ? { ...b, items: (b['items'] as Entries).map((i) => (i.entryId ? i : { ...i, entryId: randomUUID() })) } : b;
+
+  /**
+   * ADR-0022: an entry that arrives with no `audioChannels` gets its camera's channels: none when the entry or its clip has audio off (no lookup),
+   * else all of them (at most 8). When the camera cannot be read the field stays absent and the save goes on; the reading rule then applies.
+   */
+  const withAudioChannels = async (b: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    if (!Array.isArray(b['items'])) return b;
+    const items = b['items'] as { clipId: string; streamId?: string; audio?: boolean; audioChannels?: number[] }[];
+    if (items.every((i) => i.audioChannels !== undefined)) return b;
+    const tams = opts.connections ? await opts.connections.clientForGroup(String(b['groupId'])).catch(() => undefined) : undefined;
+    const clips = new Map<string, Promise<Doc | null>>();
+    const clipOf = (id: string) => {
+      let c = clips.get(id);
+      if (!c) clips.set(id, (c = docs.get(id).then((d) => (d.type === 'clip' ? d : null), () => null)));
+      return c;
+    };
+    const channels = new Map<string, Promise<number[] | null>>();
+    const channelsOf = (streamId: string) => {
+      let c = channels.get(streamId);
+      if (!c) channels.set(streamId, (c = tams ? streamChannels(tams, streamId).then((l) => (l ? l.map((x) => x.index).slice(0, 8) : null)) : Promise.resolve(null)));
+      return c;
+    };
+    const filled = await Promise.all(items.map(async (i) => {
+      if (i.audioChannels !== undefined) return i;
+      if (i.audio === false) return { ...i, audioChannels: [] };
+      const clip = await clipOf(i.clipId);
+      if (clip && clip['audio'] === false) return { ...i, audioChannels: [] };
+      const streamId = i.streamId ?? (clip ? String(clip['streamId']) : undefined);
+      const all = streamId ? await channelsOf(streamId) : null;
+      return all ? { ...i, audioChannels: all } : i;
+    }));
+    return { ...b, items: filled };
+  };
 
   /** Deleting a clip takes it out of every playlist that held it. */
   const dropClipFromPlaylists = async (clipId: string) => {
@@ -121,7 +158,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
       blockDelete: (id) => (runs.playingClip(id) ? 'The clip is playing in a playlist. Stop the playlist or wait until the clip has played.' : null),
       afterDelete: async (id) => { await dropClipFromPlaylists(id); await runs.refresh({ clipId: id }); },
       afterPatch: (id) => runs.refresh({ clipId: id }) },
-    { kind: 'playlist', path: '/playlists', input: playlistInput, patch: playlistPatch, output: playlistSchema, filters: ['groupId'], check: itemsCheck, prepare: withEntryIds,
+    { kind: 'playlist', path: '/playlists', input: playlistInput, patch: playlistPatch, output: playlistSchema, filters: ['groupId'], check: itemsCheck, prepare: withEntryIds, fill: { on: 'items', run: withAudioChannels },
       // A save that drops the entry on air changes nothing. Any other save reaches the run.
       blockPatch: (id, next) => (runs.blockedBy(id, (next['items'] as Entries).map((i) => i.entryId!)) ? 'The entry that is playing cannot be removed from the playlist.' : null),
       afterPatch: (id) => runs.refresh({ playlistId: id }) },
@@ -295,7 +332,8 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
       if (problem) return bad(reply, problem);
       const now = new Date().toISOString();
       const made = (await res.beforeInsert?.(body)) ?? body;
-      const full = noEmptyName(res.kind, res.prepare?.(made) ?? made);
+      const prepared = res.prepare?.(made) ?? made;
+      const full = noEmptyName(res.kind, res.fill ? await res.fill.run(prepared) : prepared);
       const doc = { ...full, _id: id ?? `${res.kind}:${randomUUID()}`, type: res.kind, createdAt: now, updatedAt: now } as Doc;
       try {
         const saved = await docs.insert(doc);
@@ -328,7 +366,8 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
         if (cur.type !== res.kind) return reply.code(404).send({ error: 'not found' });
         if (rev !== undefined && rev !== cur._rev) return reply.code(409).send({ error: 'changed since it was read, reload and retry' });
         const merged = { ...cur, ...patch, updatedAt: new Date().toISOString() };
-        const next = noEmptyName(res.kind, res.prepare?.(merged) ?? merged) as Doc;
+        const prepared = res.prepare?.(merged) ?? merged;
+        const next = noEmptyName(res.kind, res.fill && res.fill.on in patch ? await res.fill.run(prepared) : prepared) as Doc;
         const problem = await res.check?.(next);
         if (problem) return bad(reply, problem);
         const blocked = res.blockPatch?.(cur._id, next);

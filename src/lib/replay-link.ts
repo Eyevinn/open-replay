@@ -45,9 +45,9 @@ export class StromReplayLink implements ReplayLink {
     return this.command({ cmd: 'source', source });
   }
 
-  /** Audio on or off for what the player plays next and from now on (ADR-0018). The JSON is `replayAudioCommand` in strom.ts. */
-  setAudio(on: boolean): Promise<void> {
-    return this.command(replayAudioCommand(on));
+  /** Audio on or off for what the player plays next and from now on (ADR-0018). `channels` (ADR-0022) picks the camera's channels, sent as `audio_tracks`; left out, the player plays all of them. The JSON is `replayAudioCommand` in strom.ts. */
+  setAudio(on: boolean, channels?: number[]): Promise<void> {
+    return this.command(replayAudioCommand(on, channels));
   }
 
   /** `end_action` and `client_ref` change the cue's end without moving it (Strom's REPLAY_API.md: `play` keeps the cue and the cursor). Never `until`, which sets a new cue. */

@@ -66,6 +66,12 @@ export const clipInput = z.object({
   audio: z.boolean().default(true),
 });
 
+/** A list of channel indices: non-negative integers, no repeats, at most 8 (the player's cap). */
+export const audioChannels = z
+  .array(z.number().int().nonnegative())
+  .max(8)
+  .refine((l) => new Set(l).size === l.length, 'audioChannels: an index is listed twice');
+
 export const playlistItem = z.object({
   /** Given by the server, unique within the playlist, never changed. A save that sends none gets a new one; one that sends it keeps it. */
   entryId: z.string().regex(/^[A-Za-z0-9-]{1,80}$/, 'entryId: letters, digits, dashes').optional(),
@@ -76,8 +82,13 @@ export const playlistItem = z.object({
   streamId: z.string().min(1).max(100).optional(),
   /** The entry's own speed. Left out, the entry follows its clip's speed. */
   speed: savedSpeed.optional(),
-  /** Audio on or off for this entry (ADR-0018). It replaces the four "Track" switches. */
-  audio: z.boolean().default(true),
+  /**
+   * The camera's audio channels this entry plays (ADR-0022): 0-based indices, at most 8, none twice. An empty list is silent. The server fills it
+   * in on save; an entry that has none (saved before, or the lookup failed) reads `audio` instead: false is silent, else all channels.
+   */
+  audioChannels: audioChannels.optional(),
+  /** Old entries only (ADR-0018): on or off. No longer written, and with no default, so an old `false` can still be told from no value. */
+  audio: z.boolean().optional(),
 });
 
 export const playlistInput = z.object({

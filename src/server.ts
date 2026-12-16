@@ -83,8 +83,8 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     await v1.register(replayRoutes, { db });
     // One set of playlist runs per API: the library (edits reach a run), the play routes and the playback routes (a stopped replay ends its runs) share it.
     const runs = runnersOf(services);
-    await v1.register(libraryRoutes, { db, runs });
     const connections = new Connections(db, services);
+    await v1.register(libraryRoutes, { db, runs, connections });
     await v1.register(tamsConnectionRoutes, { connections });
     await v1.register(streamRoutes, { services, connections });
     await v1.register(replaySetRoutes, { db, services, connections });

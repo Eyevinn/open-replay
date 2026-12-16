@@ -3,6 +3,12 @@
 
 export type StreamId = string
 
+/** One audio channel of a camera (ADR-0022): its 0-based index and its label (empty when it has none). */
+export interface AudioChannel {
+  index: number
+  label: string
+}
+
 /** A recorded stream found in the store (a TAMS flow with its source's label). Never stored by Open Replay. */
 export interface Stream {
   id: StreamId
@@ -11,6 +17,8 @@ export interface Stream {
   /** For example "1080p50". */
   format: string
   hasAudio: boolean
+  /** The camera's audio channels (ADR-0022). Absent from an API that does not send them: read it as none. */
+  channels?: AudioChannel[]
   /** When the first segment starts, epoch ms. */
   startedAt: number
   /** When the last segment ends, epoch ms. `null` while the stream is still being written. */
@@ -103,8 +111,13 @@ export interface PlaylistItem {
   streamId?: string
   /** The entry's own speed (1, 0.5 or 0.25). Absent: the entry follows its clip's speed (ADR-0015); read it as `speed ?? 1` where a number is needed. */
   speed?: number
-  /** Audio on or off for this entry, on by default (ADR-0018). It replaces the four Track switches. */
-  audio: boolean
+  /**
+   * The camera's channels this entry plays (ADR-0022), 0-based. An empty list is silent. Absent on an entry just added (the server fills it in on
+   * save) and on an old one: then `audio` false reads as none, anything else as all.
+   */
+  audioChannels?: number[]
+  /** Old entries only (ADR-0018): the Studio no longer writes it, and sends back what it read so the server can convert it. */
+  audio?: boolean
 }
 
 export interface Playlist {

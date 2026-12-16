@@ -63,11 +63,11 @@ export class StromClient {
  * The replay command that turns a clip player's audio on or off (ADR-0018). NOT final: the Strom side is being built, so
  * this one line is where the JSON is decided.
  */
-export const replayAudioCommand = (on: boolean): Record<string, unknown> => ({ cmd: 'audio', on });
+export const replayAudioCommand = (on: boolean, channels?: number[]): Record<string, unknown> => ({ cmd: 'audio', on, ...(channels ? { audio_tracks: channels } : {}) });
 
 /** Turn the audio of a replay flow's group on or off. Answers Strom's reply; the caller decides what a refusal means. */
-export function setReplayAudio(strom: StromClient, flowId: string, group: string, on: boolean): Promise<StromReply> {
-  return strom.request(`/api/replay/${flowId}/${encodeURIComponent(group)}/command`, { method: 'POST', json: replayAudioCommand(on) });
+export function setReplayAudio(strom: StromClient, flowId: string, group: string, on: boolean, channels?: number[]): Promise<StromReply> {
+  return strom.request(`/api/replay/${flowId}/${encodeURIComponent(group)}/command`, { method: 'POST', json: replayAudioCommand(on, channels) });
 }
 
 /** The properties of `builtin.strip_switcher` that a replay flow is built with (ADR-0019, ADR-0018): two buses, two strip sets, audio. */

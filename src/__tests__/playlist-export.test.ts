@@ -121,6 +121,18 @@ describe('exporting a playlist as an MP4', () => {
     expect(file.body).toBe('MP4-BYTES');
   });
 
+  it('plays each entry\'s channels, as a playback does (ADR-0022)', async () => {
+    const { a, b } = await library();
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'Channels', autoPlay: true, items: [{ clipId: a, audioChannels: [0, 2] }, { clipId: b, audioChannels: [] }, { clipId: b, audioChannels: [3] }] })).json().id;
+    const job = (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(pl)}/export`) })).json();
+    await finished(job.jobId);
+    expect(mock.audioCommands).toEqual([
+      { cmd: 'audio', on: true, audio_tracks: [0, 2] },
+      { cmd: 'audio', on: false, audio_tracks: [] },
+      { cmd: 'audio', on: true, audio_tracks: [3] },
+    ]);
+  });
+
   it('refuses a playlist that plays for more than 10 minutes, counting each entry at its speed', async () => {
     const long = (await post('/clips', { groupId: 'g1', name: 'Long', streamId: 'cam-1', inT: sec(T0), outT: sec(T0 + 400) })).json().id;
     const ok = (await post('/playlists', { groupId: 'g1', name: 'Ok', items: [{ clipId: long }] })).json().id;

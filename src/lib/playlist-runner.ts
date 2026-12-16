@@ -56,8 +56,8 @@ export interface ReplayLink {
   play(speed: number, change?: { endAction?: EndAction; clientRef?: string }): Promise<void>;
   /** Add an item behind the current one. */
   queue(item: QueueItem): Promise<void>;
-  /** Audio on or off (ADR-0018). Optional: a player with no audio command is simply not told. */
-  setAudio?(on: boolean): Promise<void>;
+  /** Audio on or off (ADR-0018), with the channels to play (ADR-0022; left out: all). Optional: a player with no audio command is simply not told. */
+  setAudio?(on: boolean, channels?: number[]): Promise<void>;
   /** Empty the queue behind the current item. The item playing goes on to its out point and its end action. */
   clearQueue(): Promise<void>;
   /** Hold the cursor where it is. Keeps the cue and the queue. */
@@ -91,6 +91,8 @@ export interface RunnerItem {
   speed: number;
   /** Audio on or off while this entry plays (ADR-0018). */
   audio: boolean;
+  /** The camera's channels this entry plays (ADR-0022), resolved by the loader. Left out: all of them. An empty list is silent. */
+  audioChannels?: number[];
 }
 
 /** `paused` and `held` are active states: the run is still going, waiting on the operator. */
@@ -153,6 +155,7 @@ interface Sent {
   item: QueueItem;
   /** The entry's audio when it was sent; the list as it is when the entry starts wins (ADR-0018). */
   audio: boolean;
+  audioChannels?: number[] | undefined;
 }
 
 export class PlaylistRunner {
@@ -444,6 +447,7 @@ export class PlaylistRunner {
       entryId: it.entryId,
       pass,
       audio: it.audio,
+      audioChannels: it.audioChannels,
       item: {
         source: it.source,
         in: it.inT,
@@ -583,8 +587,10 @@ export class PlaylistRunner {
     const key = `${s.pass}${SEP}${s.entryId}`;
     if (key === this.audioOf) return; // an entry's start can be seen twice: by its event and by the state
     this.audioOf = key;
-    const audio = this.items.find((i) => i.entryId === s.entryId)?.audio ?? s.audio;
-    await this.link.setAudio?.(audio).catch(() => undefined);
+    const now = this.items.find((i) => i.entryId === s.entryId);
+    const audio = now?.audio ?? s.audio;
+    const channels = now ? now.audioChannels : s.audioChannels;
+    await this.link.setAudio?.(audio, channels).catch(() => undefined);
   }
 
   /** `ref` started: it is the entry playing now, and what was queued before it is behind us. */

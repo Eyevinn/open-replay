@@ -10,7 +10,7 @@ import { api, API_URL } from './api'
 
 interface MarkDoc { id: string; groupId: string; t: string; utcMs?: number; name?: string }
 interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; cameraKey?: string; inT: string; outT: string; utcMs?: number; tags?: string[]; speed?: number; createdAt?: string; audio?: boolean }
-interface PlaylistDoc { id: string; name: string; groupId: string; items: { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number; audio?: boolean }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
+interface PlaylistDoc { id: string; name: string; groupId: string; items: { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number; audio?: boolean; audioChannels?: number[] }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
 
 /** TAI runs ahead of UTC by this much (leap seconds). Only used to show a time for an item the API holds no wall clock for. */
 const TAI_AHEAD_OF_UTC_MS = 37_000
@@ -48,7 +48,9 @@ const itemFromApi = (i: NonNullable<PlaylistDoc['items']>[number]): PlaylistItem
   clipId: i.clipId,
   ...(i.streamId ? { streamId: i.streamId } : {}),
   ...(i.speed !== undefined ? { speed: i.speed } : {}),
-  audio: i.audio ?? true,
+  // An old entry's `audio: false` is kept as read: the server turns it into an empty list on the next save (ADR-0022).
+  ...(i.audioChannels ? { audioChannels: i.audioChannels } : {}),
+  ...(i.audio !== undefined ? { audio: i.audio } : {}),
 })
 const playlistToApi = (p: Playlist): Omit<PlaylistDoc, never> => ({ id: p.id, name: p.name, groupId: p.groupId, items: p.items, ...(p.autoPlay !== undefined ? { autoPlay: p.autoPlay } : {}), ...(p.endAction ? { endAction: p.endAction } : {}) })
 const playlistFromApi = (d: PlaylistDoc): Playlist => ({ id: d.id, name: d.name, groupId: d.groupId, items: d.items.map(itemFromApi), autoPlay: d.autoPlay ?? false, endAction: d.endAction ?? 'freeze' })

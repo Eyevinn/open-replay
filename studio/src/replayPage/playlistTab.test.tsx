@@ -962,9 +962,13 @@ describe('rows', () => {
     expect(rows()[0]!.querySelector('.n')!.getAttribute('title')).toBe('Double-click to rename')
     expect(rows()[0]!.querySelector('.more')!.getAttribute('aria-label')).toBe('More for Clip 1')
     expect(rows()[0]!.querySelector('[data-icon="grip"]')).toBeTruthy()
-    expect(rows()[0]!.querySelectorAll('.trks > .ck')).toHaveLength(1) // one audio switch per entry (ADR-0018)
-    const ck = rows()[0]!.querySelector('.ck')!
-    expect([ck.getAttribute('role'), ck.getAttribute('aria-label'), ck.getAttribute('aria-checked'), ck.getAttribute('title')]).toEqual(['checkbox', 'Audio', 'true', 'Audio on: click to turn off'])
+    expect(rows()[0]!.querySelectorAll('.trks > .ck')).toHaveLength(4) // the 1 2 3 4 strip; only 1 is live (ADR-0018)
+    expect([...rows()[0]!.querySelectorAll<HTMLButtonElement>('.ck')].map((b) => [b.textContent, b.getAttribute('role'), b.getAttribute('aria-label'), b.getAttribute('aria-checked'), b.title, b.disabled])).toEqual([
+      ['1', 'checkbox', 'Track 1', 'true', 'Audio track 1', false],
+      ['2', 'checkbox', 'Track 2', 'false', 'Audio track 2: not available yet', true],
+      ['3', 'checkbox', 'Track 3', 'false', 'Audio track 3: not available yet', true],
+      ['4', 'checkbox', 'Track 4', 'false', 'Audio track 4: not available yet', true],
+    ])
     expect(rows()[0]!.querySelector('.c .angbtn')!.getAttribute('title')).toBe('Camera 1: pick the angle')
     expect(rows()[0]!.querySelector('.c .nm')!.getAttribute('title')).toBe('Camera 1')
     expect(times()).toEqual(['01:20', '00:00', '01:20']) // Total, Played (no run), Left
@@ -993,7 +997,7 @@ describe('rows', () => {
     expect(boxes()).toEqual(['true', 'true', 'true']) // entries start with audio on
     fireEvent.click(rows()[1]!.querySelector('.ck')!)
     expect(boxes()).toEqual(['true', 'false', 'true'])
-    expect(rows()[1]!.querySelector('.ck')!.getAttribute('title')).toBe('Audio off: click to turn on')
+    expect(rows()[1]!.querySelector('.ck')!.getAttribute('title')).toBe('Audio track 1')
     fireEvent.click(rows()[1]!.querySelector('.ck')!)
     fireEvent.click(rows()[1]!.querySelector('.ck')!)
     expect(boxes()).toEqual(['true', 'false', 'true'])
@@ -1001,6 +1005,16 @@ describe('rows', () => {
     const last = (calls('PATCH')[2]!.json as { items: Item[] }).items
     expect(last.map((i) => i.audio)).toEqual([true, false, true])
     expect(last.map((i) => i.speed)).toEqual([1, 1, 1]) // no speed control: the default stays
+  })
+  it('Tracks 2 to 4 are disabled and send nothing when clicked', async () => {
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    const before = calls('PATCH').length
+    for (const b of [...rows()[0]!.querySelectorAll('.ck')].slice(1)) fireEvent.click(b)
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    expect(calls('PATCH')).toHaveLength(before)
+    expect([...rows()[0]!.querySelectorAll('.ck')].map((b) => b.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false'])
   })
   const speedBtn = (row: HTMLElement) => row.querySelector<HTMLElement>('.spmbtn')!
   const pickSpeed = (row: HTMLElement, text: string) => {

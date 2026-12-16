@@ -276,9 +276,16 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
             </div>
             <span className="mono">{mmss(entryMs(r.item, clips))}</span>
             <div className="trks">
-              <button type="button" className={`ck${r.item.audio ? ' on' : ''}`} role="checkbox" aria-checked={r.item.audio} aria-label="Audio" title={r.item.audio ? 'Audio on: click to turn off' : 'Audio off: click to turn on'} onClick={() => open && actions.setItemAudio(open.id, r.index, !r.item.audio)}>
-                <RpIcon name="vol" size={15} />
-              </button>
+              {[1, 2, 3, 4].map((n) => {
+                // One audio switch per entry (ADR-0018): only Track 1 is live, 2 to 4 are a placeholder for later.
+                const live = n === 1
+                const on = live && r.item.audio
+                return (
+                  <button key={n} type="button" className={`ck${on ? ' on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Track ${n}`} title={live ? `Audio track ${n}` : `Audio track ${n}: not available yet`} disabled={!live} onClick={live ? () => open && actions.setItemAudio(open.id, r.index, !r.item.audio) : undefined}>
+                    {n}
+                  </button>
+                )
+              })}
             </div>
             <button type="button" className={`bin${armed === `${open?.id}:${r.index}` ? ' armed' : ''}`} data-a="del" disabled={playing} title={playing ? 'Playing now' : 'Remove from playlist'} aria-label={armed === `${open?.id}:${r.index}` ? `Remove ${r.clip.name}` : `Remove ${r.clip.name} from the playlist`} onClick={(e) => (e.stopPropagation(), press(`${open?.id}:${r.index}`, () => remove(r)))}>
               <RpIcon name="bin" />

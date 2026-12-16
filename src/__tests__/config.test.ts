@@ -57,11 +57,14 @@ describe('serving the Studio', () => {
   const db = { server: { db: { get: async () => ({}) } }, docs: { config: { db: 'test' } } } as unknown as Db;
   const base = { apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' };
 
-  it('serves the built Studio at / next to the API when the folder is there, and the API paths still win', async () => {
+  it('serves the built Studio at /index.html, and / redirects there, next to the API when the folder is there, and the API paths still win', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'studio-'));
     writeFileSync(join(dir, 'index.html'), '<title>Open Replay Studio</title>');
     const app = await buildServer({ ...base, studioDir: dir }, db);
-    const page = await app.inject('/');
+    const root = await app.inject('/');
+    expect(root.statusCode).toBe(302);
+    expect(root.headers.location).toBe('/index.html');
+    const page = await app.inject('/index.html');
     expect(page.statusCode).toBe(200);
     expect(page.body).toContain('Open Replay Studio');
     expect((await app.inject('/health')).statusCode).toBe(200);

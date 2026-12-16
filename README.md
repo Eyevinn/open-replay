@@ -62,7 +62,7 @@ used without the Studio.
 
 ## One service (ADR-0010)
 
-The image holds the API and the Studio and serves both from one address: the Studio at `/`, the API at `/api/v1`. The [Dockerfile](Dockerfile)
+The image holds the API and the Studio and serves both from one address: the Studio at `/` (which redirects to `/index.html`), the API at `/api/v1`. The [Dockerfile](Dockerfile)
 builds the Studio from `studio/` in this repository and puts it in `public/`; the API serves that folder when it exists. The Studio calls its own origin, so it
 needs no address and no CORS. To try the same locally without Docker, `pnpm build:studio` builds the Studio and copies it to `public/`, then `pnpm dev`.
 

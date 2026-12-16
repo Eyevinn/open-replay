@@ -2,12 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { ReplayView } from '../lib/replayV3/types'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
-import type { Clip, Playlist, PlaylistItem } from '../model'
+import type { AudioChannel, Clip, Playlist, PlaylistItem } from '../model'
 import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
-import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, segmentFills, totalMs } from './playlistTabLogic'
+import { channelsPlayed, chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, segmentFills, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
 import { startPlaylistExport, useExporting } from './playlistExport'
 import { TimesFooter } from './TimesFooter'
@@ -47,6 +47,9 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   // Whether the first entry is cued is read from the screen the clip was cued on, when the page says which.
   const view = cuedView ?? clientView
   const { open, next } = ctl
+  const streams = useData().store?.streams ?? [] // `store` is always there; some tests stand in a partial snapshot
+  /** The channels of a camera (ADR-0022), from the store's streams; none for a camera that is not read. */
+  const channelsOf = (streamId: string): AudioChannel[] => streams.find((s) => s.id === streamId)?.channels ?? []
   const items = open?.items ?? []
 
   // While a name field is open the rows are not redrawn: they keep what they were when the field opened.
@@ -276,16 +279,22 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
             </div>
             <span className="mono">{mmss(entryMs(r.item, clips))}</span>
             <div className="trks">
-              {[1, 2, 3, 4].map((n) => {
-                // One audio switch per entry (ADR-0018): only Track 1 is live, 2 to 4 are a placeholder for later.
-                const live = n === 1
-                const on = live && r.item.audio
-                return (
-                  <button key={n} type="button" className={`ck${on ? ' on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Track ${n}`} title={live ? `Audio track ${n}` : `Audio track ${n}: not available yet`} disabled={!live} onClick={live ? () => open && actions.setItemAudio(open.id, r.index, !r.item.audio) : undefined}>
-                    {n}
-                  </button>
-                )
-              })}
+              {(() => {
+                // The channel selector (ADR-0022): one button per channel of the entry's camera, on when its index is in the entry's list. A camera with one channel has none.
+                const channels = channelsOf(streamOf(r))
+                if (channels.length < 2) return null
+                const all = channels.map((c) => c.index)
+                const played = channelsPlayed(r.item, all)
+                return channels.map((ch) => {
+                  const on = played.includes(ch.index)
+                  const name = ch.label || String(ch.index + 1)
+                  return (
+                    <button key={ch.index} type="button" className={`ck${on ? ' on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Channel ${name}`} title={`Audio channel ${name}`} onClick={() => open && actions.toggleItemChannel(open.id, r.index, ch.index, all)}>
+                      {name}
+                    </button>
+                  )
+                })
+              })()}
             </div>
             <button type="button" className={`bin${armed === `${open?.id}:${r.index}` ? ' armed' : ''}`} data-a="del" disabled={playing} title={playing ? 'Playing now' : 'Remove from playlist'} aria-label={armed === `${open?.id}:${r.index}` ? `Remove ${r.clip.name}` : `Remove ${r.clip.name} from the playlist`} onClick={(e) => (e.stopPropagation(), press(`${open?.id}:${r.index}`, () => remove(r)))}>
               <RpIcon name="bin" />

@@ -1,5 +1,11 @@
 import { TamsHttpError, type TamsClient } from './tams.js';
 
+/** One audio channel of a camera: its 0-based index among the multi flow's audio members, and its label (the member's role; may be empty). */
+export interface AudioChannel {
+  index: number;
+  label: string;
+}
+
 /** A recorded stream found in the store: a TAMS flow with the extent of its segments. */
 export interface Stream {
   id: string;
@@ -8,6 +14,8 @@ export interface Stream {
   /** For example "1080p50", else the container. */
   format: string;
   hasAudio: boolean;
+  /** The camera's audio channels, in the order of the multi flow's audio members (ADR-0022). Empty when it has none. */
+  channels: AudioChannel[];
   /** When the first segment starts, epoch ms. */
   startedAt: number;
   /** When the last segment ends, epoch ms. `null` while the stream is still being written. */
@@ -34,6 +42,25 @@ interface Flow {
  */
 export function flowHasAudio(f: Pick<Flow, 'flow_collection'>): boolean {
   return (f.flow_collection ?? []).some((m) => m.container_mapping?.audio_track !== undefined);
+}
+
+/**
+ * The audio channels of a flow: its collection members that map an audio track, numbered 0, 1, ... in collection order. The member's role is
+ * only the label and is never matched on (ADR-0022).
+ */
+export function flowAudioChannels(f: Pick<Flow, 'flow_collection'>): AudioChannel[] {
+  return (f.flow_collection ?? [])
+    .filter((m) => m.container_mapping?.audio_track !== undefined)
+    .map((m, index) => ({ index, label: typeof m.role === 'string' ? m.role : '' }));
+}
+
+/** The channels of a camera, or `null` when its flow cannot be read (the caller decides what that means). */
+export async function streamChannels(tams: TamsClient, id: string): Promise<AudioChannel[] | null> {
+  try {
+    return flowAudioChannels(await tams.get<Flow>(`/flows/${id}`));
+  } catch {
+    return null;
+  }
 }
 interface Segment {
   timerange: string;
@@ -115,6 +142,7 @@ async function toStream(tams: TamsClient, f: Flow, now: number): Promise<Stream 
     tags: f.tags ?? {},
     format: formatOf(f),
     hasAudio: flowHasAudio(f),
+    channels: flowAudioChannels(f),
     startedAt: a.start,
     endedAt: live ? null : b.end,
     lagMs: live ? Math.max(0, now - b.end) : 0,

@@ -5,7 +5,7 @@ import { libraryApi, libraryId } from '../lib/libraryApi'
 import { setChosenLiveMargin } from '../lib/liveMargin'
 import { replaySetsApi } from '../lib/replaySetsApi'
 import { addMs } from '../lib/replayV3/ns'
-import { nextPlaylistName } from '../replayPage/playlistTabLogic'
+import { channelsPlayed, nextPlaylistName, playsNone } from '../replayPage/playlistTabLogic'
 
 /** v2: the earlier prototype kept demo groups under v1, which point at streams that do not exist. */
 const KEY = 'open-replay-studio.v2'
@@ -553,12 +553,14 @@ export const actions = {
   },
   addItem(playlistId: string, clipId: string): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
-    // A new entry has no speed of its own: it follows its clip (ADR-0015). Audio is on (ADR-0018).
-    return editItems(playlistId, (items) => [...items, { clipId, enabled: true, audio: true }])
+    // A new entry has no speed of its own: it follows its clip (ADR-0015). It plays all of its camera's channels, or none when its clip has audio off:
+    // the server fills the list in on save (ADR-0022), so it is sent only for none.
+    const quiet = data.clips.find((c) => c.id === clipId)?.audio === false
+    return editItems(playlistId, (items) => [...items, { clipId, enabled: true, ...(quiet ? { audioChannels: [] } : {}) }])
   },
   /**
-   * A new entry for `clipId` right below the entry at `index`, with that entry's audio switch and no speed of its own (it follows its clip, ADR-0015) (#57). Nothing else moves.
-   * `atEnd`: it goes at the end of the list instead (while the playlist plays, ADR-0016); the audio switch is still the entry at `index`'s.
+   * A new entry for `clipId` right below the entry at `index`, silent when that entry is (otherwise all its camera's channels, ADR-0022) and no speed of its own (it follows its clip, ADR-0015) (#57). Nothing else moves.
+   * `atEnd`: it goes at the end of the list instead (while the playlist plays, ADR-0016); silence is still the entry at `index`'s.
    */
   addItemAfter(playlistId: string, index: number, clipId: string, atEnd = false): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
@@ -566,7 +568,7 @@ export const actions = {
       const at = items[index]
       if (!at) return items
       const next = [...items]
-      next.splice(atEnd ? next.length : index + 1, 0, { clipId, enabled: true, audio: at.audio })
+      next.splice(atEnd ? next.length : index + 1, 0, { clipId, enabled: true, ...(playsNone(at) ? { audioChannels: [] } : {}) })
       return next
     })
   },
@@ -610,9 +612,20 @@ export const actions = {
   setItemCamera(playlistId: string, index: number, streamId: string) {
     editItems(playlistId, (items) => (items[index] && items[index]!.streamId !== streamId ? items.map((it, i) => (i === index ? { ...it, streamId } : it)) : items))
   },
-  /** The audio switch of one entry (ADR-0018). */
-  setItemAudio(playlistId: string, index: number, on: boolean) {
-    editItems(playlistId, (items) => items.map((it, i) => (i === index && it.audio !== on ? { ...it, audio: on } : it)))
+  /**
+   * Turn one channel of one entry on or off (ADR-0022). `all` is the camera's channel indices: an entry with no list yet plays all of them
+   * (or none, when an old `audio: false` says so). The list may become empty, which is silent. The old `audio` flag is not written again.
+   */
+  toggleItemChannel(playlistId: string, index: number, channel: number, all: number[]) {
+    editItems(playlistId, (items) =>
+      items.map((it, i) => {
+        if (i !== index) return it
+        const now = channelsPlayed(it, all)
+        const next = now.includes(channel) ? now.filter((c) => c !== channel) : [...now, channel].sort((a, b) => a - b)
+        const { audio: _old, ...rest } = it
+        return { ...rest, audioChannels: next }
+      }),
+    )
   },
   /** The audio switch of a clip, used when it is played on its own (ADR-0018): shows at once, then the API is told. */
   setClipAudio(clipId: string, on: boolean) {

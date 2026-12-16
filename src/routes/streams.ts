@@ -11,6 +11,7 @@ const streamSchema = z.object({
   tags: z.record(z.string()),
   format: z.string(),
   hasAudio: z.boolean(),
+  channels: z.array(z.object({ index: z.number().int().nonnegative(), label: z.string() })),
   startedAt: z.number(),
   endedAt: z.number().nullable(),
   lagMs: z.number(),

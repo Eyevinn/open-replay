@@ -22,6 +22,15 @@ export const effectiveSpeed = (item: { speed?: number } | undefined, clip: { spe
   return s > 0 ? s : 1
 }
 
+type Entry = Pick<Playlist['items'][number], 'audio' | 'audioChannels'>
+
+/** Whether the entry is silent as it stands: an empty list, or (no list) an old `audio: false` (ADR-0022). */
+export const playsNone = (item: Entry): boolean => (item.audioChannels ? item.audioChannels.length === 0 : item.audio === false)
+
+/** The channels an entry plays, out of the camera's `all`: its list, else none for an old `audio: false`, else all (ADR-0022). Indices the camera does not have are not listed. */
+export const channelsPlayed = (item: Entry, all: readonly number[]): number[] =>
+  item.audioChannels ? item.audioChannels.filter((c) => all.includes(c)) : item.audio === false ? [] : [...all]
+
 /** One entry's length in ms of wall clock: the clip's length at the effective speed (`entry.speed ?? clip.speed`). An unknown clip counts 0. */
 export const entryMs = (item: Pick<Playlist['items'][number], 'clipId' | 'speed'>, clips: readonly Clip[]): number => {
   const clip = clipOf(clips, item.clipId)

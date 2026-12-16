@@ -33,7 +33,7 @@ describe('the library on the API', () => {
     expect(lib.clips[0]!.speed).toBe(1) // the API's own default, 100 %
     expect(lib.clips[0]).not.toHaveProperty('starred')
     expect(lib.clips[0]).not.toHaveProperty('tag')
-    expect(lib.playlists[0]).toEqual({ id: 'playlist:1', name: 'Highlights', items: [{ clipId: 'clip:1', speed: 0.5, audio: true }], autoPlay: true, endAction: 'loop' })
+    expect(lib.playlists[0]).toEqual({ id: 'playlist:1', name: 'Highlights', items: [{ clipId: 'clip:1', speed: 0.5 }], autoPlay: true, endAction: 'loop' })
   })
 
   it('reads when the server stored a clip (createdAt), which orders clips with the same In, and never sends it back', async () => {
@@ -128,12 +128,13 @@ describe('the library on the API', () => {
     stubFetch({
       '/marks': [],
       '/clips': [],
-      '/playlists': [{ id: 'playlist:2', name: 'P', groupId: 'g1', items: [{ clipId: 'clip:1', streamId: 'cam-2', speed: 1, audio: false }, { clipId: 'clip:2' }] }],
+      '/playlists': [{ id: 'playlist:2', name: 'P', groupId: 'g1', items: [{ clipId: 'clip:1', streamId: 'cam-2', speed: 1, audio: false }, { clipId: 'clip:2' }, { clipId: 'clip:3', audioChannels: [0, 2] }] }],
     })
     const [p] = (await libraryApi.load()).playlists
     expect(p!.items).toEqual([
       { clipId: 'clip:1', streamId: 'cam-2', speed: 1, audio: false },
-      { clipId: 'clip:2', audio: true },
+      { clipId: 'clip:2' }, // no `audio: true` is made up (ADR-0022)
+      { clipId: 'clip:3', audioChannels: [0, 2] },
     ])
   })
 

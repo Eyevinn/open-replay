@@ -58,6 +58,19 @@ describe('playlist runner against the mock Strom', () => {
     expect(runner.status().error).toBeUndefined();
   });
 
+  it('sends each entry\'s channels with the audio command as it starts, and no list for an entry that has none (ADR-0022)', async () => {
+    const listed = [{ ...items[0]!, audioChannels: [0, 2] }, { ...items[1]!, audio: false, audioChannels: [] }, items[2]!];
+    const runner = new PlaylistRunner(link(), listed, { pollMs: 0 });
+    await runner.start();
+    await until(() => runner.status().state === 'finished');
+    await until(() => mock.audioCommands.length === 3);
+    expect(mock.audioCommands).toEqual([
+      { cmd: 'audio', on: true, audio_tracks: [0, 2] },
+      { cmd: 'audio', on: false, audio_tracks: [] },
+      { cmd: 'audio', on: true },
+    ]);
+  });
+
   it('sends each item with its own source, range and speed, and holds the last frame', async () => {
     const runner = new PlaylistRunner(link(), items, { pollMs: 0 });
     await runner.start();

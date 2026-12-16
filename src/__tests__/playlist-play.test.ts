@@ -35,7 +35,7 @@ function fakeDb(): Db {
   return { server: { db: { get: async () => ({}) } }, docs } as unknown as Db;
 }
 
-const sec = (s: number) => (BigInt(s) * 1_000_000_000n).toString();
+const sec = (s: number) => (BigInt(Math.round(s * 1000)) * 1_000_000n).toString();
 const T0 = 1_800_000_000;
 const until = async (check: () => Promise<boolean>, ms = 3000) => {
   const end = Date.now() + ms;
@@ -54,7 +54,7 @@ const post = async (path: string, payload: object): Promise<Reply> => (await app
 
 let mockUrl = '';
 
-async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (path: string) => Promise<unknown>, timeScale = 0.02) {
+async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (path: string) => Promise<unknown>, timeScale = 0.02, liveEdge = { liveEdgeWaitMs: 10_000, liveEdgePollMs: 500 }) {
   mock = new MockStrom({ timeScale, ...(features ? { features } : {}) });
   mock.addGroup('f1', 'studio-g1');
   if (withClipPlayer) {
@@ -63,7 +63,7 @@ async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (pa
   mockUrl = await mock.listen();
   const strom = new StromClient({ url: mockUrl, key: undefined });
   db = fakeDb();
-  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}`, ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
+  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent', ...liveEdge }, db, { strom, tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}`, ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
 }
 
 async function library(autoPlay = true) {
@@ -744,8 +744,9 @@ describe('the PRV screen is the other group of the one flow (ADR-0019)', () => {
 });
 
 /** A fake store: each stream holds [from, to] seconds after T0. A stream not listed answers 404; `broken` ones throw `err`. */
-function fakeTams(streams: Record<string, [number, number]>, opts: { broken?: Record<string, Error>; empty?: string[] } = {}) {
+function fakeTams(streams: Record<string, [number, number]>, opts: { broken?: Record<string, Error>; empty?: string[]; grow?: Record<string, number> } = {}) {
   const reads: string[] = [];
+  const endReads: Record<string, number> = {};
   const get = async (path: string): Promise<unknown> => {
     reads.push(path);
     const m = /^\/flows\/([^/?]+)(\/segments)?/.exec(path)!;
@@ -756,9 +757,13 @@ function fakeTams(streams: Record<string, [number, number]>, opts: { broken?: Re
     if (!range) throw new TamsHttpError(404, path);
     if (!m[2]) return { id, label: `Camera ${id}` };
     if (opts.empty?.includes(id)) return [];
-    const [from, to] = range;
+    const [from, base] = range;
+    // `grow`: the stream's end moves this many seconds on each read of it.
+    const to = base + (opts.grow?.[id] ?? 0) * (endReads[id] ?? 0);
+    if (path.includes('reverse_order')) endReads[id] = (endReads[id] ?? 0) + 1;
     const at = path.includes('reverse_order') ? [T0 + to - 1, T0 + to] : [T0 + from, T0 + from + 1];
-    return [{ timerange: `[${at[0]}:0_${at[1]}:0)` }];
+    const ts = (v: number) => `${Math.floor(v)}:${Math.round((v - Math.floor(v)) * 1e9)}`;
+    return [{ timerange: `[${ts(at[0]!)}_${ts(at[1]!)})` }];
   };
   return { get, reads };
 }
@@ -794,7 +799,7 @@ describe('checking the stream and range before cueing', () => {
     const tams = fakeTams({ 'cam-1': [0, 100] });
     await setup(true, undefined, tams.get);
     const early = await mkClip('Early', 'cam-1', -5, 4);
-    const late = await mkClip('Late', 'cam-1', 98, 4);
+    const late = await mkClip('Late', 'cam-1', 98, 14);
     const ok = await mkClip('Fine', 'cam-1', 96, 4);
     for (const bad of [early, late]) {
       const pl = await put({ playlistId: await mkPlaylist([{ clipId: ok }, { clipId: bad }]) });
@@ -845,6 +850,61 @@ describe('checking the stream and range before cueing', () => {
     await setup(true, undefined, fakeTams({ 'cam-1': [0, 1] }, { broken: { 'cam-1': new TamsHttpError(503, '/flows/cam-1') } }).get);
     const b = await mkClip('Goal', 'cam-1', 0, 4);
     expect((await clipPut({ clipId: b })).statusCode).toBe(200);
+  });
+});
+
+describe('a clip at the live edge', () => {
+  const fast = { liveEdgeWaitMs: 400, liveEdgePollMs: 20 };
+
+  it('waits for footage still being written, then plays', async () => {
+    // The end starts at 100 s and moves 0.1 s per read; the clip ends at 100.2 s.
+    const tams = fakeTams({ 'cam-1': [0, 100] }, { grow: { 'cam-1': 0.1 } });
+    await setup(true, undefined, tams.get, 0.02, fast);
+    const clip = await mkClip('Fresh', 'cam-1', 99, 1.2);
+    const res = await clipPut({ clipId: clip });
+    expect(res.statusCode).toBe(200);
+    expect(cmds().length).toBeGreaterThan(0);
+  });
+
+  it('refuses at once a clip whose out point is more than the wait past the end', async () => {
+    const tams = fakeTams({ 'cam-1': [0, 100] }, { grow: { 'cam-1': 1 } });
+    await setup(true, undefined, tams.get, 0.02, { liveEdgeWaitMs: 10_000, liveEdgePollMs: 500 });
+    const clip = await mkClip('Far', 'cam-1', 98, 20);
+    const t0 = Date.now();
+    const res = await clipPut({ clipId: clip });
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/outside what source/);
+    expect(tams.reads.filter((p) => p.includes('reverse_order'))).toHaveLength(1);
+    expect(mock.commands).toEqual([]);
+  });
+
+  it('refuses at once a clip whose in point is before the start, even with its out point just past the end', async () => {
+    const tams = fakeTams({ 'cam-1': [0, 100] }, { grow: { 'cam-1': 1 } });
+    await setup(true, undefined, tams.get, 0.02, { liveEdgeWaitMs: 10_000, liveEdgePollMs: 500 });
+    const clip = await mkClip('Old', 'cam-1', -2, 104);
+    const t0 = Date.now();
+    const res = await clipPut({ clipId: clip });
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/outside what source/);
+    expect(mock.commands).toEqual([]);
+  });
+
+  it('refuses after the wait, with the same message, when the end does not move; on both PUTs', async () => {
+    const tams = fakeTams({ 'cam-1': [0, 100] });
+    await setup(true, undefined, tams.get, 0.02, fast);
+    const ok = await mkClip('Fine', 'cam-1', 96, 4);
+    const late = await mkClip('Late', 'cam-1', 99, 1.2);
+    const t0 = Date.now();
+    const one = await clipPut({ clipId: late });
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(350);
+    expect(one.statusCode).toBe(409);
+    expect(one.json().error).toMatch(/Clip "Late" cannot play: its range is outside what source "Camera cam-1" \(cam-1\) holds/);
+    const pl = await put({ playlistId: await mkPlaylist([{ clipId: ok }, { clipId: late }]) });
+    expect(pl.statusCode).toBe(409);
+    expect(pl.json().error).toMatch(/outside what source/);
+    expect(mock.commands).toEqual([]);
   });
 });
 

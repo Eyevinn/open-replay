@@ -45,7 +45,7 @@ function keyHook(expected: string): onRequestAsyncHookHandler {
   };
 }
 
-export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' | 'logLevel'> & Partial<Pick<Config, 'gpuPool' | 'gpuClass'>> & { studioDir?: string }, db: Db, services: Services = {}): Promise<FastifyInstance> {
+export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' | 'logLevel'> & Partial<Pick<Config, 'gpuPool' | 'gpuClass'>> & { studioDir?: string; liveEdgeWaitMs?: number; liveEdgePollMs?: number }, db: Db, services: Services = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: config.logLevel } });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
@@ -91,7 +91,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     await v1.register(playbackRoutes, { services, db });
     await v1.register(meterRoutes, { services });
     await v1.register(usageRoutes, { db, gpu, meter: services.gpuMeter });
-    await v1.register(playlistPlayRoutes, { db, services, connections, runs });
+    await v1.register(playlistPlayRoutes, { db, services, connections, runs, ...(config.liveEdgeWaitMs !== undefined ? { liveEdgeWaitMs: config.liveEdgeWaitMs } : {}), ...(config.liveEdgePollMs !== undefined ? { liveEdgePollMs: config.liveEdgePollMs } : {}) });
     await v1.register(playlistExportRoutes, { db, services, connections });
     // Strom for the browser: the operator screen's WebSocket and WHEP video go through here, so the key stays on this side.
     if (services.strom) {

@@ -27,7 +27,8 @@
 .rp .a-pl .prow .trks .ck{width:26px;height:26px;padding:0;border:none;border-radius:0;background:none;color:var(--faint);font:600 12px var(--mono);display:grid;place-items:center}
 .rp .a-pl .prow .trks .ck+.ck{border-left:1px solid var(--line2)}
 .rp .a-pl .prow .trks .ck.on{background:var(--teal);color:var(--tealText)}
-.rp .a-pl .prow .trks .ck:hover:not(.on){color:var(--text)}
+.rp .a-pl .prow .trks .ck:hover:not(.on):not(:disabled){color:var(--text)}
+.rp .a-pl .prow .trks .ck:disabled{cursor:not-allowed;opacity:.4}
 .rp .a-pl .grip{cursor:grab;color:var(--faint);user-select:none}
 .rp .a-pl .grip .ic{width:16px;height:16px}
 .rp .a-pl .prow .more{background:none;border:none;color:var(--dim);border-radius:6px;padding:4px 6px;transition:background .12s,color .12s}

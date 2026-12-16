@@ -188,7 +188,7 @@ export class PlaylistExports {
     if (!started.ok) throw new Error(`Strom would not start the export (${started.status}).`);
     await waitPlaying(strom, flowId, this.opts.timing ?? START_TIMING);
     const runner = new PlaylistRunner(new StromReplayLink(strom, flowId, exportGroupOf(jobId)), req.items, {
-      endAction: 'freeze', autoPlay: true, debug: this.opts.debug,
+      endAction: 'freeze', autoPlay: true, debug: this.opts.debug, warn: (m) => this.warn(m),
       onChange: (s) => {
         if (e.job.state === 'failed' || e.job.state === 'finished') return;
         if (s.state === 'finished') void this.finish(e).catch((err: unknown) => this.fail(e, err));

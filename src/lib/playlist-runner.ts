@@ -57,7 +57,7 @@ export interface ReplayLink {
   /** Add an item behind the current one. */
   queue(item: QueueItem): Promise<void>;
   /** Audio on or off (ADR-0018), with the channels to play (ADR-0022; left out: all). Optional: a player with no audio command is simply not told. */
-  setAudio?(on: boolean, channels?: number[]): Promise<void>;
+  setAudio?(on: boolean, channels?: number[]): Promise<'on-off' | void>;
   /** Empty the queue behind the current item. The item playing goes on to its out point and its end action. */
   clearQueue(): Promise<void>;
   /** Hold the cursor where it is. Keeps the cue and the queue. */
@@ -131,6 +131,8 @@ export interface RunnerStatus {
 export interface RunnerOptions {
   /** Where debug lines go (an ignored `source_failed`). Nowhere when absent. */
   debug?: (message: string) => void;
+  /** Where a warning goes (an audio command Strom refused). Falls back to `debug`, and nowhere when both are absent. */
+  warn?: (message: string) => void;
   /** Items kept queued behind the one playing. */
   ahead?: number;
   /** How often to read the state to catch an event that did not arrive, in ms. 0 turns it off. */
@@ -578,6 +580,10 @@ export class PlaylistRunner {
     }
   }
 
+  private warn(message: string): void {
+    try { (this.opts.warn ?? this.opts.debug)?.(message); } catch { /* logging must not stop the playlist */ }
+  }
+
   /**
    * Tell the player the audio of the entry `s` as it starts. Best effort: a Strom that does not know the command yet must not stop the playlist.
    * A queued entry cannot carry it, as that would change the audio of the one still playing, so it is sent as the entry starts. The list as
@@ -590,7 +596,12 @@ export class PlaylistRunner {
     const now = this.items.find((i) => i.entryId === s.entryId);
     const audio = now?.audio ?? s.audio;
     const channels = now ? now.audioChannels : s.audioChannels;
-    await this.link.setAudio?.(audio, channels).catch(() => undefined);
+    try {
+      const sent = await this.link.setAudio?.(audio, channels);
+      if (sent === 'on-off') this.warn(`Strom does not take audio channels: entry ${s.entryId} sent as audio ${audio ? 'on' : 'off'} only (the first track plays when on).`);
+    } catch (err) {
+      this.warn(`The audio of entry ${s.entryId} was not set: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /** `ref` started: it is the entry playing now, and what was queued before it is behind us. */

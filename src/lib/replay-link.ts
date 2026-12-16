@@ -2,6 +2,13 @@ import WebSocket from 'ws';
 import type { ClipPlayerState, EndAction, LinkEvent, QueueItem, ReplayLink } from './playlist-runner.js';
 import { replayAudioCommand, type StromClient } from './strom.js';
 
+/** Strom answered a replay command with an error status. */
+class StromRefusal extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 /**
  * A clip player of a Strom flow, over Strom's replay API: commands and state by REST, events by the group's WebSocket.
  *
@@ -27,7 +34,7 @@ export class StromReplayLink implements ReplayLink {
     if (!r.ok) {
       const detail = typeof r.body['message'] === 'string' ? r.body['message'] : typeof r.body['error'] === 'string' ? r.body['error'] : `status ${r.status}`;
       const hint = (cmd['cmd'] === 'cue' || cmd['cmd'] === 'cue_next') && 'source' in cmd && r.status === 400 ? ' (this Strom may not take a source in a cue yet)' : '';
-      throw new Error(`Strom refused ${String(cmd['cmd'])} on ${this.group}: ${detail}${hint}`);
+      throw new StromRefusal(`Strom refused ${String(cmd['cmd'])} on ${this.group}: ${detail}${hint}`, r.status);
     }
   }
 
@@ -46,8 +53,16 @@ export class StromReplayLink implements ReplayLink {
   }
 
   /** Audio on or off for what the player plays next and from now on (ADR-0018). `channels` (ADR-0022) picks the camera's channels, sent as `audio_tracks`; left out, the player plays all of them. The JSON is `replayAudioCommand` in strom.ts. */
-  setAudio(on: boolean, channels?: number[]): Promise<void> {
-    return this.command(replayAudioCommand(on, channels));
+  async setAudio(on: boolean, channels?: number[]): Promise<'on-off' | void> {
+    try {
+      await this.command(replayAudioCommand(on, channels));
+    } catch (err) {
+      if (!channels || !(err instanceof StromRefusal) || err.status !== 400) throw err;
+      // A Strom without channel selection refuses the whole command for the unknown `audio_tracks`, `on` too. Send the on/off alone:
+      // an empty list is silent, any other list is heard (its first track). Not remembered: each command finds out for itself.
+      await this.command(replayAudioCommand(channels.length > 0));
+      return 'on-off';
+    }
   }
 
   /** `end_action` and `client_ref` change the cue's end without moving it (Strom's REPLAY_API.md: `play` keeps the cue and the cursor). Never `until`, which sets a new cue. */

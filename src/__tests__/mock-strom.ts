@@ -64,6 +64,8 @@ export interface MockOptions {
   switcherProperties?: string[];
   /** Answer the start of a flow with a 500 and Strom's `{ error, details }` body (a body of any other shape is sent as is). */
   failStart?: { error?: string; details?: string } | string;
+  /** Act like a Strom without channel selection: an `audio` command with any field besides `cmd` and `on` is refused with a 400 `invalid`, as Strom's replay commands reject unknown fields. */
+  refuseAudioTracks?: boolean;
 }
 
 const MS = 1_000_000n;
@@ -79,6 +81,9 @@ export class MockStrom {
   readonly commands: Record<string, unknown>[] = [];
   /** The `audio` commands, in order. */
   readonly audioCommands: Record<string, unknown>[] = [];
+  /** The `audio` commands that were accepted, in order (`audioCommands` also holds the refused ones). */
+  readonly audioAccepted: Record<string, unknown>[] = [];
+  private readonly refuseAudioTracks: boolean;
   /** `item_started` and `ended` as they happened, in order, whether or not they were sent. */
   readonly happened: string[] = [];
   /** The cuts of the one switcher `sw` it saw, as `program <input>` or `preview <input>`, in order (one entry per property, so a Take is two). */
@@ -150,6 +155,7 @@ export class MockStrom {
 
   constructor(opts: MockOptions = {}) {
     this.failStart = opts.failStart;
+    this.refuseAudioTracks = opts.refuseAudioTracks === true;
     this.timeScale = opts.timeScale ?? 0.02;
     this.dropEvents = opts.dropEvents ?? false;
     this.features = opts.features ?? ['source_switch', 'cue_next'];
@@ -480,7 +486,13 @@ export class MockStrom {
         g.current = null;
         return null;
       case 'audio': // ADR-0018, not final: recorded in `commands`, nothing else is simulated
-        return typeof cmd['on'] === 'boolean' ? null : { status: 400, error: 'invalid', message: 'on is required' };
+        if (this.refuseAudioTracks) {
+          const extra = Object.keys(cmd).find((k) => k !== 'cmd' && k !== 'on');
+          if (extra) return { status: 400, error: 'invalid', message: `unknown field \`${extra}\`` };
+        }
+        if (typeof cmd['on'] !== 'boolean') return { status: 400, error: 'invalid', message: 'on is required' };
+        this.audioAccepted.push(cmd);
+        return null;
       case 'follow': // the cameras group takes the clip group's playhead (recorded: nothing else is simulated)
       case 'unfollow':
         return null;

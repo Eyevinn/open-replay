@@ -53,9 +53,11 @@ type Reply = { statusCode: number; json: () => Record<string, any> };
 const post = async (path: string, payload: object): Promise<Reply> => (await app.inject({ method: 'POST', url: `/api/v1${path}`, payload })) as unknown as Reply;
 
 let mockUrl = '';
+/** Set by a test before `setup`: the mock acts like a Strom without channel selection. */
+let refuseAudioTracks = false;
 
 async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (path: string) => Promise<unknown>, timeScale = 0.02, liveEdge = { liveEdgeWaitMs: 10_000, liveEdgePollMs: 500 }) {
-  mock = new MockStrom({ timeScale, ...(features ? { features } : {}) });
+  mock = new MockStrom({ timeScale, refuseAudioTracks, ...(features ? { features } : {}) });
   mock.addGroup('f1', 'studio-g1');
   if (withClipPlayer) {
     mock.addGroup('f1', 'studio-g1-a');
@@ -113,6 +115,22 @@ describe('playing a playlist', () => {
     await until(async () => (await app.inject(url(''))).json().state === 'finished');
     await until(async () => mock.audioCommands.length === 3);
     expect(mock.audioCommands.map((c) => c['on'])).toEqual([false, true, false]);
+  });
+
+  it('plays an entry\'s on/off alone on a Strom that refuses audio_tracks, and the next entry\'s audio comes back after a clip with audio off (#186)', async () => {
+    await app.close();
+    await mock.close();
+    refuseAudioTracks = true;
+    try { await setup(true); } finally { refuseAudioTracks = false; }
+    const { a, b } = await library();
+    await app.inject({ method: 'PATCH', url: `/api/v1/clips/${b}`, payload: { audio: false } });
+    await app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip', payload: { clipId: b } });
+    expect(mock.audioAccepted.at(-1)).toEqual({ cmd: 'audio', on: false });
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'Chan', autoPlay: true, items: [{ clipId: a, audioChannels: [0, 2] }, { clipId: a, audioChannels: [] }] })).json().id;
+    await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: pl } });
+    await until(async () => mock.audioAccepted.length === 3);
+    expect(mock.audioAccepted.slice(1)).toEqual([{ cmd: 'audio', on: true }, { cmd: 'audio', on: false }]);
+    await until(async () => (await app.inject(url(''))).json().state === 'finished');
   });
 
   it('adds secondsAfter to the last entry\'s out only, 0 by default, and refuses more than 10', async () => {

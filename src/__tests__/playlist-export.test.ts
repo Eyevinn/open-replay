@@ -52,9 +52,11 @@ type Reply = { statusCode: number; json: () => Record<string, any> };
 const post = async (path: string, payload: object): Promise<Reply> => (await app.inject({ method: 'POST', url: `/api/v1${path}`, payload })) as unknown as Reply;
 
 let mockUrl = '';
+/** Set by a test before `setup`: the mock acts like a Strom without channel selection. */
+let refuseAudioTracks = false;
 
 async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (path: string) => Promise<unknown>, timeScale = 0.02) {
-  mock = new MockStrom({ timeScale, ...(features ? { features } : {}) });
+  mock = new MockStrom({ timeScale, refuseAudioTracks, ...(features ? { features } : {}) });
   mock.addGroup('f1', 'studio-g1');
   if (withClipPlayer) {
     mock.addGroup('f1', 'studio-g1-a');
@@ -132,6 +134,18 @@ describe('exporting a playlist as an MP4', () => {
       { cmd: 'audio', on: false, audio_tracks: [] },
       { cmd: 'audio', on: true, audio_tracks: [3] },
     ]);
+  });
+
+  it('exports with each entry\'s on/off alone on a Strom that refuses audio_tracks (#186)', async () => {
+    await app.close();
+    await mock.close();
+    refuseAudioTracks = true;
+    try { await setup(false); } finally { refuseAudioTracks = false; }
+    const { a, b } = await library();
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'Channels', autoPlay: true, items: [{ clipId: a, audioChannels: [0, 2] }, { clipId: b, audioChannels: [] }] })).json().id;
+    const job = (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(pl)}/export`) })).json();
+    await finished(job.jobId);
+    expect(mock.audioAccepted).toEqual([{ cmd: 'audio', on: true }, { cmd: 'audio', on: false }]);
   });
 
   it('refuses a playlist that plays for more than 10 minutes, counting each entry at its speed', async () => {

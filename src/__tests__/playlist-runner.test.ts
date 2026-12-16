@@ -35,6 +35,39 @@ afterEach(async () => {
   await mock?.close();
 });
 
+describe('playlist runner on a Strom without channel selection (#186)', () => {
+  beforeEach(() => setup({ refuseAudioTracks: true }));
+
+  it('sends the entry\'s on/off alone: an empty list is silent, any other list is heard, and a warning says so', async () => {
+    const warnings: string[] = [];
+    const listed = [{ ...items[0]!, audioChannels: [0, 2] }, { ...items[1]!, audio: false, audioChannels: [] }, items[2]!];
+    const runner = new PlaylistRunner(link(), listed, { pollMs: 0, warn: (m) => warnings.push(m) });
+    await runner.start();
+    await until(() => runner.status().state === 'finished');
+    await until(() => mock.audioAccepted.length === 3);
+    expect(mock.audioAccepted).toEqual([{ cmd: 'audio', on: true }, { cmd: 'audio', on: false }, { cmd: 'audio', on: true }]);
+    expect(warnings.filter((w) => w.includes('does not take audio channels'))).toHaveLength(2); // the entry with no list is sent as it is
+  });
+
+  it('ends on audio on after a single clip with audio off, when the playlist entry has audio on', async () => {
+    await link().setAudio!(false);
+    const runner = new PlaylistRunner(link(), [{ ...items[0]!, audioChannels: [1] }], { pollMs: 0 });
+    await runner.start();
+    await until(() => runner.status().state === 'finished');
+    expect(mock.audioAccepted.at(-1)).toEqual({ cmd: 'audio', on: true });
+  });
+
+  it('keeps playing and warns when the on/off fallback is refused too', async () => {
+    const warnings: string[] = [];
+    const l = link();
+    const wrapped = Object.assign(Object.create(l), { setAudio: () => Promise.reject(new Error('Strom refused audio on both')) });
+    const runner = new PlaylistRunner(wrapped as ReplayLink, [{ ...items[0]!, audioChannels: [0] }], { pollMs: 0, warn: (m) => warnings.push(m) });
+    await runner.start();
+    await until(() => runner.status().state === 'finished');
+    expect(warnings).toHaveLength(1);
+  });
+});
+
 describe('playlist runner against the mock Strom', () => {
   beforeEach(() => setup());
 
@@ -94,6 +127,16 @@ describe('playlist runner against the mock Strom', () => {
     const again = new PlaylistRunner(wrapped as ReplayLink, items, { pollMs: 0 });
     await again.start();
     await until(() => again.status().state === 'finished');
+  });
+
+  it('logs a refused audio command and keeps playing (#186)', async () => {
+    const warnings: string[] = [];
+    const wrapped = Object.assign(Object.create(link()), { setAudio: () => Promise.reject(new Error('Strom refused audio')) });
+    const runner = new PlaylistRunner(wrapped as ReplayLink, items, { pollMs: 0, warn: (m) => warnings.push(m) });
+    await runner.start();
+    await until(() => runner.status().state === 'finished');
+    expect(warnings).toHaveLength(3);
+    expect(warnings[0]).toContain('Strom refused audio');
   });
 
   it('gives the last item the playlist\'s end action and no other', async () => {

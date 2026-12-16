@@ -45,6 +45,11 @@ const statusSchema = z.object({
 });
 type Status = z.infer<typeof statusSchema>;
 
+/** How long a clip at the live edge waits for its footage, and how far past the stream's end its out point may be to wait at all. */
+const LIVE_EDGE_WAIT_MS = 10_000;
+/** How often the stream's extent is read again while waiting. */
+const LIVE_EDGE_POLL_MS = 500;
+
 /** 0 to 10 s added after an out point. */
 const secondsAfter = z.number().min(0).max(10).default(0);
 
@@ -57,7 +62,7 @@ type Found = { flow: StromFlow; flowId: string; group: string; input: number; ro
  * that holds the role now. A runner belongs to the physical group: after a Take it keeps running there, and the screen it is on is the other one.
  * The runners live in memory: a restart of this API forgets them, and the player keeps playing what it has queued.
  */
-export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections; runs?: RunningPlaylists }) {
+export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections; runs?: RunningPlaylists; liveEdgeWaitMs?: number; liveEdgePollMs?: number }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<Doc>;
   const { strom } = opts.services;
@@ -70,6 +75,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   const error = z.object({ error: z.string() });
   // The API's one set of runs (server.ts passes it), shared with the library routes and with the routes that stop or start a replay.
   const runs = opts.runs ?? runnersOf(opts.services);
+  const liveEdgeWaitMs = opts.liveEdgeWaitMs ?? LIVE_EDGE_WAIT_MS;
+  const liveEdgePollMs = opts.liveEdgePollMs ?? LIVE_EDGE_POLL_MS;
   const keyOf = (groupId: string, player: string) => `${groupId}/${player}`;
   const notConfigured = 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to play playlists and clips.';
 
@@ -115,23 +122,64 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
    * Before anything is cued: every playable item's stream must exist and hold the clip's own range (`outT` without
    * `secondsAfter`). Returns the reason to refuse, or `null`. A stream that cannot be read (token, network, 5xx)
    * skips the check for its items: the route goes on as it did before the check.
+   *
+   * A clip made at the live edge can end a few seconds after what the store holds yet, because recording lags the
+   * camera. When its in point is inside the stream and its out point is at most `liveEdgeWaitMs` past the end, the
+   * extent is read again every `liveEdgePollMs` until the footage is there or `liveEdgeWaitMs` has passed. Any other
+   * clip outside the range (in point before the start, out point further past the end, no stream) is refused at once.
    */
   const refusalFor = async (client: TamsClient, playable: { name: string; streamId: string; inT: string; outT: string }[]): Promise<string | null> => {
+    type Extent = { start: bigint; end: bigint } | null | 'unknown';
+    const readExtents = async (ids: string[]) =>
+      new Map<string, Extent>(await Promise.all(ids.map(async (id) => [id, await streamExtentNs(client, id).catch(() => 'unknown' as const)] as const)));
     const ids = [...new Set(playable.map((p) => p.streamId))];
-    const extents = new Map<string, { start: bigint; end: bigint } | null | 'unknown'>(
-      await Promise.all(ids.map(async (id) => [id, await streamExtentNs(client, id).catch(() => 'unknown' as const)] as const)),
-    );
-    for (const p of playable) {
-      const ext = extents.get(p.streamId);
-      if (ext === 'unknown' || ext === undefined) continue;
-      const label = async () => { const l = await streamLabel(client, p.streamId); return l ? `"${l}" (${p.streamId})` : p.streamId; };
-      if (ext === null) return `Clip "${p.name}" cannot play: its source ${await label()} no longer exists or has no footage.`;
-      if (BigInt(p.inT) < ext.start || BigInt(p.outT) > ext.end) {
-        const iso = (ns: bigint) => new Date(Number(ns / 1_000_000n)).toISOString();
-        return `Clip "${p.name}" cannot play: its range is outside what source ${await label()} holds (${iso(ext.start)} to ${iso(ext.end)}).`;
+    const waitNs = BigInt(liveEdgeWaitMs) * 1_000_000n;
+    /** `ok`, `wait` (out point just past the end) or `refuse`, for one item against the extents read. */
+    const verdict = (p: (typeof playable)[number], ext: Extent | undefined): 'ok' | 'wait' | 'refuse' => {
+      if (ext === 'unknown' || ext === undefined) return 'ok';
+      if (ext === null || BigInt(p.inT) < ext.start) return 'refuse';
+      const outT = BigInt(p.outT);
+      if (outT <= ext.end) return 'ok';
+      return outT - ext.end <= waitNs ? 'wait' : 'refuse';
+    };
+    const message = async (p: (typeof playable)[number], ext: Extent | undefined): Promise<string> => {
+      const l = await streamLabel(client, p.streamId);
+      const label = l ? `"${l}" (${p.streamId})` : p.streamId;
+      if (ext === null) return `Clip "${p.name}" cannot play: its source ${label} no longer exists or has no footage.`;
+      const { start, end } = ext as { start: bigint; end: bigint };
+      const iso = (ns: bigint) => new Date(Number(ns / 1_000_000n)).toISOString();
+      return `Clip "${p.name}" cannot play: its range is outside what source ${label} holds (${iso(start)} to ${iso(end)}).`;
+    };
+    /** The first item that is not fine against `extents` and, if `atOnly`, is refused outright. */
+    const firstBad = (extents: Map<string, Extent>, only?: 'refuse') => {
+      for (const p of playable) {
+        const v = verdict(p, extents.get(p.streamId));
+        if (v === 'refuse' || (v === 'wait' && !only)) return p;
       }
+      return null;
+    };
+
+    let extents = await readExtents(ids);
+    const hard = firstBad(extents, 'refuse');
+    if (hard) return message(hard, extents.get(hard.streamId));
+    if (!firstBad(extents)) return null;
+
+    // Something is just past the end: wait for the store to catch up.
+    const deadline = Date.now() + liveEdgeWaitMs;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, Math.min(liveEdgePollMs, Math.max(0, deadline - Date.now()))));
+      const waiting = ids.filter((id) => playable.some((p) => p.streamId === id && verdict(p, extents.get(id)) === 'wait'));
+      const fresh = await readExtents(waiting);
+      extents = new Map([...extents, ...fresh]);
+      const refused = firstBad(extents, 'refuse');
+      if (refused) return message(refused, extents.get(refused.streamId));
+      if (!firstBad(extents)) return null;
     }
-    return null;
+    // Timed out: read once more so the message shows the range as it is now.
+    const waiting = ids.filter((id) => playable.some((p) => p.streamId === id && verdict(p, extents.get(id)) === 'wait'));
+    extents = new Map([...extents, ...(await readExtents(waiting))]);
+    const bad = firstBad(extents);
+    return bad ? message(bad, extents.get(bad.streamId)) : null;
   };
 
   /** A cut of group `side`'s player, in the replay's queue (with the Take), on the screen that group is on when it runs. */

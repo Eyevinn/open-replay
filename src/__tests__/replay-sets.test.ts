@@ -553,7 +553,8 @@ describe('starting a replay from a set', () => {
     const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
     expect(res.statusCode).toBe(409);
     expect(res.json().report).toMatchObject({ ok: false, cameras: [{ key: 'video_in_0', ok: true }, { key: 'video_in_1', ok: false, reason: 'no_footage' }] });
-    expect(calls).toEqual([]);
+    // Only the cleanup of the export folder at start (ADR-0023) touches Strom: nothing is built.
+    expect(calls.filter((c) => !c.path.startsWith('/api/media'))).toEqual([]);
   });
 
   describe('a Strom that refuses to start the new flow', () => {

@@ -19,6 +19,9 @@ export const MAX_EXPORT_MS = 10 * 60 * 1000;
 /** Where in Strom's media folder an export is written: one folder per job. */
 export const EXPORT_DIR = 'open-replay-exports';
 
+/** How long a finished export's file is kept when it is not downloaded, in ms (ADR-0023). A completed download deletes it at once. */
+export const EXPORT_KEEP_MS = 15 * 60 * 1000;
+
 export type ExportState = 'starting' | 'running' | 'finished' | 'failed';
 
 export interface ExportJob {
@@ -67,6 +70,10 @@ interface Internal {
   playingSince?: number;
   runner?: PlaylistRunner;
   guard?: ReturnType<typeof setTimeout>;
+  /** Deletes the file when it has been kept for `EXPORT_KEEP_MS`. */
+  expiry?: ReturnType<typeof setTimeout>;
+  /** The file has been deleted (or its deletion was tried): a download is answered "expired". */
+  expired?: boolean;
   /** A failure is being torn down; the state turns `failed` when the flow is gone. */
   failing?: boolean;
 }
@@ -78,6 +85,10 @@ export interface ExportsOptions {
   /** How long past the playing time a run may take before it is failed, in ms (default one minute). */
   graceMs?: number;
   debug?: (message: string) => void;
+  /** Where a cleanup failure is logged. A cleanup never throws. */
+  warn?: (message: string) => void;
+  /** How long a finished file is kept, in ms (default `EXPORT_KEEP_MS`). */
+  keepMs?: number;
 }
 
 const requestMs = 10_000;
@@ -111,15 +122,22 @@ export function buildExportFlow(jobId: string, name: string, firstSource: string
 
 export const exportGroupOf = (jobId: string) => `export-${jobId}`;
 
-/** The export jobs of this process: at most one runs at a time, and the last finished one keeps its file until the next starts. */
+/** The export jobs of this process: at most one runs at a time. A finished file is deleted after its download, or after `EXPORT_KEEP_MS`. */
 export class PlaylistExports {
   private readonly jobs = new Map<string, Internal>();
+  /** Ids of finished jobs whose file is gone and that are no longer in `jobs`, so a download can say "expired" and not "unknown". */
+  private readonly goneIds = new Set<string>();
 
   constructor(private readonly strom: StromClient, private readonly opts: ExportsOptions = {}) {}
 
   get(jobId: string): ExportJob | undefined {
     const e = this.jobs.get(jobId);
     return e ? this.view(e) : undefined;
+  }
+
+  /** True when this job's file has been deleted (after its download or its time), so a download is answered 410. */
+  expired(jobId: string): boolean {
+    return this.goneIds.has(jobId) || this.jobs.get(jobId)?.expired === true;
   }
 
   private active(): Internal | undefined {
@@ -143,10 +161,11 @@ export class PlaylistExports {
       throw new ExportRefused(422, `The playlist plays for ${min(totalMs)}, which is more than an export takes (${min(MAX_EXPORT_MS)}). Untick or shorten entries and try again.`);
     }
     if (this.active()) throw new ExportRefused(409, 'Another export is running. Wait for it to finish, then export again.');
-    // The previous export's file is no longer needed: only the last one is kept.
+    // The previous jobs are forgotten; their files are removed by the cleanup that runs before the flow is built.
     for (const [id, old] of this.jobs) {
       this.jobs.delete(id);
-      if (old.job.file) void this.strom.request(`/api/media/file/${encodePath(old.job.file)}`, { method: 'DELETE', timeoutMs: requestMs }).catch(() => undefined);
+      clearTimeout(old.expiry);
+      if (old.job.file) this.rememberGone(id);
     }
     const jobId = randomUUID().slice(0, 8);
     const e: Internal = { job: { jobId, playlistId: req.playlistId, name: req.name, state: 'starting', totalMs, progress: 0 } };
@@ -158,6 +177,7 @@ export class PlaylistExports {
   private async run(e: Internal, req: ExportRequest, enabled: RunnerItem[]): Promise<void> {
     const { strom } = this;
     const { jobId } = e.job;
+    await this.cleanAll();
     const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference);
     const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: requestMs });
     const flowId = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
@@ -196,6 +216,73 @@ export class PlaylistExports {
     if (!file) throw new Error('Strom wrote no file for the export.');
     e.job.file = file.path;
     e.job.state = 'finished';
+    // Nobody may download it: the file goes after a while anyway. The timer never keeps the process alive.
+    e.expiry = setTimeout(() => void this.removeFile(e), this.opts.keepMs ?? EXPORT_KEEP_MS);
+    e.expiry.unref();
+  }
+
+  private rememberGone(jobId: string): void {
+    this.goneIds.add(jobId);
+    // Bounded: an id is only needed to tell "expired" from "unknown" for a while.
+    if (this.goneIds.size > 100) this.goneIds.delete(this.goneIds.values().next().value as string);
+  }
+
+  private warn(message: string): void {
+    try { (this.opts.warn ?? this.opts.debug)?.(message); } catch { /* logging must not fail a cleanup */ }
+  }
+
+  /** Delete one path in Strom's media folder. Returns whether it is gone (a 404 counts as gone). Never throws. */
+  private async deleteMedia(kind: 'file' | 'directory', path: string): Promise<boolean> {
+    try {
+      const res = await this.strom.request(`/api/media/${kind}/${encodePath(path)}`, { method: 'DELETE', timeoutMs: requestMs });
+      if (res.ok || res.status === 404) return true;
+      this.warn(`Export cleanup: Strom answered ${res.status} deleting the ${kind} ${path}.`);
+    } catch (err) {
+      this.warn(`Export cleanup: deleting the ${kind} ${path} failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return false;
+  }
+
+  /** Delete a job's file, then its folder (Strom removes an empty folder only). The job answers "expired" from here on. Never throws. */
+  private async removeFile(e: Internal): Promise<void> {
+    clearTimeout(e.expiry);
+    e.expiry = undefined;
+    const file = e.job.file;
+    if (!file || e.expired) return;
+    e.expired = true;
+    if (await this.deleteMedia('file', file)) await this.deleteMedia('directory', `${EXPORT_DIR}/${e.job.jobId}`);
+  }
+
+  /** The browser has the whole file: delete it now. Called by the file route when the response has ended in full. */
+  async downloaded(jobId: string): Promise<void> {
+    const e = this.jobs.get(jobId);
+    if (e) await this.removeFile(e);
+  }
+
+  /**
+   * Empty the export folder: the files of every job folder in it, then the folders. Touches nothing outside `open-replay-exports`
+   * and skips the folder of a job that is running. A missing export folder is already clean. Logs failures, never throws.
+   */
+  async cleanAll(): Promise<void> {
+    try {
+      const listed = await this.strom.request(`/api/media?path=${encodeURIComponent(EXPORT_DIR)}`, { timeoutMs: requestMs });
+      if (listed.status === 404) return;
+      if (!listed.ok) return this.warn(`Export cleanup: Strom answered ${listed.status} listing ${EXPORT_DIR}.`);
+      const busy = new Set([...this.jobs.values()].filter((j) => j.job.state === 'starting' || j.job.state === 'running').map((j) => j.job.jobId));
+      for (const d of entriesOf(listed.body).filter((x) => x.is_directory && isPlainName(x.name) && !busy.has(x.name))) {
+        const dir = `${EXPORT_DIR}/${d.name}`;
+        const inner = await this.strom.request(`/api/media?path=${encodeURIComponent(dir)}`, { timeoutMs: requestMs });
+        if (inner.status === 404) continue;
+        if (!inner.ok) { this.warn(`Export cleanup: Strom answered ${inner.status} listing ${dir}.`); continue; }
+        let all = true;
+        for (const f of entriesOf(inner.body).filter((x) => !x.is_directory && isPlainName(x.name))) {
+          if (!(await this.deleteMedia('file', `${dir}/${f.name}`))) all = false;
+        }
+        if (all) await this.deleteMedia('directory', dir);
+      }
+    } catch (err) {
+      this.warn(`Export cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /**
@@ -225,10 +312,16 @@ export class PlaylistExports {
 
   /** Open the finished file in Strom for streaming to the browser. */
   async open(jobId: string): Promise<Response | null> {
-    const file = this.jobs.get(jobId)?.job.file;
-    if (!file) return null;
+    const e = this.jobs.get(jobId);
+    const file = e?.job.file;
+    if (!file || e?.expired) return null;
     return fetch(`${this.strom.url}/api/media/file/${encodePath(file)}`, { headers: this.strom.authHeaders });
   }
 }
 
 const encodePath = (p: string) => p.split('/').map(encodeURIComponent).join('/');
+
+interface MediaEntry { name: string; is_directory: boolean }
+const entriesOf = (body: Record<string, unknown>): MediaEntry[] => (Array.isArray(body['entries']) ? (body['entries'] as MediaEntry[]) : []).filter((x) => typeof x?.name === 'string');
+/** A single path segment: nothing that could leave the export folder. */
+const isPlainName = (n: string) => n !== '' && n !== '.' && n !== '..' && !/[\\/]/.test(n);

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../db/index.js';
 import { StromClient } from '../lib/strom.js';
 import { TamsHttpError, type TamsClient } from '../lib/tams.js';
@@ -75,6 +75,7 @@ async function library(autoPlay = true) {
 }
 
 afterEach(async () => {
+  vi.useRealTimers();
   await mock?.close();
 });
 
@@ -191,5 +192,111 @@ describe('exporting a playlist as an MP4', () => {
     const res = await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(off)}/export`) });
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toMatch(/no enabled clips/);
+  });
+});
+
+describe('export cleanup (ADR-0023)', () => {
+  const startExport = async (playlist: string) => (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(playlist)}/export`) })).json();
+  const mediaKeys = () => [...mock.media.keys()];
+  const dirsLeft = () => [...mock.mediaDirs].filter((d) => d.startsWith('open-replay-exports/'));
+
+  describe('during a run', () => {
+    beforeEach(() => setup(true));
+
+    it('deletes the file and its folder once the download has ended in full, and answers 410 after', async () => {
+      const { playlist } = await library();
+      const job = await startExport(playlist);
+      await finished(job.jobId);
+      expect(mediaKeys()).toHaveLength(1);
+      expect((await app.inject(exp(`/exports/${job.jobId}/file`))).body).toBe('MP4-BYTES');
+      await until(async () => mediaKeys().length === 0);
+      await until(async () => dirsLeft().length === 0);
+      expect(mock.requests).toContain(`DELETE /api/media/directory/open-replay-exports/${job.jobId}`);
+      const again = await app.inject(exp(`/exports/${job.jobId}/file`));
+      expect(again.statusCode).toBe(410);
+      expect(again.json().error).toBe('That export has expired. Export again.');
+      // The job itself is still known, and finished.
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished' });
+    });
+
+    it('keeps the file when the download is aborted', async () => {
+      const { playlist } = await library();
+      const job = await startExport(playlist);
+      await finished(job.jobId);
+      // A file too big to be sent before the client goes away.
+      mock.media.set(mediaKeys()[0]!, Buffer.alloc(64 * 1024 * 1024));
+      await app.listen({ port: 0, host: '127.0.0.1' });
+      const port = (app.server.address() as { port: number }).port;
+      const ac = new AbortController();
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/exports/${job.jobId}/file`, { signal: ac.signal });
+      expect(res.status).toBe(200);
+      await res.body!.getReader().read();
+      ac.abort();
+      await new Promise((r) => setTimeout(r, 100));
+      expect(mediaKeys()).toHaveLength(1);
+      expect((await app.inject(exp(`/exports/${job.jobId}/file`))).statusCode).toBe(200);
+    });
+
+    it('deletes the file 15 minutes after the export finished', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+      const { playlist } = await library();
+      const job = await startExport(playlist);
+      await finished(job.jobId);
+      await vi.advanceTimersByTimeAsync(15 * 60 * 1000 - 1000);
+      expect(mediaKeys()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      await until(async () => mediaKeys().length === 0);
+      expect(dirsLeft()).toEqual([]);
+      expect((await app.inject(exp(`/exports/${job.jobId}/file`))).statusCode).toBe(410);
+    });
+
+    it('answers 404 for a job it never had', async () => {
+      expect((await app.inject(exp('/exports/nope/file'))).statusCode).toBe(404);
+    });
+
+    it('clears old job folders before an export and leaves other folders alone', async () => {
+      mock.putMedia('open-replay-exports/old1/export_1.mp4');
+      mock.putMedia('open-replay-exports/old2/export_2.mp4');
+      mock.putMedia('recordings/keep.mp4');
+      mock.putMedia('open-replay-exports/loose.txt');
+      const { playlist } = await library();
+      const job = await startExport(playlist);
+      await finished(job.jobId);
+      expect(mediaKeys().sort()).toEqual([`open-replay-exports/${job.jobId}/export_20261215_120000_00000.mp4`, 'open-replay-exports/loose.txt', 'recordings/keep.mp4'].sort());
+      expect(dirsLeft()).toEqual([`open-replay-exports/${job.jobId}`]);
+      expect(mock.mediaDirs.has('recordings')).toBe(true);
+    });
+
+    it('still exports when the cleanup fails', async () => {
+      mock.putMedia('open-replay-exports/old1/export_1.mp4');
+      mock.failDelete.add('open-replay-exports/old1/export_1.mp4');
+      const { playlist } = await library();
+      const job = await startExport(playlist);
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished' });
+      // The folder is not deleted while its file is still in it.
+      expect(mock.requests).not.toContain('DELETE /api/media/directory/open-replay-exports/old1');
+    });
+
+    it('treats a missing export folder as already clean', async () => {
+      expect(mock.mediaDirs.size).toBe(0);
+      const { playlist } = await library();
+      const job = await startExport(playlist);
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished' });
+    });
+  });
+
+  it('empties the export folder when the API starts, and leaves other folders alone', async () => {
+    mock = new MockStrom({});
+    mock.putMedia('open-replay-exports/a/export_1.mp4');
+    mock.putMedia('open-replay-exports/b/export_2.mp4');
+    mock.putMedia('recordings/keep.mp4');
+    mockUrl = await mock.listen();
+    app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, fakeDb(), { strom: new StromClient({ url: mockUrl, key: undefined }), tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}` } as unknown as TamsClient });
+    await until(async () => dirsLeft().length === 0);
+    expect(mediaKeys()).toEqual(['recordings/keep.mp4']);
+    expect(mock.mediaDirs.has('recordings')).toBe(true);
+    expect(mock.mediaDirs.has('open-replay-exports')).toBe(true);
   });
 });

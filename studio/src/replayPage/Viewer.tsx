@@ -9,6 +9,7 @@ import { RpIcon, toast } from './overlays'
 import { useOutputSettings } from './useOutputSettings'
 import { positionOf } from './position'
 import { usePageKeys } from './pageKeys'
+import { useKeyTitle } from './useShortcuts'
 import { Timeline } from './Timeline'
 import { Transport } from './Transport'
 import type { MarksCtl } from './useMarks'
@@ -79,6 +80,7 @@ export interface ViewerProps {
 
 /** The "Live / program" panel body: the two screens with their tags and level meters, full screen, and under them the sound controls. */
 export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false, meters, take }: ViewerProps) {
+  const keyTitle = useKeyTitle()
   const vid = useRef<HTMLDivElement>(null)
   const active = activeIn(mode, activeProp)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
@@ -252,7 +254,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
             />
           </div>
           {take && mode === 'both' && (
-            <button type="button" className="rp-take" title="Take: swap PGM and PRV (T)" aria-label="Take" disabled={take.busy} onClick={() => void take.run()}>
+            <button type="button" className="rp-take" title={keyTitle('Take: swap PGM and PRV', 'take')} aria-label="Take" disabled={take.busy} onClick={() => void take.run()}>
               Take
             </button>
           )}

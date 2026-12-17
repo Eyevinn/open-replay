@@ -20,6 +20,7 @@ import { AngleMenu } from './AngleMenu'
 import { SpeedMenu } from './SpeedMenu'
 import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import { usePageKeys } from './pageKeys'
+import { useKeyTitle, useShortcuts } from './useShortcuts'
 import { useArmedDelete } from './useArmedDelete'
 import { MarksTab } from './MarksTab'
 import type { MarksCtl } from './useMarks'
@@ -176,6 +177,8 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
     void (cue ? Promise.resolve(cue(selClip)) : clipping.openClip(selClip).then(() => toast(`Cued ${selClip.name}. Space rolls it.`)))
   }
   const cued = !!selClip && !!cuedView && isCued(cuedView, selClip)
+  useShortcuts({ cueClip: cueSelected })
+  const keyTitle = useKeyTitle()
 
   // One click only selects. A double-click loads the clip in PRV. Play follows the selected screen when both are on view and goes to PGM's
   // clip player, cut to program, otherwise (ADR-0013); on a replay without clip players it plays through the cameras' timeline.
@@ -338,7 +341,7 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
         ) : (
           <span className="csel none">Select a clip to cue it</span>
         )}
-        <button type="button" id="cueClip" className={cued ? 'on' : ''} disabled={!selClip} title="Park the output on the selected clip's first frame, ready to roll (Space plays it)" onClick={cueSelected}>
+        <button type="button" id="cueClip" className={cued ? 'on' : ''} disabled={!selClip} title={keyTitle("Park the output on the selected clip's first frame, ready to roll (Space plays it)", 'cueClip')} onClick={cueSelected}>
           <RpIcon name="cue" size={14} /> {cued ? 'Cued' : 'Cue'}
         </button>
       </div>

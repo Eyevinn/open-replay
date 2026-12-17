@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useKeyTitle } from './useShortcuts'
 import type { ViewMode } from './viewerPrefs'
 import type { ScreenId } from './viewScreens'
 
@@ -14,6 +15,7 @@ const shows = (mode: ViewMode, s: ScreenId) => mode === 'both' || mode === s
  * shows, so the only lit toggle does nothing but shake. Turning a screen on also makes it active.
  */
 export function ViewSwitch({ mode, onChange, onActivate }: { mode: ViewMode; onChange: (mode: ViewMode) => void; onActivate: (screen: ScreenId) => void }) {
+  const keyTitle = useKeyTitle()
   const [shaking, setShaking] = useState<ScreenId | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
@@ -36,7 +38,8 @@ export function ViewSwitch({ mode, onChange, onActivate }: { mode: ViewMode; onC
     <div className="rp-vseg" id="vseg" role="group" aria-label="Which screens to show" title="Which screens to show">
       {SCREENS.map((s) => {
         const on = shows(mode, s)
-        const title = !on ? `Show ${LABEL[s]}` : mode === 'both' ? `Hide ${LABEL[s]}` : `${LABEL[s]} is the only screen showing`
+        const id = s === 'prv' ? 'showPrv' : 'showPgm'
+        const title = !on ? keyTitle(`Show ${LABEL[s]}`, id) : mode === 'both' ? keyTitle(`Hide ${LABEL[s]}`, id) : `${LABEL[s]} is the only screen showing`
         const cls = [s, on ? 'on' : '', shaking === s ? 'shake' : ''].filter(Boolean).join(' ')
         return (
           <button key={s} type="button" className={cls} aria-pressed={on} title={title} onClick={() => click(s)} onAnimationEnd={() => setShaking(null)}>

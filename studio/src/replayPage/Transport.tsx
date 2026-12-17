@@ -4,7 +4,7 @@ import type { Command, ReplayView } from '../lib/replayV3/types'
 import type { MarksCtl } from './useMarks'
 import type { ClippingCtl } from './useClipping'
 import { RpIcon, toast } from './overlays'
-import { usePageKeys } from './pageKeys'
+import { useKeyTitle, useShortcuts } from './useShortcuts'
 import { isScrubbing, positionOf } from './position'
 import './transport.css'
 
@@ -132,22 +132,19 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping, scree
   })
   // A focused range slider (the volume) keeps its arrows.
   const onSlider = (e: KeyboardEvent) => (e.target as HTMLElement | null)?.closest?.('input[type="range"]') != null
-  const arrow = (dir: 1 | -1) => (e: KeyboardEvent) => {
+  const arrow = (dir: 1 | -1, big: boolean) => (e: KeyboardEvent) => {
     if (onSlider(e)) return false
-    if (e.shiftKey) jump(dir * 10_000)
+    if (big) jump(dir * 10_000)
     else step(dir)
     return undefined
   }
 
-  usePageKeys({
-    ' ': (e) => {
-      if (e.shiftKey) goLive()
-      else togglePlay()
-    },
-    n: goLive,
-    j: jkl('j'),
-    l: jkl('l'),
-    k: {
+  useShortcuts({
+    play: togglePlay,
+    live: goLive,
+    jogBack: jkl('j'),
+    jogFwd: jkl('l'),
+    jogStop: {
       down: (e) => {
         if (e.repeat) return
         kHeld.current = true
@@ -158,50 +155,48 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping, scree
         cancelSlow()
       },
     },
-    arrowleft: arrow(-1),
-    arrowright: arrow(1),
-    ...(marks
-      ? {
-          m: () => marks.drop(),
-          // [ and ] go by the physical key: the Å and ¨ keys on a Swedish keyboard, no Option needed.
-          'code:BracketLeft': () => marks.step(-1),
-          'code:BracketRight': () => marks.step(1),
-        }
-      : {}),
-    ...(clipping ? { i: () => clipping.markIn(), o: () => clipping.markOut() } : {}),
+    stepBack: arrow(-1, false),
+    stepFwd: arrow(1, false),
+    jumpBack10: arrow(-1, true),
+    jumpFwd10: arrow(1, true),
+    jumpBack1: () => jump(-1_000),
+    jumpFwd1: () => jump(1_000),
+    ...(marks ? { dropMark: () => marks.drop(), prevMark: () => marks.step(-1), nextMark: () => marks.step(1) } : {}),
+    ...(clipping ? { markIn: () => clipping.markIn(), markOut: () => clipping.markOut() } : {}),
   })
+  const keyTitle = useKeyTitle()
 
   return (
     <div className="rp-transport">
-      <button type="button" onClick={() => jump(-10_000)}>
+      <button type="button" title={keyTitle('Jump back 10 s', 'jumpBack10')} onClick={() => jump(-10_000)}>
         -10 s
       </button>
-      <button type="button" onClick={() => jump(-1_000)}>
+      <button type="button" title={keyTitle('Jump back 1 s', 'jumpBack1')} onClick={() => jump(-1_000)}>
         -1 s
       </button>
-      <button type="button" className="play" id="playBtn" title={`Play / pause (Space)${screen ? ` · drives ${screen.toUpperCase()}` : ''}`} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
+      <button type="button" className="play" id="playBtn" title={`${keyTitle('Play / pause', 'play')}${screen ? ` · drives ${screen.toUpperCase()}` : ''}`} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
         <RpIcon name={playing ? 'pause' : 'play'} size={20} />
       </button>
-      <button type="button" onClick={() => jump(1_000)}>
+      <button type="button" title={keyTitle('Jump forward 1 s', 'jumpFwd1')} onClick={() => jump(1_000)}>
         +1 s
       </button>
-      <button type="button" onClick={() => jump(10_000)}>
+      <button type="button" title={keyTitle('Jump forward 10 s', 'jumpFwd10')} onClick={() => jump(10_000)}>
         +10 s
       </button>
-      <button type="button" id="liveBtn" className={isLive ? undefined : 'behind'} title="Back to live (Shift+Space)" disabled={isLive} onClick={goLive}>
+      <button type="button" id="liveBtn" className={isLive ? undefined : 'behind'} title={keyTitle('Back to live', 'live')} disabled={isLive} onClick={goLive}>
         Back to live
       </button>
       {marks && (
         <span className="mkgrp">
-          <button type="button" id="mkPrev" title="Previous mark ([)" aria-label="Previous mark" onClick={() => marks.step(-1)}>
+          <button type="button" id="mkPrev" title={keyTitle('Previous mark', 'prevMark')} aria-label="Previous mark" onClick={() => marks.step(-1)}>
             <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M17 4.5v15L4.5 12z" fill="currentColor" />
             </svg>
           </button>
-          <button type="button" id="mkAdd" title="Drop a mark here (M). Click a mark on the timeline to go there, right-click to delete it." aria-label="Drop a mark" onClick={() => marks.drop()}>
+          <button type="button" id="mkAdd" title={`${keyTitle('Drop a mark here', 'dropMark')}. Click a mark on the timeline to go there, right-click to delete it.`} aria-label="Drop a mark" onClick={() => marks.drop()}>
             ◆
           </button>
-          <button type="button" id="mkNext" title="Next mark (])" aria-label="Next mark" onClick={() => marks.step(1)}>
+          <button type="button" id="mkNext" title={keyTitle('Next mark', 'nextMark')} aria-label="Next mark" onClick={() => marks.step(1)}>
             <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M7 4.5v15L19.5 12z" fill="currentColor" />
             </svg>
@@ -210,10 +205,10 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping, scree
       )}
       {clipping && (
         <>
-          <button type="button" id="markIn" className={clipping.inT !== null ? 'set' : undefined} title="Mark In (I)" onClick={() => clipping.markIn()}>
+          <button type="button" id="markIn" className={clipping.inT !== null ? 'set' : undefined} title={keyTitle('Mark In', 'markIn')} onClick={() => clipping.markIn()}>
             Mark In
           </button>
-          <button type="button" id="markOut" title="Mark Out (O). With Mark In set, this saves the clip." onClick={() => clipping.markOut()}>
+          <button type="button" id="markOut" title={`${keyTitle('Mark Out', 'markOut')}. With Mark In set, this saves the clip.`} onClick={() => clipping.markOut()}>
             Mark Out
           </button>
         </>

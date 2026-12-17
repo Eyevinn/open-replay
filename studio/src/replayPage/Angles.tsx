@@ -6,7 +6,7 @@ import { cutToProgram, type ReplaySource, type Strip } from '../lib/replayApi'
 import { RpIcon, toast } from './overlays'
 import { cutsPicture, NO_STICKY, sticks, switchCamera, switchPrvClip, switchPrvLive, type Sticky } from './anglesLogic'
 import type { ScreenId } from './viewScreens'
-import { usePageKeys, type KeyMap } from './pageKeys'
+import { useKeyHint, useShortcuts } from './useShortcuts'
 import './angles.css'
 
 export interface AnglesProps {
@@ -122,15 +122,17 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
     )
   }
 
-  const keys: KeyMap = {}
+  const keys: Record<string, () => void> = {}
   sources.slice(0, 9).forEach((s, i) => {
-    keys[String(i + 1)] = (e) => {
-      if (e.shiftKey) return false
-      pick(s)
-      return undefined
-    }
+    keys[`camera.${i + 1}`] = () => pick(s)
   })
-  usePageKeys(moving ? {} : keys)
+  useShortcuts(moving ? {} : keys)
+  const keyHint = useKeyHint()
+  // The camera's name with its key; no title at all while it has no key.
+  const camTitle = (s: (typeof sources)[number]) => {
+    const i = sources.indexOf(s)
+    return i < 9 ? keyHint(s.label, `camera.${i + 1}`) : undefined
+  }
 
   const hearing = heard ?? on
   const tiles = strip ? strip.tiles.flatMap((t) => { const s = sources.find((x) => x.index === t.index); return s ? [{ t, s }] : [] }) : []
@@ -145,6 +147,7 @@ export function Angles({ groupId, sources, strip, program, onProgram, sticky = N
               className={`ang${s.index === on ? ' on' : ''}${s.index === hearing ? ' hear' : ''}`}
               style={{ left: `${(t.x / strip.width) * 100}%`, top: `${(t.y / strip.height) * 100}%`, width: `${(t.width / strip.width) * 100}%`, height: `${(t.height / strip.height) * 100}%` }}
               data-testid={`angle-${s.index}`}
+              title={camTitle(s)}
               onClick={() => pick(s)}
             >
               <span className="nm">{s.label}</span>

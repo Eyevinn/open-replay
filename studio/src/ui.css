@@ -270,3 +270,27 @@ button.primary.on { box-shadow:0 0 0 2px rgba(212, 216, 222, .35); }
 .len-box:hover .len-x, .len-x:focus-visible { display:inline-flex; }
 .len-add { height:28px; min-width:36px; padding:0 8px; border:1px dashed #6a6a6a; border-radius:6px; background:none; color:#9a9a9a; font:600 15px ui-monospace, monospace; cursor:pointer; }
 .len-add:hover { color:#eee; }
+
+/* Settings tabs and the Shortcuts tab (#193) */
+.stabs { display:flex; gap:6px; margin-bottom:14px; }
+.stabs button { padding:8px 18px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--muted); font:inherit; cursor:pointer; }
+.stabs button.on { color:var(--text); border-color:var(--accent); background:var(--panel-2); }
+.knote { display:flex; flex-wrap:wrap; gap:8px; align-items:center; max-width:720px; margin-bottom:14px; padding:10px 14px; border-radius:8px; border:1px solid; }
+.knote.warn { background:rgba(245,165,36,.12); border-color:var(--warn); }
+.knote.bad { background:rgba(220,60,60,.12); border-color:var(--red, #dc3c3c); }
+.knote span { flex:1 1 auto; }
+.krow { display:flex; flex-direction:column; gap:8px; padding:8px 0; border-top:1px solid var(--line); }
+.krow-head { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; }
+.kpat { display:inline-flex; border:1px solid var(--line); border-radius:7px; overflow:hidden; }
+.kpat button { border:0; border-radius:0; background:transparent; color:var(--muted); padding:5px 10px; font:inherit; cursor:pointer; }
+.kpat button.on { background:var(--panel-2); color:var(--text); }
+.kboxes { display:flex; flex-wrap:wrap; gap:6px; }
+.kbox { display:flex; flex-direction:column; gap:3px; width:84px; padding:6px; border:1px solid var(--line); border-radius:7px; font-size:12px; }
+.kbox.dim { opacity:.45; }
+.kbox .kn { color:var(--muted); font-size:11px; }
+.kbox .kname { min-height:1.2em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.krows { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:1fr 1fr; gap:4px 24px; }
+.krows li { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.kcap { min-width:34px; padding:3px 8px; border-radius:6px; border:1px solid var(--line); background:var(--panel-2); color:var(--text); font:inherit; font-family:ui-monospace,monospace; cursor:pointer; }
+.kcap.empty { color:var(--muted); border-style:dashed; }
+.kcap.listening { border-color:var(--accent); color:var(--accent); }

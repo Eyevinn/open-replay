@@ -7,6 +7,7 @@ import { LIVE_MARGIN_MAX_MS, LIVE_MARGIN_MIN_MS, parseLiveMargin } from '../lib/
 import { LENGTHS, checkLengths } from '../replayPage/quickLogic'
 import { RpIcon } from '../replayPage/overlays'
 import { actions, useData } from '../state/store'
+import { ShortcutsTab } from './ShortcutsTab'
 
 export function SettingsScreen() {
   const { settings, store, connections, connectionId } = useData()
@@ -69,6 +70,7 @@ export function SettingsScreen() {
     setLengthsError('')
   }
   const [confirmReset, setConfirmReset] = useState(false)
+  const [tab, setTab] = useState<'general' | 'shortcuts'>('general')
 
   // The live margin: what this browser chose, else what the backend runs with (REPLAY_LIVE_MARGIN_MS, 2000 ms when not set).
   const [backendMargin, setBackendMargin] = useState<number | null | undefined>(undefined)
@@ -104,6 +106,20 @@ export function SettingsScreen() {
   return (
     <Page title="Settings">
       <img className="settings-logo" src="/wordmark-light.svg" alt="Open Replay" />
+      <div className="stabs" role="tablist" aria-label="Settings">
+        {(['general', 'shortcuts'] as const).map((t) => (
+          <button key={t} type="button" role="tab" id={`stab-${t}`} aria-selected={tab === t} aria-controls="stab-panel" className={tab === t ? 'on' : undefined} onClick={() => setTab(t)}>
+            {t === 'general' ? 'General' : 'Shortcuts'}
+          </button>
+        ))}
+      </div>
+      {tab === 'shortcuts' && (
+        <div id="stab-panel" role="tabpanel" aria-labelledby="stab-shortcuts">
+          <ShortcutsTab />
+        </div>
+      )}
+      {tab === 'general' && (
+      <div id="stab-panel" role="tabpanel" aria-labelledby="stab-general">
       <section className="panel">
         <h2>TAMS stores</h2>
         <p className="muted">
@@ -290,6 +306,8 @@ export function SettingsScreen() {
           <button onClick={() => setConfirmReset(true)}>Clear studio data</button>
         )}
       </section>
+      </div>
+      )}
     </Page>
   )
 }

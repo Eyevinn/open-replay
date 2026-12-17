@@ -114,8 +114,8 @@ describe('playing a playlist', () => {
     const pl = (await post('/playlists', { groupId: 'g1', name: 'Audio', autoPlay: true, items: [{ clipId: a, audio: false }, { clipId: b }, { clipId: a, audio: false }] })).json().id;
     await app.inject({ method: 'PUT', url: url(''), payload: { playlistId: pl } });
     await until(async () => (await app.inject(url(''))).json().state === 'finished');
-    await until(async () => mock.audioCommands.length === 3);
-    expect(mock.audioCommands.map((c) => c['on'])).toEqual([false, true, false]);
+    await until(async () => mock.audioCommands.length === 4);
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([false, true, false, true]); // the last is the reset when the run ends on a silent entry (#200)
   });
 
   it('plays an entry\'s on/off alone on a Strom that refuses audio_tracks, and the next entry\'s audio comes back after a clip with audio off (#186)', async () => {

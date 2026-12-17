@@ -34,15 +34,20 @@ export async function loadPlaylistItems(getDoc: (id: string, type: string) => Pr
     if (enabled) playable.push({ name: String(clip['name']), streamId, inT: String(clip['inT']), outT: String(clip['outT']) });
     // ADR-0022: a list wins; an old entry with no list reads `audio: false` as none and anything else as all (no list sent).
     let audioChannels: number[] | undefined = it.audioChannels ?? (it.audio === false ? [] : undefined);
+    let allChannels = false; // the list is every channel the camera has now: nothing for a later reset to undo
     if (audioChannels && audioChannels.length > 0) {
       const has = await channelsOf(streamId);
-      if (has) audioChannels = audioChannels.filter((c) => has.has(c));
+      if (has) {
+        audioChannels = audioChannels.filter((c) => has.has(c));
+        allChannels = audioChannels.length === has.size;
+      }
     }
     items.push({
       entryId: it.entryId ?? `entry-${at}`, enabled, clipId: it.clipId, name: String(clip['name']), source: tams.sourceOf(streamId),
       inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? (typeof clip['speed'] === 'number' ? clip['speed'] : 1),
       audio: audioChannels ? audioChannels.length > 0 : true,
       ...(audioChannels ? { audioChannels } : {}),
+      ...(allChannels ? { allChannels } : {}),
     });
   }
   return { items, skipped, playable, startAt: (i: number) => before[i] ?? items.length };

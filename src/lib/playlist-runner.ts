@@ -97,6 +97,8 @@ export interface RunnerItem {
   audio: boolean;
   /** The camera's channels this entry plays (ADR-0022), resolved by the loader. Left out: all of them. An empty list is silent. */
   audioChannels?: number[];
+  /** Set by the loader when `audioChannels` is every channel the camera has now: the entry is then not a selection that a later reset must undo (ADR-0022 decision 4). */
+  allChannels?: boolean;
 }
 
 /** `paused` and `held` are active states: the run is still going, waiting on the operator. */
@@ -181,6 +183,8 @@ export class PlaylistRunner {
   private queued: Sent[] = [];
   /** The entry and pass (`<pass>-<entryId>`) whose audio was sent last. */
   private audioOf: string | null = null;
+  /** Whether the last audio command this run sent left the group on less than all channels (silent, or a subset): `resetAudio` undoes it. */
+  private partialAudio = false;
   private state: RunnerState = 'running';
   private error?: string;
   private busy: Promise<unknown> = Promise.resolve();
@@ -562,6 +566,8 @@ export class PlaylistRunner {
   }
 
   private onEvent(e: LinkEvent): void {
+    // Back to live while paused or held does not end the run, but the group is on all channels again.
+    if (e.type === 'live' && (this.state === 'paused' || this.state === 'held') && !this.moving) this.resetAudio();
     if (this.state !== 'running' || this.moving) return;
     // The player went live by someone else's command (the operator's Back to live): that ends the run, and Strom drops the queue with
     // it, so the items it was about to switch to are not failures. Our own `live` is only sent when the run is not running.
@@ -606,12 +612,25 @@ export class PlaylistRunner {
     const now = this.items.find((i) => i.entryId === s.entryId);
     const audio = now?.audio ?? s.audio;
     const channels = now ? now.audioChannels : s.audioChannels;
+    this.partialAudio = !audio || (channels !== undefined && !now?.allChannels);
     try {
       const sent = await this.link.setAudio?.(audio, channels);
       if (sent === 'on-off') this.warn(`Strom does not take audio channels: entry ${s.entryId} sent as audio ${audio ? 'on' : 'off'} only (the first track plays when on).`);
     } catch (err) {
       this.warn(`The audio of entry ${s.entryId} was not set: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  /**
+   * Give the group back all its channels (ADR-0022 decision 4: a camera on preview or program with no clip plays all of them). Strom's `audio`
+   * without `audio_tracks` means all tracks and undoes an earlier choice (strom docs/REPLAY_API.md:128 @ 39561f7). Sent only when this run left
+   * a selection that was not all channels. Best effort like `applyAudio`: a refusal is logged and never fails the run.
+   */
+  private resetAudio(): void {
+    if (!this.partialAudio) return;
+    this.partialAudio = false;
+    const sent = this.link.setAudio?.(true);
+    if (sent) sent.catch((err) => this.warn(`The audio was not reset to all channels: ${err instanceof Error ? err.message : String(err)}`));
   }
 
   /** `ref` started: it is the entry playing now, and what was queued before it is behind us. */
@@ -690,6 +709,7 @@ export class PlaylistRunner {
     this.unsubscribe = undefined;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    this.resetAudio(); // every end of a run comes through here: stop, release, finished, failed, the live end action
   }
 
   private changed(): void {

@@ -8,6 +8,7 @@ import type { PlaylistCtl } from './usePlaylistCtl'
 import { outAfter, outputState } from './outputLogic'
 import { useOutputSettings } from './useOutputSettings'
 import { toast } from './overlays'
+import { ExportQueue } from './ExportQueue'
 import type { SideTab } from './clipsTabLogic'
 import './output.css'
 
@@ -125,6 +126,7 @@ export function OutputPanel({
           />
         </div>
       </div>
+      <ExportQueue />
     </>
   )
 }

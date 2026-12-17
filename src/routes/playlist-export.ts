@@ -4,7 +4,7 @@ import type { DocumentScope } from 'nano';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { isNotFound, type Db } from '../db/index.js';
-import { ExportRefused, PlaylistExports } from '../lib/playlist-export.js';
+import { EXPORT_EXPIRED, ExportRefused, PlaylistExports } from '../lib/playlist-export.js';
 import { loadPlaylistItems } from '../lib/playlist-items.js';
 import type { EndAction } from '../lib/playlist-runner.js';
 import type { Connections } from '../lib/tams-connections.js';
@@ -15,7 +15,11 @@ type Doc = Record<string, unknown> & { _id: string; type?: string };
 const jobSchema = z.object({
   jobId: z.string(),
   playlistId: z.string(),
-  state: z.enum(['starting', 'running', 'finished', 'failed']),
+  /** The playlist's name. */
+  name: z.string(),
+  /** How many enabled entries the export plays. */
+  clips: z.number().int().min(0),
+  state: z.enum(['waiting', 'starting', 'running', 'finished', 'failed']),
   /** 0 to 1. Elapsed real time over the playing time while it runs. */
   progress: z.number().min(0).max(1),
   /** Playing time of the enabled entries, each at its own speed, in ms. */
@@ -23,14 +27,14 @@ const jobSchema = z.object({
   error: z.string().optional(),
 });
 
-const EXPIRED = 'That export has expired. Export again.';
+const EXPIRED = EXPORT_EXPIRED;
 
 /** A file name for the download: the playlist's name, with what a header or a file system cannot take replaced. */
 export const exportFileName = (name: string): string => `${name.replace(/[\u0000-\u001f"\\/:*?<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Playlist'}.mp4`;
 
 /**
  * Export a playlist as an MP4 (#141): a job that plays the playlist in a Strom flow of its own and writes a file (see `lib/playlist-export.ts`),
- * and a download route that streams the finished file from Strom. One export at a time, at most 10 minutes of playing time.
+ * and a download route that streams the finished file from Strom. One export runs at a time and the others wait in a queue, at most 10 minutes of playing time.
  */
 export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
@@ -52,7 +56,7 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
       throw err;
     }
   };
-  const view = (j: NonNullable<ReturnType<PlaylistExports['get']>>) => ({ jobId: j.jobId, playlistId: j.playlistId, state: j.state, progress: j.progress, totalMs: j.totalMs, ...(j.error ? { error: j.error } : {}) });
+  const view = (j: NonNullable<ReturnType<PlaylistExports['get']>>) => ({ jobId: j.jobId, playlistId: j.playlistId, name: j.name, clips: j.clips, state: j.state, progress: j.progress, totalMs: j.totalMs, ...(j.error ? { error: j.error } : {}) });
 
   r.post('/playlists/:id/export', {
     schema: { tags: ['playlists'], params: z.object({ id: z.string().min(1) }), response: { 202: jobSchema, 404: error, 409: error, 422: error, 503: error } },
@@ -69,6 +73,17 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
       if (err instanceof ExportRefused) return reply.code(err.status).send({ error: err.message });
       throw err;
     }
+  });
+
+  r.get('/exports', {
+    schema: { tags: ['playlists'], response: { 200: z.array(jobSchema) } },
+  }, async () => (exports?.list() ?? []).map(view));
+
+  r.delete('/exports/:jobId', {
+    schema: { tags: ['playlists'], params: z.object({ jobId: z.string().min(1) }), response: { 204: z.null(), 404: error } },
+  }, async (req, reply) => {
+    if (!(await exports?.cancel(req.params.jobId))) return reply.code(404).send({ error: 'No such export.' });
+    return reply.code(204).send(null);
   });
 
   r.get('/exports/:jobId', {

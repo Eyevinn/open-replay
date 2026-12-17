@@ -1,0 +1,212 @@
+// The export queue in the Output panel (#192): the four states of the mockup, the row states, cancel, Clear finished, Retry, Download
+// and the rebuild from GET /exports after a reload. The API is a small in-memory fake (`../lib/api`).
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+type Job = { jobId: string; playlistId: string; name: string; clips: number; state: string; progress: number; totalMs: number; error?: string }
+const srv = vi.hoisted(() => ({
+  jobs: [] as Record<string, unknown>[],
+  calls: [] as string[],
+  refuse: null as string | null,
+  next: 1,
+}))
+vi.mock('../lib/api', () => {
+  class ApiError extends Error {
+    constructor(
+      message: string,
+      readonly status: number,
+    ) {
+      super(message)
+    }
+  }
+  const api = async (path: string, init?: { method?: string }) => {
+    const method = init?.method ?? 'GET'
+    srv.calls.push(`${method} ${path}`)
+    if (path === '/exports' && method === 'GET') return structuredClone(srv.jobs)
+    const del = /^\/exports\/(.+)$/.exec(path)
+    if (del && method === 'DELETE') {
+      srv.jobs = srv.jobs.filter((j) => j.jobId !== del[1])
+      return null
+    }
+    const start = /^\/playlists\/(.+)\/export$/.exec(path)
+    if (start && method === 'POST') {
+      if (srv.refuse) throw new ApiError(srv.refuse, 409)
+      const job = { jobId: `n${srv.next++}`, playlistId: decodeURIComponent(start[1]!), name: 'Again', clips: 2, state: 'waiting', progress: 0, totalMs: 12000 }
+      srv.jobs.push(job)
+      return job
+    }
+    return []
+  }
+  return { api, ApiError, API_URL: 'http://api.test' }
+})
+
+import { ExportQueue, clock, metaOf } from './ExportQueue'
+import { OverlayHost } from './overlays'
+import { resetOverlays } from './overlays/overlayStore'
+import { exportPoll, resetExports, startPlaylistExport } from './playlistExport'
+
+const job = (id: string, state: string, extra: Partial<Job> = {}): Job => ({ jobId: id, playlistId: 'p1', name: `List ${id}`, clips: 5, state, progress: 0, totalMs: 38000, ...extra })
+const rows = () => [...document.querySelectorAll<HTMLElement>('.exrow')]
+const downloads: string[] = []
+
+beforeEach(() => {
+  srv.jobs = []
+  srv.calls.length = 0
+  srv.refuse = null
+  srv.next = 1
+  downloads.length = 0
+  exportPoll.ms = 1000
+  resetOverlays()
+  resetExports()
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push(this.href)
+  })
+})
+afterEach(() => {
+  cleanup()
+  resetExports()
+  vi.restoreAllMocks()
+})
+
+const setup = async () => {
+  render(
+    <>
+      <ExportQueue />
+      <OverlayHost />
+    </>,
+  )
+  await act(async () => {})
+}
+
+describe('the export queue', () => {
+  it('formats the meta line', () => {
+    expect(clock(38_000)).toBe('00:38')
+    expect(metaOf(job('a', 'waiting') as never)).toBe('Playlist · 5 clips · 00:38')
+    expect(metaOf(job('a', 'waiting', { clips: 1 }) as never)).toBe('Playlist · 1 clip · 00:38')
+  })
+
+  it('shows the empty state with a zero count and no Clear finished', async () => {
+    await setup()
+    expect(screen.getByText('No exports yet. Press Export on a playlist or a clip and it shows up here.')).toBeTruthy()
+    expect(document.querySelector('.excount')!.textContent).toBe('0')
+    expect(screen.queryByText('Clear finished')).toBeNull()
+  })
+
+  it('shows one running export with a tag and a progress bar, and no time left', async () => {
+    srv.jobs = [job('a', 'running', { progress: 0.4 })]
+    await setup()
+    expect(rows()).toHaveLength(1)
+    expect(within(rows()[0]!).getByText('List a')).toBeTruthy()
+    expect(within(rows()[0]!).getByText('Playlist · 5 clips · 00:38')).toBeTruthy()
+    expect(within(rows()[0]!).getByText('Exporting')).toBeTruthy()
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40')
+    expect(document.querySelector('.excount')!.textContent).toBe('1')
+    expect(screen.queryByText(/left/i)).toBeNull()
+  })
+
+  it('shows a running job without progress as Exporting only', async () => {
+    srv.jobs = [job('a', 'starting')]
+    await setup()
+    expect(within(rows()[0]!).getByText('Exporting')).toBeTruthy()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+
+  it('shows the order Export was pressed: one Exporting, two Waiting, then Download, and Failed with Retry and the error in the title', async () => {
+    srv.jobs = [job('a', 'finished'), job('b', 'failed', { error: 'Strom wrote no file for the export.' }), job('c', 'running', { progress: 0.1 }), job('d', 'waiting'), job('e', 'waiting')]
+    await setup()
+    expect(rows().map((r) => r.dataset.state)).toEqual(['finished', 'failed', 'running', 'waiting', 'waiting'])
+    expect(rows().map((r) => r.querySelector('.exname')!.textContent)).toEqual(['List a', 'List b', 'List c', 'List d', 'List e'])
+    expect(within(rows()[0]!).getByText('Download')).toBeTruthy()
+    expect(within(rows()[1]!).getByText('Failed')).toBeTruthy()
+    expect(within(rows()[1]!).getByText('Retry')).toBeTruthy()
+    expect(rows()[1]!.title).toBe('Strom wrote no file for the export.')
+    expect(within(rows()[3]!).getByText('Waiting')).toBeTruthy()
+  })
+
+  it('keeps the list a fixed-height scroller however many jobs there are', async () => {
+    srv.jobs = Array.from({ length: 9 }, (_, i) => job(`j${i}`, i === 0 ? 'running' : 'waiting'))
+    await setup()
+    expect(rows()).toHaveLength(9)
+    expect(document.querySelectorAll('ul.exlist')).toHaveLength(1)
+    expect(document.querySelector('.excount')!.textContent).toBe('9')
+  })
+
+  it('rebuilds the queue from GET /exports when the panel mounts again (a reload)', async () => {
+    srv.jobs = [job('a', 'finished'), job('b', 'waiting')]
+    await setup()
+    cleanup()
+    resetExports()
+    expect(document.querySelectorAll('.exrow')).toHaveLength(0)
+    await setup()
+    expect(rows().map((r) => r.dataset.state)).toEqual(['finished', 'waiting'])
+    expect(srv.calls.filter((c) => c === 'GET /exports').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('polls while a job is live and shows the next job taking over, then stops polling', async () => {
+    exportPoll.ms = 10
+    srv.jobs = [job('a', 'running', { progress: 0.5 }), job('b', 'waiting')]
+    await setup()
+    srv.jobs = [job('a', 'finished'), job('b', 'running', { progress: 0.1 })]
+    await vi.waitFor(() => expect(rows().map((r) => r.dataset.state)).toEqual(['finished', 'running']))
+    srv.jobs = [job('a', 'finished'), job('b', 'finished')]
+    await vi.waitFor(() => expect(rows().map((r) => r.dataset.state)).toEqual(['finished', 'finished']))
+    const n = srv.calls.length
+    await new Promise((r) => setTimeout(r, 60))
+    expect(srv.calls.length).toBe(n)
+  })
+
+  it('Download fetches the file only when pressed, and the row stays', async () => {
+    srv.jobs = [job('a', 'finished')]
+    await setup()
+    expect(downloads).toEqual([])
+    fireEvent.click(screen.getByText('Download'))
+    expect(downloads).toEqual(['http://api.test/api/v1/exports/a/file'])
+    expect(rows()).toHaveLength(1)
+    // The API now reports the deleted file as expired: the row does not turn red.
+    expect(within(rows()[0]!).getByText('Downloaded')).toBeTruthy()
+    expect(screen.queryByText('Failed')).toBeNull()
+  })
+
+  it('the cross on a waiting or running row cancels it on the API, and on a finished row removes it', async () => {
+    srv.jobs = [job('a', 'running'), job('b', 'waiting'), job('c', 'finished')]
+    await setup()
+    fireEvent.click(screen.getByLabelText('Cancel List b'))
+    await vi.waitFor(() => expect(srv.calls).toContain('DELETE /exports/b'))
+    fireEvent.click(screen.getByLabelText('Cancel List a'))
+    fireEvent.click(screen.getByLabelText('Remove List c'))
+    await vi.waitFor(() => expect(rows()).toHaveLength(0))
+    expect(srv.calls.filter((c) => c.startsWith('DELETE'))).toEqual(['DELETE /exports/b', 'DELETE /exports/a', 'DELETE /exports/c'])
+  })
+
+  it('Clear finished removes the finished and failed rows and leaves the others', async () => {
+    srv.jobs = [job('a', 'finished'), job('b', 'failed', { error: 'x' }), job('c', 'running'), job('d', 'waiting')]
+    await setup()
+    fireEvent.click(screen.getByText('Clear finished'))
+    await vi.waitFor(() => expect(rows().map((r) => r.dataset.state)).toEqual(['running', 'waiting']))
+    expect(srv.calls.filter((c) => c.startsWith('DELETE')).sort()).toEqual(['DELETE /exports/a', 'DELETE /exports/b'])
+    expect(screen.queryByText('Clear finished')).toBeNull()
+  })
+
+  it('Retry starts a new job for the same playlist, put last, and removes the failed row', async () => {
+    srv.jobs = [job('a', 'failed', { error: 'boom', playlistId: 'playlist:7' }), job('b', 'waiting')]
+    await setup()
+    fireEvent.click(screen.getByText('Retry'))
+    await vi.waitFor(() => expect(rows().map((r) => r.querySelector('.exname')!.textContent)).toEqual(['List b', 'Again']))
+    expect(srv.calls).toContain('POST /playlists/playlist%3A7/export')
+    expect(srv.calls).toContain('DELETE /exports/a')
+  })
+
+  it('adds a row for every press, even for the same playlist, and says why when the API refuses', async () => {
+    await setup()
+    await act(async () => {
+      await startPlaylistExport('p1')
+      await startPlaylistExport('p1')
+    })
+    expect(rows()).toHaveLength(2)
+    expect(srv.calls.filter((c) => c.endsWith('/export'))).toHaveLength(2)
+    srv.refuse = 'There are already 20 exports in the list.'
+    await act(async () => startPlaylistExport('p1'))
+    expect(rows()).toHaveLength(2)
+    expect(document.querySelector('[role="status"], .toast')?.textContent ?? document.body.textContent).toContain('Could not export the playlist: There are already 20 exports in the list.')
+  })
+})

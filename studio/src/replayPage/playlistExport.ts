@@ -1,63 +1,112 @@
 import { useSyncExternalStore } from 'react'
-import { libraryApi } from '../lib/libraryApi'
+import { libraryApi, type ExportJob } from '../lib/libraryApi'
 import { actions } from '../state/store'
 import { toast } from './overlays'
 
 /**
- * Exporting the open playlist as an MP4 (#141). One export at a time, as on the API. The state lives here, not in the tab, so it goes on
- * when the operator leaves the Playlist tab and comes back: `null` is idle, a number is the percent done.
+ * The export queue (#192, on #141). The API holds the jobs and runs them one at a time; this is the Studio's copy of its list. The state lives
+ * here, not in a tab, so it goes on when the operator leaves the Playlist tab, and `loadExports` reads it back from the API after a reload.
+ * A finished file is not downloaded by itself: the operator presses Download.
  */
-let percent: number | null = null
+export interface ExportQueue {
+  jobs: ExportJob[]
+  /** Jobs whose file this browser has fetched. The API deletes the file then and reports the job as expired, but the row should not turn red. */
+  downloaded: ReadonlySet<string>
+}
+
+let queue: ExportQueue = { jobs: [], downloaded: new Set() }
 const listeners = new Set<() => void>()
-const set = (p: number | null) => {
-  percent = p
+const set = (q: Partial<ExportQueue>) => {
+  queue = { ...queue, ...q }
   listeners.forEach((l) => l())
 }
 
-export const useExporting = (): number | null =>
+export const useExports = (): ExportQueue =>
   useSyncExternalStore(
     (l) => {
       listeners.add(l)
       return () => void listeners.delete(l)
     },
-    () => percent,
+    () => queue,
   )
 
-/** How often the job is read, ms. Tests make it short. */
+/** How often the list is read while a job is waiting or running, ms. Tests make it short. */
 export const exportPoll = { ms: 1000 }
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const isLive = (j: ExportJob) => j.state === 'waiting' || j.state === 'starting' || j.state === 'running'
+export const isDone = (j: ExportJob) => j.state === 'finished' || j.state === 'failed'
+
+let timer: ReturnType<typeof setTimeout> | undefined
+function schedule() {
+  clearTimeout(timer)
+  timer = undefined
+  if (!queue.jobs.some(isLive)) return
+  timer = setTimeout(() => void loadExports(), exportPoll.ms)
+}
+
+/** Read the list from the API. A failed read keeps what is shown and tries again while something is live. */
+export async function loadExports(): Promise<void> {
+  try {
+    const jobs = await libraryApi.listExports()
+    if (Array.isArray(jobs)) set({ jobs })
+  } catch {
+    /* keep the list as it is */
+  }
+  schedule()
+}
+
+/** Add the playlist to the queue. Never blocked by a running export. */
+export async function startPlaylistExport(playlistId: string): Promise<void> {
+  try {
+    // The API reads the playlist from the server: send the edits first.
+    await actions.settled()
+    const job = await libraryApi.startExport(playlistId)
+    set({ jobs: [...queue.jobs.filter((j) => j.jobId !== job.jobId), job] })
+    schedule()
+    toast('Added to the export list.')
+  } catch (e) {
+    toast(`Could not export the playlist: ${why(e)}`)
+  }
+}
+
+/** The cross: cancels a waiting or running job, removes a finished or failed one. */
+export async function removeExport(jobId: string): Promise<void> {
+  set({ jobs: queue.jobs.filter((j) => j.jobId !== jobId) })
+  try {
+    await libraryApi.cancelExport(jobId)
+  } catch (e) {
+    toast(`Could not remove the export: ${why(e)}`)
+    await loadExports()
+  }
+  schedule()
+}
+
+export async function clearFinished(): Promise<void> {
+  await Promise.all(queue.jobs.filter(isDone).map((j) => removeExport(j.jobId)))
+}
+
+/** Retry a failed job: a new job for the same playlist, put last; the failed row goes. */
+export async function retryExport(job: ExportJob): Promise<void> {
+  await startPlaylistExport(job.playlistId)
+  await removeExport(job.jobId)
+}
 
 /** Hand the finished file to the browser: a link to the API's download route, which names the file after the playlist. */
-function download(url: string) {
+export function downloadExport(job: ExportJob): void {
   const a = document.createElement('a')
-  a.href = url
+  a.href = libraryApi.exportFileUrl(job.jobId)
   a.download = ''
   document.body.appendChild(a)
   a.click()
   a.remove()
+  set({ downloaded: new Set([...queue.downloaded, job.jobId]) })
 }
 
-export async function startPlaylistExport(playlistId: string): Promise<void> {
-  if (percent !== null) return
-  set(0)
-  try {
-    // The API reads the playlist from the server: send the edits first.
-    await actions.settled()
-    let job = await libraryApi.startExport(playlistId)
-    while (job.state === 'starting' || job.state === 'running') {
-      set(Math.min(99, Math.floor(job.progress * 100)))
-      await wait(exportPoll.ms)
-      job = await libraryApi.exportJob(job.jobId)
-    }
-    if (job.state === 'failed') throw new Error(job.error ?? 'unknown reason')
-    set(100)
-    download(libraryApi.exportFileUrl(job.jobId))
-    toast('Exported. The download starts.')
-  } catch (e) {
-    toast(`Could not export the playlist: ${why(e)}`)
-  } finally {
-    set(null)
-  }
+/** For tests: forget everything and stop reading. */
+export function resetExports(): void {
+  clearTimeout(timer)
+  timer = undefined
+  queue = { jobs: [], downloaded: new Set() }
+  listeners.forEach((l) => l())
 }

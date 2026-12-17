@@ -1,0 +1,81 @@
+import { useEffect } from 'react'
+import type { ExportJob } from '../lib/libraryApi'
+import { RpIcon } from './overlays'
+import { clearFinished, downloadExport, isDone, loadExports, removeExport, retryExport, useExports } from './playlistExport'
+
+/** `00:38` for a playing time in ms. */
+export const clock = (ms: number): string => {
+  const s = Math.round(ms / 1000)
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+}
+
+/** `Playlist · 5 clips · 00:38`. The API reports playlist exports only; a clip export (#183) will come with its own kind. */
+export const metaOf = (j: ExportJob): string => `Playlist · ${j.clips} ${j.clips === 1 ? 'clip' : 'clips'} · ${clock(j.totalMs)}`
+
+function Row({ job, downloaded }: { job: ExportJob; downloaded: boolean }) {
+  const running = job.state === 'starting' || job.state === 'running'
+  const failed = job.state === 'failed' && !downloaded
+  return (
+    <li className={`exrow ${downloaded ? 'finished' : job.state}`} data-state={downloaded ? 'downloaded' : job.state} title={failed ? (job.error ?? 'The export failed.') : undefined}>
+      <RpIcon name="plist" size={16} />
+      <div className="exinfo">
+        <b className="exname">{job.name}</b>
+        <span className="exmeta">{metaOf(job)}</span>
+        {running && job.progress > 0 && (
+          <div className="exbar" role="progressbar" aria-label={`Exporting ${job.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(job.progress * 100)}>
+            <i style={{ width: `${Math.round(job.progress * 100)}%` }} />
+          </div>
+        )}
+      </div>
+      {job.state === 'waiting' && <span className="extag wait">Waiting</span>}
+      {running && <span className="extag run">Exporting</span>}
+      {downloaded && <span className="extag wait">Downloaded</span>}
+      {job.state === 'finished' && !downloaded && (
+        <button type="button" className="exact dl" onClick={() => downloadExport(job)}>
+          Download
+        </button>
+      )}
+      {failed && (
+        <>
+          <span className="extag fail">Failed</span>
+          <button type="button" className="exact" onClick={() => void retryExport(job)}>
+            Retry
+          </button>
+        </>
+      )}
+      <button type="button" className="exx" aria-label={isDone(job) ? `Remove ${job.name}` : `Cancel ${job.name}`} title={isDone(job) ? 'Remove from the list' : 'Cancel'} onClick={() => void removeExport(job.jobId)}>
+        ×
+      </button>
+    </li>
+  )
+}
+
+/** The export queue at the bottom of the Output panel (#192): one row per job, newest at the bottom, a list of a fixed height that scrolls. */
+export function ExportQueue() {
+  const { jobs, downloaded } = useExports()
+  // After a reload the list comes back from the API.
+  useEffect(() => void loadExports(), [])
+  return (
+    <section className="exq" aria-label="Exports">
+      <div className="exhead">
+        <h3>
+          Exports <span className="excount">{jobs.length}</span>
+        </h3>
+        {jobs.some(isDone) && (
+          <button type="button" className="exclear" onClick={() => void clearFinished()}>
+            Clear finished
+          </button>
+        )}
+      </div>
+      {jobs.length === 0 ? (
+        <p className="exempty">No exports yet. Press Export on a playlist or a clip and it shows up here.</p>
+      ) : (
+        <ul className="exlist">
+          {jobs.map((j) => (
+            <Row key={j.jobId} job={j} downloaded={downloaded.has(j.jobId)} />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}

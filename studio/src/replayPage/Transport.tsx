@@ -33,10 +33,15 @@ export interface TransportProps {
   screen?: 'pgm' | 'prv'
   /** The saved speed of the clip open on this screen (ADR-0015), when it is not 1: Space then plays it at that speed. Left out or 1: Space plays at 1x (#73). */
   clipSpeed?: number
+  /**
+   * A one-shot (#194): the key bound to Play / pause rolls this other screen's player instead of the one driven here (with only PRV on view, after a
+   * Cue that went to PGM). `done` is called once it has rolled. The Play / pause button, Shift+Space and every other control are not affected.
+   */
+  spaceTo?: { client: Pick<ReplayV3Client, 'send'>; speed: number; setSpeed: (factor: number) => void; done: () => void }
 }
 
 /** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). Take is not here: it sits in the top-right controls row (ADR-0019). */
-export function Transport({ client, view, setResumeSpeed, marks, clipping, screen, clipSpeed }: TransportProps) {
+export function Transport({ client, view, setResumeSpeed, marks, clipping, screen, clipSpeed, spaceTo }: TransportProps) {
   const { live, speed } = view.motion
   const isLive = live === true
   const playing = isLive || (speed !== null && speed !== 0)
@@ -87,6 +92,12 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping, scree
     // Strom drops a cue when the playhead left In..Out: in edit mode it is cued again, back on the playhead, first.
     if (clipping?.open) void clipping.preparePlay(view.motion.cursor?.at.t ?? null).then(play)
     else play()
+  }
+  const rollSpaceTo = () => {
+    if (!spaceTo) return
+    spaceTo.done()
+    spaceTo.setSpeed(spaceTo.speed)
+    void Promise.resolve(spaceTo.client.send({ cmd: 'play', speed: spaceTo.speed })).catch((e: unknown) => toast(`Could not send: ${e instanceof Error ? e.message : String(e)}`))
   }
   const frameMs = view.grid.outputFrameNs ? view.grid.outputFrameNs / 1e6 : FRAME_FALLBACK_MS
   const step = (dir: 1 | -1) => {
@@ -140,7 +151,7 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping, scree
   }
 
   useShortcuts({
-    play: togglePlay,
+    play: (e: KeyboardEvent) => (spaceTo ? (e.repeat ? undefined : rollSpaceTo()) : togglePlay()),
     live: goLive,
     jogBack: jkl('j'),
     jogFwd: jkl('l'),

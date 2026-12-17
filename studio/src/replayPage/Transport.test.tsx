@@ -386,3 +386,39 @@ describe('Take is not in the transport row (ADR-0019 over #83)', () => {
     expect(container.querySelector('.rp-transport')?.lastElementChild?.id).toBe('markOut')
   })
 })
+
+describe('spaceTo: the one-shot Space that rolls another screen (#194)', () => {
+  const mount = () => {
+    const { client, send } = fakeReplayClient(PAUSED())
+    const other = fakeReplayClient(PAUSED())
+    const setSpeed = vi.fn()
+    const done = vi.fn()
+    render(<Transport client={client} view={PAUSED()} resumeSpeed={1} setResumeSpeed={() => {}} spaceTo={{ client: other.client, speed: 0.5, setSpeed, done }} />)
+    return { send, other: other.send, setSpeed, done }
+  }
+
+  it('Space plays the other screen at the given speed, sets its fader, ends the one-shot and sends nothing to the driven client', () => {
+    const m = mount()
+    down(' ')
+    expect(m.other).toHaveBeenCalledWith({ cmd: 'play', speed: 0.5 })
+    expect(m.setSpeed).toHaveBeenCalledWith(0.5)
+    expect(m.done).toHaveBeenCalledTimes(1)
+    expect(m.send).not.toHaveBeenCalled()
+  })
+
+  it('Shift+Space and the Play / pause button are not overridden', () => {
+    const m = mount()
+    down(' ', { shiftKey: true })
+    fireEvent.click(document.querySelector('#playBtn')!)
+    expect(m.other).not.toHaveBeenCalled()
+    expect(m.done).not.toHaveBeenCalled()
+    expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'play' }))
+  })
+
+  it('a key repeat does nothing', () => {
+    const m = mount()
+    down(' ', { repeat: true })
+    expect(m.other).not.toHaveBeenCalled()
+    expect(m.send).not.toHaveBeenCalled()
+  })
+})

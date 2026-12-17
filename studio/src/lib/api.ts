@@ -1,3 +1,5 @@
+import { saveSignInState } from './signinState'
+
 /**
  * The Open Replay API. The studio holds no keys: the API reads the store and drives Strom for it. A production build is served by the API
  * itself (ADR-0010), so it calls its own origin (empty address); `pnpm dev` talks to the API on port 3100. `OPEN_REPLAY_API_URL` overrides both.
@@ -25,6 +27,8 @@ function signIn(): boolean {
   } catch {
     return false
   }
+  // The page is about to leave: keep the route and the Next positions, to put them back afterwards.
+  saveSignInState()
   location.assign(`${API_URL}/api/v1/signin`)
   return true
 }

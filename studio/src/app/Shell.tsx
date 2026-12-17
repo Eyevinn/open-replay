@@ -1,4 +1,6 @@
 import { useEffect } from 'react'
+import { startKeepAlive } from '../lib/keepAlive'
+import { takeRestoredRoute } from '../lib/signinState'
 import { Icon, type IconName } from './icons'
 import { go, href, useRoute } from './router'
 import { Empty } from './Page'
@@ -65,8 +67,15 @@ export function Shell() {
   // `#/streams` is the old address of Sources and keeps the rail item lit.
   const active = !route[0] || route[0] === 'replay' ? 'groups' : route[0] === 'streams' ? 'sources' : route[0]
   useEffect(() => {
-    if (!window.location.hash) go('groups')
+    // After a whole-page sign-in the address has lost its hash: the route saved before it comes first, then the replays list.
+    const restored = takeRestoredRoute()
+    if (!window.location.hash) {
+      if (restored) window.location.hash = restored
+      else go('groups')
+    }
   }, [])
+  // The platform sign-in is renewed while the Studio is open; the timer and the listener go with the Shell.
+  useEffect(() => startKeepAlive(), [])
   if (popped) return <main className="content popped"><Replay groupId={route[1]} panel={popped} /></main>
   return (
     <div className={`shell${noRail ? ' no-rail' : ''}`}>

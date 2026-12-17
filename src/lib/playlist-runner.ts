@@ -41,6 +41,8 @@ export interface ClipPlayerState {
   cueOut: string | null;
   /** Strom is still switching the player to a new source (`pending_source`): it shows its last picture until the new one is decoded. */
   switching?: boolean;
+  /** The picture going out (`on_air.at.t`), a nanosecond string on the group's axis. `null` until a picture went out. */
+  onAirAt?: string | null;
 }
 
 export type LinkEvent = { type: 'item_started' | 'ended' | 'source_failed' | 'live'; clientRef: string | null; seq: number | null; /** Strom's reason on a `source_failed`. */ error?: string };
@@ -69,6 +71,8 @@ export interface ReplayLink {
   state(): Promise<ClipPlayerState>;
   /** Wait until a cue's source is decoded, so a `play` right after starts on the clip's first frame. Gives up quietly after a few seconds. */
   settle?(): Promise<void>;
+  /** Wait until the cue just sent shows its first frame (no switch pending, the cue's reference held, the picture on air at its `in`). Resolves true when it does, false when the wait ran out. */
+  awaitCue?(item: QueueItem): Promise<boolean>;
   /** Events as they come; `onResync` is called when some may have been missed (a reconnect, or Strom saying so). Returns an unsubscribe. */
   subscribe(onEvent: (e: LinkEvent) => void, onResync: () => void): () => void;
 }
@@ -234,7 +238,7 @@ export class PlaylistRunner {
     try {
       const sent = this.sentFor(first, 0);
       await this.link.cue(sent.item);
-      await this.link.settle?.();
+      await this.awaitFirstFrame(sent.item); // on a timeout it plays on, as before
       await this.applyAudio(sent);
       await this.link.play(sent.item.speed);
       this.playing = sent; // playing now; its item_started event may or may not come first
@@ -407,10 +411,16 @@ export class PlaylistRunner {
     this.changed();
   }
 
+  /** Wait for the cue's first frame. A wait that runs out is not an error here: the entry plays on (the behaviour of the old `settle`). */
+  private async awaitFirstFrame(item: QueueItem): Promise<void> {
+    if (this.link.awaitCue) await this.link.awaitCue(item);
+    else await this.link.settle?.();
+  }
+
   /** Cue an entry and play it now, replacing whatever was playing and queued. */
   private async startEntry(target: Sent): Promise<void> {
     await this.link.cue(target.item);
-    await this.link.settle?.();
+    await this.awaitFirstFrame(target.item); // on a timeout it plays on, as before
     await this.applyAudio(target);
     await this.link.play(target.item.speed);
     this.playing = target;

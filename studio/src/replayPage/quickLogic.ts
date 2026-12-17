@@ -3,17 +3,45 @@ import type { Clip } from '../model'
 import type { Ns, ReplayView } from '../lib/replayV3/types'
 import { addMs, diffMs } from '../lib/replayV3/ns'
 
-export const LENGTHS = [5, 10, 15, 30] as const
+/** The length buttons until Settings saves a list of its own. */
+export const LENGTHS: readonly number[] = [5, 10, 15, 30]
 export const DEFAULT_LENGTH_S = 10
+export const MIN_LENGTHS = 1
+export const MAX_LENGTHS = 6
+export const MIN_LENGTH_S = 1
+export const MAX_LENGTH_S = 120
 const LENGTH_KEY = 'open-replay.replay.quickLengthS'
 
-/** The saved length (5, 10, 15 or 30 s); 10 when nothing valid is kept. */
-export function loadLength(): number {
+export type LengthsCheck = { ok: true; lengths: number[] } | { ok: false; error: string }
+
+/** The rules for the length buttons: 1 to 6 of them, each a whole 1 to 120 s, no duplicates; the result is ascending. */
+export function checkLengths(texts: readonly string[]): LengthsCheck {
+  if (texts.length < MIN_LENGTHS || texts.length > MAX_LENGTHS) return { ok: false, error: `Use 1 to ${MAX_LENGTHS} lengths.` }
+  const nums: number[] = []
+  for (const t of texts) {
+    const x = t.trim()
+    const n = /^\d+$/.test(x) ? Number(x) : NaN
+    if (!Number.isInteger(n) || n < MIN_LENGTH_S || n > MAX_LENGTH_S) return { ok: false, error: `Each length is a whole number of seconds, ${MIN_LENGTH_S} to ${MAX_LENGTH_S}.` }
+    nums.push(n)
+  }
+  if (new Set(nums).size !== nums.length) return { ok: false, error: 'Each length can only be used once.' }
+  return { ok: true, lengths: nums.sort((x, y) => x - y) }
+}
+
+/** The length to start with: the last picked if it is a button, else 10 s if that is one, else the second button (the only one when there is one). */
+export function startLength(picked: number | null, lengths: readonly number[]): number {
+  if (picked !== null && lengths.includes(picked)) return picked
+  if (lengths.includes(DEFAULT_LENGTH_S)) return DEFAULT_LENGTH_S
+  return lengths[1] ?? lengths[0] ?? DEFAULT_LENGTH_S
+}
+
+/** The saved length when it is one of the buttons; otherwise {@link startLength}'s choice. */
+export function loadLength(lengths: readonly number[] = LENGTHS): number {
   try {
-    const n = Number(localStorage.getItem(LENGTH_KEY))
-    return (LENGTHS as readonly number[]).includes(n) ? n : DEFAULT_LENGTH_S
+    const raw = localStorage.getItem(LENGTH_KEY)
+    return startLength(raw === null ? null : Number(raw), lengths)
   } catch {
-    return DEFAULT_LENGTH_S
+    return startLength(null, lengths)
   }
 }
 export function saveLength(s: number): void {

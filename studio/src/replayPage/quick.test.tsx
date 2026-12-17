@@ -4,6 +4,7 @@ import type { Clip } from '../model'
 import type { ReplayView } from '../lib/replayV3/types'
 
 let stored: Clip[] = []
+let savedLengths: number[] | undefined
 const listeners = new Set<() => void>()
 const saveClipAction = vi.fn()
 const renameClip = vi.fn()
@@ -20,7 +21,7 @@ vi.mock('../state/store', async () => {
       ),
       marks: [],
       playlists: [],
-      settings: { markTags: ['Goal', 'Foul', 'Offside', 'Save'] },
+      settings: { markTags: ['Goal', 'Foul', 'Offside', 'Save'], ...(savedLengths ? { replayLengths: savedLengths } : {}) },
     }),
   }
 })
@@ -189,6 +190,32 @@ describe('Length toggle', () => {
       expect(send).not.toHaveBeenCalled()
     } finally {
       off()
+    }
+  })
+  it('draws the buttons from the saved list, and the arrows step through it', () => {
+    savedLengths = [3, 20, 90]
+    try {
+      setup()
+      expect(within(group()).getAllByRole('radio').map((r) => r.getAttribute('aria-label'))).toEqual(['3 seconds', '20 seconds', '90 seconds'])
+      expect(radio(20).getAttribute('aria-checked')).toBe('true') // 10 is not a button: the second one
+      expect(screen.getByRole('button', { name: /Replay 20 s/ })).toBeTruthy()
+      radio(20).focus()
+      fireEvent.keyDown(radio(20), { key: 'ArrowRight' })
+      fireEvent.keyDown(radio(90), { key: 'ArrowRight' })
+      expect(radio(3).getAttribute('aria-checked')).toBe('true')
+    } finally {
+      savedLengths = undefined
+    }
+  })
+  it('a picked length that was removed from the list falls back', () => {
+    localStorage.setItem('open-replay.replay.quickLengthS', '30')
+    savedLengths = [5, 10, 15]
+    try {
+      setup()
+      expect(radio(10).getAttribute('aria-checked')).toBe('true')
+      expect(screen.getByRole('button', { name: /Clip 10 s/ })).toBeTruthy()
+    } finally {
+      savedLengths = undefined
     }
   })
   it('ignores a bad saved value', () => {

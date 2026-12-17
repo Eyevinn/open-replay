@@ -7,7 +7,7 @@ const h = vi.hoisted(() => ({
   testConnection: vi.fn(),
   removeConnection: vi.fn(),
   updateSettings: vi.fn(),
-  settings: { markTags: ['Goal'] } as { markTags: string[]; liveMarginMs?: number },
+  settings: { markTags: ['Goal'] } as { markTags: string[]; liveMarginMs?: number; replayLengths?: number[] },
   config: { liveMarginMs: 2000 as number | null },
 }))
 vi.mock('../lib/api', () => ({ api: vi.fn(async () => h.config) }))
@@ -140,5 +140,67 @@ describe('the TAMS stores', () => {
     h.connections = []
     render(<SettingsScreen />)
     expect(screen.getByText(/No store is set/)).toBeTruthy()
+  })
+})
+
+describe('the replay and clip lengths setting', () => {
+  const boxes = () => screen.getAllByLabelText(/^Length \d+$/) as HTMLInputElement[]
+  const save = () => screen.getByRole('button', { name: 'Save lengths' }) as HTMLButtonElement
+
+  it('sits between the tags card and the live margin card, and shows the default list', () => {
+    render(<SettingsScreen />)
+    const heads = screen.getAllByRole('heading', { level: 2 }).map((x) => x.textContent)
+    const i = heads.indexOf('Replay and clip lengths')
+    expect(heads[i - 1]).toBe('Tags for marks and clips')
+    expect(heads[i + 1]).toBe('Live margin')
+    expect(boxes().map((b) => b.value)).toEqual(['5', '10', '15', '30'])
+  })
+
+  it('shows the saved list', () => {
+    h.settings = { markTags: [], replayLengths: [3, 9] }
+    render(<SettingsScreen />)
+    expect(boxes().map((b) => b.value)).toEqual(['3', '9'])
+  })
+
+  it('enables Save only when something changed', () => {
+    render(<SettingsScreen />)
+    expect(save().disabled).toBe(true)
+    fireEvent.change(boxes()[3]!, { target: { value: '20' } })
+    expect(save().disabled).toBe(false)
+    fireEvent.change(boxes()[3]!, { target: { value: '30' } })
+    expect(save().disabled).toBe(true)
+  })
+
+  it('removes a length and adds one, then saves them ascending', () => {
+    render(<SettingsScreen />)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove length 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add a length' }))
+    fireEvent.change(boxes()[3]!, { target: { value: '2' } })
+    fireEvent.click(save())
+    expect(h.updateSettings).toHaveBeenCalledWith({ replayLengths: [2, 10, 15, 30] })
+  })
+
+  it('shows an error for bad input and does not apply it', () => {
+    render(<SettingsScreen />)
+    for (const bad of ['0', '121', 'x', '']) {
+      fireEvent.change(boxes()[0]!, { target: { value: bad } })
+      fireEvent.click(save())
+      expect(screen.getByRole('alert').textContent).toMatch(/whole number of seconds/)
+    }
+    fireEvent.change(boxes()[0]!, { target: { value: '10' } })
+    fireEvent.click(save())
+    expect(screen.getByRole('alert').textContent).toMatch(/only be used once/)
+    expect(h.updateSettings).not.toHaveBeenCalled()
+  })
+
+  it('refuses no lengths and more than six', () => {
+    render(<SettingsScreen />)
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole('button', { name: 'Remove length 1' }))
+    fireEvent.click(save())
+    expect(screen.getByRole('alert').textContent).toMatch(/1 to 6/)
+    for (let i = 0; i < 7; i++) fireEvent.click(screen.getByRole('button', { name: 'Add a length' }))
+    fireEvent.click(save())
+    expect(screen.getByRole('alert').textContent).toMatch(/1 to 6/)
+    expect(h.updateSettings).not.toHaveBeenCalled()
   })
 })

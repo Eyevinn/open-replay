@@ -371,6 +371,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     let play = req.body.play;
     let sameClip = false;
     let warning: string | undefined;
+    let clipReady = true;
     try {
       // Another angle of the clip it holds: Strom switches the player's source where it stands, with no new cue, seek or play,
       // so the picture is not flushed and the clip does not move.
@@ -394,16 +395,21 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         }
         play = (before.speed ?? 0) > 0;
       } else {
-        await link.cue({ source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: req.body.endAction, client_ref: `clip-${req.body.clipId}` });
-        // The player shows its old source until the new one is decoded: cut to it and play only then, so the clip starts on its first frame.
-        await link.settle();
+        const cued = { source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: req.body.endAction, client_ref: `clip-${req.body.clipId}` };
+        await link.cue(cued);
+        // The player shows its old picture until it has the clip's first frame: cut to it and play only then, so the clip starts on that frame.
+        clipReady = await link.awaitCue(cued);
         // The clip's own audio switch (ADR-0018). Best effort: a Strom without the command still plays the clip.
         await link.setAudio(clip['audio'] !== false).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not switch the clip player\'s audio'));
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
       // A cued clip is not shown yet: the strip stays live until it plays or is paused (Strom's `live_while_held`).
       // The clip is cued by now: a failed cut must not turn that into a 502 (and the clip would sit cued with the operator told it failed).
-      if (req.body.program) {
+      if (req.body.program && !clipReady) {
+        // Its first frame did not come in time (Strom gives up a source switch at 10 s): a cut now would show the old picture. The program input stays.
+        warning = 'The clip is cued, but it could not be cut to the screen: the player did not show the clip\'s first frame in time';
+        req.log.warn('clip: the clip player did not show the first frame of the cue in time, not cut to its screen');
+      } else if (req.body.program) {
         await cutQueued(groupId, found.roles.side, (flow, roles) => cutToInput(strom, flow, roles, found.input, { liveWhileHeld: true })).catch((err: unknown) => {
           warning = `The clip is cued, but it could not be cut to the screen: ${err instanceof Error ? err.message : String(err)}`;
           req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not cut the clip player to its screen after the cue');

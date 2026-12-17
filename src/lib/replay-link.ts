@@ -9,6 +9,9 @@ class StromRefusal extends Error {
   }
 }
 
+/** How long `awaitCue` waits and how often it looks. Below Strom's own 10 s give-up for a source switch. A value of its own so a test can shorten it. */
+export const CUE_WAIT = { timeoutMs: 8000, pollMs: 100 };
+
 /**
  * A clip player of a Strom flow, over Strom's replay API: commands and state by REST, events by the group's WebSocket.
  *
@@ -112,6 +115,24 @@ export class StromReplayLink implements ReplayLink {
     }
   }
 
+  /**
+   * Wait until the cue just sent shows its first frame, so a cut to the player and a `play` start on it and not on the picture
+   * that was there before. Ready is all three of: no angle switching (`pending_source`), `queue.clip_ref` is the cue's `client_ref`,
+   * and `on_air.at` is the cue's `in` (Strom moves `on_air` only when a tick found the frame for the cursor, and a cue parks the
+   * cursor on `in`). A cue on the source the angle already shows never sets `pending_source`, so `on_air` is what tells it.
+   * Resolves true when ready, false when `timeoutMs` ran out (below Strom's own 10 s give-up for a switch). Never throws; a state
+   * that cannot be read counts as not ready.
+   */
+  async awaitCue(item: QueueItem, timeoutMs = CUE_WAIT.timeoutMs, pollMs = CUE_WAIT.pollMs): Promise<boolean> {
+    const until = Date.now() + timeoutMs;
+    for (;;) {
+      const s = await this.state().catch(() => null);
+      if (s && cueIsOnAir(s, item)) return true;
+      if (Date.now() >= until) return false;
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+  }
+
   async state(): Promise<ClipPlayerState> {
     const r = await this.strom.request(`${this.base}/state`);
     if (!r.ok) throw new Error(`Strom answered ${r.status}`);
@@ -148,6 +169,21 @@ export class StromReplayLink implements ReplayLink {
   }
 }
 
+/** Two instants on the group's axis (ns, decimal strings) are the same one. Compared as numbers, so `"0100"` equals `"100"`; text that is not a number only equals itself. */
+function sameInstant(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (a == null || b == null) return false;
+  try {
+    return BigInt(a) === BigInt(b);
+  } catch {
+    return a === b;
+  }
+}
+
+/** The cue of `item` is held and its first frame is going out: see `awaitCue`. */
+export function cueIsOnAir(s: ClipPlayerState, item: QueueItem): boolean {
+  return !s.switching && s.currentRef === item.client_ref && sameInstant(s.onAirAt, item.in) && sameInstant(s.cueIn, item.in);
+}
+
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
 const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === 'object' ? (v as Record<string, unknown>) : undefined);
@@ -166,6 +202,7 @@ export function readClipState(body: Record<string, unknown>): ClipPlayerState {
     cursor: str(obj(obj(motion?.['cursor'])?.['at'])?.['t']),
     cueIn: str(obj(cue?.['in'])?.['t']),
     cueOut: str(obj(cue?.['out'])?.['t']),
+    onAirAt: str(obj(obj(body['on_air'])?.['at'])?.['t']),
   };
 }
 

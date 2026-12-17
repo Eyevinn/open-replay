@@ -113,6 +113,16 @@ export class MockStrom {
   private readonly timeScale: number;
   /** A source switch in progress: how many state reads still report `pending_source`. */
   pendingStates = 0;
+  /** State reads that still show the old picture (`on_air.at` not at the cue's `in`), with no `pending_source`: a cue on the source the angle already shows. */
+  onAirStaleReads = 0;
+  /** `on_air` never reaches the cue's `in`: no frame is found. */
+  onAirNever = false;
+  /** One entry per state read, first read first: whether `pending_source` is set and whether `on_air` is still the old picture. Used up before `pendingStates` and `onAirStaleReads` apply. */
+  stateScript: { pending: boolean; stale: boolean }[] = [];
+  /** How many state reads were answered, for a test that wants to see the wait read more than once. */
+  stateReads = 0;
+  /** `stateReads` at each cut of `program`, to see a cut come after the wait. */
+  readonly stateReadsAtCut: number[] = [];
   /** How many of those were still left when `play` arrived. */
   pendingAtPlay: number | null = null;
   private readonly features: string[];
@@ -364,6 +374,7 @@ export class MockStrom {
           const v = set[k];
           if (typeof v !== 'number') continue;
           if (k !== 'strip_set') this.mixerCalls.push(`${k} ${v}`);
+          if (k === 'program') this.stateReadsAtCut.push(this.stateReads);
           this.sw[k] = v;
         }
         return send(200, { block_id: 'sw', properties: { ...this.sw }, rejected });
@@ -396,12 +407,27 @@ export class MockStrom {
 
   private state(g: Group) {
     const t = (ns: bigint | string) => ({ t: String(ns) });
+    this.stateReads++;
+    const step = this.stateScript.shift();
+    let pending: boolean;
+    let stale: boolean;
+    if (step) {
+      pending = step.pending;
+      stale = step.stale;
+    } else {
+      pending = this.pendingStates > 0 && this.pendingStates-- > 0;
+      stale = pending || this.onAirNever || (this.onAirStaleReads > 0 && this.onAirStaleReads-- > 0);
+    }
+    // `on_air.at` is the group time of the picture going out: the cursor once a frame is found for it, else the old (live) picture. `null` until a picture went out.
+    const cursorNow = g.current ? this.cursorOf(g) : g.cursor;
+    const onAir = g.current || g.parked || g.live ? { at: t(stale ? '5' : cursorNow) } : null;
     return {
       ready: 'ready',
       time_domain: 'tai',
       range: { start: t('1'), live_edge: t(this.liveEdge) },
       // The angle shows the source of the last cue, else its placeholder: the first camera.
-      angles: [{ block: /-([ab])$/.test(g.name) ? `clip${/-([ab])$/.exec(g.name)![1]!.toUpperCase()}` : 'cam1', source: g.current?.source ?? g.lastSource ?? 'tams+https://gw.test/flows/cam-flow-1', pending_source: this.pendingStates > 0 && this.pendingStates-- > 0 ? 'tams+https://gw.test/flows/next' : null }],
+      angles: [{ block: /-([ab])$/.test(g.name) ? `clip${/-([ab])$/.exec(g.name)![1]!.toUpperCase()}` : 'cam1', source: g.current?.source ?? g.lastSource ?? 'tams+https://gw.test/flows/cam-flow-1', pending_source: pending ? 'tams+https://gw.test/flows/next' : null }],
+      on_air: onAir,
       // `motion` is null until there is media. The cue is {in, out, end_action} with `in` and `out` as instants {t}, as Strom gives them.
       motion: g.current
         ? { speed: g.playing ? g.current.speed : 0, live: false, cursor: { at: t(this.cursorOf(g)) }, cue: { in: t(g.current.in), out: t(g.current.out), end_action: g.current.end_action }, ramp: null }

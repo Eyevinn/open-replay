@@ -56,6 +56,17 @@ describe('the Shortcuts tab', () => {
     expect(cap('Play / pause').textContent).toBe('Space')
   })
 
+  it('the keyup of the captured key does not click the key cap and start capture again', () => {
+    open()
+    fireEvent.click(cap('Jump back 1 s'))
+    fireEvent.keyDown(cap('Jump back 1 s'), { key: 'q', code: 'KeyQ' })
+    expect(cap('Jump back 1 s').textContent).toBe('Q')
+    // A browser clicks a button on the keyup of Space or Enter unless that is prevented.
+    expect(fireEvent.keyUp(cap('Jump back 1 s'), { key: 'q', code: 'KeyQ' })).toBe(false)
+    // Later keyups are left alone.
+    expect(fireEvent.keyUp(cap('Jump back 1 s'), { key: 'q', code: 'KeyQ' })).toBe(true)
+  })
+
   it('Esc cancels, Backspace clears, and a modifier alone waits for the key', () => {
     open()
     press('Play / pause', { key: 'Escape' })

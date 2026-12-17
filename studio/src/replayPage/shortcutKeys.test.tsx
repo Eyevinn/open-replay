@@ -67,6 +67,17 @@ describe('keys read from the settings on the replay page', () => {
     expect(screen.getByTitle('Jump forward 1 s (Shift+G)')).toBeTruthy()
   })
 
+  it('the numpad keys work like their main-keyboard twins (arrows with NumLock off, NumpadEnter)', () => {
+    const send = transport()
+    key({ key: 'ArrowRight', code: 'Numpad6' })
+    expect(send).toHaveBeenCalledWith({ cmd: 'jog', frames: 1 })
+    key({ key: 'ArrowLeft', code: 'Numpad4', shiftKey: true })
+    expect(send).toHaveBeenCalledTimes(2)
+    bind(setKey(undefined, 'play', 'Enter'))
+    key({ key: 'Enter', code: 'NumpadEnter' })
+    expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: 1 })
+  })
+
   it('Shift+Space still goes back to live and Space does not, with the default keys', () => {
     const view = makeView({ motion: { live: false, speed: 0, cursor: null } })
     const { client, send } = fakeReplayClient(view)

@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react'
+import { useRef, useState, type KeyboardEvent } from 'react'
 import { useCardNames } from '../replayPage/cardNames'
 import { LENGTHS } from '../replayPage/quickLogic'
 import {
@@ -39,6 +39,7 @@ export function ShortcutsTab() {
   const [capturing, setCapturing] = useState<string | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
+  const captured = useRef(false)
 
   const save = (next: ShortcutPrefs | undefined) => actions.updateSettings({ shortcuts: next })
   const nameOf = (id: string) => actionById(id)?.name ?? id
@@ -57,6 +58,7 @@ export function ShortcutsTab() {
     if (capturing !== id) return
     e.preventDefault()
     e.stopPropagation()
+    captured.current = true
     if (e.key === 'Escape') return setCapturing(null)
     if (e.key === 'Backspace' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
       setCapturing(null)
@@ -90,7 +92,11 @@ export function ShortcutsTab() {
         title="Click, then press the key. Esc cancels, Backspace clears."
         onClick={() => setCapturing(listening ? null : id)}
         onKeyDown={onKey(id)}
-        onKeyUp={(e) => listening && e.preventDefault()}
+        onKeyUp={(e) => {
+          // Capture ends on keydown; the keyup of that same press must not click the button (Space) and start it again.
+          if (listening || captured.current) e.preventDefault()
+          captured.current = false
+        }}
         onBlur={() => capturing === id && setCapturing(null)}
       >
         {cap}

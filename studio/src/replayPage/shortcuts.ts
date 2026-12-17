@@ -111,6 +111,11 @@ const KEY_TO_CODE: Record<string, string> = { ' ': 'Space', Spacebar: 'Space', '
  */
 export function codeOf(e: { key: string; code?: string }): string {
   if (/^[a-z]$/i.test(e.key)) return `Key${e.key.toUpperCase()}`
+  // The numpad is the same key as its main-keyboard twin: digits (NumLock on), arrows, Enter, Home and the like (NumLock off).
+  if (e.code?.startsWith('Numpad')) {
+    if (/^[0-9]$/.test(e.key)) return `Digit${e.key}`
+    if (e.key !== 'Unidentified' && e.key !== 'Clear') return KEY_TO_CODE[e.key] ?? e.key
+  }
   if (e.code) return e.code
   if (/^[0-9]$/.test(e.key)) return `Digit${e.key}`
   return KEY_TO_CODE[e.key] ?? e.key

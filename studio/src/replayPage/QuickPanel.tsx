@@ -9,6 +9,7 @@ import { createTagStore, type TagStore } from './chipMenus'
 import { CardRows, useChipOrder, type CardRowHooks } from './CardRows'
 import { RpIcon, toast } from './overlays'
 import { LENGTHS, loadLength, startLength, mmss, rangeFromLive, replaySpeed, saveLength } from './quickLogic'
+import { useKeyHint, useKeyTitle, useShortcuts } from './useShortcuts'
 import { saveClip, type ClippingCtl } from './useClipping'
 import type { CardCtl } from './useCardClip'
 import { cameraText } from './cameraLabelLogic'
@@ -92,6 +93,13 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
     )
   }
 
+  // The keys of Replay, Clip and the length choice (Settings, Shortcuts); the page's other keys are not affected.
+  const keyTitle = useKeyTitle()
+  const keyHint = useKeyHint()
+  const lengthKeys2: Record<string, () => void> = {}
+  lengths.slice(0, 4).forEach((s, i) => (lengthKeys2[`length.${i + 1}`] = () => changeLength(s)))
+  useShortcuts({ replay, clip, ...lengthKeys2 })
+
   // "Saved ✓": full at once, 1.2 s, then the CSS fades it over 0.4 s.
   const [showSaved, setShowSaved] = useState(false)
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -118,16 +126,16 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
       <div className="phead">
         <div className="qline">
           <div className="qbtns">
-            <button type="button" id="qReplay" onClick={replay}>
+            <button type="button" id="qReplay" title={keyTitle('Replay', 'replay')} onClick={replay}>
               <RpIcon name="replay" /> Replay {length} s
             </button>
-            <button type="button" id="qClip" className="teal" onClick={clip}>
+            <button type="button" id="qClip" className="teal" title={keyTitle('Clip', 'clip')} onClick={clip}>
               <RpIcon name="cut" /> Clip {length} s
             </button>
           </div>
           <div id="qlen" role="radiogroup" aria-label="Length for Replay and Clip" onKeyDown={lengthKeys}>
-            {lengths.map((s) => (
-              <button key={s} type="button" role="radio" aria-checked={s === length} aria-label={`${s} seconds`} tabIndex={s === length ? 0 : -1} className={s === length ? 'on' : undefined} onClick={() => changeLength(s)}>
+            {lengths.map((s, i) => (
+              <button key={s} type="button" role="radio" title={i < 4 ? keyHint(`${s} seconds`, `length.${i + 1}`) : undefined} aria-checked={s === length} aria-label={`${s} seconds`} tabIndex={s === length ? 0 : -1} className={s === length ? 'on' : undefined} onClick={() => changeLength(s)}>
                 {s}
               </button>
             ))}
@@ -138,7 +146,7 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
         {c ? (
           <>
             <CardHeader key={c.id} clip={c} isLast={card.isLast} cameraName={cameraName} saved={showSaved} onSaved={flashSaved} />
-            <CardRows clip={c} groupId={groupId} tagStore={tags} fixed={fixedTags} onSaved={flashSaved} hooks={hooks} />
+            <CardRows clip={c} groupId={groupId} tagStore={tags} fixed={fixedTags} onSaved={flashSaved} hooks={hooks} keys />
           </>
         ) : (
           <div className="none">Press Clip or Mark Out. The clip shows up here to tag and put in a playlist.</div>

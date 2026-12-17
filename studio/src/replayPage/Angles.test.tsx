@@ -66,6 +66,12 @@ describe('the Angles strip', () => {
     expect(calls).toEqual([])
   })
 
+  it('the numpad digits pick a camera like the digits above the letters', async () => {
+    show(0)
+    key('2', { code: 'Numpad2' })
+    await waitFor(() => expect(calls).toEqual(['cut 1']))
+  })
+
   it('ignores keys in a field, with a modifier, or while a dialog is open', () => {
     render(
       <>

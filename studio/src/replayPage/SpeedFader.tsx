@@ -3,6 +3,8 @@ import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { Command, ReplayView } from '../lib/replayV3/types'
 import { clampP, DETENTS, dragStep, MAXS, nearestStep, rampMs, s2p, stepOf } from './faderMath'
 import { toast } from './overlays'
+import { SPEED_PRESETS } from './shortcuts'
+import { useShortcuts } from './useShortcuts'
 import './speedFader.css'
 
 export const FADER_TITLE = 'Drag to set the speed. It clicks into 0, 25, 50, 100 and 200 and lands on the nearest when you let go. Hold Shift for any speed.'
@@ -126,6 +128,16 @@ export function SpeedFader({ client, view, speed, setSpeed, screen }: SpeedFader
     if (from === value) return
     send({ cmd: 'ramp', to: value / 100, duration_ms: rampMs(from, value) })
   }
+
+  // The keys: a preset sets that speed (75 is not a stop of the fader, it is set as it is); down and up move to the next stop below or above the set speed.
+  const stepSpeed = (dir: 1 | -1) => {
+    const now = Math.round(Math.abs(speed) * 100)
+    const next = dir > 0 ? DETENTS.find((d) => d > now) : [...DETENTS].reverse().find((d) => d < now)
+    if (next !== undefined) release(next)
+  }
+  const presets: Record<string, () => void> = {}
+  SPEED_PRESETS.forEach((p, i) => (presets[`speed.${i + 1}`] = () => release(p)))
+  useShortcuts({ ...presets, speedDown: () => stepSpeed(-1), speedUp: () => stepSpeed(1) })
 
   const capPct = s2p(Math.min(MAXS, drag ?? Math.abs(speed) * 100))
   const capValue = drag ?? Math.round(Math.abs(speed) * 100)

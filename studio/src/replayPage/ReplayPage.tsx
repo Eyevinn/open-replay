@@ -15,7 +15,7 @@ import { SplitHandle } from './SplitHandle'
 import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
 import { Angles, type AnglesProps } from './Angles'
-import { usePageKeys } from './pageKeys'
+import { useShortcuts } from './useShortcuts'
 import { useOutputSettings } from './useOutputSettings'
 import { useViewScreens, type ViewScreens } from './viewScreens'
 import { ViewSwitch } from './ViewSwitch'
@@ -166,7 +166,23 @@ export function ReplayPage({
   // A clip loaded in PRV by a double-click makes its clip player PRV's player at once, before the status says that player is on PRV's program.
   // The key T takes. Not while a Take is running: a second one would swap them back.
   // Only where the Take button is: both screens on view, in the main window. Not on key repeat (a held key would swap back), nor in a popped-out panel.
-  usePageKeys(take && !panel && screens.mode === 'both' ? { t: (e) => (take.busy || e.repeat ? undefined : void take.run()) } : {})
+  // Show PRV and Show PGM do what a click on the toggle does (the shake of the only screen is left out). Not in a popped-out panel.
+  const toggleScreen = (s: 'prv' | 'pgm') => {
+    const shows = screens.mode === 'both' || screens.mode === s
+    if (!shows) {
+      screens.setMode('both')
+      screens.activate(s)
+    } else if (screens.mode === 'both') screens.setMode(s === 'prv' ? 'pgm' : 'prv')
+  }
+  useShortcuts(
+    panel
+      ? {}
+      : {
+          ...(take && screens.mode === 'both' ? { take: (e: KeyboardEvent) => (take.busy || e.repeat ? undefined : void take.run()) } : {}),
+          showPrv: () => toggleScreen('prv'),
+          showPgm: () => toggleScreen('pgm'),
+        },
+  )
   // After a Take the clip held on each screen's clip player is the other screen's: the page's own notes of them go with the groups. The clip PRV's
   // own edit held went to PGM, so that edit is dropped (nothing is sent: the player it was on is PGM's now); the clip that came from PGM is PRV's
   // cued clip now, so it is adopted into PRV's edit, which keeps the id from being forgotten below.

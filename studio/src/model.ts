@@ -1,6 +1,8 @@
 // The objects of Open Replay, as ADR-0001 in the dev team repo defines them. A stream is read from a TAMS store;
 // everything else is Open Replay's own data.
 
+import type { ShortcutPrefs } from './replayPage/shortcuts'
+
 export type StreamId = string
 
 /** One audio channel of a camera (ADR-0022): its 0-based index and its label (empty when it has none). */
@@ -153,6 +155,8 @@ export interface Settings {
   framesAfter?: number
   /** How far behind the live edge a replay started from this browser plays, in ms. Absent: the backend's default. */
   liveMarginMs?: number
+  /** The keyboard shortcuts the operator changed (#193). Absent: every action has its default key. */
+  shortcuts?: ShortcutPrefs
 }
 
 /** What the studio keeps between visits. */

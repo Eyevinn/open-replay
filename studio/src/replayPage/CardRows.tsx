@@ -4,6 +4,8 @@ import { actions, useData } from '../state/store'
 import { openPlaylistMenu, openTagMenu, type PlaylistActions, type TagStore } from './chipMenus'
 import { toast } from './overlays'
 import { findNamed, topTags } from './cardRowsModel'
+import { setCardNames } from './cardNames'
+import { useKeyHint, useShortcuts } from './useShortcuts'
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -61,7 +63,7 @@ export function useChipOrder(tagStore: TagStore, markTags: string[]) {
 }
 
 /** `playlistFirst`: the + box (#9) lists Playlist before Tags; the Last clip card lists Tags first. */
-export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks, playlistFirst = false }: { clip: Clip; groupId: string; tagStore: TagStore; fixed: string[]; onSaved: () => void; hooks: CardRowHooks; playlistFirst?: boolean }) {
+export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks, playlistFirst = false, keys = false }: { clip: Clip; groupId: string; tagStore: TagStore; fixed: string[]; onSaved: () => void; hooks: CardRowHooks; playlistFirst?: boolean; keys?: boolean }) {
   const { playlists: all } = useData()
   const playlists = useMemo(() => all.filter((p) => p.groupId === groupId), [all, groupId])
   const chips = [...fixed, ...clip.tags.filter((t) => !fixed.includes(t))]
@@ -120,13 +122,32 @@ export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks, playl
     [playlists, hooks],
   )
 
+  // The keys "Tag the last clip n" and "Add the last clip to playlist n" act on this card's clip, in the order of its chips. Only the Last clip card has them.
+  const keyHint = useKeyHint()
+  const hint = (name: string, row: 'tag' | 'playlist', i: number) => {
+    if (!keys || i >= 9) return undefined
+    return keyHint(name, `${row}.${i + 1}`) // no title while the action has no key
+  }
+  const tagKeys: Record<string, () => void> = {}
+  const plKeys: Record<string, () => void> = {}
+  if (keys) {
+    chips.slice(0, 9).forEach((t, i) => (tagKeys[`tag.${i + 1}`] = () => void setTag(t, !clip.tags.includes(t))))
+    playlists.slice(0, 9).forEach((p, i) => (plKeys[`playlist.${i + 1}`] = () => void (inList(p) ? undefined : togglePlaylist(p))))
+  }
+  useShortcuts({ ...tagKeys, ...plKeys })
+  const chipNames = chips.join('\n')
+  const listNames = playlists.map((p) => p.name).join('\n')
+  useEffect(() => {
+    if (keys) setCardNames({ tags: chipNames ? chipNames.split('\n') : [], playlists: listNames ? listNames.split('\n') : [] })
+  }, [keys, chipNames, listNames])
+
   const tagsRow = (
       <div className="pv" key="tags">
         <span className="pvl">Tags</span>
-        {chips.map((t) => {
+        {chips.map((t, i) => {
           const on = clip.tags.includes(t)
           return (
-            <button key={t} type="button" className={`pchip${on ? ' on' : ''}`} aria-pressed={on} onClick={() => void setTag(t, !on)} onContextMenu={(e) => (hooks.onTagMenu ?? ((ev, tag) => openTagMenu(ev, tag, tagStore)))(e, t)}>
+            <button key={t} type="button" className={`pchip${on ? ' on' : ''}`} aria-pressed={on} title={hint(t, 'tag', i)} onClick={() => void setTag(t, !on)} onContextMenu={(e) => (hooks.onTagMenu ?? ((ev, tag) => openTagMenu(ev, tag, tagStore)))(e, t)}>
               {t}
             </button>
           )
@@ -137,10 +158,10 @@ export function CardRows({ clip, groupId, tagStore, fixed, onSaved, hooks, playl
   const playlistRow = (
       <div className="pv" key="playlist">
         <span className="pvl">Playlist</span>
-        {playlists.map((p) => {
+        {playlists.map((p, i) => {
           const on = inList(p)
           return (
-            <button key={p.id} type="button" className={`pchip pl${on ? ' on' : ''}`} aria-pressed={on} onClick={() => togglePlaylist(p)} onContextMenu={(e) => (hooks.onPlaylistMenu ?? ((ev, pl) => openPlaylistMenu(ev, pl, plActions)))(e, p)}>
+            <button key={p.id} type="button" className={`pchip pl${on ? ' on' : ''}`} aria-pressed={on} title={hint(p.name, 'playlist', i)} onClick={() => togglePlaylist(p)} onContextMenu={(e) => (hooks.onPlaylistMenu ?? ((ev, pl) => openPlaylistMenu(ev, pl, plActions)))(e, p)}>
               {on ? '✓ ' : ''}
               {p.name}
             </button>

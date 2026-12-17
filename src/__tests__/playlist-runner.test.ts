@@ -64,7 +64,7 @@ describe('playlist runner on a Strom without channel selection (#186)', () => {
     const runner = new PlaylistRunner(wrapped as ReplayLink, [{ ...items[0]!, audioChannels: [0] }], { pollMs: 0, warn: (m) => warnings.push(m) });
     await runner.start();
     await until(() => runner.status().state === 'finished');
-    expect(warnings).toHaveLength(1);
+    await until(() => warnings.length === 2); // the entry's audio, and the reset when the run ended (#200)
   });
 });
 
@@ -719,8 +719,8 @@ describe('a running playlist takes edits', () => {
     await runner.update([A, B, mod(C, { audio: false })]); // audio only: nothing queued changes, so Strom's queue is left as it is
     expect(mock.commands.length).toBe(before);
     await until(() => runner.status().state === 'finished');
-    await until(() => mock.audioCommands.length === 3);
-    expect(mock.audioCommands.map((c) => c['on'])).toEqual([true, true, false]);
+    await until(() => mock.audioCommands.length === 4);
+    expect(mock.audioCommands.map((c) => c['on'])).toEqual([true, true, false, true]); // the last is the reset at the end (#200)
   });
 
   it('sends the audio once per entry and pass: a looping entry gets it again in each new pass', async () => {
@@ -729,9 +729,10 @@ describe('a running playlist takes edits', () => {
     await until(() => (loop.status().round ?? 0) >= 2);
     await loop.stop();
     const passes = loop.status().round + 1;
-    expect(mock.audioCommands.length).toBeGreaterThanOrEqual(3);
+    await until(() => mock.audioCommands.length >= 3);
     expect(mock.audioCommands.length).toBeLessThanOrEqual(passes + 1); // never twice for one pass, though the poll sees each start too
-    expect(mock.audioCommands.every((c) => c['on'] === false)).toBe(true);
+    await until(() => mock.audioCommands.at(-1)?.['on'] === true); // the reset when the run stopped (#200)
+    expect(mock.audioCommands.slice(0, -1).every((c) => c['on'] === false)).toBe(true);
   });
 
   it('does not clear the queue when a save changes nothing that is queued', async () => {
@@ -970,5 +971,89 @@ describe('a running playlist takes a change of "At clip end"', () => {
     const before = mock.commands.length;
     await runner.update([A], { endAction: 'live' });
     expect(mock.commands.length).toBe(before);
+  });
+});
+
+describe('back to all channels when the run is over or the operator goes live (#200, ADR-0022 decision 4)', () => {
+  beforeEach(() => setup());
+
+  const partial = (over: Partial<RunnerItem> = {}): RunnerItem => ({ ...items[0]!, audioChannels: [1], ...over });
+  const resets = () => mock.audioCommands.filter((c) => c['on'] === true && !('audio_tracks' in c));
+
+  it('sends audio on with no list when Strom says live while a partial selection is held', async () => {
+    const runner = new PlaylistRunner(link(), [partial()], { pollMs: 0 });
+    await runner.start();
+    expect(mock.audioCommands).toEqual([{ cmd: 'audio', on: true, audio_tracks: [1] }]);
+    await link().live(); // the operator's Back to live, which the runner only sees as Strom's event
+    await until(() => runner.status().state === 'stopped');
+    await until(() => mock.audioCommands.length === 2);
+    expect(mock.audioCommands[1]).toEqual({ cmd: 'audio', on: true });
+    await runner.stop();
+    expect(mock.audioCommands).toHaveLength(2); // once
+  });
+
+  it('resets after a silent entry and on a live event while paused or held, and the run goes on', async () => {
+    const runner = new PlaylistRunner(link(), [partial({ audio: false, audioChannels: [] })], { pollMs: 0, autoPlay: false });
+    await runner.start();
+    await runner.pause();
+    await link().live();
+    await until(() => resets().length === 1);
+    expect(runner.status().state).toBe('paused');
+    await runner.stop();
+    expect(resets()).toHaveLength(1);
+  });
+
+  it('resets on stop, on release and when the run finishes', async () => {
+    for (const end of ['stop', 'release'] as const) {
+      mock.audioCommands.length = 0;
+      const runner = new PlaylistRunner(link(), [partial()], { pollMs: 0 });
+      await runner.start();
+      await runner[end]();
+      await until(() => resets().length === 1);
+    }
+    mock.audioCommands.length = 0;
+    const runner = new PlaylistRunner(link(), [partial({ ...items[2]! , audioChannels: [0] })], { pollMs: 0 });
+    await runner.start();
+    await until(() => runner.status().state === 'finished');
+    await until(() => resets().length === 1);
+  });
+
+  it('resets when the run ends with a live end action', async () => {
+    const runner = new PlaylistRunner(link(), [{ ...items[2]!, audioChannels: [0] }], { pollMs: 0, autoPlay: false, endAction: 'live' });
+    await runner.start();
+    await heldAt(runner, 0);
+    await runner.next();
+    expect(runner.status().state).toBe('finished');
+    await until(() => resets().length === 1);
+  });
+
+  it('sends nothing extra when the run never sent a partial selection, or sent all channels', async () => {
+    const all = new PlaylistRunner(link(), [{ ...items[2]!, audioChannels: [0], allChannels: true }], { pollMs: 0 });
+    await all.start();
+    await until(() => all.status().state === 'finished');
+    const plain = new PlaylistRunner(link(), [items[0]!], { pollMs: 0 });
+    await plain.start();
+    await link().live();
+    await until(() => plain.status().state === 'stopped');
+    expect(mock.audioCommands).toEqual([{ cmd: 'audio', on: true, audio_tracks: [0] }, { cmd: 'audio', on: true }]);
+  });
+
+  it('does not reset after a partial entry once a later entry has sent all channels', async () => {
+    const runner = new PlaylistRunner(link(), [{ ...items[2]!, audioChannels: [0] }, { ...items[0]! }], { pollMs: 0, autoPlay: false });
+    await runner.start();
+    await heldAt(runner, 0);
+    await runner.next();
+    await runner.stop();
+    expect(mock.audioCommands.map((c) => c['audio_tracks'])).toEqual([[0], undefined]);
+  });
+
+  it('logs a refused reset and does not fail the run', async () => {
+    const warnings: string[] = [];
+    const wrapped = Object.assign(Object.create(link()), { setAudio: (on: boolean, ch?: number[]) => (ch ? Promise.resolve() : Promise.reject(new Error('refused'))) });
+    const runner = new PlaylistRunner(wrapped as ReplayLink, [partial()], { pollMs: 0, warn: (m) => warnings.push(m) });
+    await runner.start();
+    await runner.stop();
+    await until(() => warnings.length === 1);
+    expect(runner.status().state).toBe('stopped');
   });
 });

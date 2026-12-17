@@ -1,7 +1,7 @@
 // The Playlist tab, part A (#10): chips, the dialogs, rows, drag, Next, Clear, Save as and Cue.
 // Runs the real store, the real library client and the real controller against a small in-memory fake of the API
 // (`../lib/api`), so what is asserted on the wire is what the page would send. Nothing here plays a playlist: that is part B.
-import { exportPoll } from './playlistExport'
+import { exportPoll, resetExports } from './playlistExport'
 import { act, cleanup, createEvent, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -18,7 +18,6 @@ const srv = vi.hoisted(() => ({
   transport409: false,
   gets: 0,
   exportRefuse: null as string | null,
-  exportFail: null as string | null,
   exportPolls: 0,
   /** What GET /streams answers: the cameras' channels (ADR-0022). */
   streams: [] as Doc[],
@@ -76,14 +75,10 @@ vi.mock('../lib/api', () => {
     const exp = /^\/playlists\/(.+)\/export$/.exec(path)
     if (exp) {
       if (srv.exportRefuse) throw new ApiError(srv.exportRefuse, 422)
-      srv.exportPolls = 0
-      return { jobId: 'j1', playlistId: decodeURIComponent(exp[1]!), state: 'starting', progress: 0, totalMs: 10000 }
+      srv.exportPolls++
+      return { jobId: `j${srv.exportPolls}`, playlistId: decodeURIComponent(exp[1]!), name: 'Highlights', clips: 3, state: path.endsWith('/export') && srv.exportPolls > 1 ? 'waiting' : 'starting', progress: 0, totalMs: 10000 }
     }
-    if (path === '/exports/j1') {
-      const n = ++srv.exportPolls
-      if (srv.exportFail && n >= 2) return { jobId: 'j1', playlistId: 'p1', state: 'failed', progress: 0.5, totalMs: 10000, error: srv.exportFail }
-      return n >= 3 ? { jobId: 'j1', playlistId: 'p1', state: 'finished', progress: 1, totalMs: 10000 } : { jobId: 'j1', playlistId: 'p1', state: 'running', progress: 0.4, totalMs: 10000 }
-    }
+    if (path === '/exports') return []
     const copy = /^\/playlists\/(.+)\/copy$/.exec(path)
     if (copy) {
       if (srv.fail) throw new ApiError(srv.fail, 500)
@@ -549,7 +544,6 @@ beforeEach(() => {
   srv.transport409 = false
   srv.gets = 0
   srv.exportRefuse = null
-  srv.exportFail = null
   srv.streams = []
   downloads.length = 0
   exportPoll.ms = 1000
@@ -559,6 +553,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  resetExports()
   vi.unstubAllGlobals()
   delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight
   delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight
@@ -1526,22 +1521,23 @@ describe('footer', () => {
     expect(screen.queryByText('Save as…')).toBeNull()
     expect(screen.getByRole('button', { name: /Export/ }).hasAttribute('disabled')).toBe(false)
   })
-  it('Export shows progress, cannot be clicked again, and the browser downloads the file when it is ready', async () => {
-    exportPoll.ms = 150
+  it('Export is never blocked by a running export: each press queues a job and nothing downloads by itself', async () => {
+    exportPoll.ms = 20
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.href) })
     await setup()
     await loaded()
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    fireEvent.click(screen.getByText('Export'))
     const btn = () => document.querySelector<HTMLButtonElement>('#exportPl')!
-    await vi.waitFor(() => expect(btn().textContent).toMatch(/Exporting… 40 %/))
-    expect(btn().disabled).toBe(true)
     fireEvent.click(btn())
-    await vi.waitFor(() => expect(downloads).toEqual(['http://api.test/api/v1/exports/j1/file']))
-    expect(srv.calls.filter((c) => c.path.endsWith('/export'))).toEqual([{ method: 'POST', path: '/playlists/p1/export', json: undefined }])
-    await vi.waitFor(() => expect(btn().textContent).toMatch(/Export$/))
+    await vi.waitFor(() => expect(srv.calls.filter((c) => c.path.endsWith('/export'))).toHaveLength(1))
     expect(btn().disabled).toBe(false)
-    expect(toastText()).toBe('Exported. The download starts.')
+    expect(btn().textContent).toMatch(/Export$/)
+    fireEvent.click(btn())
+    fireEvent.click(btn())
+    await vi.waitFor(() => expect(srv.calls.filter((c) => c.path.endsWith('/export'))).toHaveLength(3))
+    expect(srv.calls.filter((c) => c.path.endsWith('/export')).every((c) => c.path === '/playlists/p1/export')).toBe(true)
+    expect(btn().disabled).toBe(false)
+    expect(downloads).toEqual([])
     click.mockRestore()
   })
   it('Export says why when the API refuses it', async () => {
@@ -1553,16 +1549,6 @@ describe('footer', () => {
     expect(downloads).toEqual([])
     expect(document.querySelector<HTMLButtonElement>('#exportPl')!.disabled).toBe(false)
   })
-  it('Export toasts the reason when the job fails', async () => {
-    exportPoll.ms = 5
-    srv.exportFail = 'Strom wrote no file for the export.'
-    await setup()
-    await loaded()
-    fireEvent.click(screen.getByText('Export'))
-    await vi.waitFor(() => expect(toastText()).toBe('Could not export the playlist: Strom wrote no file for the export.'))
-    expect(downloads).toEqual([])
-  })
-
   it('Cue with no entries toasts "The playlist is empty"', async () => {
     srv.playlists[0]!.items = []
     const { send } = await setup()

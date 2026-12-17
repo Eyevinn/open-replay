@@ -86,6 +86,8 @@ const exp = (p: string) => `/api/v1${p}`;
 const jobState = async (id: string) => (await app.inject(exp(`/exports/${id}`))).json();
 const finished = async (id: string) => until(async () => ['finished', 'failed'].includes((await jobState(id)).state));
 
+const mediaKeys = () => [...mock.media.keys()];
+
 describe('exporting a playlist as an MP4', () => {
   beforeEach(() => setup(true));
 
@@ -159,20 +161,17 @@ describe('exporting a playlist as an MP4', () => {
     expect((await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(ok)}/export`) })).statusCode).toBe(202);
   });
 
-  it('refuses a second export while one runs, and takes one again when it is over', async () => {
+  it('queues a second export while one runs and keeps the finished file when the next starts', async () => {
     const { playlist } = await library();
     const post1 = () => app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(playlist)}/export`) });
     const first = (await post1()).json();
     const second = await post1();
-    expect(second.statusCode).toBe(409);
-    expect(second.json().error).toMatch(/Another export is running/);
-    await finished(first.jobId);
-    const third = await post1();
-    expect(third.statusCode).toBe(202);
-    await finished(third.json().jobId);
-    // Only the last export's file is kept.
-    expect([...mock.media.keys()]).toHaveLength(1);
-    expect((await app.inject(exp(`/exports/${first.jobId}`))).statusCode).toBe(404);
+    expect(second.statusCode).toBe(202);
+    expect(second.json()).toMatchObject({ state: 'waiting', name: 'Highlights', clips: 2 });
+    await finished(second.json().jobId);
+    expect(await jobState(first.jobId)).toMatchObject({ state: 'finished' });
+    // Both files are kept until they are downloaded.
+    expect(mediaKeys()).toHaveLength(2);
   });
 
   it('fails with the reason when Strom writes no file, and tears the flow down', async () => {
@@ -211,7 +210,6 @@ describe('exporting a playlist as an MP4', () => {
 
 describe('export cleanup (ADR-0023)', () => {
   const startExport = async (playlist: string) => (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(playlist)}/export`) })).json();
-  const mediaKeys = () => [...mock.media.keys()];
   const dirsLeft = () => [...mock.mediaDirs].filter((d) => d.startsWith('open-replay-exports/'));
 
   describe('during a run', () => {
@@ -229,8 +227,8 @@ describe('export cleanup (ADR-0023)', () => {
       const again = await app.inject(exp(`/exports/${job.jobId}/file`));
       expect(again.statusCode).toBe(410);
       expect(again.json().error).toBe('That export has expired. Export again.');
-      // The job itself is still known, and finished.
-      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished' });
+      // The job itself is still listed; its file is gone, so it reads failed with the expired message.
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'failed', error: 'That export has expired. Export again.' });
     });
 
     it('keeps the file when the download is aborted', async () => {
@@ -312,5 +310,126 @@ describe('export cleanup (ADR-0023)', () => {
     expect(mediaKeys()).toEqual(['recordings/keep.mp4']);
     expect(mock.mediaDirs.has('recordings')).toBe(true);
     expect(mock.mediaDirs.has('open-replay-exports')).toBe(true);
+  });
+});
+
+describe('the export queue (#192)', () => {
+  const startExport = async (playlist: string) => app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(playlist)}/export`) });
+  const list = async () => ((await app.inject(exp('/exports'))).json() as Record<string, any>[]);
+  const states = async () => (await list()).map((j) => j['state']);
+  const del = (id: string) => app.inject({ method: 'DELETE', url: exp(`/exports/${id}`) });
+  const settled = async () => until(async () => (await states()).every((st) => st === 'finished' || st === 'failed'));
+
+  describe('quick runs', () => {
+    beforeEach(() => setup(true));
+
+    it('runs three exports one after another in the order they came in, one at a time', async () => {
+      const { playlist } = await library();
+      const ids = [] as string[];
+      for (let i = 0; i < 3; i++) ids.push((await startExport(playlist)).json().jobId);
+      expect(await states()).toEqual(['starting', 'waiting', 'waiting']);
+      expect((await list()).map((j) => j['jobId'])).toEqual(ids);
+      expect((await list())[0]).toMatchObject({ name: 'Highlights', clips: 2, totalMs: 16_000 });
+      // Never two flows at once: each flow is deleted before the next is created.
+      await settled();
+      expect(await states()).toEqual(['finished', 'finished', 'finished']);
+      const seq = mock.requests.filter((r) => r === 'POST /api/flows' || /^DELETE \/api\/flows\/flow-\d+$/.test(r));
+      expect(seq).toEqual(['POST /api/flows', 'DELETE /api/flows/flow-1', 'POST /api/flows', 'DELETE /api/flows/flow-2', 'POST /api/flows', 'DELETE /api/flows/flow-3']);
+    });
+
+    it('keeps every finished file until it is downloaded, and the cleanup before a run leaves them', async () => {
+      const { playlist } = await library();
+      const ids = [] as string[];
+      for (let i = 0; i < 3; i++) ids.push((await startExport(playlist)).json().jobId);
+      await settled();
+      expect(mediaKeys()).toHaveLength(3);
+      expect((await app.inject(exp(`/exports/${ids[1]}/file`))).body).toBe('MP4-BYTES');
+      await until(async () => mediaKeys().length === 2);
+      expect(mediaKeys().some((k) => k.includes(ids[1]!))).toBe(false);
+      expect((await app.inject(exp(`/exports/${ids[0]}/file`))).body).toBe('MP4-BYTES');
+    });
+
+    it('drops a finished job and deletes its file', async () => {
+      const { playlist } = await library();
+      const id = (await startExport(playlist)).json().jobId;
+      await finished(id);
+      expect(mediaKeys()).toHaveLength(1);
+      expect((await del(id)).statusCode).toBe(204);
+      expect(mediaKeys()).toHaveLength(0);
+      expect(await list()).toEqual([]);
+      expect((await del(id)).statusCode).toBe(404);
+    });
+
+    it('keeps a finished file for 15 minutes while later jobs run, then reports it expired in the list', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+      const { playlist } = await library();
+      const id = (await startExport(playlist)).json().jobId;
+      await finished(id);
+      await vi.advanceTimersByTimeAsync(15 * 60 * 1000 + 1000);
+      await until(async () => mediaKeys().length === 0);
+      expect(await list()).toMatchObject([{ jobId: id, state: 'failed', error: 'That export has expired. Export again.' }]);
+    });
+
+    it('refuses the 21st job with a clear message', async () => {
+      const { playlist } = await library();
+      for (let i = 0; i < 20; i++) expect((await startExport(playlist)).statusCode).toBe(202);
+      const over = await startExport(playlist);
+      expect(over.statusCode).toBe(409);
+      expect(over.json().error).toMatch(/20 exports/);
+      expect(await list()).toHaveLength(20);
+      // Cancel the queue so the test ends quickly.
+      for (const j of (await list()).reverse()) await del(j['jobId']);
+      expect(await list()).toEqual([]);
+    });
+
+    it('answers an empty list when nothing was exported', async () => {
+      expect(await list()).toEqual([]);
+    });
+  });
+
+  describe('cancel', () => {
+    // Real-time runs: a 16 s playlist takes 16 s, long enough to cancel in.
+    beforeEach(() => setup(true, undefined, undefined, 1));
+
+    it('a waiting job never runs, and the one running goes on', async () => {
+      const { playlist } = await library();
+      const first = (await startExport(playlist)).json().jobId;
+      const second = (await startExport(playlist)).json().jobId;
+      const third = (await startExport(playlist)).json().jobId;
+      await until(async () => (await jobState(first)).state === 'running');
+      expect((await del(second)).statusCode).toBe(204);
+      expect((await list()).map((j) => j['jobId'])).toEqual([first, third]);
+      expect(await states()).toEqual(['running', 'waiting']);
+      expect((await del(first)).statusCode).toBe(204);
+      // The third started in its place; the second never did.
+      expect(await states()).toEqual(['starting']);
+      await until(async () => mock.createdFlows.length === 2);
+      expect((await del(third)).statusCode).toBe(204);
+      expect(mock.createdFlows).toHaveLength(2);
+    });
+
+    it('a running job is stopped, its flow torn down and its folder emptied, and the next one starts', async () => {
+      const { playlist } = await library();
+      const first = (await startExport(playlist)).json().jobId;
+      const second = (await startExport(playlist)).json().jobId;
+      await until(async () => (await jobState(first)).state === 'running');
+      expect((await del(first)).statusCode).toBe(204);
+      expect(mock.requests).toContain('DELETE /api/flows/flow-1');
+      expect(mediaKeys().filter((k) => k.includes(first))).toEqual([]);
+      expect((await jobState(first))).toMatchObject({ error: 'No such export.' });
+      await until(async () => mock.createdFlows.length === 2);
+      expect((await list()).map((j) => [j['jobId'], j['state']].join(' ')).map((x) => x.split(' ')[0])).toEqual([second]);
+      expect(['starting', 'running']).toContain((await jobState(second)).state);
+      await del(second);
+    });
+
+    it('cancelling a job that is still being set up does not leave a flow behind', async () => {
+      const { playlist } = await library();
+      const first = (await startExport(playlist)).json().jobId;
+      expect((await del(first)).statusCode).toBe(204);
+      expect(await list()).toEqual([]);
+      // Whatever flow was created is deleted again.
+      expect(mock.requests.filter((r) => r === 'POST /api/flows').length).toBe(mock.requests.filter((r) => /^DELETE \/api\/flows\/flow-\d+$/.test(r)).length);
+    });
   });
 });

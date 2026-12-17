@@ -9,7 +9,7 @@ import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
 import { channelsPlayed, chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, segmentFills, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
-import { startPlaylistExport, useExporting } from './playlistExport'
+import { startPlaylistExport } from './playlistExport'
 import { TimesFooter } from './TimesFooter'
 import { RowName } from './RowName'
 import { RowMenu } from './RowMenu'
@@ -143,7 +143,6 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     if (!items.length) return
     ask({ title: 'Clear the playlist?', text: 'The clips stay under Clips.', ok: 'Clear', danger: true }, () => ctl.clear())
   }
-  const exporting = useExporting()
   const exportPlaylist = () => open && startPlaylistExport(open.id)
   // `+ Add another angle`: a new clip from the next camera, put in as a new entry right below this one with its speed and Tracks; it is selected and scrolled into view.
   const [reveal, setReveal] = useState<number | null>(null)
@@ -324,8 +323,8 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
         <button type="button" onClick={clear}>
           <RpIcon name="bin" /> Clear
         </button>
-        <button type="button" id="exportPl" disabled={exporting !== null || !open || items.length === 0} title="Make an MP4 of the playlist: enabled entries, each at its speed and audio. Takes as long as the playlist plays." onClick={exportPlaylist}>
-          <RpIcon name="save" /> {exporting !== null ? `Exporting… ${exporting} %` : 'Export'}
+        <button type="button" id="exportPl" disabled={!open || items.length === 0} title="Add an MP4 of the playlist to the export list in the Output panel: enabled entries, each at its speed and audio. Takes as long as the playlist plays." onClick={exportPlaylist}>
+          <RpIcon name="save" /> Export
         </button>
         <span className="sp" />
         <button type="button" id="cuePl" className={cued ? 'on' : ''} title="Park the output on the Next clip's first frame, ready to roll" onClick={cue}>

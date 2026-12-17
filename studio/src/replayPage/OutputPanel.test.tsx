@@ -84,6 +84,14 @@ describe('the Output panel', () => {
     expect(screen.queryByText(/ON AIR/i)).toBeNull()
   })
 
+  it('shows the export queue (#192) under the playout row, empty at first', () => {
+    const r = setup(viewOf({}))
+    const queue = r.container.querySelector('.exq')!
+    expect(queue.textContent).toContain('Exports')
+    expect(queue.textContent).toContain('No exports yet.')
+    expect(r.container.querySelector('.ugrid')!.nextElementSibling).toBe(queue)
+  })
+
   it('offers exactly Hold last frame, Back to live and Loop, with Hold the default and 1 second after', () => {
     setup(viewOf({}))
     expect([...select().options].map((o) => o.textContent)).toEqual(['Hold last frame', 'Back to live', 'Loop'])

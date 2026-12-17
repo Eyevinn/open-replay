@@ -22,13 +22,21 @@ export const EXPORT_DIR = 'open-replay-exports';
 /** How long a finished export's file is kept when it is not downloaded, in ms (ADR-0023). A completed download deletes it at once. */
 export const EXPORT_KEEP_MS = 15 * 60 * 1000;
 
-export type ExportState = 'starting' | 'running' | 'finished' | 'failed';
+/** The most jobs the API tracks at once (waiting, running, finished and failed), so the queue stays bounded. */
+export const MAX_EXPORT_JOBS = 20;
+
+/** What a job reports once its file is gone (downloaded or past its time). */
+export const EXPORT_EXPIRED = 'That export has expired. Export again.';
+
+export type ExportState = 'waiting' | 'starting' | 'running' | 'finished' | 'failed';
 
 export interface ExportJob {
   jobId: string;
   playlistId: string;
   /** The playlist's name, which names the downloaded file. */
   name: string;
+  /** How many enabled entries the export plays. */
+  clips: number;
   state: ExportState;
   /** Playing time of the enabled entries, each at its own speed, in ms. */
   totalMs: number;
@@ -66,6 +74,13 @@ export interface ExportRequest {
 
 interface Internal {
   job: ExportJob;
+  /** What to run, kept while the job waits its turn. */
+  req: ExportRequest;
+  enabled: RunnerItem[];
+  /** The setup (flow built, playing) in progress, so a cancel can wait for it. */
+  setup?: Promise<void>;
+  /** The operator cancelled it: nothing of it may change its state any more. */
+  cancelled?: boolean;
   flowId?: string;
   playingSince?: number;
   runner?: PlaylistRunner;
@@ -122,7 +137,7 @@ export function buildExportFlow(jobId: string, name: string, firstSource: string
 
 export const exportGroupOf = (jobId: string) => `export-${jobId}`;
 
-/** The export jobs of this process: at most one runs at a time. A finished file is deleted after its download, or after `EXPORT_KEEP_MS`. */
+/** The export jobs of this process, in the order they came in: at most one runs at a time, the others wait. A finished file is deleted after its download, or after `EXPORT_KEEP_MS`. */
 export class PlaylistExports {
   private readonly jobs = new Map<string, Internal>();
   /** Ids of finished jobs whose file is gone and that are no longer in `jobs`, so a download can say "expired" and not "unknown". */
@@ -140,12 +155,18 @@ export class PlaylistExports {
     return this.goneIds.has(jobId) || this.jobs.get(jobId)?.expired === true;
   }
 
+  /** The jobs in the order they came in (a Map keeps its insertion order). */
+  list(): ExportJob[] {
+    return [...this.jobs.values()].map((e) => this.view(e));
+  }
+
   private active(): Internal | undefined {
     return [...this.jobs.values()].find((e) => e.job.state === 'starting' || e.job.state === 'running');
   }
 
   private view(e: Internal): ExportJob {
     const { job } = e;
+    if (job.state === 'finished' && e.expired) return { ...job, state: 'failed', progress: 1, error: EXPORT_EXPIRED };
     if (job.state === 'finished') return { ...job, progress: 1 };
     if (job.state === 'running' && e.playingSince !== undefined && job.totalMs > 0) return { ...job, progress: Math.min(0.99, (Date.now() - e.playingSince) / job.totalMs) };
     return { ...job };
@@ -160,43 +181,87 @@ export class PlaylistExports {
       const min = (ms: number) => `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
       throw new ExportRefused(422, `The playlist plays for ${min(totalMs)}, which is more than an export takes (${min(MAX_EXPORT_MS)}). Untick or shorten entries and try again.`);
     }
-    if (this.active()) throw new ExportRefused(409, 'Another export is running. Wait for it to finish, then export again.');
-    // The previous jobs are forgotten; their files are removed by the cleanup that runs before the flow is built.
-    for (const [id, old] of this.jobs) {
-      this.jobs.delete(id);
-      clearTimeout(old.expiry);
-      if (old.job.file) this.rememberGone(id);
-    }
+    if (this.jobs.size >= MAX_EXPORT_JOBS) throw new ExportRefused(409, `There are already ${MAX_EXPORT_JOBS} exports in the list. Remove finished ones (Clear finished), then export again.`);
     const jobId = randomUUID().slice(0, 8);
-    const e: Internal = { job: { jobId, playlistId: req.playlistId, name: req.name, state: 'starting', totalMs, progress: 0 } };
+    const e: Internal = { req, enabled, job: { jobId, playlistId: req.playlistId, name: req.name, clips: enabled.length, state: 'waiting', totalMs, progress: 0 } };
     this.jobs.set(jobId, e);
-    void this.run(e, req, enabled).catch((err: unknown) => this.fail(e, err));
+    this.pump();
     return this.view(e);
+  }
+
+  /** Start the oldest waiting job when none is running: one export at a time (it is one Strom flow), in the order they came in. */
+  private pump(): void {
+    if (this.active()) return;
+    const e = [...this.jobs.values()].find((j) => j.job.state === 'waiting');
+    if (!e) return;
+    e.job.state = 'starting';
+    e.setup = this.run(e, e.req, e.enabled).catch((err: unknown) => this.fail(e, err));
+  }
+
+  /**
+   * Cancel a waiting job (it never runs), stop a running one (its flow is taken down, its file removed and the next job starts) or
+   * drop a finished or failed one (its file is deleted). Returns false when there is no such job.
+   */
+  async cancel(jobId: string): Promise<boolean> {
+    const e = this.jobs.get(jobId);
+    if (!e || e.cancelled) return false;
+    e.cancelled = true;
+    clearTimeout(e.guard);
+    clearTimeout(e.expiry);
+    if (e.job.state === 'starting' || e.job.state === 'running') {
+      void e.runner?.stop().catch(() => undefined);
+      await e.setup;
+      await this.teardown(e);
+      await this.deleteDir(e);
+    } else if (e.job.file) {
+      await this.removeFile(e);
+    }
+    this.jobs.delete(jobId);
+    if (e.job.file) this.rememberGone(jobId);
+    this.pump();
+    return true;
+  }
+
+  /** Delete what is left of a job's folder in Strom's media folder. Never throws. */
+  private async deleteDir(e: Internal): Promise<void> {
+    const dir = `${EXPORT_DIR}/${e.job.jobId}`;
+    try {
+      const listed = await this.strom.request(`/api/media?path=${encodeURIComponent(dir)}`, { timeoutMs: requestMs });
+      if (!listed.ok) return;
+      for (const f of entriesOf(listed.body).filter((x) => !x.is_directory && isPlainName(x.name))) await this.deleteMedia('file', `${dir}/${f.name}`);
+      await this.deleteMedia('directory', dir);
+    } catch (err) {
+      this.warn(`Export cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   private async run(e: Internal, req: ExportRequest, enabled: RunnerItem[]): Promise<void> {
     const { strom } = this;
     const { jobId } = e.job;
     await this.cleanAll();
+    if (e.cancelled) return;
     const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference);
     const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: requestMs });
     const flowId = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
     if (!flowId) throw new Error(`Strom would not create the export flow: ${JSON.stringify(created.body).slice(0, 200)}`);
     e.flowId = flowId;
+    if (e.cancelled) return;
     if (req.tams.isOsc) await strom.request(`/api/osc/pat/${flowId}`, { method: 'PUT', json: { pat: this.opts.oscAccessToken }, timeoutMs: requestMs });
     const started = await strom.request(`/api/flows/${flowId}/start`, { method: 'POST', timeoutMs: requestMs });
     if (!started.ok) throw new Error(`Strom would not start the export (${started.status}).`);
     await waitPlaying(strom, flowId, this.opts.timing ?? START_TIMING);
+    if (e.cancelled) return;
     const runner = new PlaylistRunner(new StromReplayLink(strom, flowId, exportGroupOf(jobId)), req.items, {
       endAction: 'freeze', autoPlay: true, debug: this.opts.debug, warn: (m) => this.warn(m),
       onChange: (s) => {
-        if (e.job.state === 'failed' || e.job.state === 'finished') return;
+        if (e.cancelled || e.job.state === 'failed' || e.job.state === 'finished') return;
         if (s.state === 'finished') void this.finish(e).catch((err: unknown) => this.fail(e, err));
         else if (s.state === 'failed' || s.state === 'stopped') this.fail(e, new Error(s.error ?? 'The playlist stopped playing before the end.'));
       },
     });
     e.runner = runner;
     await runner.start();
+    if (e.cancelled) return;
     e.playingSince = Date.now();
     if (e.job.state === 'starting') e.job.state = 'running';
     // A run that never ends (Strom stalls) must not hold the one export slot for ever.
@@ -207,18 +272,21 @@ export class PlaylistExports {
   private async finish(e: Internal): Promise<void> {
     const { strom } = this;
     clearTimeout(e.guard);
+    if (e.cancelled) return;
     await strom.request(`/api/flows/${e.flowId}/stop`, { method: 'POST', timeoutMs: requestMs });
     const dir = `${EXPORT_DIR}/${e.job.jobId}`;
     const listed = await strom.request(`/api/media?path=${encodeURIComponent(dir)}`, { timeoutMs: requestMs });
     const files = ((listed.body['entries'] as { name: string; path: string; is_directory: boolean; size: number }[] | undefined) ?? []).filter((f) => !f.is_directory && f.name.endsWith('.mp4') && f.size > 0);
     const file = files.sort((a, b) => a.name.localeCompare(b.name))[0];
     await this.teardown(e);
+    if (e.cancelled) return;
     if (!file) throw new Error('Strom wrote no file for the export.');
     e.job.file = file.path;
     e.job.state = 'finished';
     // Nobody may download it: the file goes after a while anyway. The timer never keeps the process alive.
     e.expiry = setTimeout(() => void this.removeFile(e), this.opts.keepMs ?? EXPORT_KEEP_MS);
     e.expiry.unref();
+    this.pump();
   }
 
   private rememberGone(jobId: string): void {
@@ -261,14 +329,15 @@ export class PlaylistExports {
 
   /**
    * Empty the export folder: the files of every job folder in it, then the folders. Touches nothing outside `open-replay-exports`
-   * and skips the folder of a job that is running. A missing export folder is already clean. Logs failures, never throws.
+   * and skips the folder of every job the API still tracks (running, or finished and not yet downloaded or expired). A missing export folder is already clean. Logs failures, never throws.
    */
   async cleanAll(): Promise<void> {
     try {
       const listed = await this.strom.request(`/api/media?path=${encodeURIComponent(EXPORT_DIR)}`, { timeoutMs: requestMs });
       if (listed.status === 404) return;
       if (!listed.ok) return this.warn(`Export cleanup: Strom answered ${listed.status} listing ${EXPORT_DIR}.`);
-      const busy = new Set([...this.jobs.values()].filter((j) => j.job.state === 'starting' || j.job.state === 'running').map((j) => j.job.jobId));
+      // The folder of every job still tracked stays: a finished file waits for its download.
+      const busy = new Set(this.jobs.keys());
       for (const d of entriesOf(listed.body).filter((x) => x.is_directory && isPlainName(x.name) && !busy.has(x.name))) {
         const dir = `${EXPORT_DIR}/${d.name}`;
         const inner = await this.strom.request(`/api/media?path=${encodeURIComponent(dir)}`, { timeoutMs: requestMs });
@@ -290,7 +359,7 @@ export class PlaylistExports {
    * dying flow. Until then it keeps its state (`starting` or `running`) and `active()` still counts it.
    */
   private fail(e: Internal, err: unknown): void {
-    if (e.failing || e.job.state === 'failed' || e.job.state === 'finished') return;
+    if (e.cancelled || e.failing || e.job.state === 'failed' || e.job.state === 'finished') return;
     e.failing = true;
     clearTimeout(e.guard);
     void e.runner?.stop().catch(() => undefined);
@@ -298,6 +367,7 @@ export class PlaylistExports {
       clearTimeout(e.guard);
       e.job.error = err instanceof Error ? err.message : String(err);
       e.job.state = 'failed';
+      this.pump();
     });
   }
 

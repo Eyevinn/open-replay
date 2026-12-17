@@ -56,7 +56,19 @@ const playlistToApi = (p: Playlist): Omit<PlaylistDoc, never> => ({ id: p.id, na
 const playlistFromApi = (d: PlaylistDoc): Playlist => ({ id: d.id, name: d.name, groupId: d.groupId, items: d.items.map(itemFromApi), autoPlay: d.autoPlay ?? false, endAction: d.endAction ?? 'freeze' })
 
 /** An export job as the API reports it. `progress` is 0 to 1. */
-export interface ExportJob { jobId: string; playlistId: string; state: 'starting' | 'running' | 'finished' | 'failed'; progress: number; totalMs: number; error?: string }
+export interface ExportJob {
+  jobId: string
+  playlistId: string
+  /** The playlist's name. */
+  name: string
+  /** How many enabled entries it plays. */
+  clips: number
+  /** `waiting` is queued behind the running job; `starting` and `running` are the one job being made. */
+  state: 'waiting' | 'starting' | 'running' | 'finished' | 'failed'
+  progress: number
+  totalMs: number
+  error?: string
+}
 export interface TagDoc { name: string; count: number }
 export interface ClipTags { id: string; rev?: string; tags: string[] }
 const tagsPath = (groupId: string) => `/groups/${encodeURIComponent(groupId)}/tags`
@@ -99,8 +111,12 @@ export const libraryApi = {
     return playlistFromApi(await api<PlaylistDoc>(`/playlists/${encodeURIComponent(id)}/copy`, { method: 'POST', json: { name } }))
   },
 
-  /** Start exporting the playlist as an MP4 (a job on the API: it plays the playlist in a Strom flow of its own, in real time). Refused with a message when it is over 10 minutes or another export runs. */
+  /** Start exporting the playlist as an MP4 (a job on the API: it plays the playlist in a Strom flow of its own, in real time). It waits its turn when another export runs; refused with a message when it is over 10 minutes or the list is full (20). */
   startExport: (playlistId: string) => api<ExportJob>(`/playlists/${encodeURIComponent(playlistId)}/export`, { method: 'POST' }),
+  /** Every export the API tracks, oldest first (waiting, running, finished and failed): the queue after a reload. */
+  listExports: () => api<ExportJob[]>('/exports'),
+  /** Cancel a waiting or running export, or drop a finished or failed one (its file is deleted). */
+  cancelExport: (jobId: string) => del(`/exports/${encodeURIComponent(jobId)}`),
   exportJob: (jobId: string) => api<ExportJob>(`/exports/${encodeURIComponent(jobId)}`),
   /** Where the browser fetches the finished file (the API names it after the playlist). */
   exportFileUrl: (jobId: string) => `${API_URL}/api/v1/exports/${encodeURIComponent(jobId)}/file`,

@@ -77,11 +77,13 @@ afterEach(() => {
 })
 
 /** PGM at 100 % on camera 1, clip player B paused with a cue. `mode` is the view; the Clips tab shows. */
-function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' = 'clips', prvCanLoad?: boolean, prvPlayerId?: 'a', pgmPlayerId: 'a' | null = 'a') {
+function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' = 'clips', prvCanLoad?: boolean, prvPlayerId?: 'a', pgmPlayerId: 'a' | null = 'a', views: { pgm?: ReplayView; b?: ReplayView } = {}) {
   localStorage.setItem('open-replay.replay.view', mode)
   localStorage.setItem('open-replay.replay.sideTab', tab)
-  const pgm = fakeReplayClient(viewOf(1, 1800))
-  const b = fakeReplayClient(viewOf(0, 100, true))
+  const pgm = fakeReplayClient(views.pgm ?? viewOf(1, 1800))
+  const b = fakeReplayClient(views.b ?? viewOf(0, 100, true))
+  const alt = fakeReplayClient(viewOf(1, 1800))
+  const programNow = { client: undefined as ReturnType<typeof fakeReplayClient>['client'] | undefined }
   const Host = () => {
     const clipping = useClipping('g1', pgm.client, () => 'cam-1')
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
@@ -90,6 +92,7 @@ function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' 
         title="G"
         client={pgm.client}
         clientB={b.client}
+        programClient={programNow.client}
         angle="Camera 1"
         clipping={clipping}
         quick={{ groupId: 'g1', streamId: () => 'cam-1', cameraName: (id) => id, card, clipping }}
@@ -102,13 +105,18 @@ function setup(mode: 'both' | 'prv' | 'pgm' = 'both', tab: 'clips' | 'playlist' 
     )
   }
   const out = render(<Host />)
+  void alt
   // The page opens on PRV; these tests were written with PGM active, so they start there.
   if (mode === 'both') fireEvent.pointerDown(out.container.querySelector('#vid')!)
   const vid = (id: 'vid' | 'vid2') => out.container.querySelector<HTMLElement>(`#${id}`)
   const row = (name: string) => screen.getByText(name, { selector: '.crow .n' }).closest('.crow') as HTMLElement
   const active = () => (vid('vid2')?.classList.contains('act') ? 'prv' : vid('vid')?.classList.contains('act') ? 'pgm' : null)
   const text = (id: 'vid' | 'vid2', sel: string) => vid(id)?.querySelector(sel)?.textContent ?? null
-  return { pgm, b, vid, row, active, text }
+  const rerenderWith = (c: typeof programNow.client) => {
+    programNow.client = c
+    out.rerender(<Host />)
+  }
+  return { pgm, b, alt, vid, row, active, text, rerenderWith }
 }
 const settle = () => act(async () => {})
 const toastText = () => getOverlayState().toast.text
@@ -239,11 +247,11 @@ describe('Play on a clip row, and Cue on the card, go where the operator is work
     expect(toastText()).toBe('')
   })
 
-  it('with the view on PRV only, Cue and a double-click on a clip stay on PRV\'s flow', async () => {
+  it('with the view on PRV only, Cue on a clip cues PGM\'s clip player, on air, and a double-click still loads PRV\'s flow (#194)', async () => {
     const m = setup('prv')
     fireEvent.click(screen.getByRole('button', { name: /Cue/ }))
     await settle()
-    expect(flow(0)).toBe('g1-prv')
+    expect(flow(0)).toBe('g1')
     expect(call(0)).toMatchObject({ player: 'a', play: false, program: true })
     fireEvent.doubleClick(m.row('Clip 2'))
     await settle()
@@ -263,12 +271,12 @@ describe('Play on a clip row, and Cue on the card, go where the operator is work
     expect(m.pgm.send).not.toHaveBeenCalled()
   })
 
-  it('with the view on PRV only, the playlist\'s Cue cues on PRV\'s flow', async () => {
+  it('with the view on PRV only, the playlist\'s Cue cues PGM\'s clip player (#194)', async () => {
     lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:1', speed: 1, audio: true }] }]
     setup('prv', 'playlist')
     fireEvent.click(document.querySelector('#cuePl')!)
     await settle()
-    expect(flow()).toBe('g1-prv')
+    expect(flow()).toBe('g1')
     expect(call()).toMatchObject({ player: 'a', play: false, program: true })
   })
 
@@ -447,5 +455,177 @@ describe('Play playlist follows the selected screen', () => {
     fireEvent.click(playButton())
     await settle()
     expect(playPlaylist).toHaveBeenCalledWith('g1', 'p1', 'a', expect.objectContaining({ program: true }))
+  })
+})
+
+describe('with only PRV on view, Cue goes to PGM and the next Space rolls it (#194)', () => {
+  const flow = (i = 0) => (cue.mock.calls as unknown[][])[i]![0]
+  // PRV has a clip on its player B (a double-click), so Space on PRV has a player to drive.
+  const withPrvClip = async (m: ReturnType<typeof setup>) => {
+    fireEvent.doubleClick(m.row('Clip 2'))
+    await settle()
+    cue.mockClear()
+  }
+  const cueBtn = () => screen.getByRole('button', { name: /Cue/ })
+  const space = (o: { shiftKey?: boolean } = {}) => fireEvent.keyDown(document.body, { key: ' ', ...o })
+  const withList = () => {
+    lists = [{ id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items: [{ clipId: 'clip:2', speed: 1, audio: true }, { clipId: 'clip:1', speed: 1, audio: true }] }]
+  }
+
+  it('a clip Cue goes to PGM\'s player only, with the on-air notice, and PRV stays selected', async () => {
+    const m = setup('prv')
+    fireEvent.click(m.row('Clip 1'))
+    fireEvent.click(cueBtn())
+    await settle()
+    expect(cue).toHaveBeenCalledTimes(1)
+    expect(cue).toHaveBeenCalledWith('g1', 'clip:1', expect.objectContaining({ player: 'a', play: false, program: true }))
+    expect(m.b.send).not.toHaveBeenCalled()
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(toastText()).toBe('Cued Clip 1 on PGM (on air). Space rolls it.')
+    expect(m.active()).toBe('prv')
+  })
+
+  it('the playlist Cue cues the selected entry on PGM with the on-air notice, and lights when PGM holds the entry', async () => {
+    withList()
+    const m = setup('prv', 'playlist', undefined, undefined, 'a', { pgm: viewOf(0, 200, true), b: viewOf(1, 1800) })
+    fireEvent.click(document.querySelector('#cuePl')!)
+    await settle()
+    expect(cue).toHaveBeenCalledWith('g1', 'clip:2', expect.objectContaining({ player: 'a', play: false, program: true }))
+    expect(m.b.send).not.toHaveBeenCalled()
+    expect(toastText()).toBe('Cued Clip 2 on PGM (on air). Space rolls it.')
+    expect(m.active()).toBe('prv')
+  })
+
+  it('the Cue button follows PGM\'s view, not PRV\'s, in PRV-only view', async () => {
+    withList()
+    setup('prv', 'playlist', undefined, undefined, 'a', { pgm: viewOf(0, 200, true), b: viewOf(1, 1800) })
+    expect(document.querySelector('#cuePl')!.className).toBe('on')
+    cleanup()
+    setup('prv', 'playlist', undefined, undefined, 'a', { pgm: viewOf(1, 1800), b: viewOf(0, 200, true) })
+    expect(document.querySelector('#cuePl')!.className).toBe('')
+  })
+
+  it('the first Space rolls PGM only, and the second goes to PRV', async () => {
+    const m = setup('prv')
+    await withPrvClip(m)
+    fireEvent.click(m.row('Clip 1'))
+    fireEvent.click(cueBtn())
+    await settle()
+    space()
+    await settle()
+    expect(m.pgm.send).toHaveBeenCalledTimes(1)
+    expect(m.pgm.send).toHaveBeenCalledWith({ cmd: 'play', speed: 1 })
+    expect(m.b.send).not.toHaveBeenCalled()
+    space()
+    await settle()
+    expect(m.pgm.send).toHaveBeenCalledTimes(1)
+    expect(cmds(m.b)).toEqual(['play'])
+  })
+
+  it('after the Cue, Shift+Space goes back to live on PRV and does not use up the one-shot', async () => {
+    const m = setup('prv')
+    await withPrvClip(m)
+    fireEvent.click(m.row('Clip 1'))
+    fireEvent.click(cueBtn())
+    await settle()
+    space({ shiftKey: true })
+    await settle()
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(cmds(m.b)).toContain('live')
+  })
+
+  it('after the Cue, K and L still drive PRV, and the next Space still rolls PGM', async () => {
+    const m = setup('prv')
+    await withPrvClip(m)
+    fireEvent.click(m.row('Clip 1'))
+    fireEvent.click(cueBtn())
+    await settle()
+    fireEvent.keyDown(document.body, { key: 'k' })
+    fireEvent.keyUp(document.body, { key: 'k' })
+    fireEvent.keyDown(document.body, { key: 'l' })
+    await settle()
+    expect(cmds(m.b)).toContain('pause')
+    expect(cmds(m.b).length).toBeGreaterThan(1)
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    space()
+    await settle()
+    expect(m.pgm.send).toHaveBeenCalledWith({ cmd: 'play', speed: 1 })
+  })
+
+  it('the Play / pause button is not overridden: it drives PRV, and the Space after it still rolls PGM', async () => {
+    const m = setup('prv')
+    await withPrvClip(m)
+    fireEvent.click(m.row('Clip 1'))
+    fireEvent.click(cueBtn())
+    await settle()
+    fireEvent.click(document.querySelector('#playBtn')!)
+    await settle()
+    expect(cmds(m.b)).toEqual(['play'])
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    space()
+    await settle()
+    expect(m.pgm.send).toHaveBeenCalledWith({ cmd: 'play', speed: 1 })
+  })
+
+  it('the one-shot is dropped when the view changes to Both', async () => {
+    const m = setup('prv')
+    await withPrvClip(m)
+    fireEvent.click(m.row('Clip 1'))
+    fireEvent.click(cueBtn())
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: /^PGM/ }))
+    await settle()
+    fireEvent.pointerDown(m.vid('vid2')!)
+    space()
+    await settle()
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(cmds(m.b)).toEqual(['play'])
+  })
+
+  it('the one-shot is dropped when the clip leaves PGM\'s player (a Take or a camera cut)', async () => {
+    const m = setup('prv')
+    await withPrvClip(m)
+    m.rerenderWith(m.alt.client)
+    fireEvent.click(m.row('Clip 1'))
+    fireEvent.click(cueBtn())
+    await settle()
+    m.rerenderWith(m.pgm.client)
+    await settle()
+    space()
+    await settle()
+    expect(m.alt.send).not.toHaveBeenCalled()
+    expect(cmds(m.b)).toEqual(['play'])
+  })
+
+  it('a later Play or double-click drops it', async () => {
+    const m = setup('prv')
+    fireEvent.click(m.row('Clip 1'))
+    fireEvent.click(cueBtn())
+    await settle()
+    fireEvent.doubleClick(m.row('Clip 2'))
+    await settle()
+    space()
+    await settle()
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    expect(cmds(m.b)).toEqual(['play'])
+  })
+
+  it('with both screens on view, Cue is as before: PRV selected cues PRV\'s flow, PGM selected cues PGM, and Space drives the selected screen', async () => {
+    const m = setup('both')
+    fireEvent.pointerDown(m.vid('vid2')!)
+    fireEvent.click(m.row('Clip 1'))
+    fireEvent.click(cueBtn())
+    await settle()
+    expect(flow(0)).toBe('g1-prv')
+    expect(toastText()).toBe('Cued Clip 1 in PRV. Space rolls it.')
+    space()
+    await settle()
+    expect(cmds(m.b)).toEqual(['play'])
+    expect(m.pgm.send).not.toHaveBeenCalled()
+    fireEvent.pointerDown(m.vid('vid')!)
+    fireEvent.click(cueBtn())
+    await settle()
+    expect(flow(1)).toBe('g1')
+    expect(toastText()).toBe('Cued Clip 1 on PGM. Space rolls it.')
   })
 })

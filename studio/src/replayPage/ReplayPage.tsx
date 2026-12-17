@@ -162,6 +162,9 @@ export function ReplayPage({
   // leaves the picture alone, since a player on program is never cued again (ADR-0002).
   const [pgmClipId, setPgmClipId] = useState<string | null>(null)
   // The clip on PGM's player came from the playlist's Cue button: a camera click shows that camera live and lets the playlist go.
+  // #194: with only PRV on view, a Cue goes to PGM, and the first Space after it rolls that clip on PGM (then Space follows the selected screen again).
+  // Dropped by that Space, a later Cue, Play or load in PRV, the view leaving PRV-only, and the clip leaving PGM's player.
+  const [spaceRoll, setSpaceRoll] = useState<{ clipId: string; speed: number } | null>(null)
   const [pgmFromPlaylist, setPgmFromPlaylist] = useState(false)
   // A clip loaded in PRV by a double-click makes its clip player PRV's player at once, before the status says that player is on PRV's program.
   // The key T takes. Not while a Take is running: a second one would swap them back.
@@ -234,6 +237,7 @@ export function ReplayPage({
     setPrvClipId(moved ? pgmHeld : null)
   }
   const loadInPrv = async (clip: Clip, o: { play?: boolean; speed?: number; fromPlaylist?: boolean } = {}) => {
+    setSpaceRoll(null)
     if (!prv) return void toast('PRV is not available here')
     if (!prvCanLoad) return void toast('PRV has no clip player to load a clip on.')
     try {
@@ -255,7 +259,9 @@ export function ReplayPage({
   // frame on PGM's player, which is cut to program; PRV is not touched. A replay without clip players has no player to cue on, so it is cued
   // on the cameras as before.
   const cueHere = async (clip: Clip, o: { fromPlaylist?: boolean } = {}) => {
-    if (screens.active === 'prv' && prv && clientB) {
+    setSpaceRoll(null)
+    const prvOnly = screens.mode === 'prv' && !!pgmPlayerId // PRV alone on view: Cue goes on air on PGM, as Play does (#194)
+    if (!prvOnly && screens.active === 'prv' && prv && clientB) {
       if (!prvCanLoad) return void toast('PRV has no clip player to cue on.')
       await loadInPrv(clip, { fromPlaylist: o.fromPlaylist })
       return void toast(`Cued ${clip.name} in PRV. Space rolls it.`)
@@ -268,7 +274,8 @@ export function ReplayPage({
       }
       setPgmClipId(clip.id)
       setPgmFromPlaylist(o.fromPlaylist === true)
-      return void toast(`Cued ${clip.name} on PGM. Space rolls it.`)
+      if (prvOnly) setSpaceRoll({ clipId: clip.id, speed: savedSpeed(clip) })
+      return void toast(prvOnly ? `Cued ${clip.name} on PGM (on air). Space rolls it.` : `Cued ${clip.name} on PGM. Space rolls it.`)
     }
     await viewer.clipping?.openClip(clip)
     toast(`Cued ${clip.name}. Space rolls it.`)
@@ -277,6 +284,7 @@ export function ReplayPage({
   // cut to program, with PGM selected. With PRV alone on view it plays on PGM (on air, not shown), with a notice. The other screen is not touched. It never goes through the cameras' group (that made every tile play its angle of the clip).
   // Returns false on a replay without clip players, where the Clips tab plays through the cameras as before.
   const playHere = async (clip: Clip): Promise<boolean> => {
+    setSpaceRoll(null)
     if (screens.mode === 'both' && screens.active === 'prv' && prv && clientB) {
       // A clip plays at its saved speed, and the fader moves to it (ADR-0015).
       const saved = savedSpeed(clip)
@@ -304,6 +312,10 @@ export function ReplayPage({
     if (lastProgramPlayer.current !== null && lastProgramPlayer.current !== programPlayer) setPgmClipId(null)
     lastProgramPlayer.current = programPlayer
   }, [programPlayer])
+  const spaceRollOn = spaceRoll !== null && screens.mode === 'prv' && pgmClipId === spaceRoll.clipId
+  useEffect(() => {
+    if (spaceRoll !== null && !spaceRollOn) setSpaceRoll(null)
+  }, [spaceRoll, spaceRollOn])
   // ... and when that player has itself gone back to live (the clip ended with Back to live, or the transport's Back to live): the clip is over (#66).
   const pgmWentLive = useWentLive(pgmClipId, players.pgm.view.motion.live)
   useEffect(() => {
@@ -461,7 +473,7 @@ export function ReplayPage({
 
   const progPanel = (
     <section className="rp-panel" id="prog">
-              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} take={take ? { run: take.run, busy: take.busy } : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: driveClipping, clipSpeed: spaceSpeed }} />
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} take={take ? { run: take.run, busy: take.busy } : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: driveClipping, clipSpeed: spaceSpeed, spaceTo: spaceRollOn && spaceRoll ? { client: players.pgm.client, speed: spaceRoll.speed, setSpeed: players.pgm.setSpeed, done: () => setSpaceRoll(null) } : undefined }} />
     </section>
   )
   const clipPanel = (
@@ -519,7 +531,7 @@ export function ReplayPage({
   )
   const libraryPanel = (
     <section className="rp-panel a-pl">
-      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={drive.view} run={clipRunNow} stopRun={stopRun} marks={activeMarks} marksTab={marksOn} {...side} />}
+      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={screens.mode === 'prv' && pgmPlayerId ? players.pgm.view : drive.view} run={clipRunNow} stopRun={stopRun} marks={activeMarks} marksTab={marksOn} {...side} />}
     </section>
   )
   // The Output panel reports the roles: PGM's clip is the one its player holds; without clip players it is the cameras' open clip.

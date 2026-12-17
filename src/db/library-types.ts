@@ -45,6 +45,12 @@ export const markInput = z.object({
 export const savedSpeeds = [1, 0.5, 0.25] as const;
 export const savedSpeed = z.union([z.literal(1), z.literal(0.5), z.literal(0.25)]);
 
+/** A list of channel indices: non-negative integers, no repeats, at most 8 (the player's cap). */
+export const audioChannels = z
+  .array(z.number().int().nonnegative())
+  .max(8)
+  .refine((l) => new Set(l).size === l.length, 'audioChannels: an index is listed twice');
+
 export const clipInput = z.object({
   id: idFor('clip'),
   groupId,
@@ -64,13 +70,12 @@ export const clipInput = z.object({
   speed: savedSpeed.default(1),
   /** Audio on or off when the clip is played on its own, outside a playlist (ADR-0018). Clips saved before it have it on. */
   audio: z.boolean().default(true),
+  /**
+   * The camera's audio channels the clip plays on its own (ADR-0022): same rules as an entry's list. A clip that has none (saved before, or never set)
+   * reads `audio`: false is silent, else all channels. A playlist entry starts from a copy of it and keeps its own list after.
+   */
+  audioChannels: audioChannels.optional(),
 });
-
-/** A list of channel indices: non-negative integers, no repeats, at most 8 (the player's cap). */
-export const audioChannels = z
-  .array(z.number().int().nonnegative())
-  .max(8)
-  .refine((l) => new Set(l).size === l.length, 'audioChannels: an index is listed twice');
 
 export const playlistItem = z.object({
   /** Given by the server, unique within the playlist, never changed. A save that sends none gets a new one; one that sends it keeps it. */

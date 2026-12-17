@@ -101,6 +101,8 @@ export interface Clip {
   createdAt?: string
   /** Audio on or off when the clip is played on its own, outside a playlist (ADR-0018). Absent (old fixtures) means on. */
   audio?: boolean
+  /** The camera's channels the clip plays on its own (ADR-0022), 0-based; an empty list is silent. Absent on a clip saved before it: then `audio` false reads as none, anything else as all. A playlist entry starts from a copy of it. */
+  audioChannels?: number[]
 }
 
 export interface PlaylistItem {

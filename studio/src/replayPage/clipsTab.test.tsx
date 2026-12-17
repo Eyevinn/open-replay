@@ -10,11 +10,12 @@ const deleteClip = vi.fn()
 const setClipCamera = vi.fn()
 const setClipSpeed = vi.fn(async (_id: string, _s: number) => {})
 const addClipAngle = vi.fn()
-const setClipAudio = vi.fn()
+const toggleClipChannel = vi.fn()
+let streams: { id: string; channels: { index: number; label: string }[] }[] = []
 vi.mock('../state/store', async () => {
   const { useSyncExternalStore } = await import('react')
   return {
-    actions: { renameClip: (id: string, n: string) => renameClip(id, n), deleteClip: (id: string) => deleteClip(id), updateClip: vi.fn(), saveClip: vi.fn(), setClipCamera: (id: string, s: string) => setClipCamera(id, s), setClipSpeed: (id: string, s: number) => setClipSpeed(id, s), setClipAudio: (id: string, on: boolean) => setClipAudio(id, on), addClipAngle: (id: string, s: string) => addClipAngle(id, s) },
+    actions: { renameClip: (id: string, n: string) => renameClip(id, n), deleteClip: (id: string) => deleteClip(id), updateClip: vi.fn(), saveClip: vi.fn(), setClipCamera: (id: string, s: string) => setClipCamera(id, s), setClipSpeed: (id: string, s: number) => setClipSpeed(id, s), toggleClipChannel: (id: string, ch: number, all: number[]) => toggleClipChannel(id, ch, all), addClipAngle: (id: string, s: string) => addClipAngle(id, s) },
     loadLibrary: vi.fn(),
     useData: () => ({
       clips: useSyncExternalStore(
@@ -25,6 +26,7 @@ vi.mock('../state/store', async () => {
       playlists: lists,
       library: { status: 'loading' },
       settings: { markTags: [] },
+      store: { streams },
     }),
   }
 })
@@ -163,7 +165,7 @@ describe('clip rows', () => {
     expect(row('Clip 1').querySelector('.mono')!.textContent).toBe('00:05')
     expect(row('Clip 2').querySelector('.mono')!.textContent).toBe('1:00:00'.padStart(8, '0'))
     expect(row('Clip 1').querySelector('.thumb')).toBeTruthy()
-    expect([...row('Clip 1').querySelectorAll('.btns button')].map((b) => (b as HTMLElement).title)).toEqual(['Audio on when played on its own: click to turn off', 'Play', 'Add to a playlist, set tags', 'Delete'])
+    expect([...row('Clip 1').querySelectorAll('.btns button')].map((b) => (b as HTMLElement).title)).toEqual(['Play', 'Add to a playlist, set tags', 'Delete'])
     expect(row('Clip 1').querySelector('.spmbtn')!.textContent).toBe('100% ⌄')
   })
   describe('the speed dropdown (#87)', () => {
@@ -204,17 +206,37 @@ describe('clip rows', () => {
       expect(setClipSpeed).not.toHaveBeenCalled()
     })
   })
-  it('the Audio switch of a clip row is a checkbox that sets the clip\'s audio, and does not select the row', () => {
-    stored = [mk(1, 0, 5), mk(2, 10, 15, { audio: false })]
-    setup()
-    openClips()
-    const sw = (n: string) => row(n).querySelector<HTMLElement>('.btns [data-a="audio"]')!
-    expect([sw('Clip 1'), sw('Clip 2')].map((b) => [b.getAttribute('role'), b.getAttribute('aria-label'), b.getAttribute('aria-checked')])).toEqual([['checkbox', 'Audio', 'true'], ['checkbox', 'Audio', 'false']])
-    fireEvent.click(sw('Clip 1'))
-    expect(setClipAudio).toHaveBeenLastCalledWith('clip:1', false)
-    fireEvent.click(sw('Clip 2'))
-    expect(setClipAudio).toHaveBeenLastCalledWith('clip:2', true)
-    expect(row('Clip 1').className).not.toContain('sel')
+  describe('the channel selector of a clip row (ADR-0022, #201)', () => {
+    const four = { id: 'cam-1', channels: [{ index: 0, label: 'Main' }, { index: 1, label: 'Commentary' }, { index: 2, label: '' }, { index: 3, label: 'Crowd' }] }
+    const cks = (n: string) => [...row(n).querySelectorAll<HTMLElement>('.btns .ck')]
+    const states = (n: string) => cks(n).map((b) => b.getAttribute('aria-checked'))
+    afterEach(() => {
+      streams = []
+    })
+    it('shows one checkbox per channel of the clip\'s camera, on by the clip\'s list, else by its audio flag, and no old on/off button', () => {
+      streams = [four, { id: 'cam-2', channels: [{ index: 0, label: 'SRC' }] }]
+      stored = [mk(1, 0, 5), mk(2, 10, 15, { audio: false }), mk(3, 20, 25, { audioChannels: [1, 3] }), mk(4, 30, 35, { audioChannels: [], audio: true }), mk(5, 40, 45, { streamId: 'cam-2' })]
+      setup()
+      openClips()
+      expect(cks('Clip 1').map((b) => [b.textContent, b.getAttribute('role'), b.getAttribute('aria-label')])).toEqual([['Main', 'checkbox', 'Channel Main'], ['Commentary', 'checkbox', 'Channel Commentary'], ['3', 'checkbox', 'Channel 3'], ['Crowd', 'checkbox', 'Channel Crowd']])
+      expect(states('Clip 1')).toEqual(['true', 'true', 'true', 'true'])
+      expect(states('Clip 2')).toEqual(['false', 'false', 'false', 'false'])
+      expect(states('Clip 3')).toEqual(['false', 'true', 'false', 'true'])
+      expect(states('Clip 4')).toEqual(['false', 'false', 'false', 'false'])
+      expect(cks('Clip 5')).toHaveLength(0) // one channel: hidden
+      expect(row('Clip 1').querySelector('[data-a="audio"]')).toBeNull()
+    })
+    it('a click toggles that channel of that clip with the camera\'s channel list, and does not select the row', () => {
+      streams = [four]
+      stored = [mk(1, 0, 5), mk(2, 10, 15, { audioChannels: [0] })]
+      setup()
+      openClips()
+      fireEvent.click(cks('Clip 1')[1]!)
+      expect(toggleClipChannel).toHaveBeenLastCalledWith('clip:1', 1, [0, 1, 2, 3])
+      fireEvent.click(cks('Clip 2')[3]!)
+      expect(toggleClipChannel).toHaveBeenLastCalledWith('clip:2', 3, [0, 1, 2, 3])
+      expect(row('Clip 1').className).not.toContain('sel')
+    })
   })
   it('shows Unknown camera, with the stream ID in the title, for a camera not in the group', () => {
     stored = [mk(1, 0, 5, { streamId: 'cam-gone', tags: ['Goal'] }), mk(2, 10, 20)]

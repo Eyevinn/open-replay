@@ -1187,3 +1187,48 @@ describe('a running playlist takes a change of "At clip end" through the library
     expect(mock.commands.at(-1)).toEqual({ cmd: 'live' });
   });
 });
+
+describe('a clip plays the channels it chose when cued on its own (ADR-0022, #201)', () => {
+  const member = (role: string) => ({ id: `m-${role}`, role, container_mapping: { audio_track: { channel_range: '0_1' } } });
+  /** The fake store, with `cam-1` a flow of three audio channels. */
+  const withChannels = () => {
+    const tams = fakeTams({ 'cam-1': [0, 100], 'cam-2': [0, 100] });
+    const get = async (path: string): Promise<unknown> => {
+      const flow = await tams.get(path);
+      return path === '/flows/cam-1' ? { ...(flow as object), flow_collection: [member('A'), member('B'), member('C')] } : flow;
+    };
+    return get;
+  };
+
+  it('sends the clip\'s list, dropping the indices its camera no longer has', async () => {
+    await setup(true, undefined, withChannels());
+    const a = await mkClip('Goal', 'cam-1', 0, 4);
+    await app.inject({ method: 'PATCH', url: `/api/v1/clips/${a}`, payload: { audioChannels: [2, 0, 5] } });
+    expect((await clipPut({ clipId: a })).statusCode).toBe(200);
+    expect(mock.audioCommands.at(-1)).toMatchObject({ cmd: 'audio', on: true, audio_tracks: [2, 0] });
+  });
+
+  it('sends an empty list as silence, and a clip with no list keeps its on/off and sends no list', async () => {
+    await setup(true, undefined, withChannels());
+    const a = await mkClip('Goal', 'cam-1', 0, 4);
+    const b = await mkClip('Foul', 'cam-2', 10, 4);
+    await app.inject({ method: 'PATCH', url: `/api/v1/clips/${a}`, payload: { audioChannels: [] } });
+    await clipPut({ clipId: a });
+    expect(mock.audioCommands.at(-1)).toMatchObject({ cmd: 'audio', on: false, audio_tracks: [] });
+    await clipPut({ clipId: b });
+    expect(mock.audioCommands.at(-1)).toMatchObject({ cmd: 'audio', on: true });
+    expect(mock.audioCommands.at(-1)).not.toHaveProperty('audio_tracks');
+    await app.inject({ method: 'PATCH', url: `/api/v1/clips/${b}`, payload: { audio: false } });
+    await clipPut({ clipId: b });
+    expect(mock.audioCommands.at(-1)).toMatchObject({ cmd: 'audio', on: false });
+    expect(mock.audioCommands.at(-1)).not.toHaveProperty('audio_tracks');
+  });
+
+  it('sends the list as it is when the camera\'s channels cannot be read', async () => {
+    await setup(true, undefined, fakeTams({ 'cam-1': [0, 100] }).get);
+    const a = await mkClip('Goal', 'cam-1', 0, 4);
+    await app.inject({ method: 'PATCH', url: `/api/v1/clips/${a}`, payload: { audioChannels: [1, 3] } });
+    await clipPut({ clipId: a });
+    expect(mock.audioCommands.at(-1)).toMatchObject({ on: true, audio_tracks: [1, 3] });
+  });
+});

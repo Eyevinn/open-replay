@@ -88,13 +88,40 @@ describe('the camera of a clip and of a playlist entry (#57)', () => {
     expect(now().playlists.find((p) => p.id === pid)!.items).toHaveLength(3)
   })
 
-  it('setClipAudio shows the change at once and is a no-op when nothing changes', async () => {
+  it('toggleClipChannel shows the change at once, patches the clip\'s list and reads an old clip with no list as all channels', async () => {
     const a = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
-    const audioOf = () => now().clips.find((c) => c.id === a.id)!.audio
-    act(() => void actions.setClipAudio(a.id, false))
-    expect(audioOf()).toBe(false)
-    act(() => void actions.setClipAudio(a.id, true))
-    expect(audioOf()).toBe(true)
+    const b = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
+    const listOf = (id: string) => now().clips.find((c) => c.id === id)!.audioChannels
+    patchClip.mockClear()
+    act(() => actions.toggleClipChannel(a.id, 1, [0, 1, 2])) // no list: all channels, so this turns 1 off
+    expect(listOf(a.id)).toEqual([0, 2])
+    await actions.settled()
+    expect(patchClip).toHaveBeenLastCalledWith(a.id, { audioChannels: [0, 2] })
+    act(() => actions.toggleClipChannel(a.id, 1, [0, 1, 2]))
+    expect(listOf(a.id)).toEqual([0, 1, 2])
+    for (const ch of [0, 1, 2]) act(() => actions.toggleClipChannel(b.id, ch, [0, 1, 2]))
+    expect(listOf(b.id)).toEqual([]) // every channel off is an empty list: silent
+    await actions.settled()
+    expect(patchClip).toHaveBeenLastCalledWith(b.id, { audioChannels: [] })
+  })
+
+  it('addItem starts the entry from a copy of its clip\'s channels, which the entry then keeps as its own (#201)', async () => {
+    const a = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
+    const q = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
+    for (const ch of [0, 1, 2]) act(() => actions.toggleClipChannel(q.id, ch, [0, 1, 2]))
+    const plain = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
+    act(() => actions.toggleClipChannel(a.id, 0, [0, 1, 2])) // the clip plays [1, 2]
+    const pid = actions.createPlaylist('Copy', 'g1')
+    await actions.addItem(pid, a.id)
+    await actions.addItem(pid, q.id)
+    await actions.addItem(pid, plain.id)
+    const items = () => now().playlists.find((p) => p.id === pid)!.items
+    expect(items().map((i) => i.audioChannels)).toEqual([[1, 2], [], undefined]) // a silent clip gives none; a clip with no list leaves it to the server
+    act(() => actions.toggleItemChannel(pid, 0, 1, [0, 1, 2]))
+    expect(items()[0]!.audioChannels).toEqual([2])
+    expect(now().clips.find((c) => c.id === a.id)!.audioChannels).toEqual([1, 2]) // the clip is unchanged
+    act(() => actions.toggleClipChannel(a.id, 2, [0, 1, 2]))
+    expect(items()[0]!.audioChannels).toEqual([2]) // and a later change of the clip leaves the entry
   })
 
   it('takes the entryId the server gives a new entry and sends it back on the next save (#95)', async () => {

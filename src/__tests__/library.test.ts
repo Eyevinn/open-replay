@@ -522,6 +522,36 @@ describe('audio channels of a playlist entry (ADR-0022)', () => {
     expect((await save(app, [{ clipId: c, audioChannels: [0, 1, 2, 3, 4, 5, 6, 7] }])).statusCode).toBe(201);
   });
 
+  it('keeps a clip\'s own list (and refuses a bad one), and an entry added from it starts from a copy (#201)', async () => {
+    const looked: string[] = [];
+    const app = await makeTams(lookup(looked));
+    const c = await clip(app, { audioChannels: [3, 1] });
+    expect((await app.inject(`/api/v1/clips/${c}`)).json().audioChannels).toEqual([3, 1]);
+    const res = await save(app, [{ clipId: c }, { clipId: c, streamId: 'one' }]);
+    expect(res.json().items.map((i: Record<string, unknown>) => i['audioChannels'])).toEqual([[3, 1], [3, 1]]); // the list wins over audio, with no lookup
+    expect(looked).toEqual([]);
+    // The entry's list is its own: a later change of the clip leaves it, and the other way round.
+    await app.inject({ method: 'PATCH', url: `/api/v1/clips/${c}`, payload: { audioChannels: [0] } });
+    expect((await app.inject(`/api/v1/playlists/${res.json().id}`)).json().items[0].audioChannels).toEqual([3, 1]);
+    const again = await save(app, [{ clipId: c }]);
+    expect(again.json().items[0].audioChannels).toEqual([0]);
+    await app.inject({ method: 'PATCH', url: `/api/v1/playlists/${again.json().id}`, payload: { items: [{ ...again.json().items[0], audioChannels: [2] }] } });
+    expect((await app.inject(`/api/v1/clips/${c}`)).json().audioChannels).toEqual([0]);
+    // An empty list on the clip is silent for the entry, though its audio flag is on.
+    const quiet = await clip(app, { audioChannels: [] });
+    expect((await save(app, [{ clipId: quiet }])).json().items[0].audioChannels).toEqual([]);
+    for (const audioChannels of [[-1], [1, 1], [0, 1, 2, 3, 4, 5, 6, 7, 8], 'all']) {
+      expect((await app.inject({ method: 'PATCH', url: `/api/v1/clips/${c}`, payload: { audioChannels } })).statusCode).toBe(400);
+    }
+  });
+
+  it('an old clip with no list still reads its audio flag (#201)', async () => {
+    const app = await makeTams(lookup());
+    const loud = await clip(app);
+    expect((await app.inject(`/api/v1/clips/${loud}`)).json()).not.toHaveProperty('audioChannels');
+    expect((await save(app, [{ clipId: loud }])).json().items[0].audioChannels).toEqual([0, 1, 2, 3]);
+  });
+
   it('plays silent after the migration when the list is empty, and does not touch an old entry that has no list', async () => {
     const db = fakeDb();
     const put = (d: Record<string, unknown>) => db.docs.insert(d as never);

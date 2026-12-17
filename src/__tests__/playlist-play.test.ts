@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/index.js';
+import { CUE_WAIT } from '../lib/replay-link.js';
 import { StromClient } from '../lib/strom.js';
 import { TamsHttpError, type TamsClient } from '../lib/tams.js';
 import { buildServer } from '../server.js';
@@ -669,6 +670,55 @@ describe('cue a clip with program: the player goes on air held on the first fram
     expect(res.statusCode).toBe(200);
     expect(mock.pendingAtPlay).toBe(0);
     expect(mock.commands.map((c) => c['cmd'])).toEqual(['cue', 'follow', 'play']);
+  });
+
+  describe('the cut waits for the clip\'s first frame (#195)', () => {
+    const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });
+    const wait = { ...CUE_WAIT };
+    beforeEach(() => { CUE_WAIT.timeoutMs = 600; CUE_WAIT.pollMs = 10; });
+    afterEach(() => Object.assign(CUE_WAIT, wait));
+
+    it('cuts only after the switch is done, even when the first read shows none pending', async () => {
+      const { a: clipId } = await library();
+      mock.stateScript = [{ pending: false, stale: true }, { pending: true, stale: true }, { pending: true, stale: true }, { pending: false, stale: false }];
+      const res = await put({ clipId, program: true, play: true });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().warning).toBeUndefined();
+      expect(mock.stateScript).toEqual([]);
+      expect(mock.stateReadsAtCut[0]).toBeGreaterThanOrEqual(4); // after the fourth read, the one that was ready
+      expect(mock.commands.map((c) => c['cmd'])).toEqual(['cue', 'follow', 'play']);
+    });
+
+    it('does not cut when the first frame never comes: a warning, the program input unchanged', async () => {
+      const { a: clipId } = await library();
+      mock.onAirNever = true;
+      const res = await put({ clipId, program: true });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().warning).toMatch(/^The clip is cued, but it could not be cut to the screen: /);
+      expect(mock.mixerCalls).toEqual([]);
+      expect(mock.sw.program).toBe(0);
+      expect(mock.commands.some((c) => c['cmd'] === 'follow')).toBe(false);
+    });
+
+    it('cuts and plays in the normal case', async () => {
+      const { a: clipId } = await library();
+      const res = await put({ clipId, program: true, play: true });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().warning).toBeUndefined();
+      expect(mock.mixerCalls).toEqual(['program 2']);
+      expect(mock.commands.map((c) => c['cmd'])).toEqual(['cue', 'follow', 'play']);
+    });
+
+    it('waits for on_air on a cue that switches nothing (pending_source never set)', async () => {
+      const { a: clipId } = await library();
+      mock.onAirStaleReads = 4; // the old live picture holds until the frame is decoded
+      const res = await put({ clipId, program: true, play: true });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().warning).toBeUndefined();
+      expect(mock.onAirStaleReads).toBe(0);
+      expect(mock.stateReadsAtCut[0]).toBeGreaterThanOrEqual(5);
+      expect(mock.mixerCalls).toEqual(['program 2']);
+    });
   });
 
   it('makes the cameras follow a clip on program', async () => {

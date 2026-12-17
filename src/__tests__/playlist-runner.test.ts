@@ -228,7 +228,8 @@ describe('what the link reads from Strom', () => {
 
   it('reads the cursor and the cue\'s in and out as the instants Strom gives them', () => {
     const body = { queue: { clip_ref: 'r-1', waiting: 0 }, motion: { speed: 0, cursor: { at: { t: '150', utc: 'x' } }, cue: { in: { t: '100', utc: 'x' }, out: { t: '200', utc: 'x' }, end_action: 'freeze' } } };
-    expect(readClipState(body)).toEqual({ currentRef: 'r-1', queued: 0, speed: 0, cursor: '150', cueIn: '100', cueOut: '200', switching: false });
+    expect(readClipState(body)).toEqual({ currentRef: 'r-1', queued: 0, speed: 0, cursor: '150', cueIn: '100', cueOut: '200', switching: false, onAirAt: null });
+    expect(readClipState({ ...body, on_air: { at: { t: '100', utc: 'x' } } }).onAirAt).toBe('100');
     // A player that is still switching to a new source reports `pending_source`; once it has the frame that is null again.
     expect(readClipState({ ...body, angles: [{ block: 'clipA', pending_source: 'tams+https://gw/flows/x' }] }).switching).toBe(true);
     expect(readClipState({ ...body, angles: [{ block: 'clipA', pending_source: null }] }).switching).toBe(false);
@@ -539,7 +540,7 @@ describe('a reorder while Strom prepares a queued clip on another camera (#155)'
     const wrapped: ReplayLink = {
       ...real,
       cue: real.cue.bind(real), play: real.play.bind(real), queue: real.queue.bind(real), pause: real.pause.bind(real), live: real.live.bind(real), stop: real.stop.bind(real), state: real.state.bind(real),
-      setAudio: real.setAudio?.bind(real), settle: real.settle?.bind(real),
+      setAudio: real.setAudio?.bind(real), settle: real.settle?.bind(real), awaitCue: real.awaitCue?.bind(real),
       subscribe: (onEvent, onResync) => { handler = onEvent; return real.subscribe(onEvent, onResync); },
       clearQueue: async () => {
         await real.clearQueue();

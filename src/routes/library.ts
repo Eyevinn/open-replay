@@ -84,8 +84,8 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
     Array.isArray(b['items']) ? { ...b, items: (b['items'] as Entries).map((i) => (i.entryId ? i : { ...i, entryId: randomUUID() })) } : b;
 
   /**
-   * ADR-0022: an entry that arrives with no `audioChannels` gets its camera's channels: none when the entry or its clip has audio off (no lookup),
-   * else all of them (at most 8). When the camera cannot be read the field stays absent and the save goes on; the reading rule then applies.
+   * ADR-0022: an entry that arrives with no `audioChannels` gets a copy of its clip's list when the clip has one, else none when the entry or its
+   * clip has audio off (no lookup), else all of its camera's channels (at most 8). When the camera cannot be read the field stays absent and the save goes on; the reading rule then applies.
    */
   const withAudioChannels = async (b: Record<string, unknown>): Promise<Record<string, unknown>> => {
     if (!Array.isArray(b['items'])) return b;
@@ -108,6 +108,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
       if (i.audioChannels !== undefined) return i;
       if (i.audio === false) return { ...i, audioChannels: [] };
       const clip = await clipOf(i.clipId);
+      if (clip && Array.isArray(clip['audioChannels'])) return { ...i, audioChannels: clip['audioChannels'] as number[] };
       if (clip && clip['audio'] === false) return { ...i, audioChannels: [] };
       const streamId = i.streamId ?? (clip ? String(clip['streamId']) : undefined);
       const all = streamId ? await channelsOf(streamId) : null;

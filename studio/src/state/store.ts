@@ -553,10 +553,11 @@ export const actions = {
   },
   addItem(playlistId: string, clipId: string): Promise<void> {
     if (!data.clips.some((c) => c.id === clipId)) return Promise.resolve()
-    // A new entry has no speed of its own: it follows its clip (ADR-0015). It plays all of its camera's channels, or none when its clip has audio off:
-    // the server fills the list in on save (ADR-0022), so it is sent only for none.
-    const quiet = data.clips.find((c) => c.id === clipId)?.audio === false
-    return editItems(playlistId, (items) => [...items, { clipId, enabled: true, ...(quiet ? { audioChannels: [] } : {}) }])
+    // A new entry has no speed of its own: it follows its clip (ADR-0015). It starts from a copy of its clip's channels (ADR-0022): the clip's list when
+    // it has one, none when its clip has audio off; otherwise the server fills in all of its camera's channels on save. The entry's list is its own after.
+    const clip = data.clips.find((c) => c.id === clipId)
+    const list = clip?.audioChannels ? [...clip.audioChannels] : clip?.audio === false ? [] : undefined
+    return editItems(playlistId, (items) => [...items, { clipId, enabled: true, ...(list ? { audioChannels: list } : {}) }])
   },
   /**
    * A new entry for `clipId` right below the entry at `index`, silent when that entry is (otherwise all its camera's channels, ADR-0022) and no speed of its own (it follows its clip, ADR-0015) (#57). Nothing else moves.
@@ -627,12 +628,18 @@ export const actions = {
       }),
     )
   },
-  /** The audio switch of a clip, used when it is played on its own (ADR-0018): shows at once, then the API is told. */
-  setClipAudio(clipId: string, on: boolean) {
+  /**
+   * Turn one channel of a clip on or off for when it is played on its own (ADR-0022): shows at once, then the API is told. `all` is the camera's
+   * channel indices: a clip with no list yet plays all of them (or none, when its `audio` is false). The list may become empty, which is silent.
+   * An entry made from the clip earlier keeps its own list.
+   */
+  toggleClipChannel(clipId: string, channel: number, all: number[]) {
     const cur = data.clips.find((c) => c.id === clipId)
-    if (!cur || (cur.audio ?? true) === on) return
-    update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, audio: on } : c)) }))
-    write(() => libraryApi.patchClip(clipId, { audio: on }))
+    if (!cur) return
+    const now = channelsPlayed(cur, all)
+    const audioChannels = now.includes(channel) ? now.filter((c) => c !== channel) : [...now, channel].sort((a, b) => a - b)
+    update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, audioChannels } : c)) }))
+    write(() => libraryApi.patchClip(clipId, { audioChannels }))
   },
   /** The skip box of one entry (ADR-0016): an entry that is not enabled is never played by a run. Saves the playlist, also while it runs. */
   setItemEnabled(playlistId: string, index: number, enabled: boolean) {

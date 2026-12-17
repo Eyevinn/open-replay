@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
-import type { Clip, Playlist } from '../model'
+import type { AudioChannel, Clip, Playlist } from '../model'
 import { actions, loadLibrary, useData } from '../state/store'
 import { createTagStore, openTagMenu, type TagStore } from './chipMenus'
 import { CardRows, type CardRowHooks } from './CardRows'
@@ -18,6 +18,7 @@ import type { ReplayView } from '../lib/replayV3/types'
 import type { ClippingCtl } from './useClipping'
 import { AngleMenu } from './AngleMenu'
 import { SpeedMenu } from './SpeedMenu'
+import { ChannelSelector } from './ChannelSelector'
 import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import { usePageKeys } from './pageKeys'
 import { useKeyTitle, useShortcuts } from './useShortcuts'
@@ -144,6 +145,9 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
   const tagDocs = useSyncExternalStore(tags.subscribe, tags.tags)
   const ordered = useMemo(() => orderTags(tagDocs), [tagDocs])
   const [loaded, setLoaded] = useState(false)
+  const streams = useData().store?.streams ?? [] // `store` is always there; some tests stand in a partial snapshot
+  /** The channels of a camera (ADR-0022), from the store's streams; none for a camera that is not read. */
+  const channelsOf = (streamId: string): AudioChannel[] => streams.find((s) => s.id === streamId)?.channels ?? []
   useEffect(() => {
     let live = true
     const done = () => live && setLoaded(true)
@@ -306,9 +310,7 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
             </div>
             <span className="mono">{mmss(clipMs(c))}</span>
             <span className="btns" onDoubleClick={(e) => e.stopPropagation()}>
-              <button type="button" className={`more${c.audio === false ? '' : ' on'}`} data-a="audio" role="checkbox" aria-checked={c.audio !== false} aria-label="Audio" title={c.audio === false ? 'Audio off when played on its own: click to turn on' : 'Audio on when played on its own: click to turn off'} onClick={(e) => (e.stopPropagation(), actions.setClipAudio(c.id, c.audio === false))}>
-                <RpIcon name="vol" />
-              </button>
+              <ChannelSelector channels={channelsOf(c.streamId)} what={c} onToggle={(ch, all) => actions.toggleClipChannel(c.id, ch, all)} />
               {run?.playing && run.clipId === c.id ? (
                 <button type="button" className="more" data-a="stop" title={`Stop (${run.screen.toUpperCase()})`} aria-label="Stop" onClick={(e) => (e.stopPropagation(), void stopRun?.(run.screen))}>
                   <RpIcon name="stop" />

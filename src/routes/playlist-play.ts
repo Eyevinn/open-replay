@@ -10,7 +10,7 @@ import { loadPlaylistItems } from '../lib/playlist-items.js';
 import { readQueueFeatures, StromReplayLink } from '../lib/replay-link.js';
 import { baseGroupOf, clipGroupOf, type ClipPlayer, type Side } from '../lib/replay-flow.js';
 import { resolveRoles, type Resolved } from '../lib/roles.js';
-import { streamExtentNs, streamLabel } from '../lib/streams.js';
+import { streamChannels, streamExtentNs, streamLabel } from '../lib/streams.js';
 import type { StromClient } from '../lib/strom.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { TamsClient } from '../lib/tams.js';
@@ -399,8 +399,14 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         await link.cue(cued);
         // The player shows its old picture until it has the clip's first frame: cut to it and play only then, so the clip starts on that frame.
         clipReady = await link.awaitCue(cued);
-        // The clip's own audio switch (ADR-0018). Best effort: a Strom without the command still plays the clip.
-        await link.setAudio(clip['audio'] !== false).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not switch the clip player\'s audio'));
+        // The clip's own channels (ADR-0022), filtered to what the camera has as an entry's are; a clip with no list sends its on/off alone (ADR-0018).
+        // Best effort: a Strom without the command still plays the clip.
+        let clipChannels = Array.isArray(clip['audioChannels']) ? (clip['audioChannels'] as number[]) : undefined;
+        if (clipChannels && clipChannels.length > 0) {
+          const has = await streamChannels(tams, streamId).catch(() => null);
+          if (has && has.length > 0) clipChannels = clipChannels.filter((c) => has.some((x) => x.index === c));
+        }
+        await (clipChannels ? link.setAudio(clipChannels.length > 0, clipChannels) : link.setAudio(clip['audio'] !== false)).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not switch the clip player\'s audio'));
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
       // A cued clip is not shown yet: the strip stays live until it plays or is paused (Strom's `live_while_held`).

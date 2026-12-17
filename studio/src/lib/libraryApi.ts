@@ -9,7 +9,7 @@ import { api, API_URL } from './api'
  */
 
 interface MarkDoc { id: string; groupId: string; t: string; utcMs?: number; name?: string }
-interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; cameraKey?: string; inT: string; outT: string; utcMs?: number; tags?: string[]; speed?: number; createdAt?: string; audio?: boolean }
+interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; cameraKey?: string; inT: string; outT: string; utcMs?: number; tags?: string[]; speed?: number; createdAt?: string; audio?: boolean; audioChannels?: number[] }
 interface PlaylistDoc { id: string; name: string; groupId: string; items: { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number; audio?: boolean; audioChannels?: number[] }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
 
 /** TAI runs ahead of UTC by this much (leap seconds). Only used to show a time for an item the API holds no wall clock for. */
@@ -27,6 +27,7 @@ const clipToApi = (c: Clip): Omit<ClipDoc, 'number'> => ({
   inT: c.inT, outT: c.outT,
   utcMs: c.at, tags: c.tags, audio: c.audio ?? true,
   ...(c.speed !== undefined ? { speed: c.speed } : {}),
+  ...(c.audioChannels ? { audioChannels: c.audioChannels } : {}),
 })
 const clipFromApi = (d: ClipDoc): Clip => {
   const { inT, outT } = d
@@ -37,6 +38,7 @@ const clipFromApi = (d: ClipDoc): Clip => {
     tags: d.tags ?? [],
     speed: d.speed ?? 1,
     audio: d.audio ?? true,
+    ...(d.audioChannels ? { audioChannels: d.audioChannels } : {}),
     ...(d.createdAt ? { createdAt: d.createdAt } : {}),
   }
 }
@@ -98,7 +100,7 @@ export const libraryApi = {
 
   /** Answers with the clip as the server holds it, which has the clip's `number`. */
   createClip: (c: Clip) => api<ClipDoc>('/clips', { method: 'POST', json: clipToApi(c) }),
-  patchClip: (id: string, patch: { name?: string; tags?: string[]; inT?: string; outT?: string; streamId?: string; cameraKey?: string; speed?: number; audio?: boolean }) =>
+  patchClip: (id: string, patch: { name?: string; tags?: string[]; inT?: string; outT?: string; streamId?: string; cameraKey?: string; speed?: number; audio?: boolean; audioChannels?: number[] }) =>
     api<ClipDoc>(`/clips/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
   deleteClip: (id: string) => del(`/clips/${encodeURIComponent(id)}`),
 

@@ -7,7 +7,7 @@ import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
-import { channelsPlayed, chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, segmentFills, totalMs } from './playlistTabLogic'
+import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, segmentFills, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
 import { startPlaylistExport } from './playlistExport'
 import { TimesFooter } from './TimesFooter'
@@ -19,6 +19,7 @@ import type { ClippingCtl } from './useClipping'
 import { openOf, type PlaylistCtl } from './usePlaylistCtl'
 import { AngleMenu } from './AngleMenu'
 import { SpeedMenu } from './SpeedMenu'
+import { ChannelSelector } from './ChannelSelector'
 import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import { usePageKeys } from './pageKeys'
 import { useKeyTitle, useShortcuts } from './useShortcuts'
@@ -286,24 +287,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
               </div>
             </div>
             <span className="mono">{mmss(entryMs(r.item, clips))}</span>
-            <div className="trks">
-              {(() => {
-                // The channel selector (ADR-0022): one button per channel of the entry's camera, on when its index is in the entry's list. A camera with one channel has none.
-                const channels = channelsOf(streamOf(r))
-                if (channels.length < 2) return null
-                const all = channels.map((c) => c.index)
-                const played = channelsPlayed(r.item, all)
-                return channels.map((ch) => {
-                  const on = played.includes(ch.index)
-                  const name = ch.label || String(ch.index + 1)
-                  return (
-                    <button key={ch.index} type="button" className={`ck${on ? ' on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Channel ${name}`} title={`Audio channel ${name}`} onClick={() => open && actions.toggleItemChannel(open.id, r.index, ch.index, all)}>
-                      {name}
-                    </button>
-                  )
-                })
-              })()}
-            </div>
+            <ChannelSelector slot channels={channelsOf(streamOf(r))} what={r.item} onToggle={(ch, all) => open && actions.toggleItemChannel(open.id, r.index, ch, all)} />
             <button type="button" className={`bin${armed === `${open?.id}:${r.index}` ? ' armed' : ''}`} data-a="del" disabled={playing} title={playing ? 'Playing now' : 'Remove from playlist'} aria-label={armed === `${open?.id}:${r.index}` ? `Remove ${r.clip.name}` : `Remove ${r.clip.name} from the playlist`} onClick={(e) => (e.stopPropagation(), press(`${open?.id}:${r.index}`, () => remove(r)))}>
               <RpIcon name="bin" />
               {armed === `${open?.id}:${r.index}` && <span>Delete</span>}

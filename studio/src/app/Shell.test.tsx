@@ -21,6 +21,8 @@ vi.mock('../screens/DevReplayV3', () => ({ DevReplayV3: () => <div>dev page</div
 import { useEffect } from 'react'
 import { act } from '@testing-library/react'
 import { reloadHideMenu, setHideMenu } from '../replayPage/hideMenu'
+import * as keepAlive from '../lib/keepAlive'
+import { resetSignInState } from '../lib/signinState'
 import { Shell, legacyTarget } from './Shell'
 
 const replay = (id: string) => ({ id, name: id })
@@ -164,5 +166,44 @@ describe('a popped-out panel (#47)', () => {
     render(<Shell />)
     expect(await screen.findByText('replay page of g1')).toBeTruthy()
     expect(screen.getByRole('navigation', { name: 'Main' })).toBeTruthy()
+  })
+})
+
+describe('after a whole-page sign-in', () => {
+  beforeEach(() => {
+    sessionStorage.clear()
+    resetSignInState()
+    window.location.hash = ''
+  })
+  afterEach(() => resetSignInState())
+
+  it('goes back to the saved route instead of the replays list, once', async () => {
+    sessionStorage.setItem('open-replay-signin-state', JSON.stringify({ route: '#/replay/g-1', nexts: {} }))
+    render(<Shell />)
+    expect(await screen.findByText('replay page of g-1')).toBeTruthy()
+    expect(window.location.hash).toBe('#/replay/g-1')
+    expect(sessionStorage.getItem('open-replay-signin-state')).toBeNull()
+  })
+
+  it('goes back to a popped-out panel', async () => {
+    sessionStorage.setItem('open-replay-signin-state', JSON.stringify({ route: '#/replay/g-1/speed', nexts: {} }))
+    render(<Shell />)
+    expect(await screen.findByText('replay page of g-1 panel speed')).toBeTruthy()
+  })
+
+  it('falls back to the replays list with nothing saved', async () => {
+    render(<Shell />)
+    await waitFor(() => expect(window.location.hash).toBe('#/groups'))
+  })
+
+  it('starts the keep-alive and stops it on unmount', () => {
+    const start = vi.spyOn(keepAlive, 'startKeepAlive')
+    const unsub = vi.fn()
+    start.mockReturnValue(unsub)
+    const { unmount } = render(<Shell />)
+    expect(start).toHaveBeenCalledTimes(1)
+    unmount()
+    expect(unsub).toHaveBeenCalledTimes(1)
+    start.mockRestore()
   })
 })

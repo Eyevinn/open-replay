@@ -6,6 +6,7 @@ import type { PlaylistActions } from './chipMenus'
 import { toast } from './overlays'
 import { enabledFrom, nextAfterMove, nextAfterRemove, nextPlaylistName, playingIndex, reconcileNext, stepNext } from './playlistTabLogic'
 import type { PlayerId } from '../lib/replayApi'
+import { registerNextSource, takeRestoredNext } from '../lib/signinState'
 import { usePlaylistRun } from './usePlaylistRun'
 
 /** The open playlist of a group and its Next pointer (#10 part A). */
@@ -80,8 +81,8 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   const next = raw !== null && open ? enabledFrom(open.items, raw) : null
 
   // The newest values, for callbacks that outlive a render.
-  const live = useRef({ open, next, raw, playlists })
-  live.current = { open, next, raw, playlists }
+  const live = useRef({ open, next, raw, playlists, nexts })
+  live.current = { open, next, raw, playlists, nexts }
 
   const made = useRef(false)
   useEffect(() => {
@@ -105,6 +106,20 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     const n = reconcileNext(prev.clips, clips, cur)
     if (n !== cur) setNexts((m) => ({ ...m, [open.id]: n }))
   })
+
+  // Before the page goes through the sign-in, the Next positions are saved (the ones set so far); after it, the open playlist starts from its saved one.
+  useEffect(() => registerNextSource(() => {
+    const { open: o, nexts: set } = live.current
+    return o && o.id in set ? { [o.id]: set[o.id] ?? null } : {}
+  }), [])
+  const openId = open?.id
+  useEffect(() => {
+    if (!openId) return
+    const n = takeRestoredNext(openId)
+    if (n === undefined) return
+    const items = live.current.open?.items.length ?? 0
+    if (n === null || n < items) setNexts((m) => (openId in m ? m : { ...m, [openId]: n }))
+  }, [openId])
 
   const setNext = useCallback((n: number | null) => {
     const o = live.current.open

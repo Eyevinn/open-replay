@@ -4,6 +4,8 @@ import { Icon } from '../app/icons'
 import { Pill } from '../components/Bits'
 import { api } from '../lib/api'
 import { LIVE_MARGIN_MAX_MS, LIVE_MARGIN_MIN_MS, parseLiveMargin } from '../lib/liveMargin'
+import { LENGTHS, checkLengths } from '../replayPage/quickLogic'
+import { RpIcon } from '../replayPage/overlays'
 import { actions, useData } from '../state/store'
 
 export function SettingsScreen() {
@@ -52,6 +54,20 @@ export function SettingsScreen() {
   }
   const [tag, setTag] = useState('')
   const [tagError, setTagError] = useState('')
+  // The Replay and Clip lengths: a draft of input texts, applied by Save when it passes the rules.
+  const savedLengths = (settings.replayLengths ?? LENGTHS).map(String)
+  const [draftLengths, setDraftLengths] = useState<string[] | null>(null)
+  const [lengthsError, setLengthsError] = useState('')
+  const shownLengths = draftLengths ?? savedLengths
+  const lengthsChanged = shownLengths.join(',') !== savedLengths.join(',')
+  const editLengths = (next: string[]) => { setDraftLengths(next); setLengthsError('') }
+  const saveLengths = () => {
+    const r = checkLengths(shownLengths)
+    if (!r.ok) return setLengthsError(r.error)
+    actions.updateSettings({ replayLengths: r.lengths })
+    setDraftLengths(null)
+    setLengthsError('')
+  }
   const [confirmReset, setConfirmReset] = useState(false)
 
   // The live margin: what this browser chose, else what the backend runs with (REPLAY_LIVE_MARGIN_MS, 2000 ms when not set).
@@ -170,6 +186,48 @@ export function SettingsScreen() {
         {tagError && (
           <p className="error" role="alert">
             {tagError}
+          </p>
+        )}
+      </section>
+
+      <section className="panel">
+        <h2>Replay and clip lengths</h2>
+        <div className="len-row">
+          <span className="len-btn" aria-hidden="true">
+            <RpIcon name="replay" /> Replay
+          </span>
+          <span className="len-btn teal" aria-hidden="true">
+            <RpIcon name="cut" /> Clip
+          </span>
+          <div className="len-boxes">
+            {shownLengths.map((t, i) => (
+              <span key={i} className="len-box">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  aria-label={`Length ${i + 1}`}
+                  value={t}
+                  size={Math.max(2, t.length)}
+                  onChange={(e) => editLengths(shownLengths.map((x, j) => (j === i ? e.target.value : x)))}
+                  onKeyDown={(e) => e.key === 'Enter' && saveLengths()}
+                />
+                <span className="len-s" aria-hidden="true">s</span>
+                <button type="button" className="len-x" aria-label={`Remove length ${i + 1}`} onClick={() => editLengths(shownLengths.filter((_, j) => j !== i))}>
+                  <Icon name="x" size={10} />
+                </button>
+              </span>
+            ))}
+            <button type="button" className="len-add" aria-label="Add a length" onClick={() => editLengths([...shownLengths, ''])}>
+              +
+            </button>
+          </div>
+          <button className="primary" aria-label="Save lengths" disabled={!lengthsChanged} onClick={saveLengths}>
+            Save
+          </button>
+        </div>
+        {lengthsError && (
+          <p className="error" role="alert">
+            {lengthsError}
           </p>
         )}
       </section>

@@ -8,7 +8,7 @@ import { actions, useData } from '../state/store'
 import { createTagStore, type TagStore } from './chipMenus'
 import { CardRows, useChipOrder, type CardRowHooks } from './CardRows'
 import { RpIcon, toast } from './overlays'
-import { LENGTHS, loadLength, mmss, rangeFromLive, replaySpeed, saveLength } from './quickLogic'
+import { LENGTHS, loadLength, startLength, mmss, rangeFromLive, replaySpeed, saveLength } from './quickLogic'
 import { saveClip, type ClippingCtl } from './useClipping'
 import type { CardCtl } from './useCardClip'
 import { cameraText } from './cameraLabelLogic'
@@ -40,7 +40,10 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
   const tags = useMemo(() => tagStore ?? createTagStore(groupId), [tagStore, groupId])
   const { settings } = useData()
   const fixedTags = useChipOrder(tags, settings?.markTags ?? [])
-  const [length, setLength] = useState(loadLength)
+  const lengths = settings?.replayLengths ?? LENGTHS
+  const [picked, setLength] = useState(() => loadLength(lengths))
+  // A picked length that is no longer a button (Settings changed the list) falls back to the start length.
+  const length = lengths.includes(picked) ? picked : startLength(null, lengths)
   const changeLength = (s: number) => {
     setLength(s)
     saveLength(s)
@@ -52,10 +55,10 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
     if (!step) return
     e.stopPropagation()
     e.preventDefault()
-    const next = LENGTHS[(LENGTHS.indexOf(length as (typeof LENGTHS)[number]) + step + LENGTHS.length) % LENGTHS.length]!
+    const next = lengths[(lengths.indexOf(length) + step + lengths.length) % lengths.length]!
     changeLength(next)
     const radios = e.currentTarget.querySelectorAll<HTMLElement>('[role=radio]')
-    radios[LENGTHS.indexOf(next)]?.focus()
+    radios[lengths.indexOf(next)]?.focus()
   }
 
   const send = async (cmd: Command) => {
@@ -123,7 +126,7 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
             </button>
           </div>
           <div id="qlen" role="radiogroup" aria-label="Length for Replay and Clip" onKeyDown={lengthKeys}>
-            {LENGTHS.map((s) => (
+            {lengths.map((s) => (
               <button key={s} type="button" role="radio" aria-checked={s === length} aria-label={`${s} seconds`} tabIndex={s === length ? 0 : -1} className={s === length ? 'on' : undefined} onClick={() => changeLength(s)}>
                 {s}
               </button>

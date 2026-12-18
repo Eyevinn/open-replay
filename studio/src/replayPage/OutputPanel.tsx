@@ -5,24 +5,17 @@ import type { Clip, EndAction } from '../model'
 import { actions, useData } from '../state/store'
 import type { ClippingCtl } from './useClipping'
 import type { PlaylistCtl } from './usePlaylistCtl'
-import { outAfter, outputState } from './outputLogic'
-import { useOutputSettings } from './useOutputSettings'
-import { toast } from './overlays'
+import { endLabel, outputState } from './outputLogic'
+import { resendPlay, useOutputSettings } from './useOutputSettings'
 import { ExportQueue } from './ExportQueue'
 import type { SideTab } from './clipsTabLogic'
 import './output.css'
 
-const OPTIONS: [EndAction, string][] = [
-  ['freeze', 'Hold last frame'],
-  ['live', 'Back to live'],
-  ['loop', 'Loop'],
-]
-
 /**
  * The Output panel (#11), reporting the program (on-air) role (#106): what is cued, what plays, what happens at a clip's end and how long a clip runs past Out.
  * Worked out from Strom's state (`motion.cue`, `live`, `speed`, the cursor), the open clip and the playlist run's `index`.
- * With the Playlist tab showing, or a run going, "At clip end" is the open playlist's own `endAction` (kept on the server; a run
- * going takes a change at once, ADR-0016); otherwise it is the per-browser setting for a single clip.
+ * "At clip end" is read-only here: the value in force, the open playlist's own `endAction` with the Playlist tab showing or a run going,
+ * otherwise the per-browser setting for a single clip. It is changed on the Clips tab and on the Playlist tab.
  */
 export function OutputPanel({
   client,
@@ -67,17 +60,9 @@ export function OutputPanel({
 
   const end: EndAction = inPlaylist ? (edited!.endAction ?? 'freeze') : set.endAction
 
-  /** A single clip is playing: Strom holds its cue and moves. A change goes to it as a new `play` with the same speed. */
   const resend = (endAction: EndAction, frames: number) => {
-    const { cue, speed } = view.motion
-    if (inPlaylist || !open || !cue || !speed) return
-    void Promise.resolve(client.send({ cmd: 'play', speed, until: { t: outAfter(open.outT, frames, set.frameNs) }, end_action: endAction })).catch((e: unknown) => toast(`Could not send: ${e instanceof Error ? e.message : String(e)}`))
-  }
-
-  const onEnd = (a: EndAction) => {
-    if (inPlaylist) return actions.updatePlaylist(edited!.id, { endAction: a }) // saved on the server, which passes it to a run in progress at once
-    set.setEndAction(a)
-    resend(a, set.frames)
+    if (inPlaylist) return
+    resendPlay(client, view, open, endAction, frames, set.frameNs)
   }
 
   // What is typed stays as typed while the field has the focus; the stored frames show again when it is left.
@@ -106,13 +91,7 @@ export function OutputPanel({
         </div>
         <div>
           <span>At clip end</span>
-          <select className="plain" id="uEnd" aria-label="At clip end" value={end} onChange={(e) => onEnd(e.target.value as EndAction)}>
-            {OPTIONS.map(([v, label]) => (
-              <option key={v} value={v}>
-                {label}
-              </option>
-            ))}
-          </select>
+          <b id="uEnd">{endLabel(end)}</b>
         </div>
         <div>
           <span>Seconds after</span>

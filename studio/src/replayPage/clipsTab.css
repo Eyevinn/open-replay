@@ -84,3 +84,6 @@
 .rp .a-pl .cfoot button:disabled{opacity:.35;cursor:not-allowed}
 .rp .a-pl .cfoot #cueClip .ic{width:14px;height:14px;margin-right:6px}
 .rp .a-pl .cfoot #cueClip.on{background:var(--amber);border-color:var(--amber);color:#2a2000}
+/* The At clip end dropdown (#214), right of the tags row. */
+.rp .a-pl .tagbar .clipend{display:flex;align-items:center;gap:8px;flex:none;font-size:13px;color:var(--dim);white-space:nowrap;padding-top:1px}
+.rp .a-pl .tagbar .clipend select.plain{margin-top:0;font-size:13px;font-weight:600}

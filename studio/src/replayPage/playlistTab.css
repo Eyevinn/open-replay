@@ -110,3 +110,6 @@
 .rp .a-pl .plnow .pn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
 .rp .a-pl .plnow button{padding:2px 10px;border-radius:999px;border:1px solid var(--line2);background:none;color:var(--text);font-size:12px;cursor:pointer}
 .rp .a-pl .plnow button:hover{border-color:#666}
+/* The At end dropdown (#214), beside Auto-play. */
+.rp .a-pl .plend{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);white-space:nowrap;padding-top:1px}
+.rp .a-pl .plend select.plain{margin-top:0;font-size:13px;font-weight:600}

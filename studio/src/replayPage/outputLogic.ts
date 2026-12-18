@@ -1,5 +1,5 @@
 import type { ReplayView } from '../lib/replayV3/types'
-import type { Clip } from '../model'
+import type { Clip, EndAction } from '../model'
 
 // The Output panel (#11): Seconds after is kept in whole frames at the group's frame rate, and the panel is worked out
 // from Strom's state, not from event names.
@@ -90,3 +90,13 @@ export function outputState(
 }
 
 const abs = (n: bigint) => (n < 0n ? -n : n)
+
+/** The three end actions and their labels, shared by the Clips tab, the Playlist tab and the Output panel. */
+export const END_OPTIONS: [EndAction, string][] = [
+  ['freeze', 'Hold last frame'],
+  ['live', 'Back to live'],
+  ['loop', 'Loop'],
+]
+
+/** The label of an end action. */
+export const endLabel = (a: EndAction): string => END_OPTIONS.find(([v]) => v === a)?.[1] ?? ''

@@ -70,7 +70,8 @@ export function gridFor(shown: Pick<Shown, 'clip' | 'cameras' | 'library' | 'out
   // A column with fewer panels than rows: its last panel stretches down. On the right, Output stays level with the last row.
   const at = (col: string[], i: number) => (col.length === 2 && col.length < n ? col[i === n - 1 ? 1 : 0] : col[Math.min(i, col.length - 1)])
   const areas = Array.from({ length: n }, (_, i) => [...(speedColumn ? ['spd'] : []), at(left, i), ...(right.length ? [at(right, i)] : [])].join(' '))
-  const rows = lopsided ? '1fr auto' : [...Array(n - 1).fill('auto'), '1fr'].join(' ')
+  // Output's row is minmax(0,auto), not auto: as tall as its content while the page has room, but it may shrink below that (an auto row never does), so the Exports list scrolls inside the panel instead of running off the page (#207).
+  const rows = lopsided ? '1fr minmax(0,auto)' : [...Array(n - 1).fill('auto'), '1fr'].join(' ')
   const columns = [...(speedColumn ? ['60px'] : []), ...(right.length ? (split === null ? ['1.58fr', '1fr'] : splitColumns(split)) : ['1fr'])].join(' ')
   return { columns, rows, areas }
 }

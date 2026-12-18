@@ -17,8 +17,8 @@ describe('gridFor: every case of the table in #46', () => {
     ['Library', ['library'], ['top ut', 'snab ut', 'ang ut'], '1.58fr 1fr', 'auto auto 1fr'],
     ['Output', ['output'], ['top pl', 'snab pl', 'ang pl'], '1.58fr 1fr', 'auto auto 1fr'],
     ['Library and Output', ['library', 'output'], ['top', 'snab', 'ang'], '1fr', 'auto auto 1fr'],
-    ['Clip and Cameras', ['clip', 'cameras'], ['top pl', 'top ut'], '1.58fr 1fr', '1fr auto'],
-    ['Screens, Clip, Cameras', ['screens', 'clip', 'cameras'], ['spd top pl', 'spd top ut'], '60px 1.58fr 1fr', '1fr auto'],
+    ['Clip and Cameras', ['clip', 'cameras'], ['top pl', 'top ut'], '1.58fr 1fr', '1fr minmax(0,auto)'],
+    ['Screens, Clip, Cameras', ['screens', 'clip', 'cameras'], ['spd top pl', 'spd top ut'], '60px 1.58fr 1fr', '1fr minmax(0,auto)'],
   ]
   it.each(cases)('%s', (_n, hidden, areas, columns, rows) => {
     expect(grid(...hidden)).toEqual({ areas, columns, rows })

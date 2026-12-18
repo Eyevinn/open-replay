@@ -1100,6 +1100,43 @@ describe('Auto-play', () => {
   })
 })
 
+describe('At end (#214)', () => {
+  const endSel = () => screen.getByLabelText('At end') as HTMLSelectElement
+  it('sits next to Auto-play, offers the three actions and shows the open playlist\'s own value; switching shows the other one\'s', async () => {
+    srv.playlists = [{ ...plDoc('p1', 'A'), endAction: 'loop' }, { ...plDoc('p2', 'B'), endAction: 'live' }]
+    await setup()
+    await loaded()
+    expect([...endSel().options].map((o) => o.textContent)).toEqual(['Hold last frame', 'Back to live', 'Loop'])
+    expect(endSel().closest('.plbar')).toBe(screen.getByRole('switch').closest('.plbar'))
+    expect(endSel().value).toBe('loop')
+    fireEvent.click(chip('B'))
+    expect(endSel().value).toBe('live')
+    fireEvent.click(chip('A'))
+    expect(endSel().value).toBe('loop')
+  })
+  it('a change is saved on the playlist, never in the browser setting, and sends no replay command', async () => {
+    srv.playlists = [plDoc('p1', 'A'), plDoc('p2', 'B')]
+    const { send } = await setup()
+    await loaded()
+    fireEvent.change(endSel(), { target: { value: 'loop' } })
+    await vi.waitFor(() => expect(calls('PATCH').map((c) => [c.path, c.json])).toEqual([['/playlists/p1', { endAction: 'loop' }]]))
+    expect(send).not.toHaveBeenCalled()
+    expect(JSON.parse(localStorage.getItem('open-replay-studio.v2') ?? '{}').settings?.clipEndAction).toBeUndefined()
+    fireEvent.click(chip('B'))
+    expect(endSel().value).toBe('freeze') // B keeps its own
+  })
+  it('while the playlist runs a change is saved the same way: the server passes it to the run at once (ADR-0016)', async () => {
+    run({ index: 0 })
+    const { send } = await setup()
+    await loaded()
+    await vi.waitFor(() => expect(playBtn().textContent).toContain('Stop'))
+    fireEvent.change(endSel(), { target: { value: 'live' } })
+    await vi.waitFor(() => expect(calls('PATCH').map((c) => c.json)).toEqual([{ endAction: 'live' }]))
+    expect(send).not.toHaveBeenCalled()
+    expect(endSel().value).toBe('live')
+  })
+})
+
 describe('rows', () => {
   it('lists the entries with number, camera, length and the exact tooltips, and the column headings', async () => {
     srv.playlists[0]!.items = [item(1), item(3, { streamId: 'cam-1' }), item(2)]

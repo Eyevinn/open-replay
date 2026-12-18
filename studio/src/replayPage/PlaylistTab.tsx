@@ -2,13 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { ReplayView } from '../lib/replayV3/types'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
-import type { AudioChannel, Clip, Playlist, PlaylistItem } from '../model'
+import type { AudioChannel, Clip, EndAction, Playlist, PlaylistItem } from '../model'
 import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
 import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, segmentFills, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
+import { END_OPTIONS } from './outputLogic'
 import { startPlaylistExport } from './playlistExport'
 import { TimesFooter } from './TimesFooter'
 import { RowName } from './RowName'
@@ -426,6 +427,17 @@ function PlaylistChips({ ctl, clips, groupId, screen }: { ctl: PlaylistCtl; clip
           <RpIcon name="plus" />
         </button>
       </div>
+      <label className="plend">
+        <span>At end</span>
+        {/* Saved on the playlist; the server passes it to a run in progress at once (ADR-0016), so no replay command goes from here. */}
+        <select className="plain" aria-label="At end" disabled={!open} value={open?.endAction ?? 'freeze'} onChange={(e) => open && actions.updatePlaylist(open.id, { endAction: e.target.value as EndAction })}>
+          {END_OPTIONS.map(([v, label]) => (
+            <option key={v} value={v}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
       <label className="plauto" htmlFor="plAuto">
         <span>Auto-play</span>
         <button type="button" id="plAuto" role="switch" aria-checked={on} className={`sw${on ? ' on' : ''}`} title="Play the next clip automatically" onClick={toggle} />

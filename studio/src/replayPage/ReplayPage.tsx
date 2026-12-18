@@ -535,13 +535,13 @@ export function ReplayPage({
   const started = runStart ?? { screen: screenSel, onAir: onAirNow }
   const runGroup = started.screen === 'pgm' ? started.onAir : started.onAir === 'a' ? 'b' : 'a'
   const runIsOnAir = runGroup === onAirNow
-  const libraryPanel = (
-    <section className="rp-panel a-pl">
-      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={screens.mode === 'prv' && pgmPlayerId ? players.pgm.view : drive.view} run={clipRunNow} stopRun={stopRun} clipScreens={{ pgm: pgmRun?.clipId ?? null, prv: prvRun?.clipId ?? null }} playScreen={screenSel} entryScreen={runIsOnAir ? 'pgm' : 'prv'} marks={activeMarks} marksTab={marksOn} {...side} />}
-    </section>
-  )
   // The Output panel reports the roles: PGM's clip is the one its player holds; without clip players it is the cameras' open clip.
   const pgmOpen = pgmPlayerId || programPlayer !== null ? (pgmRun ? (allClips.find((c) => c.id === pgmRun.clipId) ?? null) : null) : (viewer.clipping?.open ?? null)
+  const libraryPanel = (
+    <section className="rp-panel a-pl">
+      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={screens.mode === 'prv' && pgmPlayerId ? players.pgm.view : drive.view} run={clipRunNow} stopRun={stopRun} clipScreens={{ pgm: pgmRun?.clipId ?? null, prv: prvRun?.clipId ?? null }} playScreen={screenSel} entryScreen={runIsOnAir ? 'pgm' : 'prv'} marks={activeMarks} marksTab={marksOn} pgm={{ view, open: output?.playlist?.playing ? null : pgmOpen }} {...side} />}
+    </section>
+  )
   const outputPanel = (
     <section className="rp-panel a-ut">
       <OutputPanel

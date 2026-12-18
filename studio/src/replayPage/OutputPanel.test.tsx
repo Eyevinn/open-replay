@@ -68,7 +68,7 @@ function setup(
   const r = render(<OutputPanel client={client} view={v} clipping={{ open }} playlist={playlist} tab={tab} prv={prv} runOnAir={runOnAir} />)
   return { send, ...r }
 }
-const select = () => screen.getByLabelText('At clip end') as HTMLSelectElement
+const endText = () => cell('uEnd').textContent
 const field = () => screen.getByLabelText('Seconds after') as HTMLInputElement
 const kept = () => JSON.parse(localStorage.getItem('open-replay-studio.v2') ?? '{}').settings ?? {}
 const cell = (id: string) => document.getElementById(id)!
@@ -99,10 +99,11 @@ describe('the Output panel', () => {
     expect(r.container.querySelector('.ugrid')!.nextElementSibling).toBe(queue)
   })
 
-  it('offers exactly Hold last frame, Back to live and Loop, with Hold the default and 1 second after', () => {
+  it('has no At clip end control, only the value in force (Hold last frame by default), and 1 second after', () => {
     setup(viewOf({}))
-    expect([...select().options].map((o) => o.textContent)).toEqual(['Hold last frame', 'Back to live', 'Loop'])
-    expect(select().value).toBe('freeze')
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.queryByLabelText('At clip end')).toBeNull()
+    expect(endText()).toBe('Hold last frame')
     expect(field().value).toBe('1')
     expect(field().min).toBe('0')
     expect(field().max).toBe('10')
@@ -121,18 +122,10 @@ describe('the Output panel', () => {
     expect(cell('uP').textContent).toBe('Kickflip') // the clip name only: no speed readout
   })
 
-  it('stores the end action for a single clip and sends nothing while the clip is only cued', () => {
-    const { send } = setup(cued())
-    fireEvent.change(select(), { target: { value: 'loop' } })
-    expect(kept().clipEndAction).toBe('loop')
-    expect(send).not.toHaveBeenCalled()
-    expect(srv.calls).toEqual([])
-  })
-
-  it('re-sends play with the current speed and the new end_action and until while a clip plays', () => {
+  it('shows the single-clip setting kept in the browser, and re-sends play with a new Seconds after while a clip plays', () => {
+    actions.updateSettings({ clipEndAction: 'live' })
     const { send } = setup(playing(0.5))
-    fireEvent.change(select(), { target: { value: 'live' } })
-    expect(send).toHaveBeenCalledWith({ cmd: 'play', speed: 0.5, until: { t: NS(15) }, end_action: 'live' }) // Out 14 s + 1 s after
+    expect(endText()).toBe('Back to live')
     fireEvent.change(field(), { target: { value: '0.4' } })
     expect(send).toHaveBeenLastCalledWith({ cmd: 'play', speed: 0.5, until: { t: NS(14.4) }, end_action: 'live' })
   })
@@ -165,7 +158,7 @@ describe('the Output panel', () => {
 
   it('keeps both settings across a reload', async () => {
     setup(cued())
-    fireEvent.change(select(), { target: { value: 'loop' } })
+    actions.updateSettings({ clipEndAction: 'loop' })
     fireEvent.change(field(), { target: { value: '2.5' } })
     vi.resetModules()
     const again = await import('../state/store')
@@ -188,18 +181,30 @@ describe('the Output panel', () => {
 })
 
 describe('a playlist', () => {
-  it('edits the playlist end action on the server, not the browser setting', async () => {
-    const { send } = setup(playing(), { playlist: ctlOf(plDoc({ endAction: 'live' })), tab: 'playlist' })
-    expect(select().value).toBe('live')
-    fireEvent.change(select(), { target: { value: 'loop' } })
-    await vi.waitFor(() => expect(srv.calls).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { endAction: 'loop' } }]))
+  it('shows the open playlist\'s own end action on the Playlist tab, and each playlist its own', () => {
+    const a = setup(playing(), { playlist: ctlOf(plDoc({ endAction: 'live' })), tab: 'playlist' })
+    expect(endText()).toBe('Back to live')
+    expect(screen.queryByRole('combobox')).toBeNull()
+    a.unmount()
+    setup(playing(), { playlist: ctlOf(plDoc({ id: 'p2', endAction: 'loop' })), tab: 'playlist' })
+    expect(endText()).toBe('Loop')
     expect(kept().clipEndAction).toBeUndefined()
-    expect(send).not.toHaveBeenCalled()
   })
 
   it('shows the single-clip setting on the Clips tab even with a playlist open', () => {
+    actions.updateSettings({ clipEndAction: 'live' })
     setup(viewOf({}), { playlist: ctlOf(plDoc({ endAction: 'loop' })), tab: 'clips' })
-    expect(select().value).toBe('freeze')
+    expect(endText()).toBe('Back to live')
+  })
+
+  it('a running playlist\'s value shows on any tab, the open one\'s on the Playlist tab (#213)', () => {
+    const other = plDoc({ id: 'p2', name: 'Other', endAction: 'live' })
+    const c = ctlOf(other, { isPlaying: (p: Playlist) => p.id === 'p1', playingPl: plDoc({ endAction: 'loop' }), runNow: 0 } as never)
+    const a = setup(viewOf({ live: false, speed: 1 }), { open: null, playlist: c, tab: 'clips' })
+    expect(endText()).toBe('Loop')
+    a.unmount()
+    setup(viewOf({ live: false, speed: 1 }), { open: null, playlist: c, tab: 'playlist' })
+    expect(endText()).toBe('Back to live')
   })
 
   describe('while a run goes', () => {
@@ -238,24 +243,22 @@ describe('a playlist', () => {
     })
   })
 
-  it('a change of "At clip end" during a run is saved on the playlist, sends no command of its own, and Cued follows the saved value (#138)', async () => {
+  it('Cued follows the playlist end action as the server saves a new value during a run (#138)', async () => {
     srv.clips = [
       { id: 'clip:1', groupId: 'g1', number: 1, name: 'First', streamId: 'cam-1', inT: NS(1), outT: NS(2), utcMs: 0, tags: [], rev: 'r' },
       { id: 'clip:2', groupId: 'g1', number: 2, name: 'Second', streamId: 'cam-1', inT: NS(3), outT: NS(4), utcMs: 0, tags: [], rev: 'r' },
     ]
     await loadLibrary()
-    srv.playlists = [plDoc() as unknown as Doc]
-    await loadLibrary()
     const v = viewOf({ live: false, speed: 1 })
     const run = (endAction: Playlist['endAction']) => ctlOf(plDoc({ endAction }), { isPlaying: () => true, now: 1 })
     const { send, rerender } = setup(v, { open: null, playlist: run('freeze') })
     expect(cell('uQ').textContent).toBe('–')
-    fireEvent.change(select(), { target: { value: 'loop' } })
-    await vi.waitFor(() => expect(srv.calls).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { endAction: 'loop' } }]))
-    expect(send).not.toHaveBeenCalled() // the API passes it to the run; a play from here would be a second command
+    expect(endText()).toBe('Hold last frame')
     const { client } = fakeReplayClient(v)
     rerender(<OutputPanel client={client} view={v} clipping={{ open: null }} playlist={run('loop')} tab="clips" prv={null} runOnAir />)
+    expect(endText()).toBe('Loop')
     expect(cell('uQ').textContent).toBe('First')
+    expect(send).not.toHaveBeenCalled()
   })
 
   it('sends Seconds after (frames x frame ns) with Play playlist', async () => {

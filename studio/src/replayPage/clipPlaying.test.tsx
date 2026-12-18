@@ -107,7 +107,7 @@ function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView
         quick={{ groupId: 'g1', streamId: () => 'cam-1', cameraName: (id) => id, card, clipping }}
         side={{ groupId: 'g1', card, cameraName: (id) => id }}
         prv={{ groupId: 'g1', flowGroupId: 'g1-prv', streamId: () => 'cam-3', angle: 'Camera 3' }}
-        output={o.playlistNow !== undefined ? { playlist: { open: null, isPlaying: () => true, now: o.playlistNow } as unknown as PlaylistCtl, tab: 'clips' } : undefined}
+        output={o.playlistNow !== undefined ? { playlist: { open: null, playing: null, isPlaying: () => true, now: o.playlistNow, runNow: o.playlistNow } as unknown as PlaylistCtl, tab: 'clips' } : undefined}
         prvPlayerId="a"
         pgmPlayerId="a"
       />

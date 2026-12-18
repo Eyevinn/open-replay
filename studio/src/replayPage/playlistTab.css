@@ -100,3 +100,13 @@
 .rp .a-pl .trow .n.on{color:#f09595}
 .rp .a-pl .trow .gap{flex:1}
 .rp .a-pl .trow .div{color:#444;margin:0 10px}
+
+/* The playing playlist while another is open (#213): a marker in the colour of the screen the run is on, and the strip under the tabs. */
+.rp .plmark,.rp-ov .plmark{display:inline-flex;align-items:center;flex:none;font-style:normal;color:var(--rp-pgm,var(--red))}
+.rp .plmark[data-screen="prv"],.rp-ov .plmark[data-screen="prv"]{color:var(--rp-prv,var(--green))}
+.rp .a-pl .pltabs .pt.on .plmark{filter:brightness(.7)}
+.rp .a-pl .plnow{display:flex;align-items:center;gap:8px;flex:none;margin:0 0 8px;padding:4px 8px;border-radius:8px;background:var(--panel2);border-left:3px solid var(--rp-pgm,var(--red));font-size:12px;color:var(--rp-pgm,var(--red))}
+.rp .a-pl .plnow[data-screen="prv"]{border-left-color:var(--rp-prv,var(--green));color:var(--rp-prv,var(--green))}
+.rp .a-pl .plnow .pn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.rp .a-pl .plnow button{padding:2px 10px;border-radius:999px;border:1px solid var(--line2);background:none;color:var(--text);font-size:12px;cursor:pointer}
+.rp .a-pl .plnow button:hover{border-color:#666}

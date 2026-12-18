@@ -19,6 +19,10 @@ export interface PlaylistCtl {
   next: number | null
   /** True while the backend is playing this playlist (the run's state is `running`). */
   isPlaying: (p: Playlist) => boolean
+  /** The playlist the run is on, open or not; null without a run. The tabs mark it and the strip offers Show and Stop while another one is open. */
+  playing: Playlist | null
+  /** The entry of `playing` that plays now (by `entryId`), whichever playlist is open; null when nothing plays. For the speed fader, the run's screen and the Output panel. */
+  runNow: number | null
   /** The entry of the open playlist that plays now, found by the run's `entryId` so a reorder does not lose it; null when the open playlist is not running. */
   now: number | null
   /** The run is paused (the playing entry stays marked, its progress stops). */
@@ -31,7 +35,7 @@ export interface PlaylistCtl {
   finished: boolean
   /** How far into the playing entry the playhead is, ms at the entry's speed (also while paused or held); null without a run or a playhead. */
   elapsedMs: number | null
-  /** Why the last run of the open playlist failed (the backend's words), until Play, Stop or opening another playlist; else null. */
+  /** Why the last run of the open playlist failed (the backend's words), until Play or Stop (viewing another playlist leaves it); else null. */
   failed: string | null
   /** Play playlist: from the first entry, or from `startIndex` (a double-click on a row); the playlist goes to PGM. Toasts "The playlist is empty", or the backend's refusal. */
   play: (startIndex?: number) => void
@@ -41,7 +45,7 @@ export interface PlaylistCtl {
   pause: () => Promise<void>
   /** Resume a paused run. */
   resume: () => Promise<void>
-  /** Opens a playlist; refused with a toast while the open one is playing out. Answers whether it opened. */
+  /** Opens a playlist (also while another one plays: the run goes on). Answers whether it opened; false for the one already open. */
   switchTo: (p: Playlist | string) => boolean
   setNext: (n: number | null) => void
   /** ↑ and ↓ on the Next line. */
@@ -139,6 +143,10 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   playingRef.current = playing
   const isPlaying = useCallback((p: Playlist) => playingRef.current?.(p) ?? (runRef.current.active && runRef.current.run?.playlistId === p.id), [])
   const state = runCtl.run?.playlistId === open?.id ? runCtl.run : null
+  // The playlist the run is on, which need not be the open one (opening another playlist leaves the run alone).
+  const playingPl = playlists.find((p) => isPlaying(p)) ?? null
+  const runState0 = playingPl && runCtl.run?.playlistId === playingPl.id && runCtl.run.running ? runCtl.run : null
+  const runNow = playingPl && runState0 ? playingIndex(playingPl.items, runState0) : null
   const now = open && state?.running ? playingIndex(open.items, state) : null
   const paused = now !== null && state?.state === 'paused'
   const runState = now !== null && (state?.state === 'running' || state?.state === 'paused' || state?.state === 'held') ? state.state : null
@@ -165,6 +173,8 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     if (!o) return
     if (!o.items.length) return void toast('The playlist is empty')
     if (playerRef.current === null) return void toast('PRV has no clip player to play a playlist on.')
+    const other = live.current.playlists.find((p) => p.id !== o.id && isPlaying(p))
+    if (other) return void toast(`"${other.name}" is playing. Stop it first.`) // one playlist runs on a replay at a time
     runRef.current.dismissFailure()
     // Earlier edits go to the server first: the runner reads the playlist from there.
     void actions
@@ -173,7 +183,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
       .then((started) => {
         if (started) setSeenState({ round: 0, ids: [] }) // from the top (or the picked row): nothing of an earlier run is kept
       })
-  }, [])
+  }, [isPlaying])
   const stop = useCallback(() => {
     runRef.current.dismissFailure()
     return runRef.current.stop()
@@ -187,16 +197,17 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
       const o = live.current.open
       const id = typeof p === 'string' ? p : p.id
       if (o && id === o.id) return false
-      if (o && isPlaying(o)) {
-        toast(`"${o.name}" is playing. Stop the playlist first.`)
-        return false
-      }
-      runRef.current.dismissFailure()
+      // A failed run's note belongs to its playlist and survives viewing another one; a note with no playlist cannot be scoped and goes.
+      if (!runRef.current.failure?.playlistId) runRef.current.dismissFailure()
       actions.openPlaylist(groupId, id)
-      setNexts((m) => {
-        const { [id]: _gone, ...rest } = m // opening starts at the first entry
-        return rest
-      })
+      const target = live.current.playlists.find((x) => x.id === id)
+      if (!(target && isPlaying(target))) {
+        // Opening starts at the first entry, except for the playing playlist: its Next stays where it is.
+        setNexts((m) => {
+          const { [id]: _gone, ...rest } = m
+          return rest
+        })
+      }
       return true
     },
     [groupId, isPlaying],
@@ -290,5 +301,5 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     [isPlaying, hooks],
   )
 
-  return { playlists, open, next, isPlaying, now, paused, runState, seen: playedIds, finished, elapsedMs, failed, play, stop, pause, resume, switchTo, setNext, step, moveAbove, removeEntry, restoreEntry, clear, hooks, menus }
+  return { playlists, open, next, isPlaying, playing: playingPl, runNow, now, paused, runState, seen: playedIds, finished, elapsedMs, failed, play, stop, pause, resume, switchTo, setNext, step, moveAbove, removeEntry, restoreEntry, clear, hooks, menus }
 }

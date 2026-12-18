@@ -84,6 +84,8 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   const durations = items.map((i) => (isOn(i) ? entryMs(i, clips) : 0))
   const played = Math.min(total, Math.max(0, playedMs(durations, now, ctl.finished, ctl.elapsedMs)))
   const running = open ? ctl.isPlaying(open) : false
+  // Another playlist plays out while this one is open (#213): Cue and Play are refused, the strip offers Show and Stop.
+  const otherPlaying = ctl.playing && ctl.playing.id !== open?.id ? ctl.playing : null
 
   // Remove (ADR-0016): the row goes at once; a bar offers Undo for 5 seconds. A later removal replaces the bar.
   const [removed, setRemoved] = useUndoOffer<{ pl: string; index: number; item: PlaylistItem; name: string; next: number | null }>()
@@ -130,6 +132,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   const cueClip = cueEntry ? clipOf(clips, cueEntry.clipId) : undefined
   const cued = cueClip ? isCued(view, cueClip) : false
   const cue = () => {
+    if (otherPlaying) return void toast(`"${otherPlaying.name}" is playing. Stop it first.`)
     if (!cueEntry || !cueClip) return void toast('The playlist is empty')
     card.pick(cueClip.id)
     // The entry's own camera when it has one, else the clip's; Next stays where it is.
@@ -146,7 +149,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   useShortcuts({
     cuePlaylist: cue,
     playPlaylist: () => (running ? undefined : ctl.play(selIdx ?? undefined)),
-    stopPlaylist: () => (running ? void ctl.stop() : undefined),
+    stopPlaylist: () => (running || otherPlaying ? void ctl.stop() : undefined), // Stop ends the run wherever it is
     exportPlaylist: () => void (open && items.length > 0 ? exportPlaylist() : undefined),
   })
   const keyTitle = useKeyTitle()
@@ -206,7 +209,19 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
 
   return (
     <>
-      <PlaylistChips ctl={ctl} clips={clips} groupId={groupId} />
+      <PlaylistChips ctl={ctl} clips={clips} groupId={groupId} screen={entryScreen} />
+      {otherPlaying && (
+        <div className="plnow" role="status" data-screen={entryScreen}>
+          <RpIcon name="play" size={9} />
+          <span className="pn">Playing: {otherPlaying.name}</span>
+          <button type="button" data-a="show" onClick={() => ctl.switchTo(otherPlaying)}>
+            Show
+          </button>
+          <button type="button" data-a="stop" onClick={() => void ctl.stop()}>
+            Stop
+          </button>
+        </div>
+      )}
       <div className="thead">
         <span />
         <span className="num">#</span>
@@ -359,7 +374,7 @@ function SkipBox({ on, onChange, label }: { on: boolean; onChange: (on: boolean)
 }
 
 /** Playlist chips fitted to two rows, "+ More (n)", "+", and the Auto-play switch of the open playlist. */
-function PlaylistChips({ ctl, clips, groupId }: { ctl: PlaylistCtl; clips: Clip[]; groupId: string }) {
+function PlaylistChips({ ctl, clips, groupId, screen }: { ctl: PlaylistCtl; clips: Clip[]; groupId: string; screen: 'pgm' | 'prv' }) {
   const { playlists, open } = ctl
   const row = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -380,7 +395,7 @@ function PlaylistChips({ ctl, clips, groupId }: { ctl: PlaylistCtl; clips: Clip[
       const id = actions.createPlaylist(name, groupId, { autoPlay: true })
       if (ctl.switchTo(id)) toast(`Created "${name}"`)
     })
-  const more = () => modal(({ close }) => <PlaylistsBox ctl={ctl} groupId={groupId} close={close} />)
+  const more = () => modal(({ close }) => <PlaylistsBox ctl={ctl} groupId={groupId} close={close} screen={screen} />)
   const on = open?.autoPlay ?? false
   const toggle = () => open && actions.setAutoPlay(open.id, !on)
   return (
@@ -397,7 +412,11 @@ function PlaylistChips({ ctl, clips, groupId }: { ctl: PlaylistCtl; clips: Clip[
             onDoubleClick={() => rename(p)}
             onContextMenu={(e) => openPlaylistMenu(e, p, ctl.menus)}
           >
-            {ctl.isPlaying(p) && <RpIcon name="play" size={9} />}
+            {ctl.isPlaying(p) && (
+              <i className="plmark" data-screen={screen} data-playing="true" title="Playing">
+                <RpIcon name="play" size={9} />
+              </i>
+            )}
             <span>{p.name}</span>
             <b>{p.items.length}</b>
           </button>
@@ -416,7 +435,7 @@ function PlaylistChips({ ctl, clips, groupId }: { ctl: PlaylistCtl; clips: Clip[
 }
 
 /** The Playlists box: every playlist of the group with its size; a click opens one, the bin deletes (asking once, in place). */
-function PlaylistsBox({ ctl, groupId, close }: { ctl: PlaylistCtl; groupId: string; close: () => void }) {
+function PlaylistsBox({ ctl, groupId, close, screen }: { ctl: PlaylistCtl; groupId: string; close: () => void; screen: 'pgm' | 'prv' }) {
   const { playlists, clips: all, openPlaylists } = useData() // live: the box outlives the render that opened it
   const list = playlists.filter((p) => p.groupId === groupId)
   const clips = all.filter((c) => c.groupId === groupId)
@@ -446,6 +465,11 @@ function PlaylistsBox({ ctl, groupId, close }: { ctl: PlaylistCtl; groupId: stri
             }}
             onContextMenu={(e) => openPlaylistMenu(e, p, ctl.menus)}
           >
+            {ctl.isPlaying(p) && (
+              <i className="plmark" data-screen={screen} data-playing="true" title="Playing">
+                <RpIcon name="play" size={9} />
+              </i>
+            )}
             <span className="mn">{p.name}</span>
             <span className="dim">
               {clipsText(p.items.length)} · {mmss(totalMs(p, clips))}

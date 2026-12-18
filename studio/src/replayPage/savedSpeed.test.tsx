@@ -89,7 +89,7 @@ function setup(o: { pgmView: ReplayView; items?: Item[] }) {
   const Host = () => {
     const clipping = useClipping('g1', cam.client, () => 'cam-1')
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
-    const playlist = o.items ? ({ open: { id: 'pl1', items: o.items }, isPlaying: () => plNow !== null, now: plNow, playlists: [] } as unknown as PlaylistCtl) : null
+    const playlist = o.items ? ({ open: { id: 'pl1', items: o.items }, playing: plNow !== null ? { id: 'pl1', items: o.items } : null, runNow: plNow, isPlaying: () => plNow !== null, now: plNow, playlists: [] } as unknown as PlaylistCtl) : null
     return (
       <ReplayPage
         title="G"

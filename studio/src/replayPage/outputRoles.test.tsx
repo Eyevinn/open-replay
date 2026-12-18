@@ -92,7 +92,10 @@ const rolling = (n: 1 | 2, at: number): ReplayView => {
 }
 const playingClip1 = () => rolling(1, 101)
 const items = [{ clipId: 'clip:1', speed: 1, audio: true }, { clipId: 'clip:2', speed: 1, audio: true }]
-const playlist = (now: number | null) => ({ open: { id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items }, isPlaying: () => now !== null, now }) as unknown as PlaylistCtl
+const playlist = (now: number | null) => {
+  const pl = { id: 'p1', name: 'List', groupId: 'g1', autoPlay: true, endAction: 'freeze', items }
+  return { open: pl, playing: now !== null ? pl : null, runNow: now, isPlaying: () => now !== null, now } as unknown as PlaylistCtl
+}
 
 type Mode = 'both' | 'pgm' | 'prv'
 interface Opts {

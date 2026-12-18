@@ -48,20 +48,24 @@ export function OutputPanel({
   const set = useOutputSettings(view.grid.outputFrameNs)
   const { clips } = useData()
   const open = clipping.open
-  const pl = playlist?.open ?? null
-  const running = pl !== null && playlist !== null && playlist.isPlaying(pl)
+  // The playlist the run is on names "Playing clip" and "Next", also while another playlist is open in the tab (#213). With no run it is the open one.
+  const playing = playlist?.playing ?? null
+  const running = playing !== null
+  const pl = playing ?? playlist?.open ?? null
+  // "At clip end" is the endAction of the playlist the tab shows, else of the one that runs.
+  const edited = tab === 'playlist' ? (playlist?.open ?? pl) : pl
   const inPlaylist = pl !== null && (tab === 'playlist' || running)
 
   const names = useMemo(() => {
     const byId = new Map(clips.map((c) => [c.id, c.name]))
     return (i: number) => (pl ? (byId.get(pl.items[i]?.clipId ?? '') ?? null) : null)
   }, [clips, pl])
-  const now = running ? playlist!.now : null
+  const now = running ? playlist!.runNow : null
   const len = pl?.items.length ?? 0
   const nextIndex = now === null ? null : now + 1 < len ? now + 1 : pl?.endAction === 'loop' && len > 0 ? 0 : null
   const state = outputState(view, open, { now: now === null ? null : names(now), next: nextIndex === null ? null : names(nextIndex), onAir: runOnAir }, prv)
 
-  const end: EndAction = inPlaylist ? (pl!.endAction ?? 'freeze') : set.endAction
+  const end: EndAction = inPlaylist ? (edited!.endAction ?? 'freeze') : set.endAction
 
   /** A single clip is playing: Strom holds its cue and moves. A change goes to it as a new `play` with the same speed. */
   const resend = (endAction: EndAction, frames: number) => {
@@ -71,7 +75,7 @@ export function OutputPanel({
   }
 
   const onEnd = (a: EndAction) => {
-    if (inPlaylist) return actions.updatePlaylist(pl!.id, { endAction: a }) // saved on the server, which passes it to a run in progress at once
+    if (inPlaylist) return actions.updatePlaylist(edited!.id, { endAction: a }) // saved on the server, which passes it to a run in progress at once
     set.setEndAction(a)
     resend(a, set.frames)
   }

@@ -215,6 +215,20 @@ describe('playing a playlist (part B)', () => {
     await vi.waitFor(() => expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toHaveLength(1))
     expect(calls('PUT').find((c) => c.path.includes('/playback/'))!.json).toEqual({ playlistId: 'p1', program: true, secondsAfter: 1 })
   })
+  it('an entry shows its own camera\'s image in the box, and the placeholder until the picture has loaded (ADR-0024)', async () => {
+    srv.playlists[0]!.items = [item(1), item(2, { streamId: 'cam-2' })]
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    const img = (i: number) => rows()[i]!.querySelector<HTMLImageElement>('.thumb img')!
+    // The entry that follows its clip asks for the clip's camera; the one with its own camera asks for that one.
+    expect(img(0).getAttribute('src')).toContain('/clips/clip%3A1/thumbnail?streamId=cam-1&v=')
+    expect(img(1).getAttribute('src')).toContain('/clips/clip%3A2/thumbnail?streamId=cam-2&v=')
+    expect(rows()[0]!.querySelector('.thumb')!.classList.contains('has')).toBe(false)
+    fireEvent.load(img(1))
+    expect(rows()[1]!.querySelector('.thumb')!.classList.contains('has')).toBe(true)
+    expect(rows()[0]!.querySelector('.thumb')!.classList.contains('has')).toBe(false)
+  })
   it('a click selects only the clicked row, also with the same clip twice', async () => {
     srv.playlists[0]!.items = [item(1), item(2), item(1)]
     await setup()

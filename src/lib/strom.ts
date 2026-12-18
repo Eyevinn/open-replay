@@ -10,6 +10,13 @@ export interface StromReply {
   body: Record<string, unknown>;
 }
 
+export interface StromBytes {
+  ok: boolean;
+  status: number;
+  contentType: string;
+  bytes: Buffer;
+}
+
 /** A call to Strom, or work that depends on one, ran out of time. */
 export class StromTimeoutError extends Error {}
 
@@ -36,6 +43,26 @@ export class StromClient {
     } catch (err) {
       if (init.timeoutMs !== undefined && err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
         throw new StromTimeoutError(`Strom did not answer ${init.method ?? 'GET'} ${path} within ${Math.round(init.timeoutMs / 1000)} s.`);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * A GET whose answer is bytes (a JPEG still), read as they are: `request` reads text and parses JSON, which would corrupt an image.
+   * Same key and timeout rule as `request`. An error answer carries its JSON body in `bytes`.
+   */
+  async requestBytes(path: string, init: { timeoutMs?: number } = {}): Promise<StromBytes> {
+    try {
+      const res = await fetch(`${this.opts.url}${path}`, {
+        ...(init.timeoutMs !== undefined ? { signal: AbortSignal.timeout(init.timeoutMs) } : {}),
+        headers: this.authHeaders,
+      });
+      const bytes = Buffer.from(await res.arrayBuffer());
+      return { ok: res.ok, status: res.status, contentType: res.headers.get('content-type') ?? '', bytes };
+    } catch (err) {
+      if (init.timeoutMs !== undefined && err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+        throw new StromTimeoutError(`Strom did not answer GET ${path} within ${Math.round(init.timeoutMs / 1000)} s.`);
       }
       throw err;
     }

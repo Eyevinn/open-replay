@@ -103,6 +103,11 @@ export interface Clip {
   audio?: boolean
   /** The camera's channels the clip plays on its own (ADR-0022), 0-based; an empty list is silent. Absent on a clip saved before it: then `audio` false reads as none, anything else as all. A playlist entry starts from a copy of it. */
   audioChannels?: number[]
+  /**
+   * The thumbnail markers the server holds, by camera (ADR-0024): the In an image was made for, and `image` or `nofootage` (the footage is not
+   * there: the Studio does not ask for it). Absent when the server has made none yet; the row then tries and keeps the placeholder on a 404.
+   */
+  thumbs?: Record<string, { inT: string; state: 'image' | 'nofootage' }>
 }
 
 export interface PlaylistItem {

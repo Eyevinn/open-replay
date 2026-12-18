@@ -24,6 +24,7 @@ import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import { usePageKeys } from './pageKeys'
 import { useKeyTitle, useShortcuts } from './useShortcuts'
 import { useArmedDelete } from './useArmedDelete'
+import { Thumb } from './Thumb'
 import './playlistTab.css'
 
 const NO_CAMERAS: CameraChoice[] = []
@@ -274,7 +275,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
               )}
             </span>
             <SkipBox on={isOn(r.item)} onChange={(on) => open && actions.setItemEnabled(open.id, r.index, on)} label={`Play ${r.clip.name}`} />
-            <div className="thumb" />
+            <Thumb clip={r.clip} streamId={streamOf(r)} />
             <div className="mid">
               <div className="nrow">
                 <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />

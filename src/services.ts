@@ -21,6 +21,8 @@ export interface Services {
   encoderPreference?: 'auto' | 'hardware' | 'software';
   /** How far behind the live edge a started replay plays, in ms. */
   liveMarginMs?: number;
+  /** Pauses of the clip thumbnail queue (ADR-0024), in ms; the defaults apply to any left out. Tests make them short. */
+  thumbnailTiming?: Partial<import('./lib/thumbnails.js').ThumbTiming>;
   /** How long a started replay waits for its flow to play and its buses to be set, in ms; one minute when absent. Tests make it short. */
   startTiming?: { timeoutMs: number; pollMs: number };
 }

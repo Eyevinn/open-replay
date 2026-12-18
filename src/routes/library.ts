@@ -7,8 +7,9 @@ import { isConflict, isNotFound, type Db } from '../db/index.js';
 import {
   clipInput, clipPatch, clipSchema, counterId, tagListId, tagNameSchema, tagSchema, markInput, markPatch, markSchema,
   playlistCopyInput, playlistInput, playlistPatch, playlistSchema,
-  type LibraryDoc, type LibraryKind,
+  thumbName, type LibraryDoc, type LibraryKind, type ThumbMarkers,
 } from '../db/library-types.js';
+import { hasMarker, pruneThumbs, type Thumbnails } from '../lib/thumbnails.js';
 import { RunningPlaylists } from '../lib/running-playlists.js';
 import { streamChannels } from '../lib/streams.js';
 import type { Connections } from '../lib/tams-connections.js';
@@ -48,13 +49,19 @@ interface Resource {
   blockPatch?: (id: string, next: Record<string, unknown>) => string | null;
   /** A reason to refuse a delete because a running playlist plays the item (the route answers 409), or null. */
   blockDelete?: (id: string) => string | null;
+  /** Gives the document that a patch stores its last form, from the one it replaces (a clip drops the thumbnails of an In or camera it left). */
+  beforePatchSave?: (cur: Doc, next: Doc) => Doc;
+  /** Runs after a create or a patch is stored, with the stored document (a clip or a playlist queues its thumbnails). */
+  afterStore?: (doc: Doc) => void;
+  /** Runs on a list read, with the documents that are answered (queues the thumbnails that are missing). */
+  onList?: (docs: Doc[]) => void;
   /** Runs after a patch is stored, to hand it to the runs that use it. */
   afterPatch?: (id: string) => Promise<void>;
 }
 
 type Entries = { entryId?: string }[];
 
-export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?: RunningPlaylists; connections?: Connections }) {
+export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?: RunningPlaylists; connections?: Connections; thumbnails?: Thumbnails }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<Doc>;
   const runs = opts.runs ?? new RunningPlaylists();
@@ -151,15 +158,32 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
     throw new Error('could not number the clip, too many concurrent creates');
   };
 
+  const thumbnails = opts.thumbnails;
+  /** A clip made or changed queues the image of its own camera (a no-op when it has one for this In, or when there is no Strom). */
+  const queueClip = (c: Doc) => {
+    if (!hasMarker(c, String(c['streamId']), String(c['inT']))) thumbnails?.enqueue(c._id, String(c['streamId']));
+  };
+  /** An entry with its own camera queues the image of that camera on its clip. The entry that follows the clip's camera needs nothing. */
+  const queuePlaylist = (p: Doc) => {
+    for (const i of (p['items'] as { clipId: string; streamId?: string }[] | undefined) ?? []) {
+      if (i.streamId) thumbnails?.enqueue(i.clipId, i.streamId, false);
+    }
+  };
+
   const resources: Resource[] = [
     { kind: 'mark', path: '/marks', input: markInput, patch: markPatch, output: markSchema, filters: ['groupId'] },
     { kind: 'clip', path: '/clips', input: clipInput, patch: clipPatch, output: clipSchema, filters: ['groupId', 'streamId'], check: rangeCheck,
       beforeInsert: async (b) => ({ ...b, number: await nextClipNumber(b['groupId'] as string) }),
       // The entry that is playing cannot lose its clip. Otherwise the clip goes from the playlists and the runs using it rebuild their queues.
       blockDelete: (id) => (runs.playingClip(id) ? 'The clip is playing in a playlist. Stop the playlist or wait until the clip has played.' : null),
+      beforePatchSave: (cur, next) => pruneThumbs(cur, next),
+      afterStore: queueClip,
+      onList: (list) => list.forEach(queueClip),
       afterDelete: async (id) => { await dropClipFromPlaylists(id); await runs.refresh({ clipId: id }); },
       afterPatch: (id) => runs.refresh({ clipId: id }) },
     { kind: 'playlist', path: '/playlists', input: playlistInput, patch: playlistPatch, output: playlistSchema, filters: ['groupId'], check: itemsCheck, prepare: withEntryIds, fill: { on: 'items', run: withAudioChannels },
+      afterStore: queuePlaylist,
+      onList: (list) => list.forEach(queuePlaylist),
       // A save that drops the entry on air changes nothing. Any other save reaches the run.
       blockPatch: (id, next) => (runs.blockedBy(id, (next['items'] as Entries).map((i) => i.entryId!)) ? 'The entry that is playing cannot be removed from the playlist.' : null),
       afterPatch: (id) => runs.refresh({ playlistId: id }) },
@@ -197,7 +221,9 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
     [...new Set(tags.flatMap((t) => (t === from ? (to === null ? [] : [to]) : [t])))];
   const retagClips = async (groupId: string, from: string, to: string | null) => {
     for (const listed of await clipsOf(groupId)) {
-      let c: Doc = listed;
+      if (!((listed['tags'] as string[] | undefined) ?? []).includes(from)) continue;
+      // Read the document itself: it carries the `_attachments` stubs (the thumbnails), which a write must send back or CouchDB deletes the images.
+      let c: Doc = await docs.get(listed._id);
       for (let attempt = 0; attempt < 5; attempt++) {
         const tags = (c['tags'] as string[] | undefined) ?? [];
         if (!tags.includes(from)) break;
@@ -304,6 +330,34 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
 
   const bad = (reply: FastifyReply, message: string) => reply.code(400).send({ error: message });
 
+  /** A clip's thumbnail: the image kept on its document for a camera (default: the clip's own), with a validator taken from the marker. */
+  r.get('/clips/:id/thumbnail', {
+    schema: { tags: ['library'], params: idParams, querystring: z.object({ streamId: z.string().min(1).max(100).optional() }), response: { 200: z.any(), 304: z.any(), 404: error } },
+  }, async (req, reply) => {
+    let clip: Doc;
+    try {
+      clip = await docs.get(req.params.id);
+    } catch (err) {
+      if (isNotFound(err)) return reply.code(404).send({ error: 'not found' });
+      throw err;
+    }
+    if (clip.type !== 'clip') return reply.code(404).send({ error: 'not found' });
+    const streamId = req.query.streamId ?? String(clip['streamId']);
+    const marker = (clip['thumbs'] as ThumbMarkers | undefined)?.[streamId];
+    if (!marker || marker.state !== 'image' || marker.inT !== clip['inT']) return reply.code(404).send({ error: 'no thumbnail' });
+    // The image is fixed by the In and the camera, so they are the validator: it changes only when a new image is made for another In.
+    const etag = `"${marker.inT}-${streamId}"`;
+    reply.header('etag', etag).header('cache-control', 'private, no-cache');
+    if (req.headers['if-none-match'] === etag) return reply.code(304).send();
+    try {
+      const bytes = await docs.attachment.get(clip._id, thumbName(streamId));
+      return reply.type('image/jpeg').send(bytes);
+    } catch (err) {
+      if (isNotFound(err)) return reply.code(404).send({ error: 'no thumbnail' });
+      throw err;
+    }
+  });
+
   for (const res of resources) {
     const tags = ['library'];
     const filterShape = Object.fromEntries(res.filters.map((f) => [f, z.string().optional()]));
@@ -322,6 +376,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
         if (v !== undefined) selector[f] = v;
       }
       const found = await docs.find({ selector, sort: [{ type: 'desc' }, { createdAt: 'desc' }], limit: limit as number });
+      res.onList?.(found.docs);
       return found.docs.map(toApi);
     });
 
@@ -338,6 +393,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
       const doc = { ...full, _id: id ?? `${res.kind}:${randomUUID()}`, type: res.kind, createdAt: now, updatedAt: now } as Doc;
       try {
         const saved = await docs.insert(doc);
+        res.afterStore?.(doc);
         return reply.code(201).send(toApi({ ...doc, _rev: saved.rev }));
       } catch (err) {
         if (isConflict(err)) return reply.code(409).send({ error: 'that id is taken' });
@@ -373,10 +429,12 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
         if (problem) return bad(reply, problem);
         const blocked = res.blockPatch?.(cur._id, next);
         if (blocked) return reply.code(409).send({ error: blocked });
-        const saved = await docs.insert(next);
+        const toSave = res.beforePatchSave?.(cur, next) ?? next;
+        const saved = await docs.insert(toSave);
+        res.afterStore?.(toSave);
         // The run that plays this takes the save before the answer, so a 200 means Strom has the new queue.
         await res.afterPatch?.(cur._id);
-        return toApi({ ...next, _rev: saved.rev });
+        return toApi({ ...toSave, _rev: saved.rev });
       } catch (err) {
         if (isNotFound(err)) return reply.code(404).send({ error: 'not found' });
         if (isConflict(err)) return reply.code(409).send({ error: 'conflict, retry' });

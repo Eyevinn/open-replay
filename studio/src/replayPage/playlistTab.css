@@ -18,7 +18,9 @@
 .rp .a-pl .prow.now{border-color:var(--rp-play,var(--red));background:color-mix(in srgb,var(--rp-play,var(--red)) 8%,transparent);box-shadow:inset 3px 0 0 var(--rp-play,var(--red))}
 .rp .a-pl .prow.drop{border-top:2px solid var(--teal)}
 .rp .a-pl .prow.sel{border-color:#d4d8de66;background:#d4d8de0f}
-.rp .a-pl .prow .thumb{width:72px;height:40px;border-radius:5px;background:#000;outline:1px solid #ffffff14}
+.rp .a-pl .prow .thumb{width:72px;height:40px;border-radius:5px;background:#000;outline:1px solid #ffffff14;overflow:hidden}
+.rp .a-pl .prow .thumb img{display:none;width:100%;height:100%;object-fit:contain}
+.rp .a-pl .prow .thumb.has img{display:block}
 .rp .a-pl .prow .mid{min-width:0;display:flex;flex-direction:column;gap:3px}
 .rp .a-pl .prow .n{font-weight:500;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .rp .a-pl .prow .c{font:500 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}

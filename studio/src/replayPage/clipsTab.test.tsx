@@ -168,6 +168,22 @@ describe('clip rows', () => {
     expect([...row('Clip 1').querySelectorAll('.btns button')].map((b) => (b as HTMLElement).title)).toEqual(['Play', 'Add to a playlist, set tags', 'Delete'])
     expect(row('Clip 1').querySelector('.spmbtn')!.textContent).toBe('100% ⌄')
   })
+  it('shows the clip\'s image in the 72x40 box once it has loaded, keeps the placeholder on a failure, and never asks for a clip with no footage (ADR-0024)', () => {
+    stored = [mk(1, 0, 5), mk(2, 10, 15, { thumbs: { 'cam-1': { inT: ns(10), state: 'nofootage' } } }), mk(3, 20, 25, { thumbs: { 'cam-1': { inT: ns(0), state: 'nofootage' } } })]
+    setup()
+    openClips()
+    const box = (n: string) => row(n).querySelector<HTMLElement>('.thumb')!
+    const img = box('Clip 1').querySelector('img')!
+    expect(img.getAttribute('src')).toContain('/api/v1/clips/clip%3A1/thumbnail?streamId=cam-1&v=')
+    expect(box('Clip 1').classList.contains('has')).toBe(false)
+    fireEvent.load(img)
+    expect(box('Clip 1').classList.contains('has')).toBe(true)
+    // No footage for this In: no request, placeholder. A marker for an older In does not count.
+    expect(box('Clip 2').querySelector('img')).toBeNull()
+    expect(box('Clip 3').querySelector('img')).not.toBeNull()
+    fireEvent.error(box('Clip 3').querySelector('img')!)
+    expect(box('Clip 3').classList.contains('has')).toBe(false)
+  })
   describe('the speed dropdown (#87)', () => {
     const btn = (name: string) => row(name).querySelector<HTMLElement>('.spmbtn')!
     it('reads 100% muted and any other speed amber (not the filled `teal` button), right after the name, and the length is at that speed', () => {

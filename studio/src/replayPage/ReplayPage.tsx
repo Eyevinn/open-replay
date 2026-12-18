@@ -529,18 +529,18 @@ export function ReplayPage({
       {stripAngles && <Angles key="strip" {...stripAngles} sticky={sticky} screen={drive.screen} moving={stripMoving} />}
     </section>
   )
-  const libraryPanel = (
-    <section className="rp-panel a-pl">
-      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={screens.mode === 'prv' && pgmPlayerId ? players.pgm.view : drive.view} run={clipRunNow} stopRun={stopRun} marks={activeMarks} marksTab={marksOn} {...side} />}
-    </section>
-  )
-  // The Output panel reports the roles: PGM's clip is the one its player holds; without clip players it is the cameras' open clip.
-  const pgmOpen = pgmPlayerId || programPlayer !== null ? (pgmRun ? (allClips.find((c) => c.id === pgmRun.clipId) ?? null) : null) : (viewer.clipping?.open ?? null)
   // A playlist run is on the screen that was selected when it started (the entry that starts it is on that screen from its first render, before
   // the effect has noted it), and it stays on that group: after a Take it is on air only if that group is the program group now.
   const started = runStart ?? { screen: screenSel, onAir: onAirNow }
   const runGroup = started.screen === 'pgm' ? started.onAir : started.onAir === 'a' ? 'b' : 'a'
   const runIsOnAir = runGroup === onAirNow
+  const libraryPanel = (
+    <section className="rp-panel a-pl">
+      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={screens.mode === 'prv' && pgmPlayerId ? players.pgm.view : drive.view} run={clipRunNow} stopRun={stopRun} clipScreens={{ pgm: pgmRun?.clipId ?? null, prv: prvRun?.clipId ?? null }} playScreen={screenSel} entryScreen={runIsOnAir ? 'pgm' : 'prv'} marks={activeMarks} marksTab={marksOn} {...side} />}
+    </section>
+  )
+  // The Output panel reports the roles: PGM's clip is the one its player holds; without clip players it is the cameras' open clip.
+  const pgmOpen = pgmPlayerId || programPlayer !== null ? (pgmRun ? (allClips.find((c) => c.id === pgmRun.clipId) ?? null) : null) : (viewer.clipping?.open ?? null)
   const outputPanel = (
     <section className="rp-panel a-ut">
       <OutputPanel

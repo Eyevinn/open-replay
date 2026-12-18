@@ -214,6 +214,61 @@ describe('a playing clip (#60)', () => {
     expect(m.bar()).toEqual(['00:00', '00:00', '00:00'])
   })
 
+  describe('the frame and the Play colour by screen (#211)', () => {
+    const frame = (m: ReturnType<typeof setup>, name: string) => (m.row(name).className.includes('on-pgm') ? 'pgm' : m.row(name).className.includes('on-prv') ? 'prv' : '-')
+    const playClass = (m: ReturnType<typeof setup>, name: string) => m.row(name).querySelector('[data-a="play"],[data-a="stop"]')!.className
+
+    it('a clip on PRV has the PRV frame and a clip on PGM the PGM one, whichever screen is active; a playing clip keeps its playing class', async () => {
+      const m = setup({ mode: 'both', prvView: playerView(1, 102, 100, 110), pgmView: playerView(1, 201, 200, 203) })
+      await act(async () => {})
+      for (const id of ['vid2', 'vid'] as const) {
+        m.activate(id)
+        expect([frame(m, 'Clip 1'), frame(m, 'Clip 2')]).toEqual(['prv', 'pgm'])
+      }
+    })
+
+    it('a clip held paused on PRV is on PRV: framed, though it does not play', async () => {
+      const m = setup({ mode: 'both', prvView: playerView(0, 103) })
+      await act(async () => {})
+      expect(m.row('Clip 1').className).not.toContain('playing')
+      expect(frame(m, 'Clip 1')).toBe('prv')
+      expect(frame(m, 'Clip 2')).toBe('-')
+    })
+
+    it('a clip on no screen has neither frame, and a playlist run is not a clip', async () => {
+      const m = setup({ prvView: undefined })
+      await act(async () => {})
+      expect([frame(m, 'Clip 1'), frame(m, 'Clip 2')]).toEqual(['-', '-'])
+      cleanup()
+      const p = setup({ mode: 'pgm', pgmView: playerView(1, 102, 100, 110), playlistNow: 0 })
+      await act(async () => {})
+      expect([frame(p, 'Clip 1'), frame(p, 'Clip 2')]).toEqual(['-', '-'])
+    })
+
+    it('Play is PGM-coloured when PGM is the active screen and PRV-coloured when both screens show and PRV is active', async () => {
+      const m = setup({ mode: 'both' })
+      await act(async () => {})
+      m.activate('vid')
+      expect(playClass(m, 'Clip 1')).toBe('more go pgm')
+      m.activate('vid2')
+      expect(playClass(m, 'Clip 1')).toBe('more go prv')
+      expect(playClass(m, 'Clip 2')).toBe('more go prv')
+    })
+
+    it('with only PRV on view Play goes to PGM and is PGM-coloured', async () => {
+      const m = setup({ mode: 'prv' })
+      await act(async () => {})
+      expect(playClass(m, 'Clip 1')).toBe('more go pgm')
+    })
+
+    it('a playing clip\'s Stop has the colour of the screen it plays on, not the active one', async () => {
+      const m = setup({ mode: 'both', prvView: playerView(1, 102, 100, 110), pgmView: playerView(0, 200, 200, 203) })
+      await act(async () => {})
+      m.activate('vid')
+      expect(playClass(m, 'Clip 1')).toBe('more go prv')
+    })
+  })
+
   describe('Stop (#65)', () => {
     const btn = (m: ReturnType<typeof setup>, name: string, label: string) => m.row(name).querySelector<HTMLElement>(`button[aria-label="${label}"]`)
     const bar = (m: ReturnType<typeof setup>) => m.out.container.querySelector('.a-pl .tfoot [data-k="left"]')!

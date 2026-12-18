@@ -1,6 +1,6 @@
 // The Clips tab (#9 part A): the rules that need no React. Times are nanosecond strings on the group's axis.
 import type { TagDoc } from '../lib/libraryApi'
-import type { Clip, Playlist } from '../model'
+import type { Clip } from '../model'
 import type { ReplayView } from '../lib/replayV3/types'
 
 export type SideTab = 'clips' | 'playlist' | 'marks'
@@ -40,11 +40,6 @@ export function sortClips(clips: readonly Clip[]): Clip[] {
     if (x !== y) return x < y ? 1 : -1
     return createdMs(a) - createdMs(b) || a.number - b.number || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   })
-}
-
-/** The names of the playlists that hold the clip, in the order the playlists come. */
-export function playlistNamesOf(clipId: string, playlists: readonly Pick<Playlist, 'name' | 'items'>[]): string[] {
-  return playlists.filter((p) => p.items.some((i) => i.clipId === clipId)).map((p) => p.name)
 }
 
 /** The speed a clip plays at when it is played: its saved speed (ADR-0015), 1 for an old clip without one. Never the fader's. */

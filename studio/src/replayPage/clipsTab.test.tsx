@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Clip } from '../model'
 
 let stored: Clip[] = []
-let lists: { name: string; items: { clipId: string; speed: number }[] }[] = []
+let lists: { id?: string; groupId?: string; name: string; items: { clipId: string; speed: number }[] }[] = []
 const listeners = new Set<() => void>()
 const renameClip = vi.fn()
 const deleteClip = vi.fn()
@@ -35,8 +35,11 @@ vi.mock('../lib/replayApi', () => ({ setPreview: vi.fn(), take: vi.fn(), playlis
 
 import { OverlayHost } from './overlays'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
-import { SidePanel } from './ClipsTab'
-import { loadTab, savedSpeed, playlistNamesOf, sortClips } from './clipsTabLogic'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { SidePanel, type ClipScreens } from './ClipsTab'
+import type { ClipRun } from './clipsTabLogic'
+import { loadTab, savedSpeed, sortClips } from './clipsTabLogic'
 import { fakeReplayClient, makeView } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
@@ -54,7 +57,7 @@ const setStored = (c: Clip[]) => {
   listeners.forEach((l) => l())
 }
 
-function setup(speed = 1, mode: ViewMode = 'both', onPrv: Clip | null = null, page: { cue?: (c: Clip) => void; cuedView?: ReturnType<typeof makeView> } = {}) {
+function setup(speed = 1, mode: ViewMode = 'both', onPrv: Clip | null = null, page: { cue?: (c: Clip) => void; cuedView?: ReturnType<typeof makeView>; clipScreens?: ClipScreens; playScreen?: 'pgm' | 'prv'; run?: ClipRun | null; stopRun?: (s: 'pgm' | 'prv') => void } = {}) {
   const { client, send } = fakeReplayClient()
   const setSpeed = vi.fn()
   const prv = { load: vi.fn(async () => {}), open: onPrv, leave: vi.fn() }
@@ -63,7 +66,7 @@ function setup(speed = 1, mode: ViewMode = 'both', onPrv: Clip | null = null, pa
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
-        <SidePanel client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId="g1" cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id === 'cam-2' ? 'Camera 2' : undefined)} cameras={CAMERAS} card={card} prv={prv} mode={mode} cue={page.cue} cuedView={page.cuedView} />
+        <SidePanel client={client} clipping={clipping} speed={speed} setSpeed={setSpeed} groupId="g1" cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id === 'cam-2' ? 'Camera 2' : undefined)} cameras={CAMERAS} card={card} prv={prv} mode={mode} cue={page.cue} cuedView={page.cuedView} clipScreens={page.clipScreens} playScreen={page.playScreen} run={page.run} stopRun={page.stopRun} />
         <OverlayHost />
       </>
     )
@@ -105,8 +108,7 @@ describe('logic', () => {
     // a clip with no createdAt counts as the newest of its In; then the number decides
     expect(sortClips([at(5), second, first]).map((c) => c.id)).toEqual(['clip:1', 'clip:2', 'clip:5'])
   })
-  it('builds the badge names and the play speed', () => {
-    expect(playlistNamesOf('c', [{ name: 'A', items: [{ clipId: 'c', speed: 1, audio: true }] }, { name: 'B', items: [] }, { name: 'C', items: [{ clipId: 'x', speed: 1, audio: true }, { clipId: 'c', speed: 1, audio: true }] }])).toEqual(['A', 'C'])
+  it('builds the play speed', () => {
     expect(savedSpeed(undefined)).toBe(1)
     expect(savedSpeed({ speed: 0.5 })).toBe(0.5)
   })
@@ -153,22 +155,24 @@ describe('clip rows', () => {
     openClips()
     expect(screen.getByText('No clips yet.')).toBeTruthy()
   })
-  it('lists newest first with camera, tags, length, badge, placeholder and tooltips', () => {
+  it('lists newest first with camera, tags, length, playlists, placeholder and tooltips', () => {
     stored = [mk(1, 0, 5, { tags: ['Goal', 'Save'] }), mk(2, 100, 3700), mk(3, 50, 60)]
-    lists = [{ name: 'Best', items: [{ clipId: 'clip:1', speed: 1 }] }]
+    lists = [{ id: 'p1', groupId: 'g1', name: 'Best', items: [{ clipId: 'clip:1', speed: 1 }] }]
     setup()
     openClips()
     expect(names()).toEqual(['Clip 2', 'Clip 3', 'Clip 1'])
-    expect(row('Clip 1').querySelector('.c')!.textContent).toContain('Camera 1▾ · Goal, Save')
-    expect(row('Clip 1').querySelector('.inpl')!.textContent).toContain('Best')
-    expect(row('Clip 2').querySelector('.inpl')).toBeNull()
+    expect(row('Clip 1').querySelector('.c')!.textContent).toBe('Camera 1▾')
+    const line = (n: string, label: string) => [...row(n).querySelectorAll('.pv')].find((r) => r.querySelector('.pvl')!.textContent === label)!
+    expect([...line('Clip 1', 'Tags').querySelectorAll('.pchip.on')].map((c) => c.textContent)).toEqual(['Goal', 'Save'])
+    expect([...line('Clip 1', 'Playlist').querySelectorAll('.pchip.on')].map((c) => c.textContent)).toEqual(['✓ Best'])
+    expect(line('Clip 2', 'Playlist').querySelectorAll('.pchip.on')).toHaveLength(0)
     expect(row('Clip 1').querySelector('.mono')!.textContent).toBe('00:05')
     expect(row('Clip 2').querySelector('.mono')!.textContent).toBe('1:00:00'.padStart(8, '0'))
     expect(row('Clip 1').querySelector('.thumb')).toBeTruthy()
-    expect([...row('Clip 1').querySelectorAll('.btns button')].map((b) => (b as HTMLElement).title)).toEqual(['Play', 'Add to a playlist, set tags', 'Delete'])
+    expect([...row('Clip 1').querySelectorAll('.btns button')].map((b) => (b as HTMLElement).title)).toEqual(['Play', 'Delete'])
     expect(row('Clip 1').querySelector('.spmbtn')!.textContent).toBe('100% ⌄')
   })
-  it('shows the clip\'s image in the 72x40 box once it has loaded, keeps the placeholder on a failure, and never asks for a clip with no footage (ADR-0024)', () => {
+  it('shows the clip\'s image in the picture box once it has loaded, keeps the placeholder on a failure, and never asks for a clip with no footage (ADR-0024)', () => {
     stored = [mk(1, 0, 5), mk(2, 10, 15, { thumbs: { 'cam-1': { inT: ns(10), state: 'nofootage' } } }), mk(3, 20, 25, { thumbs: { 'cam-1': { inT: ns(0), state: 'nofootage' } } })]
     setup()
     openClips()
@@ -184,6 +188,88 @@ describe('clip rows', () => {
     fireEvent.error(box('Clip 3').querySelector('img')!)
     expect(box('Clip 3').classList.contains('has')).toBe(false)
   })
+  describe('the expanded row (#211)', () => {
+    const run = (clipId: string, screen: 'pgm' | 'prv', playing = true): ClipRun => ({ clipId, screen, playing, totalMs: 5000, playedMs: 1000 })
+    const css = readFileSync(resolve(__dirname, 'clipsTab.css'), 'utf8')
+    it('renders without being opened: no + button, no panel, and the Playlist and Tags lines are there', () => {
+      stored = [mk(1, 0, 5)]
+      setup()
+      openClips()
+      expect(row('Clip 1').querySelector('[data-a="add"]')).toBeNull()
+      expect(document.querySelector('.cmore')).toBeNull()
+      expect([...row('Clip 1').querySelectorAll('.pv .pvl')].map((l) => l.textContent)).toEqual(['Playlist', 'Tags'])
+    })
+    it('the picture box is 176 px wide, 16:9, covers its box, and the old 72x40 is gone', () => {
+      const rule = (sel: string) => css.replace(/\/\*[\s\S]*?\*\//g, '').split('}').find((r) => r.split('{')[0]!.trim().endsWith(sel))!
+      expect(rule(' .thumb')).toMatch(/width:176px/)
+      expect(rule(' .thumb')).toMatch(/aspect-ratio:16\/9/)
+      expect(rule(' .thumb img')).toMatch(/object-fit:cover/)
+      expect(css).not.toMatch(/72px/)
+      stored = [mk(1, 0, 5)]
+      setup()
+      openClips()
+      expect(row('Clip 1').querySelector('.thumb')).toBeTruthy() // the placeholder box is kept when there is no picture
+      expect(row('Clip 1').querySelector('.thumb.has')).toBeNull()
+    })
+    it('the source name and the speed pill carry a down arrow', () => {
+      stored = [mk(1, 0, 5)]
+      setup()
+      openClips()
+      expect(row('Clip 1').querySelector('.angbtn .car')!.textContent).toBe('▾')
+      expect(row('Clip 1').querySelector('.spmbtn')!.textContent).toMatch(/⌄$/)
+    })
+    it('the title line runs name, source, speed, length, then Play and the bin at the far right', () => {
+      stored = [mk(1, 0, 5)]
+      setup()
+      openClips()
+      const line = row('Clip 1').querySelector('.tline')!
+      const parts = [...line.children].map((c) => (c.className.match(/\b(n|c|spm|sp|mono|btns)\b/) ?? [''])[0])
+      expect(parts).toEqual(['n', 'c', 'spm', 'sp', 'mono', 'btns'])
+      expect([...line.querySelectorAll('.btns button')].map((b) => b.getAttribute('data-a'))).toEqual(['play', 'del'])
+    })
+    it('Play has the PGM colour class when Play goes to PGM and the PRV one when it goes to PRV', () => {
+      stored = [mk(1, 0, 5), mk(2, 10, 15)]
+      setup(1, 'both', null, { playScreen: 'pgm' })
+      openClips()
+      expect(row('Clip 1').querySelector('[data-a="play"]')!.className).toBe('more go pgm')
+      cleanup()
+      setup(1, 'both', null, { playScreen: 'prv' })
+      openClips()
+      for (const n of ['Clip 1', 'Clip 2']) expect(row(n).querySelector('[data-a="play"]')!.className).toBe('more go prv')
+    })
+    it('a playing clip shows Stop in the colour of the screen it plays on, whatever the active screen is', () => {
+      stored = [mk(1, 0, 5), mk(2, 10, 15)]
+      const stopRun = vi.fn()
+      setup(1, 'both', null, { playScreen: 'pgm', run: run('clip:1', 'prv'), stopRun })
+      openClips()
+      const stop = row('Clip 1').querySelector<HTMLElement>('[data-a="stop"]')!
+      expect(stop.className).toBe('more go prv')
+      expect(row('Clip 2').querySelector('[data-a="play"]')!.className).toBe('more go pgm')
+      fireEvent.click(stop)
+      expect(stopRun).toHaveBeenCalledWith('prv')
+    })
+    it('the frame is the PGM class for a clip on PGM and the PRV one for a clip on PRV; a clip on neither has none; selected keeps sel', () => {
+      stored = [mk(1, 0, 5), mk(2, 10, 15), mk(3, 20, 25)]
+      setup(1, 'both', null, { clipScreens: { pgm: 'clip:1', prv: 'clip:2' } })
+      openClips()
+      expect(row('Clip 1').className).toContain('on-pgm')
+      expect(row('Clip 1').className).not.toContain('on-prv')
+      expect(row('Clip 2').className).toContain('on-prv')
+      expect(row('Clip 2').className).not.toContain('on-pgm')
+      expect(row('Clip 3').className).not.toMatch(/on-p/)
+      fireEvent.click(row('Clip 2'))
+      expect(row('Clip 2').className).toMatch(/sel/)
+      expect(row('Clip 2').className).toContain('on-prv')
+    })
+    it('the frame colours are --rp-pgm and --rp-prv, and the old single playing outline is gone', () => {
+      const flat = css.replace(/\/\*[\s\S]*?\*\//g, '')
+      expect(flat).toMatch(/:is\(\.crow,\.prow\)\.on-pgm\{[^}]*var\(--rp-pgm\)/)
+      expect(flat).toMatch(/:is\(\.crow,\.prow\)\.on-prv\{[^}]*var\(--rp-prv\)/)
+      expect(flat).not.toMatch(/\.crow\.playing[^{]*\{[^}]*border-color/)
+      expect(flat).toMatch(/\.more\.go\.pgm\{[^}]*var\(--rp-pgm\)/)
+      expect(flat).toMatch(/\.more\.go\.prv\{[^}]*var\(--rp-prv\)/)
+    })
+  })
   describe('the speed dropdown (#87)', () => {
     const btn = (name: string) => row(name).querySelector<HTMLElement>('.spmbtn')!
     it('reads 100% muted and any other speed amber (not the filled `teal` button), right after the name, and the length is at that speed', () => {
@@ -192,7 +278,7 @@ describe('clip rows', () => {
       openClips()
       expect(['Clip 1', 'Clip 2', 'Clip 3'].map((n) => btn(n).textContent)).toEqual(['100% ⌄', '50% ⌄', '25% ⌄'])
       expect(['Clip 1', 'Clip 2', 'Clip 3'].map((n) => /muted|changed/.exec(btn(n).className)![0])).toEqual(['muted', 'changed', 'changed'])
-      expect(row('Clip 2').querySelector('.nrow')!.children[0]!.className).toBe('n')
+      expect(row('Clip 2').querySelector('.tline')!.children[0]!.className).toBe('n')
       expect(['Clip 1', 'Clip 2', 'Clip 3'].map((n) => row(n).querySelector('.mono')!.textContent)).toEqual(['00:02', '00:04', '00:08'])
     })
     it('the menu has 100%, 50% and 25% with a tick on the current one; picking saves the clip at once', () => {
@@ -224,7 +310,7 @@ describe('clip rows', () => {
   })
   describe('the channel selector of a clip row (ADR-0022, #201)', () => {
     const four = { id: 'cam-1', channels: [{ index: 0, label: 'Main' }, { index: 1, label: 'Commentary' }, { index: 2, label: '' }, { index: 3, label: 'Crowd' }] }
-    const cks = (n: string) => [...row(n).querySelectorAll<HTMLElement>('.btns .ck')]
+    const cks = (n: string) => [...row(n).querySelectorAll<HTMLElement>('.pv[data-line="tracks"] .ck')]
     const states = (n: string) => cks(n).map((b) => b.getAttribute('aria-checked'))
     afterEach(() => {
       streams = []
@@ -240,6 +326,9 @@ describe('clip rows', () => {
       expect(states('Clip 3')).toEqual(['false', 'true', 'false', 'true'])
       expect(states('Clip 4')).toEqual(['false', 'false', 'false', 'false'])
       expect(cks('Clip 5')).toHaveLength(0) // one channel: hidden
+      expect(row('Clip 5').querySelector('[data-line="tracks"]')).toBeNull()
+      expect(row('Clip 1').querySelector('[data-line="tracks"] .pvl')!.textContent).toBe('Tracks')
+      expect([...row('Clip 1').querySelectorAll('.pv .pvl')].map((l) => l.textContent)).toEqual(['Tracks', 'Playlist', 'Tags'])
       expect(row('Clip 1').querySelector('[data-a="audio"]')).toBeNull()
     })
     it('a click toggles that channel of that clip with the camera\'s channel list, and does not select the row', () => {
@@ -262,7 +351,7 @@ describe('clip rows', () => {
     expect(cam.textContent).toBe('Unknown camera')
     expect(cam.title).toBe('cam-gone')
     expect(row('Clip 1').textContent).not.toContain('cam-gone')
-    expect(row('Clip 1').querySelector('.c')!.textContent).toContain('Unknown camera▾ · Goal')
+    expect(row('Clip 1').querySelector('.c')!.textContent).toBe('Unknown camera▾')
     expect(row('Clip 2').querySelector<HTMLElement>('.c .nm')!.title).toBe('Camera 1')
   })
   describe('the angle menu (#57)', () => {
@@ -360,7 +449,7 @@ describe('clip rows', () => {
     fireEvent.doubleClick(screen.getAllByText('Clip 1')[0]!)
     expect(screen.getByLabelText('Clip name')).toBeTruthy()
     fireEvent.keyDown(screen.getByLabelText('Clip name'), { key: 'Escape' })
-    fireEvent.doubleClick(row('Clip 1').querySelector('[data-a="add"]')!)
+    fireEvent.doubleClick(row('Clip 1').querySelector('[data-a="del"]')!)
     fireEvent.doubleClick(row('Clip 1').querySelector('[data-a="play"]')!)
     expect(prv.load).not.toHaveBeenCalled()
   })

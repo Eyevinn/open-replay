@@ -93,8 +93,6 @@ body.rp-lock{overflow:hidden}
 /* With only PRV on view, Play and a playing clip or entry go on air on PGM: they are red (--rp-play), the rest stays green. */
 .rp[data-screen][data-prv-only]{--rp-play:var(--rp-pgm);--rp-play-text:#fff}
 .rp[data-screen] .ang.on{border-color:var(--rp-screen);box-shadow:0 0 0 1px var(--rp-screen)}
-.rp[data-screen] .a-pl .more[data-a="play"]{border-color:var(--rp-play);background:var(--rp-play);color:var(--rp-play-text)}
-.rp .a-pl .more[data-a="play"]:hover{filter:brightness(1.1)}
 .rp .a-pl #cuePl:not(.on){border-color:var(--rp-screen)}
 .rp .a-pl #cueClip:not(.on):not(:disabled){border-color:var(--rp-screen)}
 .rp[data-screen] .a-pl #playPl{background:var(--rp-play);border-color:var(--rp-play);color:var(--rp-play-text)}

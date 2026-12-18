@@ -115,26 +115,30 @@ let needsReload = false
 /** Why the last change was refused. It stays until a later change is accepted, so putting the screen back does not hide it. */
 let writeError = ''
 
-function write(op: () => Promise<unknown>) {
+/** Resolves to whether the change was accepted. The screen is put back by a reload when it was not. */
+function write(op: () => Promise<unknown>): Promise<boolean> {
   pending++
-  queue = queue
+  const done = queue
     .then(async () => {
       await op()
       writeError = ''
+      return true
     })
     .catch((err) => {
       needsReload = true
       writeError = `A change was not saved: ${err instanceof Error ? err.message : String(err)}`
       library = { ...library, status: 'error', error: writeError }
       publish()
+      return false
     })
-    .finally(() => {
-      pending--
-      if (pending === 0 && needsReload) {
-        needsReload = false
-        void loadLibrary()
-      }
-    })
+  queue = done.finally(() => {
+    pending--
+    if (pending === 0 && needsReload) {
+      needsReload = false
+      void loadLibrary()
+    }
+  })
+  return done
 }
 
 /** The name a clip shows until the server has given it a number; the saved name is `Clip N`. */
@@ -535,6 +539,13 @@ export const actions = {
   deleteMark(markId: string) {
     update((d) => ({ ...d, marks: d.marks.filter((m) => m.id !== markId) }))
     write(() => libraryApi.deleteMark(markId))
+  },
+  /** Delete several marks: gone at once, one write each. Resolves to the ids the API refused (they come back on the reload that follows). */
+  async deleteMarks(markIds: string[]): Promise<string[]> {
+    const ids = new Set(markIds)
+    update((d) => ({ ...d, marks: d.marks.filter((m) => !ids.has(m.id)) }))
+    const ok = await Promise.all(markIds.map((id) => write(() => libraryApi.deleteMark(id))))
+    return markIds.filter((_, i) => !ok[i])
   },
 
   createPlaylist(name: string, groupId: string, opts: { autoPlay?: boolean } = {}): string {

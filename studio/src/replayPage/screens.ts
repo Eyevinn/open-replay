@@ -78,6 +78,8 @@ export function marksFor(d: Driven, marks: MarksCtl | undefined, own?: MarksCtl)
   return {
     marks: marks.marks,
     remove: marks.remove,
+    // The marks the arrows work on: PRV's own when it has them, else the group's.
+    clear: own ? own.clear : marks.clear,
     goto,
     drop: () => {
       if (d.inert) return void toast(PRV_INERT)

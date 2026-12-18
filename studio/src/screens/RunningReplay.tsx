@@ -162,7 +162,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   stopRun.current = () => {
     if (playlist.open && playlist.isPlaying(playlist.open)) void playlist.stop()
   }
-  const marks = useMarks(groupId, client, view, clipping.gotoMark)
+  const marks = useMarks(groupId, client, view, clipping.gotoMark, programClient === client ? undefined : { client: programClient, view: programView, strip: client })
   const indexOfStream = (id: string) => {
     const i = cameras.findIndex((c) => c.flowId === id)
     return i < 0 ? null : i

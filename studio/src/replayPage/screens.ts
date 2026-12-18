@@ -25,6 +25,8 @@ export interface Driven extends SetSpeed {
   view: ReplayView
   /** True when the controls send nothing (PRV on a camera). */
   inert: boolean
+  /** The cameras' group behind PGM's strip, when `client` is a clip player that feeds program instead: Back to live lets it go and sends it live too (#204). */
+  strip?: Sender
 }
 
 const never = () => () => {}
@@ -49,13 +51,13 @@ export interface ScreenPlayers {
  * group; null when PRV shows the same group as PGM, where it can only mirror PGM's view and sends nothing.
  * Each screen has its own set speed (it follows its group on a Take), which goes back to 100 % when that screen's own player reaches live.
  */
-export function useScreenPlayers({ client, prvClient, active, onAir }: { client: ReplayV3Client; prvClient: ReplayV3Client | null; active: ScreenId; onAir?: 'a' | 'b' }): ScreenPlayers {
+export function useScreenPlayers({ client, prvClient, active, onAir, stripClient }: { client: ReplayV3Client; prvClient: ReplayV3Client | null; active: ScreenId; onAir?: 'a' | 'b'; stripClient?: ReplayV3Client }): ScreenPlayers {
   const pgmView = useReplayView(client)
   const bView = useViewOf(prvClient, pgmView)
   const prvOwn = prvClient !== null
   // Each speed belongs to its group: after a Take (`onAir`) it goes with the group to the other screen.
   const { pgm: pgmSpeed, prv: prvSpeed } = useSetSpeeds({ pgm: pgmView.motion.live, prv: prvOwn ? bView.motion.live : null }, onAir)
-  const pgm: Driven = { screen: 'pgm', client, view: pgmView, inert: false, ...pgmSpeed }
+  const pgm: Driven = { screen: 'pgm', client, view: pgmView, inert: false, ...(stripClient && stripClient !== client ? { strip: stripClient } : {}), ...pgmSpeed }
   const prv: Driven = prvOwn
     ? { screen: 'prv', client: prvClient, view: bView, inert: false, ...prvSpeed }
     : { screen: 'prv', client: NO_CLIENT, view: pgmView, inert: true, ...prvSpeed }

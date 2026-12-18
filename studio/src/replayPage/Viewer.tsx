@@ -75,7 +75,7 @@ export interface ViewerProps {
   /** The program level meters (ADR-0018): the latest level of PGM and PRV from the API's feed, and whether each is silent by design (not at 1x forward, where audio plays only). Left out: empty meters. */
   meters?: { frame: MeterFrame; muted: Record<ScreenId, boolean> }
   /** What the timeline and transport follow: the active screen's player (#41). Without it they follow `client` and `view`. */
-  driven?: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; resumeSpeed: number; setResumeSpeed: (factor: number) => void; marks?: MarksCtl; clipping?: ClippingCtl; clipSpeed?: number; spaceTo?: TransportProps['spaceTo'] }
+  driven?: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; resumeSpeed: number; setResumeSpeed: (factor: number) => void; marks?: MarksCtl; clipping?: ClippingCtl; clipSpeed?: number; spaceTo?: TransportProps['spaceTo']; strip?: TransportProps['strip'] }
 }
 
 /** The "Live / program" panel body: the two screens with their tags and level meters, full screen, and under them the sound controls. */
@@ -270,7 +270,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
         </div>
       )}
       <Timeline client={ctl.client} view={ctl.view} clip={clipWindow} marks={ctl.marks} clipping={ctl.clipping} screen={active} />
-      <Transport client={ctl.client} view={ctl.view} resumeSpeed={ctl.resumeSpeed} setResumeSpeed={ctl.setResumeSpeed} marks={ctl.marks} clipping={ctl.clipping} screen={active} clipSpeed={driven?.clipSpeed} spaceTo={driven?.spaceTo} />
+      <Transport client={ctl.client} view={ctl.view} resumeSpeed={ctl.resumeSpeed} setResumeSpeed={ctl.setResumeSpeed} marks={ctl.marks} clipping={ctl.clipping} screen={active} clipSpeed={driven?.clipSpeed} spaceTo={driven?.spaceTo} strip={driven?.strip} />
     </>
   )
 }

@@ -28,16 +28,32 @@ export function playheadT(view: ReplayView): string | null {
   return view.motion.cursor?.at.t ?? null
 }
 
-/** The marks of a group, kept on the API through the store, and the commands that use them. */
-export function useMarks(groupId: string, client: Pick<ReplayV3Client, 'send'>, view: ReplayView, onGoto?: (t: string) => void): MarksCtl {
+/**
+ * Where going to a mark is sent when that is not where the marks are made (PGM, #204): the player that feeds the screen's program
+ * (a clip player while it is on program) with its view, and the cameras' group behind the strip, which follows that player or not.
+ */
+export interface MarksNav {
+  client: Pick<ReplayV3Client, 'send'>
+  view: ReplayView
+  /** The cameras' group, when `client` is not it. It gets the same seek, so the strip is at the mark whether it follows or not. */
+  strip?: Pick<ReplayV3Client, 'send'>
+}
+
+/**
+ * The marks of a group, kept on the API through the store, and the commands that use them. A mark is made on `client` (the group's own
+ * cameras); going to one and stepping go by `nav` when given: the player that feeds the screen, so its picture moves with the strip.
+ */
+export function useMarks(groupId: string, client: Pick<ReplayV3Client, 'send'>, view: ReplayView, onGoto?: (t: string) => void, nav?: MarksNav): MarksCtl {
   const { marks: all } = useData()
   const mine = useMemo(() => all.filter((m) => m.groupId === groupId), [all, groupId])
   const marks = useMemo(() => numberMarks(mine), [mine])
   // A second M can come before the first mark is back from the store, so the newest ones are kept here too.
   const known = useRef<{ id: string; t: string }[]>(mine)
   known.current = mine
-  const viewRef = useRef(view)
-  viewRef.current = view
+  const viewRef = useRef(nav?.view ?? view)
+  viewRef.current = nav?.view ?? view
+  const navRef = useRef(nav)
+  navRef.current = nav
 
   const send = useCallback(
     (cmd: Parameters<ReplayV3Client['send']>[0]) => Promise.resolve(client.send(cmd)).catch((e: unknown) => void toast(`Could not send: ${e instanceof Error ? e.message : String(e)}`)),
@@ -49,7 +65,12 @@ export function useMarks(groupId: string, client: Pick<ReplayV3Client, 'send'>, 
   const goto = useCallback(
     (m: NumberedMark) => {
       gotoRef.current?.(m.t) // an open clip (#7) and a playing playlist (#10) may end here
-      void send({ cmd: 'seek', to: { t: m.t }, speed: 0 })
+      const seek = { cmd: 'seek', to: { t: m.t }, speed: 0 } as const
+      const n = navRef.current
+      if (!n) return void send(seek)
+      void Promise.resolve(n.client.send(seek)).catch((e: unknown) => void toast(`Could not send: ${e instanceof Error ? e.message : String(e)}`))
+      // A group that follows the clip player refuses a seek of its own (409) and goes with the player anyway: not an error to show.
+      if (n.strip && n.strip !== n.client) void Promise.resolve(n.strip.send(seek)).catch(() => undefined)
     },
     [send],
   )

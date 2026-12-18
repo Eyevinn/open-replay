@@ -198,7 +198,7 @@ export function ReplayPage({
     swapNotes.current()
   }, [take?.onAir]) // eslint-disable-line react-hooks/exhaustive-deps
   const prvPlayer = prvClipId !== null ? clientB : prvClient !== undefined ? prvClient : prvClip ? clientB : null
-  const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active, onAir: take?.onAir })
+  const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active, onAir: take?.onAir, stripClient: client })
   const { view, speed, setSpeed } = players.pgm
   const outputSettings = useOutputSettings(view.grid.outputFrameNs)
   const secondsAfter = Math.min(10, outputSettings.seconds) // what a single clip runs past its Out (the Output panel's setting); the API takes up to 10 s
@@ -473,7 +473,7 @@ export function ReplayPage({
 
   const progPanel = (
     <section className="rp-panel" id="prog">
-              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} take={take ? { run: take.run, busy: take.busy } : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: driveClipping, clipSpeed: spaceSpeed, spaceTo: spaceRollOn && spaceRoll ? { client: players.pgm.client, speed: spaceRoll.speed, setSpeed: players.pgm.setSpeed, done: () => setSpaceRoll(null) } : undefined }} />
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} take={take ? { run: take.run, busy: take.busy } : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: driveClipping, clipSpeed: spaceSpeed, strip: drive.strip, spaceTo: spaceRollOn && spaceRoll ? { client: players.pgm.client, speed: spaceRoll.speed, setSpeed: players.pgm.setSpeed, done: () => setSpaceRoll(null) } : undefined }} />
     </section>
   )
   const clipPanel = (

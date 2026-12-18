@@ -37,11 +37,13 @@ export interface TransportProps {
    * A one-shot (#194): the key bound to Play / pause rolls this other screen's player instead of the one driven here (with only PRV on view, after a
    * Cue that went to PGM). `done` is called once it has rolled. The Play / pause button, Shift+Space and every other control are not affected.
    */
+  /** The cameras' group behind the strip, when `client` is a clip player on program (#204): Back to live lets it go and sends it live too, so no source stays at a mark. */
+  strip?: Pick<ReplayV3Client, 'send'>
   spaceTo?: { client: Pick<ReplayV3Client, 'send'>; speed: number; setSpeed: (factor: number) => void; done: () => void }
 }
 
 /** The transport row (-10 s ... Back to live) and the keys that do the same (Space, N, J K L, arrows). Take is not here: it sits in the top-right controls row (ADR-0019). */
-export function Transport({ client, view, setResumeSpeed, marks, clipping, screen, clipSpeed, spaceTo }: TransportProps) {
+export function Transport({ client, view, setResumeSpeed, marks, clipping, screen, clipSpeed, spaceTo, strip }: TransportProps) {
   const { live, speed } = view.motion
   const isLive = live === true
   const playing = isLive || (speed !== null && speed !== 0)
@@ -67,6 +69,12 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping, scree
     // A group that follows its clip player refuses `live` (409): let go first. Not following is refused too, and is fine.
     // Wait for it, so that the REST fallback cannot deliver `live` first.
     void (async () => {
+      const quiet = (c: Pick<ReplayV3Client, 'send'>, cmd: Command) => Promise.resolve(c.send(cmd)).catch(() => undefined)
+      // The strip's group first, when it is another one than the driven player: it may follow it, and a mark navigation moved it too.
+      if (strip && strip !== client) {
+        await quiet(strip, { cmd: 'unfollow' })
+        await quiet(strip, { cmd: 'live' })
+      }
       await Promise.resolve(client.send({ cmd: 'unfollow' })).catch(() => undefined)
       send({ cmd: 'live' }) // no margin: Strom keeps the group's own (ADR-0008)
     })()

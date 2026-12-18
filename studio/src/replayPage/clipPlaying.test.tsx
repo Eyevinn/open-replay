@@ -86,7 +86,8 @@ function liveClient(v: ReplayView) {
   return { client, send: f.send, set: (n: ReplayView) => act(() => { cur = n; subs.forEach((l) => l()) }) }
 }
 
-function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView?: ReplayView; playlistNow?: number } = {}) {
+function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView?: ReplayView; playlistNow?: number; run?: boolean } = {}) {
+  let going = o.run === true
   localStorage.setItem('open-replay.replay.view', o.mode ?? 'both')
   localStorage.setItem('open-replay.replay.sideTab', 'clips')
   const cam = fakeReplayClient(viewOf(1, 1800))
@@ -107,7 +108,7 @@ function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView
         quick={{ groupId: 'g1', streamId: () => 'cam-1', cameraName: (id) => id, card, clipping }}
         side={{ groupId: 'g1', card, cameraName: (id) => id }}
         prv={{ groupId: 'g1', flowGroupId: 'g1-prv', streamId: () => 'cam-3', angle: 'Camera 3' }}
-        output={o.playlistNow !== undefined ? { playlist: { open: null, playing: null, isPlaying: () => true, now: o.playlistNow, runNow: o.playlistNow } as unknown as PlaylistCtl, tab: 'clips' } : undefined}
+        output={o.playlistNow !== undefined || going ? { playlist: { open: null, playing: going ? { id: 'pl1', items: [] } : null, isPlaying: () => true, now: o.playlistNow ?? null, runNow: o.playlistNow ?? null } as unknown as PlaylistCtl, tab: 'clips' } : undefined}
         prvPlayerId="a"
         pgmPlayerId="a"
       />
@@ -118,7 +119,9 @@ function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView
   const bar = () => ['total', 'played', 'left'].map((k) => out.container.querySelector('.a-pl .tfoot [data-k="' + k + '"]')?.textContent)
   const vid = (id: 'vid' | 'vid2') => out.container.querySelector<HTMLElement>(`#${id}`)!
   const activate = (id: 'vid' | 'vid2') => fireEvent.pointerDown(vid(id))
-  return { row, bar, out, activate, a, b, cam }
+  /** A playlist run starts or ends (running, paused and held all count as going: `playing` is the run's playlist). */
+  const setRun = (on: boolean) => act(() => { going = on; out.rerender(<Host />) })
+  return { row, bar, out, activate, a, b, cam, setRun }
 }
 
 describe('a playing clip (#60)', () => {
@@ -387,5 +390,57 @@ describe('the playing clip\'s progress bar (#122)', () => {
     const m = setup({ prvView: playerView(0, 103) })
     await act(async () => {})
     expect(m.out.container.querySelector('.crow .prog')).toBeNull()
+  })
+})
+
+describe('PRV mode and a playlist run on the Clips tab (#215)', () => {
+  const frame = (m: ReturnType<typeof setup>, name: string) => (m.row(name).className.includes('on-pgm') ? 'pgm' : m.row(name).className.includes('on-prv') ? 'prv' : '-')
+  const bars = (m: ReturnType<typeof setup>) => m.out.container.querySelectorAll('.crow .prog').length
+
+  it('PRV mode, a clip on PGM: no PGM frame', async () => {
+    const m = setup({ mode: 'prv', pgmView: playerView(1, 202, 200, 203), prvView: viewOf(0, 100, true) })
+    await act(async () => {})
+    expect([frame(m, 'Clip 1'), frame(m, 'Clip 2')]).not.toContain('pgm')
+  })
+
+  it('PRV mode, a clip on PRV: the PRV frame', async () => {
+    const m = setup({ mode: 'prv', prvView: playerView(0, 103) })
+    await act(async () => {})
+    expect(frame(m, 'Clip 1')).toBe('prv')
+  })
+
+  it('both screens, no run: PGM and PRV frames as before, PGM wins when both hold one clip', async () => {
+    const m = setup({ mode: 'both', prvView: playerView(1, 102, 100, 110), pgmView: playerView(1, 201, 200, 203) })
+    await act(async () => {})
+    expect([frame(m, 'Clip 1'), frame(m, 'Clip 2')]).toEqual(['prv', 'pgm'])
+    cleanup()
+    const same = setup({ mode: 'both', prvView: playerView(0, 103, 100, 110), pgmView: playerView(0, 103, 100, 110) })
+    await act(async () => {})
+    expect(frame(same, 'Clip 1')).toBe('pgm')
+  })
+
+  it('a playlist run is going (running, paused or held, whichever playlist is open): no frame and no bar on any clip; they return when it ends', async () => {
+    const m = setup({ mode: 'both', prvView: playerView(1, 102, 100, 110), pgmView: playerView(1, 201, 200, 203), run: true })
+    await act(async () => {})
+    expect([frame(m, 'Clip 1'), frame(m, 'Clip 2')]).toEqual(['-', '-'])
+    expect(bars(m)).toBe(0)
+    m.setRun(false)
+    expect([frame(m, 'Clip 1'), frame(m, 'Clip 2')]).toEqual(['prv', 'pgm'])
+    expect(bars(m)).toBeGreaterThan(0)
+  })
+
+  it('a playlist run on PRV in PRV mode: no frame, no bar, but the row keeps its playing state and Stop', async () => {
+    const m = setup({ mode: 'prv', prvView: playerView(1, 102, 100, 110), run: true })
+    await act(async () => {})
+    expect(frame(m, 'Clip 1')).toBe('-')
+    expect(bars(m)).toBe(0)
+    expect(m.row('Clip 1').className).toContain('playing')
+    expect(m.row('Clip 1').querySelector('[data-a="stop"]')).not.toBeNull()
+  })
+
+  it('a clip played on its own keeps its bar', async () => {
+    const m = setup({ mode: 'both', prvView: playerView(1, 102, 100, 110) })
+    await act(async () => {})
+    expect(bars(m)).toBe(1)
   })
 })

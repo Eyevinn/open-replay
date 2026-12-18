@@ -1,4 +1,4 @@
-// The Clips tab, part B (#9): the tag filter row, the More tags box, "+" New tag, the tag menus, and the + panel under a clip row (#51).
+// The Clips tab, part B (#9): the tag filter row, the More tags box, "+" New tag, the tag menus, and the Playlist, Tracks and Tags lines of a clip row (#51, #211).
 // Runs the real store, the real tag store and the real library client against a small in-memory fake of the API
 // (`../lib/api`), so what is asserted on the wire is what the page would send.
 import { readFileSync } from 'node:fs'
@@ -213,8 +213,8 @@ describe('filter row', () => {
     await screen.findAllByText('Clip 1')
     await vi.waitFor(() => expect(chip('Goal')).toBeTruthy())
     fireEvent.click(chip('Goal'))
-    fireEvent.click(screen.getByText('Playlist'))
-    fireEvent.click(screen.getByText('Clips'))
+    fireEvent.click(document.querySelector('#tPl')!)
+    fireEvent.click(document.querySelector('#tClips')!)
     expect(chip('Goal').className).toContain('on')
     expect(rowNames()).toEqual(['Clip 2', 'Clip 1'])
   })
@@ -418,16 +418,8 @@ describe('tag menus', () => {
   })
 })
 
-describe('the + panel', () => {
+describe('the lines under a clip row (#211)', () => {
   const rowOf = (name: string) => screen.getAllByText(name)[0]!.closest('.crow') as HTMLElement
-  const addBtn = (name: string) => rowOf(name).querySelector<HTMLElement>('[data-a="add"]')!
-  const panels = () => [...document.querySelectorAll<HTMLElement>('.cmore')]
-  const panelOf = (id: string) => document.querySelector<HTMLElement>(`.cmore[data-for="${id}"]`)
-  // jsdom runs no animations: the end of one is sent by hand. React listens under the prefixed name when jsdom's style lacks `animation`.
-  const ended = (el: HTMLElement) => {
-    fireEvent.animationEnd(el)
-    fireEvent(el, new Event('webkitAnimationEnd', { bubbles: true }))
-  }
   const ready = async (leave?: () => void) => {
     setup(leave)
     await screen.findAllByText('Clip 1')
@@ -435,66 +427,38 @@ describe('the + panel', () => {
   }
   const open = async (name = 'Clip 1') => {
     await ready()
-    fireEvent.click(addBtn(name))
-    return document.querySelector<HTMLElement>('.cmore')!
+    return rowOf(name)
   }
   const pv = (box: HTMLElement, label: string) => [...box.querySelectorAll('.pv')].find((r) => r.querySelector('.pvl')!.textContent === label) as HTMLElement
   const texts = (el: HTMLElement) => [...el.querySelectorAll('.pchip')].map((c) => c.textContent)
-  const reduceMotion = (on: boolean) =>
-    vi.stubGlobal('matchMedia', (q: string) => ({ matches: on && q.includes('prefers-reduced-motion'), media: q, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
-  afterEach(() => vi.unstubAllGlobals())
 
-  describe('opening', () => {
-    it('opens the Playlist and Tags rows right under the row, with no dialog', async () => {
-      const box = await open()
-      expect(screen.queryByRole('dialog')).toBeNull()
-      expect(rowOf('Clip 1').nextElementSibling).toBe(box)
-      expect(box.dataset.for).toBe('clip:1')
-      expect(box.querySelector('.cmore-in > .cmore-pad')).toBeTruthy()
-      expect([...box.querySelectorAll('.pv .pvl')].map((l) => l.textContent)).toEqual(['Playlist', 'Tags'])
-      expect(rowOf('Clip 1').className).toContain('open')
+  describe('always shown', () => {
+    it('every row has its Playlist and Tags lines without opening anything, and there is no + button, panel or Open all', async () => {
+      await ready()
+      for (const n of ['Clip 1', 'Clip 2', 'Clip 3']) {
+        const r = rowOf(n)
+        expect([...r.querySelectorAll('.pv .pvl')].map((l) => l.textContent)).toEqual(['Playlist', 'Tags'])
+        expect(r.querySelector('[data-a="add"]')).toBeNull()
+        expect(r.className).not.toContain('open')
+      }
+      expect(document.querySelector('.cmore')).toBeNull()
+      expect(document.querySelector('.tagbar .fold')).toBeNull()
     })
-    it('the + turns into ×: on, tooltip Close (Esc), aria-expanded; back to + when closed', async () => {
-      const box = await open()
-      const b = addBtn('Clip 1')
-      expect(b.className).toContain('on')
-      expect(b.getAttribute('title')).toBe('Close (Esc)')
-      expect(b.getAttribute('aria-expanded')).toBe('true')
-      fireEvent.click(b)
-      ended(box)
-      expect(b.className).not.toContain('on')
-      expect(b.getAttribute('title')).toBe('Add to a playlist, set tags')
-      expect(b.getAttribute('aria-expanded')).toBe('false')
+    it('the Tags row of the tag filter stays as it was: its chips and the + chip', async () => {
+      await ready()
+      expect(document.querySelector('.tagbar > .pltabs')).toBeTruthy()
+      expect(document.querySelector('.pltabs .pt.add')).toBeTruthy()
     })
-    it('clicking + does not select the row', async () => {
+    it('clicking a chip does not select the row, and a double-click on one does nothing to the row', async () => {
       await ready()
       const sel = () => document.querySelector('.crow.sel')?.getAttribute('data-clip') ?? null
       const before = sel()
-      fireEvent.click(addBtn('Clip 2'))
-      expect(panels()).toHaveLength(1)
+      const r = rowOf('Clip 2')
+      fireEvent.click(within(pv(r, 'Tags')).getByText('Zed'))
+      fireEvent.doubleClick(within(pv(r, 'Tags')).getByText('Zed'))
+      fireEvent.click(r.querySelector('.pvl')!)
       expect(sel()).toBe(before)
       expect(before).not.toBe('clip:2')
-    })
-    it('scrolls the panel into view, nearest', async () => {
-      const scroll = vi.fn()
-      Element.prototype.scrollIntoView = scroll
-      try {
-        const box = await open()
-        expect(scroll).toHaveBeenCalled()
-        expect(scroll.mock.contexts.at(-1)).toBe(box)
-        expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest' })
-      } finally {
-        // @ts-expect-error jsdom has none
-        delete Element.prototype.scrollIntoView
-      }
-    })
-    it('a selected row and its panel are both selected', async () => {
-      await ready()
-      fireEvent.click(rowOf('Clip 1'))
-      fireEvent.click(addBtn('Clip 1'))
-      expect(rowOf('Clip 1').className).toMatch(/sel/)
-      expect(rowOf('Clip 1').className).toMatch(/open/)
-      expect(rowOf('Clip 1').nextElementSibling).toBe(panelOf('clip:1')) // `.crow.open.sel+.cmore` colours it
     })
   })
 
@@ -505,20 +469,12 @@ describe('the + panel', () => {
       expect(texts(pv(box, 'Tags'))).toEqual(['Goal', 'Save', 'Foul', 'Offside', 'Zed', '+ Tag'])
       expect([...pv(box, 'Tags').querySelectorAll('.pchip.on')].map((c) => c.textContent)).toEqual(['Goal', 'Save'])
     })
-    it('a tag the server list lacks but the clip has is still shown', async () => {
-      srv.clips[0]!.tags = ['Goal', 'Save']
-      const box = await open('Clip 3')
-      expect(texts(pv(box, 'Tags'))).not.toContain('Dive')
-      fireEvent.click(within(pv(box, 'Tags')).getByText('Zed'))
-      await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/clips/clip%3A3', json: { tags: ['Zed'] } }]))
-    })
-    it('a playlist tap applies at once: the clip goes in with no speed of its own, the panel stays open, and #10 hears of it', async () => {
+    it('a playlist tap applies at once: the clip goes in with no speed of its own, and #10 hears of it', async () => {
       const box = await open()
       fireEvent.click(within(pv(box, 'Playlist')).getByText('Highlights'))
       await vi.waitFor(() => expect(calls('PATCH')).toEqual([{ method: 'PATCH', path: '/playlists/p1', json: { items: [{ clipId: 'clip:1', enabled: true }] } }]))
       await vi.waitFor(() => expect(within(pv(box, 'Playlist')).getByText('✓ Highlights')).toBeTruthy())
       expect(hooks.onPlaylistJoin).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' }))
-      expect(panelOf('clip:1')).toBe(box)
     })
     it('a second tap takes the clip out and tells #10 to stop that playlist', async () => {
       srv.playlists[0]!.items = [{ clipId: 'clip:1', speed: 1 }]
@@ -533,8 +489,8 @@ describe('the + panel', () => {
       fireEvent.click(within(pv(box, 'Tags')).getByText('Foul'))
       await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
       expect(calls('PATCH')[0]).toEqual({ method: 'PATCH', path: '/clips/clip%3A1', json: { tags: ['Goal', 'Save', 'Foul'] } })
-      await vi.waitFor(() => expect(within(pv(box, 'Tags')).getByText('Foul').className).toContain('on'))
-      fireEvent.click(within(pv(box, 'Tags')).getByText('Goal'))
+      await vi.waitFor(() => expect(within(pv(rowOf('Clip 1'), 'Tags')).getByText('Foul').className).toContain('on'))
+      fireEvent.click(within(pv(rowOf('Clip 1'), 'Tags')).getByText('Goal'))
       await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(2))
       expect(calls('PATCH')[1]!.json).toEqual({ tags: ['Save', 'Foul'] })
       await vi.waitFor(() => expect(chips()).toContain('Foul 1')) // the counts follow
@@ -583,354 +539,66 @@ describe('the + panel', () => {
       expect(calls('POST')).toEqual([{ method: 'POST', path: '/groups/g1/tags', json: { name: 'Dive' } }])
       expect(calls('PATCH')[0]!.json).toEqual({ tags: ['Goal', 'Save', 'Dive'] })
     })
-    it('right-click on a tag chip in the panel offers the tag menu', async () => {
+    it('right-click on a tag chip in the row offers the tag menu', async () => {
       const box = await open()
       fireEvent.contextMenu(within(pv(box, 'Tags')).getByText('Zed'))
       expect(getOverlayState().menu!.items.map((i) => (i === '-' ? '-' : i.label))).toEqual(['Rename tag "Zed"', '-', 'Delete tag'])
     })
+    it('a clip deleted by the bin leaves with its lines', async () => {
+      await ready()
+      const bin = rowOf('Clip 3').querySelector<HTMLElement>('[data-a="del"]')!
+      fireEvent.click(bin)
+      fireEvent.click(bin)
+      await vi.waitFor(() => expect(rowNames()).toEqual(['Clip 2', 'Clip 1']))
+    })
   })
 
-  describe('closing', () => {
-    it('the same button again slides the panel shut: it stays drawn, closing, until the animation ends, and the row stays joined', async () => {
-      const box = await open()
-      fireEvent.click(addBtn('Clip 1'))
-      expect(panelOf('clip:1')).toBe(box)
-      expect(box.className).toContain('closing')
-      expect(rowOf('Clip 1').className).toContain('open')
-      expect(addBtn('Clip 1').getAttribute('aria-expanded')).toBe('false')
-      ended(box)
-      expect(panels()).toHaveLength(0)
-      expect(rowOf('Clip 1').className).not.toContain('open')
-    })
-    it('an animation ending inside the panel does not remove a closing panel early', async () => {
-      const box = await open()
-      fireEvent.click(addBtn('Clip 1'))
-      ended(box.querySelector('.pv')!)
-      expect(panels()).toHaveLength(1)
-    })
-    it('the opening animation ending does not close it', async () => {
-      const box = await open()
-      ended(box)
-      expect(panels()).toHaveLength(1)
-    })
-    it('Esc slides it shut', async () => {
-      const box = await open()
-      press('Escape')
-      expect(box.className).toContain('closing')
-      ended(box)
-      expect(panels()).toHaveLength(0)
-    })
-    it('Esc does not leave the open clip', async () => {
-      const leave = vi.fn()
-      await ready(leave)
-      fireEvent.click(addBtn('Clip 1'))
-      press('Escape')
-      expect(leave).not.toHaveBeenCalled()
-      expect(panels()[0]!.className).toContain('closing')
-    })
-    it('with no panel open, Esc is left to the viewer', async () => {
+  describe('Esc', () => {
+    it('with no armed bin, Esc is left to the viewer', async () => {
       const leave = vi.fn()
       await ready(leave)
       press('Escape')
       expect(leave).toHaveBeenCalledTimes(1)
     })
-    it('Esc with a menu on top closes the menu first, not the panel, and does not leave the clip', async () => {
+    it('Esc disarms an armed bin and does not leave the open clip', async () => {
       const leave = vi.fn()
       await ready(leave)
-      fireEvent.click(addBtn('Clip 1'))
-      fireEvent.contextMenu(within(panelOf('clip:1')!).getByText('Zed'))
-      expect(getOverlayState().menu).toBeTruthy()
+      const bin = rowOf('Clip 1').querySelector<HTMLElement>('[data-a="del"]')!
+      fireEvent.click(bin)
+      expect(bin.className).toContain('armed')
       press('Escape')
-      expect(getOverlayState().menu).toBeNull()
-      expect(panels()[0]!.className).not.toContain('closing')
-      expect(addBtn('Clip 1').getAttribute('aria-expanded')).toBe('true')
+      expect(bin.className).not.toContain('armed')
       expect(leave).not.toHaveBeenCalled()
       press('Escape')
-      expect(panels()[0]!.className).toContain('closing')
+      expect(leave).toHaveBeenCalledTimes(1)
     })
-    it('Esc with a box on top closes the box first, not the panel', async () => {
-      await ready()
-      fireEvent.click(addBtn('Clip 1'))
-      fireEvent.click(document.querySelector('.pltabs .pt.add')!) // the New tag box
-      expect(screen.getByRole('dialog')).toBeTruthy()
-      press('Escape')
-      expect(screen.queryByRole('dialog')).toBeNull()
-      expect(addBtn('Clip 1').getAttribute('aria-expanded')).toBe('true')
-    })
-    it('Esc in the add field closes only the field, the next Esc closes the panel', async () => {
+    it('Esc in the add field closes only the field', async () => {
       const leave = vi.fn()
       await ready(leave)
-      fireEvent.click(addBtn('Clip 1'))
-      const box = panelOf('clip:1')!
+      const box = rowOf('Clip 1')
       fireEvent.click(within(box).getByText('+ Tag'))
       const input = within(box).getByPlaceholderText('New or existing tag')
       fireEvent.keyDown(input, { key: 'Escape' })
-      expect(box.className).not.toContain('closing')
       expect(within(box).queryByPlaceholderText('New or existing tag')).toBeNull()
       expect(within(box).getByText('+ Tag')).toBeTruthy()
       expect(leave).not.toHaveBeenCalled()
-      press('Escape')
-      expect(box.className).toContain('closing')
     })
     it('Esc in the "+ Playlist" field closes only the field', async () => {
       const box = await open()
       fireEvent.click(within(box).getByText('+ Playlist'))
       const input = within(box).getByPlaceholderText('New playlist name')
       fireEvent.keyDown(input, { key: 'Escape' })
-      expect(box.className).not.toContain('closing')
       expect(within(box).queryByPlaceholderText('New playlist name')).toBeNull()
-    })
-    it('a click inside the panel keeps it open and does not select the row', async () => {
-      await ready()
-      const sel = () => document.querySelector('.crow.sel')?.getAttribute('data-clip') ?? null
-      const before = sel()
-      fireEvent.click(addBtn('Clip 2'))
-      const box = panelOf('clip:2')!
-      fireEvent.click(box.querySelector('.pvl')!)
-      fireEvent.click(box)
-      fireEvent.doubleClick(box)
-      expect(panels()).toHaveLength(1)
-      expect(box.className).not.toContain('closing')
-      expect(sel()).toBe(before)
-      expect(before).not.toBe('clip:2')
-    })
-    it('a click elsewhere does not close it', async () => {
-      const box = await open()
-      fireEvent.click(document.body)
-      fireEvent.click(rowOf('Clip 2'))
-      expect(box.className).not.toContain('closing')
-      expect(panels()).toHaveLength(1)
-    })
-  })
-
-  describe('one at a time', () => {
-    it('+ on another row slides the first shut and opens the new one; only the new icon is on', async () => {
-      await ready()
-      fireEvent.click(addBtn('Clip 1'))
-      fireEvent.click(addBtn('Clip 3'))
-      expect(panelOf('clip:1')!.className).toContain('closing')
-      expect(panelOf('clip:3')!.className).not.toContain('closing')
-      expect(addBtn('Clip 1').className).not.toContain('on')
-      expect(addBtn('Clip 3').className).toContain('on')
-      expect(addBtn('Clip 1').getAttribute('aria-expanded')).toBe('false')
-      ended(panelOf('clip:1')!)
-      expect(panels().map((p) => p.dataset.for)).toEqual(['clip:3'])
-    })
-    it('never two open, however fast: a third + drops the one still shutting', async () => {
-      await ready()
-      fireEvent.click(addBtn('Clip 1'))
-      fireEvent.click(addBtn('Clip 2'))
-      fireEvent.click(addBtn('Clip 3'))
-      expect(panels().map((p) => p.dataset.for).sort()).toEqual(['clip:2', 'clip:3'])
-      expect(panels().filter((p) => !p.className.includes('closing')).map((p) => p.dataset.for)).toEqual(['clip:3'])
-    })
-    it('+ while the panel slides shut reopens it, with one copy only', async () => {
-      const box = await open()
-      fireEvent.click(addBtn('Clip 1'))
-      expect(box.className).toContain('closing')
-      fireEvent.click(addBtn('Clip 1'))
-      expect(panels()).toHaveLength(1)
-      expect(panels()[0]!.className).not.toContain('closing')
-      expect(addBtn('Clip 1').getAttribute('aria-expanded')).toBe('true')
-      ended(panels()[0]!) // a stale end of the old animation does not remove it
-      expect(panels()).toHaveLength(1)
-    })
-    it('+ on the row whose panel is shutting, while another is open, leaves one open and one shutting at most', async () => {
-      await ready()
-      fireEvent.click(addBtn('Clip 1'))
-      fireEvent.click(addBtn('Clip 2')) // clip 1 shutting
-      fireEvent.click(addBtn('Clip 1')) // clip 1 reopens, clip 2 shuts
-      expect(panels().filter((p) => !p.className.includes('closing')).map((p) => p.dataset.for)).toEqual(['clip:1'])
-      expect(panels()).toHaveLength(2)
-    })
-  })
-
-  describe('a clip that goes', () => {
-    it('deleted while its panel is open: the panel goes with the row', async () => {
-      await ready()
-      fireEvent.click(addBtn('Clip 2'))
-      fireEvent.click(rowOf('Clip 2').querySelector('[data-a="del"]')!)
-      fireEvent.click(rowOf('Clip 2').querySelector('[data-a="del"]')!)
-      await vi.waitFor(() => expect(rowNames()).toEqual(['Clip 3', 'Clip 1']))
-      expect(panels()).toHaveLength(0)
-    })
-  })
-
-  describe('reduced motion', () => {
-    it('closes at once with the same button', async () => {
-      reduceMotion(true)
-      await open()
-      fireEvent.click(addBtn('Clip 1'))
-      expect(panels()).toHaveLength(0)
-      expect(rowOf('Clip 1').className).not.toContain('open')
-    })
-    it('closes at once with Esc', async () => {
-      reduceMotion(true)
-      await open()
-      press('Escape')
-      expect(panels()).toHaveLength(0)
-    })
-    it('+ on another row swaps at once', async () => {
-      reduceMotion(true)
-      await ready()
-      fireEvent.click(addBtn('Clip 1'))
-      fireEvent.click(addBtn('Clip 3'))
-      expect(panels().map((p) => p.dataset.for)).toEqual(['clip:3'])
-    })
-    it('without the setting a close waits for the animation', async () => {
-      reduceMotion(false)
-      await open()
-      fireEvent.click(addBtn('Clip 1'))
-      expect(panels()).toHaveLength(1)
-    })
-  })
-
-  describe('Open all (#52)', () => {
-    const fold = () => document.querySelector<HTMLElement>('.tagbar > .fold')
-    const names = ['Clip 3', 'Clip 2', 'Clip 1']
-    const shown = () => panels().map((p) => p.dataset.for)
-    it('sits beside the tag row, outside .pltabs, and is not a chip', async () => {
-      await ready()
-      const f = fold()!
-      expect(f.parentElement!.className).toBe('tagbar')
-      expect(f.previousElementSibling!.className).toBe('pltabs')
-      expect(document.querySelector('.pltabs')!.contains(f)).toBe(false)
-      expect(f.querySelector('svg')).toBeTruthy()
-      expect(f.textContent).toBe('')
-      expect(f.getAttribute('aria-label')).toBe('Open all')
-      expect(f.getAttribute('aria-pressed')).toBe('false')
-      expect(f.title).toBe("Open all: every clip's playlists and tags")
-      expect(f.className).not.toContain('on')
-    })
-    it('is hidden with no rows', async () => {
-      setup()
-      await screen.findAllByText('Clip 1')
-      expect(fold()).toBeTruthy()
-      cleanup()
-      srv.clips = []
-      setup()
-      await screen.findByText('No clips yet.')
-      expect(fold()).toBeNull()
-    })
-    it('opens every row panel, flips and turns teal, aria and tooltip change', async () => {
-      await ready()
-      fireEvent.click(fold()!)
-      expect(shown().sort()).toEqual(['clip:1', 'clip:2', 'clip:3'])
-      for (const n of names) expect(rowOf(n).className).toContain('open')
-      const f = fold()!
-      expect(f.className).toContain('on')
-      expect(f.getAttribute('aria-label')).toBe('Close all')
-      expect(f.getAttribute('aria-pressed')).toBe('true')
-      expect(f.title).toBe('Close all (Esc)')
-    })
-    it('opens only the rows as filtered', async () => {
-      await ready()
-      fireEvent.click(chip('Goal'))
-      fireEvent.click(fold()!)
-      expect(panels()).toHaveLength(rowNames().length)
-      expect(rowNames().length).toBeLessThan(3)
-    })
-    it('the chevron again slides every panel shut', async () => {
-      await ready()
-      fireEvent.click(fold()!)
-      fireEvent.click(fold()!)
-      expect(panels().every((p) => p.className.includes('closing'))).toBe(true)
-      expect(panels()).toHaveLength(3)
-      const f = fold()!
-      expect(f.getAttribute('aria-label')).toBe('Open all')
-      expect(f.getAttribute('aria-pressed')).toBe('false')
-      expect(f.title).toBe("Open all: every clip's playlists and tags")
-      panels().forEach(ended)
-      expect(panels()).toHaveLength(0)
-    })
-    it('Esc slides every panel shut and does not leave the open clip', async () => {
-      const leave = vi.fn()
-      setup(leave)
-      await screen.findAllByText('Clip 1')
-      fireEvent.click(fold()!)
-      press('Escape')
-      expect(panels().every((p) => p.className.includes('closing'))).toBe(true)
-      expect(fold()!.getAttribute('aria-pressed')).toBe('false')
-      panels().forEach(ended)
-      expect(panels()).toHaveLength(0)
-      expect(leave).not.toHaveBeenCalled()
-    })
-    it('with all open a row + closes only that row, and opens it again', async () => {
-      await ready()
-      fireEvent.click(fold()!)
-      fireEvent.click(addBtn('Clip 2'))
-      expect(panelOf('clip:2')!.className).toContain('closing')
-      expect(panelOf('clip:1')!.className).not.toContain('closing')
-      expect(panelOf('clip:3')!.className).not.toContain('closing')
-      expect(fold()!.getAttribute('aria-pressed')).toBe('true')
-      ended(panelOf('clip:2')!)
-      expect(shown().sort()).toEqual(['clip:1', 'clip:3'])
-      fireEvent.click(addBtn('Clip 2'))
-      expect(shown().sort()).toEqual(['clip:1', 'clip:2', 'clip:3'])
-      expect(panelOf('clip:2')!.className).not.toContain('closing')
-    })
-    it('a row + opened again while still shutting stays open', async () => {
-      await ready()
-      fireEvent.click(fold()!)
-      fireEvent.click(addBtn('Clip 2'))
-      fireEvent.click(addBtn('Clip 2'))
-      expect(panelOf('clip:2')!.className).not.toContain('closing')
-      expect(addBtn('Clip 2').getAttribute('aria-expanded')).toBe('true')
-    })
-    it('after closing every row by hand the chevron offers Open all again, and the + is one at a time again', async () => {
-      await ready()
-      fireEvent.click(fold()!)
-      for (const n of names) fireEvent.click(addBtn(n))
-      expect(fold()!.getAttribute('aria-label')).toBe('Open all')
-      expect(fold()!.getAttribute('aria-pressed')).toBe('false')
-      panels().forEach(ended)
-      fireEvent.click(addBtn('Clip 1'))
-      fireEvent.click(addBtn('Clip 3'))
-      expect(panels().filter((p) => !p.className.includes('closing')).map((p) => p.dataset.for)).toEqual(['clip:3'])
-      expect(fold()!.getAttribute('aria-pressed')).toBe('false')
-      fireEvent.click(fold()!)
-      expect(shown().sort()).toEqual(['clip:1', 'clip:2', 'clip:3'])
-    })
-    it('without Open all the + keeps one at a time', async () => {
-      await ready()
-      fireEvent.click(addBtn('Clip 1'))
-      fireEvent.click(addBtn('Clip 3'))
-      expect(panels().filter((p) => !p.className.includes('closing')).map((p) => p.dataset.for)).toEqual(['clip:3'])
-      expect(fold()!.getAttribute('aria-pressed')).toBe('false')
-    })
-    it('Open all with one panel already open opens the rest', async () => {
-      await ready()
-      fireEvent.click(addBtn('Clip 1'))
-      fireEvent.click(fold()!)
-      expect(shown().sort()).toEqual(['clip:1', 'clip:2', 'clip:3'])
-    })
-    it('with reduced motion Close all closes at once', async () => {
-      reduceMotion(true)
-      await ready()
-      fireEvent.click(fold()!)
-      fireEvent.click(fold()!)
-      expect(panels()).toHaveLength(0)
-    })
-    it('the stylesheet carries the tagbar and fold rules', () => {
-      const css = readFileSync(resolve(__dirname, 'clipsTab.css'), 'utf8')
-      expect(css).toMatch(/\.tagbar\{display:flex;align-items:flex-start;gap:6px/)
-      expect(css).toMatch(/\.tagbar>\.pltabs\{flex:1 1 auto;min-width:0;margin:0\}/)
-      expect(css).toMatch(/\.tagbar>\.fold\{[^}]*min-height:24px[^}]*border:1px solid var\(--line2\)[^}]*background:none/)
-      expect(css).toMatch(/\.fold\.on \.ic\{transform:rotate\(180deg\)\}/)
     })
   })
 
   // Layout and pixel values are not checked here (studio/CLAUDE.md): the stylesheet carries them; this pins the rules the markup relies on.
   describe('the stylesheet', () => {
     const css = readFileSync(resolve(__dirname, 'clipsTab.css'), 'utf8')
-    it('has the slide times, the joined look and the reduced-motion rule', () => {
-      expect(css).toMatch(/\.cmore\{[^}]*margin:-4px 0 2px[^}]*animation:cmore-open \.2s ease-out/)
-      expect(css).toMatch(/\.cmore\.closing\{[^}]*grid-template-rows:0fr[^}]*animation:cmore-shut \.16s ease-in/)
-      expect(css).toMatch(/\.cmore-pad\{[^}]*row-gap:5px;padding:2px 8px 7px 8px/)
-      expect(css).toMatch(/\.pvl\{flex:0 0 52px;font-size:11px/)
-      expect(css).toMatch(/\.cmore \.pchip\{font-size:12px;padding:2px 10px/)
-      expect(css).toMatch(/\.more\.on \.ic\{transform:rotate\(45deg\)\}/)
-      expect(css).toMatch(/prefers-reduced-motion:reduce\)\{[^}]*animation:none/)
+    it('has the label column and chip sizes for the lines, and none of the + panel or Open all rules', () => {
+      expect(css).toMatch(/\.crow \.pv>\.pvl\{flex:0 0 52px;font-size:11px/)
+      expect(css).toMatch(/\.crow \.pchip\{font-size:12px;padding:2px 10px/)
+      expect(css).not.toMatch(/\.cmore|\.fold|cmore-open|cmore-shut/)
     })
   })
 })

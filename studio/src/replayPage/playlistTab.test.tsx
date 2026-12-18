@@ -1,6 +1,8 @@
 // The Playlist tab, part A (#10): chips, the dialogs, rows, drag, Next, Clear, Save as and Cue.
 // Runs the real store, the real library client and the real controller against a small in-memory fake of the API
 // (`../lib/api`), so what is asserted on the wire is what the page would send. Nothing here plays a playlist: that is part B.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { exportPoll, resetExports } from './playlistExport'
 import { act, cleanup, createEvent, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -138,7 +140,7 @@ const cameraChoices = [
   { streamId: 'cam-3', label: 'Camera 3' },
 ]
 let program = 0
-async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | 'pgm'; inert: boolean }, prv?: PrvLoad) {
+async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | 'pgm'; inert: boolean }, prv?: PrvLoad, entryScreen?: 'pgm' | 'prv') {
   if (!keep) await prepare()
   const { client, send } = fakeReplayClient()
   const Host = () => {
@@ -146,7 +148,7 @@ async function setup(hooks?: CardRowHooks, keep = false, d?: { screen: 'prv' | '
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     return (
       <>
-        <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id]} cameras={cameraChoices} card={card} hooks={hooks} prv={prv} />
+        <SidePanel client={client} clipping={clipping} speed={1} setSpeed={vi.fn()} groupId="g1" cameraName={(id) => cameras[id]} cameras={cameraChoices} card={card} hooks={hooks} prv={prv} entryScreen={entryScreen} />
         <OverlayHost />
       </>
     )
@@ -348,7 +350,10 @@ describe('playing a playlist (part B)', () => {
     expect(rows()[1]!.querySelector('.num')!.classList.contains('playing')).toBe(true)
     expect(rows()[1]!.querySelector('.num')!.querySelector('svg')).not.toBeNull()
     expect(rows()[1]!.querySelector('.num')!.textContent).toBe('')
-    expect(rows()[1]!.children).toHaveLength(10) // grip, number, box, thumb, name, length, tracks, bin, menu, progress bar
+    expect(rows()[1]!.children).toHaveLength(3) // grip, picture (with the number and the progress bar), title and tracks lines
+    expect(rows()[1]!.querySelector('.tw > .num')).not.toBeNull() // the number sits on the picture
+    expect(rows()[1]!.querySelector('.tw > .prog')).not.toBeNull() // the progress bar runs along the picture
+    expect(rows()[1]!.querySelector('.tag')).toBeNull() // no separate "now playing" tag
     expect(chip('Highlights').querySelector('svg')).not.toBeNull()
     expect(chip('Replays').querySelector('svg')).toBeNull()
   })
@@ -1078,7 +1083,7 @@ describe('rows', () => {
     expect([a!.textContent, b!.textContent, c!.textContent]).toEqual(['50% ⌄', '25% ⌄', '100% ⌄'])
     expect([a!.className, b!.className, c!.className].map((x) => /changed|muted/.exec(x)![0])).toEqual(['changed', 'changed', 'muted'])
     // the name comes first, the speed right after it
-    expect(rows()[0]!.querySelector('.nrow')!.firstElementChild!.className).toBe('n')
+    expect(rows()[0]!.querySelector('.tline')!.firstElementChild!.className).toBe('n')
   })
   it('the menu lists 100%, 50% and 25% with a tick on the current one; Escape and a click outside close it with no change', async () => {
     srv.playlists[0]!.items = [item(1, { speed: 0.5 })]
@@ -2099,5 +2104,80 @@ describe('editing a running playlist (#90, ADR-0016)', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: /50%/ }))
     await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(2))
     expect((calls('PATCH')[1]!.json as { items: Item[] }).items[0]).toMatchObject({ entryId: 'e1', speed: 0.5 })
+  })
+})
+
+describe('the entry card (#211)', () => {
+  const css = readFileSync(resolve(__dirname, 'playlistTab.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const shared = readFileSync(resolve(__dirname, 'clipsTab.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const ready = async (n = 3, entryScreen?: 'pgm' | 'prv', prv?: PrvLoad) => {
+    await setup(undefined, false, undefined, prv, entryScreen)
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(n))
+  }
+  const framed = () => rows().map((r) => (r.classList.contains('on-pgm') ? 'pgm' : r.classList.contains('on-prv') ? 'prv' : '-'))
+
+  it('is laid out as handle, picture with the number on it, then the title line, with the source and speed arrows and the bin at the far right', async () => {
+    await ready()
+    const r = rows()[0]!
+    expect([...r.children].map((c) => c.className.split(' ')[0])).toEqual(['grip', 'tw', 'mid'])
+    expect(r.querySelector('.tw > .thumb')).not.toBeNull()
+    expect(r.querySelector('.tw > .num')!.textContent).toBe('1')
+    const line = r.querySelector('.tline')!
+    const kids = [...line.children].map((c) => (c.className.match(/\b(n|c|spm|sp|mono|skipbox|bin|more|rowmenu)\b/) ?? [''])[0])
+    expect(kids.slice(0, 5)).toEqual(['n', 'c', 'spm', 'sp', 'mono'])
+    expect(line.lastElementChild!.getAttribute('data-a')).toBe('del')
+    expect(line.querySelector('.skipbox')).not.toBeNull()
+    expect(r.querySelector('.angbtn .car')!.textContent).toBe('▾')
+    expect(r.querySelector('.spmbtn')!.textContent).toMatch(/⌄$/)
+  })
+  it('has a Tracks line under the title line for a camera with channels, and none for a camera without', async () => {
+    channelStreams()
+    srv.playlists[0]!.items = [item(1), item(2, { streamId: 'cam-2' })]
+    await ready(2)
+    const tracks = (i: number) => rows()[i]!.querySelector('.pv[data-line="tracks"]')
+    expect(tracks(0)!.querySelector('.pvl')!.textContent).toBe('Tracks')
+    expect(cks(rows()[0]!)).toHaveLength(4)
+    expect(tracks(1)).toBeNull()
+  })
+  it('the picture is the same 176 px, 16:9 card as a clip row, and the header keeps its own grid', () => {
+    expect(shared).toMatch(/:is\(\.crow,\.prow\) \.thumb\{[^}]*width:176px[^}]*aspect-ratio:16\/9/)
+    expect(css).toMatch(/\.thead\{display:grid[^}]*grid-template-columns:12px 20px 20px 72px/)
+    expect(css).toMatch(/\.prow\{display:grid[^}]*grid-template-columns:16px 176px/)
+    expect(css).not.toMatch(/\.prow\.now\{/)
+    expect(css).toMatch(/\.prow \.grip\{align-self:center/)
+  })
+  it('the frame is the PGM class for the playing entry when its run is on air', async () => {
+    run({ index: 1 })
+    await ready(3, 'pgm')
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    expect(framed()).toEqual(['-', 'pgm', '-'])
+  })
+  it('the frame is the PRV class for the playing entry when its run is not on air', async () => {
+    run({ index: 2 })
+    await ready(3, 'prv')
+    await vi.waitFor(() => expect(nowRows()).toEqual([2]))
+    expect(framed()).toEqual(['-', '-', 'prv'])
+  })
+  it('the entry edited on PRV has the PRV frame; the others have none', async () => {
+    const holder: { open: PrvLoad['open'] } = { open: null }
+    const prv = { load: vi.fn(() => Promise.resolve()), get open() { return holder.open }, leave: vi.fn() } as PrvLoad
+    await ready(3, 'pgm', prv)
+    expect(framed()).toEqual(['-', '-', '-'])
+    fireEvent.doubleClick(rows()[1]!.querySelector('.thumb')!)
+    holder.open = srv.clips[1] as never
+    fireEvent.click(rows()[1]!)
+    expect(framed()).toEqual(['-', 'prv', '-'])
+  })
+  it('the skip switch still toggles enabled, and Tracks still change the entry\'s channels', async () => {
+    channelStreams()
+    srv.playlists[0]!.items = [item(1, { audio: false }), item(2), item(3)]
+    await ready()
+    fireEvent.click(rows()[1]!.querySelector('.skipbox')!)
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+    expect((calls('PATCH')[0]!.json as { items: Item[] }).items[1]).toMatchObject({ enabled: false })
+    fireEvent.click(cks(rows()[0]!)[0]!)
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(2))
+    expect((calls('PATCH')[1]!.json as { items: Item[] }).items[0]).toMatchObject({ audioChannels: [0] })
   })
 })

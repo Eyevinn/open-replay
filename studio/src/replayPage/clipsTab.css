@@ -9,22 +9,24 @@
 .rp .a-pl .tabs .t .ic{width:17px;height:17px;margin-right:6px;vertical-align:-2px}
 .rp .a-pl .sidebody{flex:1;display:flex;flex-direction:column;min-height:0}
 .rp .a-pl .list{flex:1 1 auto;overflow:auto;min-height:0}
-.rp .a-pl .crow{position:relative;display:grid;align-items:center;gap:8px;grid-template-columns:72px minmax(0,1fr) 70px auto;padding:6px 8px;border-radius:9px;border:1px solid transparent;cursor:pointer}
+.rp .a-pl .crow{position:relative;display:grid;align-items:stretch;gap:10px;grid-template-columns:176px minmax(0,1fr);padding:6px 8px;border-radius:9px;border:1px solid transparent;cursor:pointer}
 .rp .a-pl .crow:hover{background:#ffffff08}
 .rp .a-pl .crow.sel{border-color:#d4d8de66;background:#d4d8de0f}
-.rp .a-pl .crow .thumb{width:72px;height:40px;border-radius:5px;background:#000;overflow:hidden}
-.rp .a-pl .crow .thumb img{display:none;width:100%;height:100%;object-fit:contain}
-.rp .a-pl .crow .thumb.has img{display:block}
-.rp .a-pl .crow .mid{min-width:0}
+/* The picture: 176 px wide, 16:9 (about 99 px), the full height of the row, the still covers the box. */
+.rp .a-pl :is(.crow,.prow) .thumb{width:176px;min-height:99px;aspect-ratio:16/9;height:100%;border-radius:5px;background:#000;overflow:hidden}
+.rp .a-pl :is(.crow,.prow) .thumb img{display:none;width:100%;height:100%;object-fit:cover}
+.rp .a-pl :is(.crow,.prow) .thumb.has img{display:block}
+.rp .a-pl .crow .mid{min-width:0;display:flex;flex-direction:column;gap:4px}
+/* The title line: name, camera, speed, then the duration, Play or Stop and the bin at the right end. */
+.rp .a-pl :is(.crow,.prow) .tline{display:flex;align-items:center;gap:8px;min-width:0}
+.rp .a-pl :is(.crow,.prow) .tline .n,.rp .a-pl :is(.crow,.prow) .tline .nedit{min-width:0;flex:0 1 auto}
+.rp .a-pl :is(.crow,.prow) .tline .sp{flex:1 1 0;min-width:0}
+.rp .a-pl .crow .lines{display:flex;flex-direction:column;gap:5px;min-width:0;cursor:default}
 .rp .a-pl .crow .n{font-weight:500;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rp .a-pl .crow .c{font-size:14px;color:var(--dim);display:flex;align-items:center;white-space:nowrap;min-width:0;overflow:hidden}
+.rp .a-pl .crow .c{flex:0 1 auto;font-size:14px;color:var(--dim);display:flex;align-items:center;white-space:nowrap;min-width:0;overflow:hidden}
 .rp .a-pl .crow .c .cam{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
-.rp .a-pl .crow .c .tg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 100 auto}
 .rp .a-pl .crow .mono{font-family:inherit;font-variant-numeric:tabular-nums;font-size:15px}
-.rp .a-pl .crow .inpl{opacity:0;transition:opacity .12s;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-flex;align-items:center;gap:2px;margin-left:6px;padding:0 6px;border-radius:999px;background:#d4d8de22;color:var(--teal);font-size:11px;font-weight:600;vertical-align:1px}
-.rp .a-pl .crow:hover .inpl{opacity:1}
-.rp .a-pl .crow .inpl .ic{width:9px;height:9px}
-.rp .a-pl .crow .btns{display:flex;align-items:center;gap:8px}
+.rp .a-pl .crow .btns{display:flex;align-items:center;gap:6px;flex:none}
 .rp .a-pl .crow .more{background:none;border:none;color:var(--dim);width:30px;height:28px;border-radius:6px;padding:4px 6px;transition:background .12s,color .12s}
 .rp .a-pl .crow .more:hover{background:#ffffff14;color:var(--text)}
 .rp .a-pl .crow .more[data-a="del"]:hover{color:var(--red)}
@@ -36,14 +38,9 @@
 .rp .a-pl .nedit{width:100%;font-size:15px;font-weight:500;padding:2px 6px;border-color:var(--teal)}
 .rp .a-pl .empty{color:var(--dim);text-align:center;padding:30px 10px}
 
-/* The tag row and the Open all chevron (#52): the chips take the space, the chevron is at the right end. It is not a chip. */
+/* The tag row. */
 .rp .a-pl .tagbar{display:flex;align-items:flex-start;gap:6px;flex:none;margin:0 0 10px}
 .rp .a-pl .tagbar>.pltabs{flex:1 1 auto;min-width:0;margin:0}
-.rp .a-pl .tagbar>.fold{display:inline-flex;align-items:center;justify-content:center;flex:none;min-height:24px;padding:2px 7px;border-radius:999px;border:1px solid var(--line2);background:none;color:var(--dim);cursor:pointer}
-.rp .a-pl .tagbar>.fold:hover{border-color:#666;color:var(--text)}
-.rp .a-pl .tagbar>.fold .ic{width:13px;height:13px;transition:transform .2s ease}
-.rp .a-pl .tagbar>.fold.on{background:#d4d8de22;color:var(--teal)}
-.rp .a-pl .tagbar>.fold.on .ic{transform:rotate(180deg)}
 
 /* Tag filter row (#9 part B). Mockup .pltabs / .pt. */
 .rp .a-pl .pltabs{display:flex;flex-wrap:wrap;gap:5px;flex:none;margin:0 0 10px;align-items:center;overflow:hidden;max-height:53px}
@@ -60,31 +57,21 @@
 .rp-ov .dlg .mbox .mtags{display:flex;flex-wrap:wrap;gap:6px}
 .rp-ov .dlg .mbox .mtags .rp-tag{font-size:13px;padding:3px 11px}
 
-/* The + panel (#51): slides out under a clip row and reads as one box with it. */
-.rp .a-pl .crow.open{border-color:var(--line2);border-bottom-color:transparent;border-radius:9px 9px 0 0;background:#ffffff08}
-.rp .a-pl .crow.open.sel{border-color:#d4d8de66;border-bottom-color:transparent;background:#d4d8de0f}
-.rp .a-pl .crow .more[data-a="add"] .ic{transition:transform .2s ease}
-.rp .a-pl .crow .more.on{background:#d4d8de22;color:var(--teal)}
-.rp .a-pl .crow .more.on .ic{transform:rotate(45deg)}
-/* margin-top -4px joins the panel to its row (the list's gap is 4px); -4px at the bottom when shut gives the gap back */
-.rp .a-pl .cmore{display:grid;grid-template-rows:1fr;margin:-4px 0 2px;border:1px solid var(--line2);border-top:none;border-radius:0 0 9px 9px;background:#ffffff08;animation:cmore-open .2s ease-out}
-.rp .a-pl .crow.open.sel+.cmore{border-color:#d4d8de66;background:#d4d8de0f}
-.rp .a-pl .cmore.closing{grid-template-rows:0fr;opacity:0;margin-bottom:-4px;animation:cmore-shut .16s ease-in}
-.rp .a-pl .cmore-in{overflow:hidden;min-height:0}
-/* compact, left aligned under the thumbnail */
-.rp .a-pl .cmore-pad{display:grid;grid-template-columns:minmax(0,1fr);row-gap:5px;padding:2px 8px 7px 8px}
-.rp .a-pl .cmore .pv{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
-.rp .a-pl .cmore .pv>.pvl{flex:0 0 52px;font-size:11px;color:var(--dim)}
-.rp .a-pl .cmore .pchip{font-size:12px;padding:2px 10px}
-.rp .a-pl .cmore input.padd{width:140px;font-size:12px;padding:2px 9px}
-@keyframes cmore-open{from{grid-template-rows:0fr;opacity:0;margin-bottom:-4px}to{grid-template-rows:1fr;opacity:1;margin-bottom:2px}}
-@keyframes cmore-shut{from{grid-template-rows:1fr;opacity:1;margin-bottom:2px}to{grid-template-rows:0fr;opacity:0;margin-bottom:-4px}}
-@media (prefers-reduced-motion:reduce){.rp .a-pl .cmore,.rp .a-pl .cmore.closing{animation:none}.rp .a-pl .crow .more[data-a="add"] .ic,.rp .a-pl .tagbar>.fold .ic{transition:none}}
+/* The Playlist, Tracks and Tags lines under the title line, always shown (the Last clip card's rows for this clip): the label column, then the chips. */
+.rp .a-pl .crow .pv{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+.rp .a-pl .crow .pv>.pvl{flex:0 0 52px;font-size:11px;color:var(--dim)}
+.rp .a-pl .crow .pchip{font-size:12px;padding:2px 10px}
+.rp .a-pl .crow input.padd{width:140px;font-size:12px;padding:2px 9px}
+/* Play and Stop carry the colour of the screen they play on: PGM red, PRV green. */
+.rp .a-pl .crow .more.go.pgm{border:1px solid var(--rp-pgm);background:var(--rp-pgm);color:#fff}
+.rp .a-pl .crow .more.go.prv{border:1px solid var(--rp-prv);background:var(--rp-prv);color:#04210f}
+.rp .a-pl .crow .more.go:hover:not(:disabled){filter:brightness(1.1);color:inherit}
+.rp .a-pl .crow .more.go.pgm:hover:not(:disabled){color:#fff}
+.rp .a-pl .crow .more.go.prv:hover:not(:disabled){color:#04210f}
 
-/* A clip that plays (#60): the screen's colour (green PRV, red PGM), over the teal selected outline. */
-.rp .a-pl .crow.playing,.rp .a-pl .crow.playing.sel,.rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel,.rp .a-pl .crow.open.playing+.cmore{border-color:var(--rp-play,var(--red))}
-.rp .a-pl .crow.playing,.rp .a-pl .crow.open.playing+.cmore{background:color-mix(in srgb,var(--rp-play,var(--red)) 8%,transparent)}
-.rp .a-pl .crow.open.playing,.rp .a-pl .crow.open.playing.sel{border-bottom-color:transparent}
+/* The frame by screen: red for a clip or entry on PGM, green for one on PRV, over the selected outline. */
+.rp .a-pl :is(.crow,.prow).on-pgm{border-color:var(--rp-pgm);box-shadow:0 0 0 1px var(--rp-pgm);background:color-mix(in srgb,var(--rp-pgm) 8%,transparent)}
+.rp .a-pl :is(.crow,.prow).on-prv{border-color:var(--rp-prv);box-shadow:0 0 0 1px var(--rp-prv);background:color-mix(in srgb,var(--rp-prv) 8%,transparent)}
 .rp .a-pl .crow .more[data-a="audio"]:not(.on){opacity:.45}
 
 /* Cue footer (#153): under the Played / Left / Total bar, at the Playlist footer's height. The name ellipsizes, Cue never shrinks. */

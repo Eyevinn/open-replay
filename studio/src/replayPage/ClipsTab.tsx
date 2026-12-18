@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { AudioChannel, Clip, Playlist } from '../model'
 import { actions, loadLibrary, useData } from '../state/store'
@@ -11,7 +11,7 @@ import { PlaylistTab } from './PlaylistTab'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { usePlaylistCtl } from './usePlaylistCtl'
 import { isCued, mmss } from './quickLogic'
-import { barTimes, clipMs, filterClips, liveFilter, loadTab, orderTags, playlistNamesOf, savedSpeed, saveTab, sortClips, type ClipRun, type SideTab } from './clipsTabLogic'
+import { barTimes, clipMs, filterClips, liveFilter, loadTab, orderTags, savedSpeed, saveTab, sortClips, type ClipRun, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
 import type { ViewMode } from './viewerPrefs'
 import type { ReplayView } from '../lib/replayV3/types'
@@ -55,6 +55,18 @@ export interface ClipsTabProps {
   playlist?: PlaylistCtl
   /** Told which tab shows, at first and at every change (#11: the Output panel edits the open playlist's end action while the Playlist tab shows). */
   onTab?: (t: SideTab) => void
+  /** The clip each screen holds (a clip's frame is red on PGM and green on PRV). Without it no row is framed. */
+  clipScreens?: ClipScreens
+  /** The screen Play plays on: PRV only when both screens show and PRV is active, else PGM. It colours the Play buttons. */
+  playScreen?: 'pgm' | 'prv'
+  /** The screen the playing playlist entry is on (PGM when the run is on air, else PRV). */
+  entryScreen?: 'pgm' | 'prv'
+}
+
+/** The clip ids the two screens hold, or null. */
+export interface ClipScreens {
+  pgm: string | null
+  prv: string | null
 }
 
 const NO_HOOKS: CardRowHooks = {}
@@ -63,7 +75,7 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 /** The panel's tab row and body (#9): Clips and Playlist and the Playlist tab (#10). */
 const NO_CAMERAS: CameraChoice[] = []
 
-export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false, run = null, stopRun }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip, o?: { fromPlaylist?: boolean }) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView; run?: ClipRun | null; stopRun?: (screen: 'pgm' | 'prv') => Promise<void> | void }) {
+export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tagStore, hooks = NO_HOOKS, playlist, onTab, prv, mode = 'both', cue, playOn, cuedView, marks, marksTab = false, run = null, stopRun, clipScreens, playScreen = 'pgm', entryScreen = 'pgm' }: ClipsTabProps & { marks?: MarksCtl; marksTab?: boolean; client: ReplayV3Client; clipping: ClippingCtl; speed: number; setSpeed: (f: number) => void; prv?: PrvLoad; mode?: ViewMode; cue?: (clip: Clip, o?: { fromPlaylist?: boolean }) => Promise<void> | void; playOn?: (clip: Clip) => Promise<boolean> | boolean; cuedView?: ReplayView; run?: ClipRun | null; stopRun?: (screen: 'pgm' | 'prv') => Promise<void> | void }) {
   const [kept, setTab] = useState<SideTab>(loadTab)
   // The Marks tab (#64) is there only while its switch is on; off, a kept `marks` shows Clips.
   const marksOn = marksTab && marks !== undefined
@@ -134,15 +146,15 @@ export function SidePanel({ client, clipping, speed, setSpeed, groupId, cameraNa
         )}
       </div>
       <div id="sideBody" className="sidebody">
-        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} run={run} stopRun={stopRun} cue={cue} cuedView={cuedView} />}
+        {tab === 'clips' && <ClipList client={client} clipping={clipping} prv={prv} playOn={playOn} mode={mode} speed={speed} setSpeed={setSpeed} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} tags={tags} hooks={wired} filter={filter} setFilter={setFilter} playlists={playlists} run={run} stopRun={stopRun} cue={cue} cuedView={cuedView} clipScreens={clipScreens} playScreen={playScreen} />}
         {tab === 'marks' && marks && <MarksTab marks={marks} />}
-        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} ctl={ctl} cue={cue} cuedView={cuedView} prv={prv} />}
+        {tab === 'playlist' && <PlaylistTab client={client} clipping={clipping} groupId={groupId} cameraName={cameraName} cameras={cameras} card={card} ctl={ctl} cue={cue} cuedView={cuedView} prv={prv} entryScreen={entryScreen} />}
       </div>
     </div>
   )
 }
 
-function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tags, hooks, filter, setFilter, playlists, cue, cuedView }: Omit<ClipsTabProps, 'tagStore' | 'hooks'> & { cue?: (clip: Clip, o?: { fromPlaylist?: boolean }) => Promise<void> | void; cuedView?: ReplayView; run?: ClipRun | null; stopRun?: (screen: 'pgm' | 'prv') => Promise<void> | void; client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; playOn?: (clip: Clip) => Promise<boolean> | boolean; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
+function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, speed, setSpeed, groupId, cameraName, cameras = NO_CAMERAS, card, tags, hooks, filter, setFilter, playlists, cue, cuedView, clipScreens, playScreen = 'pgm' }: Omit<ClipsTabProps, 'tagStore' | 'hooks' | 'entryScreen'> & { cue?: (clip: Clip, o?: { fromPlaylist?: boolean }) => Promise<void> | void; cuedView?: ReplayView; run?: ClipRun | null; stopRun?: (screen: 'pgm' | 'prv') => Promise<void> | void; client: Pick<ReplayV3Client, 'send'>; clipping: ClippingCtl; prv?: PrvLoad; playOn?: (clip: Clip) => Promise<boolean> | boolean; mode: ViewMode; speed: number; setSpeed: (f: number) => void; playlists: Playlist[]; tags: TagStore; hooks: CardRowHooks; filter: string | null; setFilter: (t: string | null) => void }) {
   const tagDocs = useSyncExternalStore(tags.subscribe, tags.tags)
   const ordered = useMemo(() => orderTags(tagDocs), [tagDocs])
   const [loaded, setLoaded] = useState(false)
@@ -234,104 +246,65 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
     )
   }
 
-  // The + panel (#51) and Open all (#52). Without Open all one panel is open at a time; with it every row's is, and each row's + toggles only itself.
-  // Panels that are sliding shut are kept until their animation ends. A panel is gone with its row (deleted, or filtered out).
-  const [panel, setPanel] = useState<{ open: string[]; closing: string[]; all: boolean }>({ open: [], closing: [], all: false })
-  const reduced = () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  const ids = rows.map((r) => r.id)
-  const openIds = panel.open.filter((id) => ids.includes(id))
-  const closingIds = panel.closing.filter((id) => ids.includes(id) && !openIds.includes(id))
-  const isOpen = (id: string) => openIds.includes(id)
-  // Open all shows as on while at least one row is open under it; closing every row by hand ends it.
-  const allOn = panel.all && openIds.length > 0
-  const shut = (closing: string[], gone: string[]) => (reduced() ? closing.filter((id) => !gone.includes(id)) : [...new Set([...closing, ...gone])])
-  const togglePanel = (c: Clip) =>
-    setPanel((p) => {
-      const open = p.open.filter((id) => ids.includes(id))
-      const on = p.all && open.length > 0
-      if (open.includes(c.id)) {
-        const left = open.filter((id) => id !== c.id)
-        return { open: left, closing: shut(p.closing, [c.id]), all: on && left.length > 0 } // the same + again: slides shut
-      }
-      if (on) return { open: [...open, c.id], closing: p.closing.filter((id) => id !== c.id), all: true } // Open all: the others stay as they are; a panel still shutting opens again at once
-      return { open: [c.id], closing: shut([], open), all: false } // one at a time: at most the one just left is shutting
-    })
-  const closePanel = () => setPanel((p) => ({ open: [], closing: shut(p.closing, p.open.filter((id) => ids.includes(id))), all: false }))
-  const toggleAll = () =>
-    setPanel((p) => {
-      const open = p.open.filter((id) => ids.includes(id))
-      if (p.all && open.length > 0) return { open: [], closing: shut(p.closing, open), all: false }
-      return { open: ids, closing: p.closing.filter((id) => !ids.includes(id)), all: true }
-    })
-  const goneClosing = (id: string) => setPanel((p) => (p.closing.includes(id) ? { ...p, closing: p.closing.filter((x) => x !== id) } : p))
-  // The panel that opened alone is scrolled into view; Open all leaves the scroll where it is.
-  const lone = openIds.length === 1 ? (openIds[0] ?? null) : null
-  useEffect(() => {
-    if (lone !== null) document.querySelector<HTMLElement>(`.cmore[data-for="${CSS.escape(lone)}"]`)?.scrollIntoView?.({ block: 'nearest' })
-  }, [lone])
-  // Esc slides every open panel shut. The page key handler skips Esc from a text field (the "+ Tag" field closes first) and while a menu or box is open,
-  // and the map mounted last answers, so the open clip is not left. Without a panel the key is not taken.
-  // Esc also disarms an armed Delete button; with a panel open it closes the panel as before.
-  usePageKeys(openIds.length > 0 || armed !== null ? { escape: () => (disarm(), openIds.length > 0 ? closePanel() : undefined) } : {})
+  // Esc disarms an armed Delete button. The page key handler skips Esc from a text field and while a menu or box is open.
+  usePageKeys(armed !== null ? { escape: disarm } : {})
+  const known = ordered.map((t) => t.name)
+  /** The screen a clip is on: PGM when both hold it. */
+  const screenOf = (id: string): 'pgm' | 'prv' | null => (clipScreens?.pgm === id ? 'pgm' : clipScreens?.prv === id ? 'prv' : null)
 
   return (
     <>
       <div className="tagbar">
         <TagRow tags={ordered} total={clipping.clips.length} active={active} setFilter={setFilter} store={tags} />
-        {rows.length > 0 && (
-          <button type="button" className={`fold${allOn ? ' on' : ''}`} title={allOn ? 'Close all (Esc)' : "Open all: every clip's playlists and tags"} aria-label={allOn ? 'Close all' : 'Open all'} aria-pressed={allOn} onClick={toggleAll}>
-            <RpIcon name="chevDown" size={13} />
-          </button>
-        )}
       </div>
       <div className="list">
         {clipping.clips.length === 0 && <div className="empty">No clips yet.</div>}
         {clipping.clips.length > 0 && rows.length === 0 && <div className="empty">No clips match.</div>}
       {rows.map((c) => {
-        const inPl = playlistNamesOf(c.id, playlists).join(', ')
+        const playing = !!run?.playing && run.clipId === c.id
+        const on = screenOf(c.id)
+        const channels = channelsOf(c.streamId)
         return (
-          <Fragment key={c.id}>
-          <div className={`crow${c.id === selected ? ' sel' : ''}${run?.playing && run.clipId === c.id ? ' playing' : ''}${isOpen(c.id) || closingIds.includes(c.id) ? ' open' : ''}`} data-clip={c.id} title={run?.playing && run.clipId === c.id ? `Playing on ${run.screen.toUpperCase()}` : undefined} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
+          <div key={c.id} className={`crow${c.id === selected ? ' sel' : ''}${playing ? ' playing' : ''}${on ? ` on-${on}` : ''}`} data-clip={c.id} title={playing ? `Playing on ${run.screen.toUpperCase()}` : undefined} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
             <Thumb clip={c} streamId={c.streamId} />
-            {run?.playing && run.clipId === c.id && <i className="prog" style={{ width: `${Math.min(1, Math.max(0, run.playedMs / Math.max(1, run.totalMs))) * 100}%` }} />}
+            {playing && <i className="prog" style={{ width: `${Math.min(1, Math.max(0, run.playedMs / Math.max(1, run.totalMs))) * 100}%` }} />}
             <div className="mid">
-              <div className="nrow">
+              <div className="tline">
                 <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
+                <span className="c">
+                  <AngleMenu variant="clip" cameras={cameras} streamId={c.streamId} name={cameraName(c.streamId)} canAdd={nextCamera(cameras, c.streamId) !== null} onPick={(sid) => actions.setClipCamera(c.id, sid)} onAdd={() => addAngle(c)} />
+                </span>
                 <SpeedMenu speed={c.speed ?? 1} label={`Speed of ${c.name}`} onPick={(s) => void actions.setClipSpeed(c.id, s).catch((e: unknown) => toast(`Could not save the speed: ${why(e)}`))} />
+                <span className="sp" />
+                <span className="mono">{mmss(clipMs(c))}</span>
+                <span className="btns" onDoubleClick={(e) => e.stopPropagation()}>
+                  {playing ? (
+                    <button type="button" className={`more go ${run.screen}`} data-a="stop" title={`Stop (${run.screen.toUpperCase()})`} aria-label="Stop" onClick={(e) => (e.stopPropagation(), void stopRun?.(run.screen))}>
+                      <RpIcon name="stop" />
+                    </button>
+                  ) : (
+                    <button type="button" className={`more go ${playScreen}`} data-a="play" title="Play" aria-label="Play" onClick={(e) => (e.stopPropagation(), void play(c))}>
+                      <RpIcon name="play" />
+                    </button>
+                  )}
+                  <button type="button" className={`more${armed === c.id ? ' armed' : ''}`} data-a="del" title="Delete" aria-label={armed === c.id ? `Delete ${c.name}` : 'Delete'} onClick={(e) => (e.stopPropagation(), del(c))}>
+                    <RpIcon name="bin" />
+                    {armed === c.id && <span>Delete</span>}
+                  </button>
+                </span>
               </div>
-              <div className="c">
-                <AngleMenu variant="clip" cameras={cameras} streamId={c.streamId} name={cameraName(c.streamId)} canAdd={nextCamera(cameras, c.streamId) !== null} onPick={(sid) => actions.setClipCamera(c.id, sid)} onAdd={() => addAngle(c)} />
-                {c.tags.length > 0 && <span className="tg">{` · ${c.tags.join(', ')}`}</span>}
-                {inPl && (
-                  <span className="inpl">
-                    <RpIcon name="play" /> {inPl}
-                  </span>
+              {/* The rows below take their own clicks: a chip never selects the row, and a double-click on one never loads the clip in PRV. */}
+              <div className="lines" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+                {channels.length > 1 && (
+                  <div className="pv" data-line="tracks">
+                    <span className="pvl">Tracks</span>
+                    <ChannelSelector channels={channels} what={c} onToggle={(ch, all) => actions.toggleClipChannel(c.id, ch, all)} />
+                  </div>
                 )}
+                <CardRows clip={c} groupId={groupId} tagStore={tags} fixed={known} onSaved={noop} hooks={hooks} playlistFirst />
               </div>
             </div>
-            <span className="mono">{mmss(clipMs(c))}</span>
-            <span className="btns" onDoubleClick={(e) => e.stopPropagation()}>
-              <ChannelSelector channels={channelsOf(c.streamId)} what={c} onToggle={(ch, all) => actions.toggleClipChannel(c.id, ch, all)} />
-              {run?.playing && run.clipId === c.id ? (
-                <button type="button" className="more" data-a="stop" title={`Stop (${run.screen.toUpperCase()})`} aria-label="Stop" onClick={(e) => (e.stopPropagation(), void stopRun?.(run.screen))}>
-                  <RpIcon name="stop" />
-                </button>
-              ) : (
-                <button type="button" className="more" data-a="play" title="Play" aria-label="Play" onClick={(e) => (e.stopPropagation(), void play(c))}>
-                  <RpIcon name="play" />
-                </button>
-              )}
-              <button type="button" className={`more${isOpen(c.id) ? ' on' : ''}`} data-a="add" title={isOpen(c.id) ? 'Close (Esc)' : 'Add to a playlist, set tags'} aria-label={isOpen(c.id) ? 'Close (Esc)' : 'Add to a playlist, set tags'} aria-expanded={isOpen(c.id)} onClick={(e) => (e.stopPropagation(), togglePanel(c))}>
-                <RpIcon name="plus" />
-              </button>
-              <button type="button" className={`more${armed === c.id ? ' armed' : ''}`} data-a="del" title="Delete" aria-label={armed === c.id ? `Delete ${c.name}` : 'Delete'} onClick={(e) => (e.stopPropagation(), del(c))}>
-                <RpIcon name="bin" />
-                {armed === c.id && <span>Delete</span>}
-              </button>
-            </span>
           </div>
-          {(isOpen(c.id) || closingIds.includes(c.id)) && <ClipPanel clip={c} groupId={groupId} tags={tags} hooks={hooks} closing={closingIds.includes(c.id)} onGone={() => goneClosing(c.id)} />}
-          </Fragment>
         )
       })}
       </div>
@@ -419,24 +392,4 @@ function MoreTags({ store, active, pick }: { store: TagStore; active: string | n
   )
 }
 
-/** The panel under a clip row (#51): the Last clip card's two rows for this clip, Playlist first. Every tap applies at once; there is no OK. */
-function ClipPanel({ clip, groupId, tags, hooks, closing, onGone }: { clip: Clip; groupId: string; tags: TagStore; hooks: CardRowHooks; closing: boolean; onGone: () => void }) {
-  const known = orderTags(useSyncExternalStore(tags.subscribe, tags.tags)).map((t) => t.name)
-  return (
-    <div
-      className={`cmore${closing ? ' closing' : ''}`}
-      data-for={clip.id}
-      // The shut animation ends on the panel itself (not on something inside it): then it goes.
-      onAnimationEnd={(e) => {
-        if (closing && e.target === e.currentTarget) onGone()
-      }}
-    >
-      <div className="cmore-in">
-        <div className="cmore-pad">
-          <CardRows clip={clip} groupId={groupId} tagStore={tags} fixed={known} onSaved={noop} hooks={hooks} playlistFirst />
-        </div>
-      </div>
-    </div>
-  )
-}
 const noop = () => {}

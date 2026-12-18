@@ -44,7 +44,7 @@ interface Row {
  * and Clear, Export (an MP4 of the playlist) and Cue; part B adds Play playlist and Stop (the backend's runner, from entry 1), the
  * playing row and marker, and Played / Left from the run's `index`.
  */
-export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = NO_CAMERAS, card, ctl, cue: cueOn, cuedView, prv }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; cameras?: CameraChoice[]; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip, o?: { fromPlaylist?: boolean }) => Promise<void> | void; cuedView?: ReplayView; prv?: PrvLoad }) {
+export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = NO_CAMERAS, card, ctl, cue: cueOn, cuedView, prv, entryScreen = 'pgm' }: { client: ReplayV3Client; clipping: ClippingCtl; groupId: string; cameraName: (streamId: string) => string | undefined; cameras?: CameraChoice[]; card: CardCtl; ctl: PlaylistCtl; cue?: (clip: Clip, o?: { fromPlaylist?: boolean }) => Promise<void> | void; cuedView?: ReplayView; prv?: PrvLoad; /** The screen the playing entry is on: PGM when the run is on air, else PRV. */ entryScreen?: 'pgm' | 'prv' }) {
   const clips = clipping.clips
   const clientView = useReplayView(client)
   // Whether the first entry is cued is read from the screen the clip was cued on, when the page says which.
@@ -224,11 +224,13 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
           const mark = passMark(r.item, r.index, now, seen)
           const isAdded = added?.pl === open?.id && added?.at.includes(r.index)
           const slot = dragFrom !== null && dragFrom !== r.index ? dropAt : null
+          // The frame: the playing entry is on PGM when the run is on air, else on PRV; the entry edited on PRV is on PRV.
+          const on: 'pgm' | 'prv' | null = playing ? entryScreen : r.index === editedIdx ? 'prv' : null
           const progress = playing ? Math.min(1, Math.max(0, (ctl.elapsedMs ?? 0) / Math.max(1, entryMs(r.item, clips)))) : 0
           return (
           <div
             key={r.index}
-            className={`prow${isOn(r.item) ? '' : ' skipped'}${playing ? ' now' : r.index === selIdx ? ' sel' : ''}${paused && playing ? ' paused' : ''}${mark ? ' past' : ''}${isAdded ? ' added' : ''}${r.index === editedIdx ? ' edited' : ''}${slot === r.index ? ' drop' : ''}${slot === items.length && r.index === items.length - 1 ? ' dropend' : ''}`}
+            className={`prow${isOn(r.item) ? '' : ' skipped'}${playing ? ' now' : r.index === selIdx ? ' sel' : ''}${on ? ` on-${on}` : ''}${paused && playing ? ' paused' : ''}${mark ? ' past' : ''}${isAdded ? ' added' : ''}${r.index === editedIdx ? ' edited' : ''}${slot === r.index ? ' drop' : ''}${slot === items.length && r.index === items.length - 1 ? ' dropend' : ''}`}
             data-index={r.index}
             onClick={(e) => onRow(e) && select(r.index)}
             onDoubleClick={(e) => onRow(e) && startEdit(r)} // the name's own double-click renames and stops here
@@ -258,38 +260,46 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
             <span className="grip" aria-hidden="true" style={playing ? { visibility: 'hidden' } : undefined}>
               <RpIcon name="grip" />
             </span>
-            <span className={`num${playing ? ' playing' : ''}`}>
-              {playing && (ctl.runState === 'running' || ctl.runState === 'paused') ? (
-                <button type="button" className="pp" title={paused ? 'Resume the playlist' : 'Pause the playlist'} aria-label={paused ? 'Resume the playlist' : 'Pause the playlist'} onClick={(e) => (e.stopPropagation(), void (paused ? ctl.resume() : ctl.pause()))} onDoubleClick={(e) => e.stopPropagation()}>
-                  <RpIcon name={paused ? 'play' : 'pause'} />
-                </button>
-              ) : playing ? (
-                <RpIcon name="play" />
-              ) : (
-                r.index + 1
-              )}
-            </span>
-            <SkipBox on={isOn(r.item)} onChange={(on) => open && actions.setItemEnabled(open.id, r.index, on)} label={`Play ${r.clip.name}`} />
-            <Thumb clip={r.clip} streamId={streamOf(r)} />
+            <div className="tw">
+              <Thumb clip={r.clip} streamId={streamOf(r)} />
+              <span className={`num${playing ? ' playing' : ''}`}>
+                {playing && (ctl.runState === 'running' || ctl.runState === 'paused') ? (
+                  <button type="button" className="pp" title={paused ? 'Resume the playlist' : 'Pause the playlist'} aria-label={paused ? 'Resume the playlist' : 'Pause the playlist'} onClick={(e) => (e.stopPropagation(), void (paused ? ctl.resume() : ctl.pause()))} onDoubleClick={(e) => e.stopPropagation()}>
+                    <RpIcon name={paused ? 'play' : 'pause'} />
+                  </button>
+                ) : playing ? (
+                  <RpIcon name="play" />
+                ) : (
+                  r.index + 1
+                )}
+              </span>
+              {playing && <i className="prog" style={{ width: `${progress * 100}%` }} />}
+            </div>
             <div className="mid">
-              <div className="nrow">
+              <div className="tline">
                 <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />
                 {isAdded && !playing && <span className="tag add">ADDED</span>}
+                <span className="c">
+                  <AngleMenu variant="entry" cameras={cameras} streamId={streamOf(r)} name={cameraName(streamOf(r))} canAdd={nextCamera(cameras, streamOf(r)) !== null} onPick={(sid) => open && actions.setItemCamera(open.id, r.index, sid)} onAdd={() => addAngle(r)} />
+                  {mark ? <span className="skipnote"> · {mark}</span> : !isOn(r.item) && <span className="skipnote"> · skipped</span>}
+                </span>
                 <SpeedMenu speed={effectiveSpeed(r.item, r.clip)} label={`Speed of ${r.clip.name}`} onPick={(s) => open && actions.setItemSpeed(open.id, r.index, s)} />
+                <span className="sp" />
+                <span className="mono">{mmss(entryMs(r.item, clips))}</span>
+                <SkipBox on={isOn(r.item)} onChange={(on) => open && actions.setItemEnabled(open.id, r.index, on)} label={`Play ${r.clip.name}`} />
+                <RowMenu playing={playing} onRemove={() => remove(r)} label={`More for ${r.clip.name}`} />
+                <button type="button" className={`bin${armed === `${open?.id}:${r.index}` ? ' armed' : ''}`} data-a="del" disabled={playing} title={playing ? 'Playing now' : 'Remove from playlist'} aria-label={armed === `${open?.id}:${r.index}` ? `Remove ${r.clip.name}` : `Remove ${r.clip.name} from the playlist`} onClick={(e) => (e.stopPropagation(), press(`${open?.id}:${r.index}`, () => remove(r)))}>
+                  <RpIcon name="bin" />
+                  {armed === `${open?.id}:${r.index}` && <span>Delete</span>}
+                </button>
               </div>
-              <div className="c">
-                <AngleMenu variant="entry" cameras={cameras} streamId={streamOf(r)} name={cameraName(streamOf(r))} canAdd={nextCamera(cameras, streamOf(r)) !== null} onPick={(sid) => open && actions.setItemCamera(open.id, r.index, sid)} onAdd={() => addAngle(r)} />
-                {mark ? <span className="skipnote"> · {mark}</span> : !isOn(r.item) && <span className="skipnote"> · skipped</span>}
-              </div>
+              {channelsOf(streamOf(r)).length > 1 && (
+                <div className="pv" data-line="tracks">
+                  <span className="pvl">Tracks</span>
+                  <ChannelSelector channels={channelsOf(streamOf(r))} what={r.item} onToggle={(ch, all) => open && actions.toggleItemChannel(open.id, r.index, ch, all)} />
+                </div>
+              )}
             </div>
-            <span className="mono">{mmss(entryMs(r.item, clips))}</span>
-            <ChannelSelector slot channels={channelsOf(streamOf(r))} what={r.item} onToggle={(ch, all) => open && actions.toggleItemChannel(open.id, r.index, ch, all)} />
-            <button type="button" className={`bin${armed === `${open?.id}:${r.index}` ? ' armed' : ''}`} data-a="del" disabled={playing} title={playing ? 'Playing now' : 'Remove from playlist'} aria-label={armed === `${open?.id}:${r.index}` ? `Remove ${r.clip.name}` : `Remove ${r.clip.name} from the playlist`} onClick={(e) => (e.stopPropagation(), press(`${open?.id}:${r.index}`, () => remove(r)))}>
-              <RpIcon name="bin" />
-              {armed === `${open?.id}:${r.index}` && <span>Delete</span>}
-            </button>
-            <RowMenu playing={playing} onRemove={() => remove(r)} label={`More for ${r.clip.name}`} />
-            {playing && <i className="prog" style={{ width: `${progress * 100}%` }} />}
           </div>
           )
         })}

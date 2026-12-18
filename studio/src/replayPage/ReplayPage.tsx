@@ -397,6 +397,8 @@ export function ReplayPage({
       clipEnded.current[k] = ended
     }
   }, [pgmEnded, prvEnded])
+  // A playlist run is going (running, paused or held; `playing` is the run's playlist, whichever one is open): the clips are the run's, so the Clips tab frames none and draws no bar on a row (#215). The row's playing state and Stop stay.
+  const playlistGoing = (output?.playlist?.playing ?? null) !== null
   const clipRunNow = pickRun(screens.active === 'prv' ? [prvRun, pgmRun] : [pgmRun, prvRun])
   const prvMarks = useMarks(prv?.groupId ?? '', players.prv.client, players.prv.view)
   const onPrv = drive.screen === 'prv'
@@ -539,7 +541,7 @@ export function ReplayPage({
   const pgmOpen = pgmPlayerId || programPlayer !== null ? (pgmRun ? (allClips.find((c) => c.id === pgmRun.clipId) ?? null) : null) : (viewer.clipping?.open ?? null)
   const libraryPanel = (
     <section className="rp-panel a-pl">
-      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={screens.mode === 'prv' && pgmPlayerId ? players.pgm.view : drive.view} run={clipRunNow} stopRun={stopRun} clipScreens={{ pgm: pgmRun?.clipId ?? null, prv: prvRun?.clipId ?? null }} playScreen={screenSel} entryScreen={runIsOnAir ? 'pgm' : 'prv'} marks={activeMarks} marksTab={marksOn} pgm={{ view, open: output?.playlist?.playing ? null : pgmOpen }} {...side} />}
+      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={screens.mode === 'prv' && pgmPlayerId ? players.pgm.view : drive.view} run={clipRunNow} noBar={playlistGoing} stopRun={stopRun} clipScreens={{ pgm: playlistGoing || screens.mode === 'prv' ? null : (pgmRun?.clipId ?? null), prv: playlistGoing ? null : (prvRun?.clipId ?? null) }} playScreen={screenSel} entryScreen={runIsOnAir ? 'pgm' : 'prv'} marks={activeMarks} marksTab={marksOn} pgm={{ view, open: output?.playlist?.playing ? null : pgmOpen }} {...side} />}
     </section>
   )
   const outputPanel = (

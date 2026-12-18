@@ -51,6 +51,17 @@ export const audioChannels = z
   .max(8)
   .refine((l) => new Set(l).size === l.length, 'audioChannels: an index is listed twice');
 
+/**
+ * The thumbnail markers a clip carries (ADR-0024), by camera (TAMS stream id): the In the image was made for, and whether there is an `image`
+ * (an attachment named `thumb-<streamId>`) or `nofootage` (Strom said the footage is not there; not asked again until the In changes).
+ * Written by the server only: a client's input and patch never carry it.
+ */
+export const thumbMarker = z.object({ inT: taiNs, state: z.enum(['image', 'nofootage']) });
+export const thumbMarkers = z.record(z.string(), thumbMarker);
+export type ThumbMarkers = z.infer<typeof thumbMarkers>;
+/** The name of the attachment that holds a camera's image on a clip's document. */
+export const thumbName = (streamId: string) => `thumb-${streamId}`;
+
 export const clipInput = z.object({
   id: idFor('clip'),
   groupId,
@@ -118,7 +129,7 @@ export const playlistPatch = playlistInput.omit({ id: true, groupId: true }).par
 const stored = { id: z.string(), rev: z.string(), createdAt: z.string(), updatedAt: z.string() };
 export const markSchema = markInput.omit({ id: true }).extend(stored);
 /** `number` is given by the server: a running number per group, never reused. */
-export const clipSchema = clipInput.omit({ id: true }).extend({ number: z.number().int().positive(), ...stored });
+export const clipSchema = clipInput.omit({ id: true }).extend({ number: z.number().int().positive(), thumbs: thumbMarkers.optional(), ...stored });
 
 export const tagNameSchema = tagName;
 export const tagSchema = z.object({ name: tagName, count: z.number().int().nonnegative() });

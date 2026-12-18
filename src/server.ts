@@ -23,6 +23,7 @@ import { replaySetRoutes } from './routes/replay-sets.js';
 import { metricsRoutes, usageRoutes } from './routes/usage.js';
 import { streamRoutes } from './routes/streams.js';
 import { tamsConnectionRoutes } from './routes/tams-connections.js';
+import { Thumbnails, defaultThumbTiming } from './lib/thumbnails.js';
 import { Connections } from './lib/tams-connections.js';
 import type { Services } from './services.js';
 import httpProxy from '@fastify/http-proxy';
@@ -87,7 +88,10 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     // One set of playlist runs per API: the library (edits reach a run), the play routes and the playback routes (a stopped replay ends its runs) share it.
     const runs = runnersOf(services);
     const connections = new Connections(db, services);
-    await v1.register(libraryRoutes, { db, runs, connections });
+    // Clip thumbnails (ADR-0024): a queue that asks Strom's still route one at a time and keeps the image on the clip's document.
+    const thumbnails = new Thumbnails(db.docs as never, services.strom, { ...defaultThumbTiming, ...services.thumbnailTiming }, (m) => app.log.warn(m));
+    app.addHook('onClose', async () => thumbnails.stop());
+    await v1.register(libraryRoutes, { db, runs, connections, thumbnails });
     await v1.register(tamsConnectionRoutes, { connections });
     await v1.register(streamRoutes, { services, connections });
     await v1.register(replaySetRoutes, { db, services, connections });

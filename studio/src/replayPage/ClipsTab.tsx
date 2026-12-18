@@ -26,6 +26,7 @@ import { useArmedDelete } from './useArmedDelete'
 import { MarksTab } from './MarksTab'
 import type { MarksCtl } from './useMarks'
 import { TimesFooter } from './TimesFooter'
+import { Thumb } from './Thumb'
 import './clipsTab.css'
 
 /** What the Clips tab needs of PRV (#42): load a clip there, and which clip is there (a deleted clip leaves it). */
@@ -291,7 +292,7 @@ function ClipList({ run = null, stopRun, client, clipping, prv, playOn, mode, sp
         return (
           <Fragment key={c.id}>
           <div className={`crow${c.id === selected ? ' sel' : ''}${run?.playing && run.clipId === c.id ? ' playing' : ''}${isOpen(c.id) || closingIds.includes(c.id) ? ' open' : ''}`} data-clip={c.id} title={run?.playing && run.clipId === c.id ? `Playing on ${run.screen.toUpperCase()}` : undefined} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
-            <div className="thumb" />
+            <Thumb clip={c} streamId={c.streamId} />
             {run?.playing && run.clipId === c.id && <i className="prog" style={{ width: `${Math.min(1, Math.max(0, run.playedMs / Math.max(1, run.totalMs))) * 100}%` }} />}
             <div className="mid">
               <div className="nrow">

@@ -141,6 +141,20 @@ export class MockStrom {
   /** The flows `/api/flows` lists with a `meter_pgm` block, as a replay flow built since ADR-0018 has. */
   readonly meterFlows = new Set<string>();
 
+  /** Every `GET /api/flows/{id}/replay-still/{source}` it got, in order. */
+  readonly stillRequests: { flow: string; source: string; t: string }[] = [];
+  /** What the next stills answer, one entry each, first first: `error` is the code in the body. Once used up, a still is a JPEG. */
+  stillScript: { status: number; error?: string }[] = [];
+  /** A still takes this long to answer, so a second request can be seen arriving while one is being made. */
+  stillDelayMs = 0;
+  /** The most stills in flight at once. */
+  stillMaxActive = 0;
+  private stillActive = 0;
+  /** Bytes of the JPEG a still answers: not valid UTF-8, to show an image is carried as it is. */
+  static stillBytes(source: string, t: string): Buffer {
+    return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x80, 0x81]), Buffer.from(`still:${source}:${t}`), Buffer.from([0xfe, 0xff, 0xd9])]);
+  }
+
   private readonly failStart: MockOptions['failStart'];
   /** The bodies `POST /api/flows` was given, in order. */
   readonly createdFlows: Record<string, any>[] = [];
@@ -334,6 +348,26 @@ export class MockStrom {
       if ([...this.media.keys()].some((p) => p.startsWith(`${key}/`)) || [...this.mediaDirs].some((d) => d.startsWith(`${key}/`))) return send(400, { error: 'Directory is not empty' });
       this.mediaDirs.delete(key);
       return send(200, {});
+    }
+    const still = /^\/api\/flows\/([^/]+)\/replay-still\/([^/]+)$/.exec(path);
+    if (still && req.method === 'GET') {
+      const flow = decodeURIComponent(still[1]!);
+      const source = decodeURIComponent(still[2]!);
+      const t = new URL(req.url ?? '/', 'http://x').searchParams.get('t') ?? '';
+      this.stillRequests.push({ flow, source, t });
+      if (![...this.groups.values()].some((g) => g.flowId === flow)) return send(404, { error: 'Flow not found' });
+      this.stillActive++;
+      this.stillMaxActive = Math.max(this.stillMaxActive, this.stillActive);
+      try {
+        if (this.stillDelayMs > 0) await new Promise((r) => setTimeout(r, this.stillDelayMs));
+      } finally {
+        this.stillActive--;
+      }
+      const scripted = this.stillScript.shift();
+      if (scripted) return send(scripted.status, scripted.error ? { error: scripted.error, message: 'fixed message' } : {});
+      const bytes = MockStrom.stillBytes(source, t);
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': bytes.length });
+      return void res.end(bytes);
     }
     const life = /^\/api\/flows\/([^/]+)(\/start|\/stop)?$/.exec(path);
     if (life) {

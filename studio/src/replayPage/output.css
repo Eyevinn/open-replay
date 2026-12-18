@@ -8,24 +8,28 @@
 .rp .ugrid input{width:60px;margin-top:4px;color:var(--amber);font-weight:700}
 .rp #uQ.cued{color:var(--amber)}
 
-/* The export queue (#192): a list of a fixed height (about four rows) that scrolls, with a short fade at the bottom edge. */
-.rp .exq{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
-.rp .exhead{display:flex;align-items:center;justify-content:space-between;min-height:26px}
+/* The export queue (#192, #207): the Exports section takes whatever height the Output panel has left (a column of flex boxes with min-height 0 all the way down), the heading stays and only the list scrolls. No pixel height: a short window gets a short list, never a clipped panel. The list always keeps one full row (row 38 + 18 under it for the fade); the panel scrolls itself below that. */
+.rp .a-ut{display:flex;flex-direction:column;min-height:0;overflow:auto}
+.rp .a-ut>*{flex:none}
+.rp .a-ut>.exq{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}
+.rp .exq{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+.rp .exhead{display:flex;align-items:center;justify-content:space-between;min-height:26px;flex:none}
 .rp .exhead h3{margin:0;font-size:15px;font-weight:700}
 .rp .excount{color:var(--dim);font-weight:400;margin-left:4px}
-.rp .exclear{background:none;border:1px solid var(--line2);border-radius:6px;color:var(--text);font-size:13px;padding:3px 10px;cursor:pointer}
+.rp .exclear{background:none;border:1px solid var(--line2);border-radius:6px;color:var(--text);font-size:12px;padding:2px 8px;cursor:pointer}
 .rp .exempty{color:var(--dim);font-size:14px;margin:8px 0 0}
-.rp .exlist{list-style:none;margin:6px 0 0;padding:0;height:216px;overflow-y:auto;-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent)}
-.rp .exrow{display:flex;align-items:center;gap:10px;min-height:52px;box-sizing:border-box;border-bottom:1px solid var(--line);padding:6px 0}
-.rp .exinfo{flex:1;min-width:0}
-.rp .exname{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rp .exmeta{display:block;color:var(--dim);font-size:12px}
-.rp .exbar{height:3px;background:var(--line);border-radius:2px;margin-top:4px;overflow:hidden}
+/* the padding at the bottom keeps the last row clear of the fade, so its Download button is never faded out */
+.rp .exlist{list-style:none;margin:4px 0 0;padding:0 0 18px;flex:1 1 auto;min-height:56px;overflow-y:auto;-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent)}
+.rp .exrow{position:relative;display:flex;align-items:center;gap:8px;height:38px;box-sizing:border-box;border-bottom:1px solid var(--line);padding:4px 0}
+.rp .exinfo{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px}
+.rp .exname{flex:0 1 auto;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp .exmeta{flex:0 100 auto;min-width:0;color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp .exbar{position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--line);overflow:hidden}
 .rp .exbar i{display:block;height:100%;background:var(--teal)}
-.rp .extag{font-size:12px;font-weight:700;border-radius:10px;padding:2px 9px;white-space:nowrap}
+.rp .extag{font-size:12px;font-weight:700;border-radius:10px;padding:1px 8px;white-space:nowrap}
 .rp .extag.wait{background:var(--panel2);color:var(--dim)}
 .rp .extag.run{background:var(--teal);color:var(--tealText)}
 .rp .extag.fail{background:var(--red);color:#fff}
-.rp .exact{background:none;border:1px solid var(--line2);border-radius:6px;color:var(--text);font-size:13px;padding:3px 10px;cursor:pointer}
+.rp .exact{background:none;border:1px solid var(--line2);border-radius:6px;color:var(--text);font-size:12px;padding:2px 8px;cursor:pointer}
 .rp .exact.dl{background:var(--green);border-color:var(--green);color:#06210f;font-weight:700}
 .rp .exx{background:none;border:none;color:var(--dim);font-size:20px;line-height:1;cursor:pointer;padding:0 4px}

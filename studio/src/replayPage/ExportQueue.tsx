@@ -50,7 +50,7 @@ function Row({ job, downloaded }: { job: ExportJob; downloaded: boolean }) {
   )
 }
 
-/** The export queue at the bottom of the Output panel (#192): one row per job, newest at the bottom, a list of a fixed height that scrolls. */
+/** The export queue at the bottom of the Output panel (#192): one row per job, newest at the bottom, a list that takes the room the panel has left and scrolls. */
 export function ExportQueue() {
   const { jobs, downloaded } = useExports()
   // After a reload the list comes back from the API.

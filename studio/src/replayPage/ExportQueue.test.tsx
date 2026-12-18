@@ -1,5 +1,7 @@
 // The export queue in the Output panel (#192): the four states of the mockup, the row states, cancel, Clear finished, Retry, Download
 // and the rebuild from GET /exports after a reload. The API is a small in-memory fake (`../lib/api`).
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -123,12 +125,29 @@ describe('the export queue', () => {
     expect(within(rows()[3]!).getByText('Waiting')).toBeTruthy()
   })
 
-  it('keeps the list a fixed-height scroller however many jobs there are', async () => {
-    srv.jobs = Array.from({ length: 9 }, (_, i) => job(`j${i}`, i === 0 ? 'running' : 'waiting'))
+  it.each([2, 10])('renders %i exports, each finished one with its Download button, in a list that scrolls and has no fixed height (#207)', async (n) => {
+    srv.jobs = Array.from({ length: n }, (_, i) => job(`j${i}`, 'finished'))
     await setup()
-    expect(rows()).toHaveLength(9)
+    expect(rows()).toHaveLength(n)
+    expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(n)
     expect(document.querySelectorAll('ul.exlist')).toHaveLength(1)
-    expect(document.querySelector('.excount')!.textContent).toBe('9')
+    expect(document.querySelector('.excount')!.textContent).toBe(String(n))
+    const css = readFileSync(resolve(__dirname, 'output.css'), 'utf8')
+    const rule = (sel: string) => new RegExp(`\\.rp ${sel}\\{([^}]*)\\}`).exec(css)![1]!
+    const list = rule('\\.exlist')
+    expect(list).toMatch(/overflow-y:auto/)
+    expect(list).toMatch(/flex:1 1 auto/)
+    expect(list).not.toMatch(/(^|;)(max-)?height:/)
+    expect(rule('\\.exrow')).toMatch(/(^|;)height:3[6-9]px|(^|;)height:40px/)
+    expect(css).toMatch(/\.a-ut>\.exq\{[^}]*min-height:0/)
+  })
+
+  it('keeps the heading and Clear finished outside the scrolling list', async () => {
+    srv.jobs = [job('a', 'finished'), job('b', 'waiting')]
+    await setup()
+    const list = document.querySelector('ul.exlist')!
+    expect(list.contains(screen.getByText('Clear finished'))).toBe(false)
+    expect(list.contains(document.querySelector('.exhead h3'))).toBe(false)
   })
 
   it('rebuilds the queue from GET /exports when the panel mounts again (a reload)', async () => {

@@ -8,7 +8,7 @@ export interface StickyInput {
   indexOf: (streamId: string) => number | null
   /** The stream id of a source, or null. */
   streamIdOf: (index: number) => string | null
-  /** The open playlist and the entry playing now on the selected screen's player (the run follows the selected screen), or null. */
+  /** The playlist the run is on (not necessarily the one open in the tab) and the entry playing now on the selected screen's player (the run follows the selected screen), or null. */
   playlist: { open: Playlist | null; now: number | null } | null
   clips: readonly Clip[]
   /** The clip on PRV's clip player. */

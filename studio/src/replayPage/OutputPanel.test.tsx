@@ -50,7 +50,14 @@ const cued = (frameNs?: number) => viewOf({ cue: { in: inst(10), out: inst(15), 
 const playing = (speed = 1, frameNs?: number) => viewOf({ cue: { in: inst(10), out: inst(15), endAction: 'freeze' }, speed, live: false, cursor: { at: inst(11), frame: null } }, frameNs)
 
 const plDoc = (extra: Partial<Playlist> = {}): Playlist => ({ id: 'p1', name: 'List', groupId: 'g1', items: [{ clipId: 'clip:1', speed: 1, audio: true }, { clipId: 'clip:2', speed: 1, audio: true }], autoPlay: true, endAction: 'freeze', ...extra })
-const ctlOf = (open: Playlist | null, over: Partial<PlaylistCtl> = {}) => ({ open, isPlaying: () => false, now: null, ...over }) as unknown as PlaylistCtl
+const ctlOf = (open: Playlist | null, over: Partial<PlaylistCtl> & { playingPl?: Playlist | null } = {}) => {
+  const { playingPl, ...rest } = over
+  const c = { open, isPlaying: () => false, now: null, ...rest } as unknown as PlaylistCtl
+  // The run's playlist: the open one when `isPlaying` says so, or `playingPl`.
+  c.playing = playingPl !== undefined ? playingPl : c.isPlaying(open as Playlist) ? open : null
+  c.runNow = c.playing ? (rest.runNow ?? c.now) : null
+  return c
+}
 
 type Prv = { view: ReplayView; open: Clip | null } | null
 function setup(
@@ -209,6 +216,13 @@ describe('a playlist', () => {
       expect(cell('uQ').textContent).toBe('Second')
       expect(cell('uQ').className).not.toContain('cued')
       expect(cell('uP').textContent).toBe('First')
+    })
+    it('names the entry of the playing playlist while another playlist is open in the tab (#213)', () => {
+      const other = plDoc({ id: 'p2', name: 'Other', items: [] } as Partial<Playlist>)
+      const c = ctlOf(other, { isPlaying: (p: Playlist) => p.id === 'p1', playingPl: plDoc(), runNow: 0 } as never)
+      setup(viewOf({ live: false, speed: 1 }), { open: null, playlist: c, tab: 'playlist' })
+      expect(cell('uP').textContent).toBe('First')
+      expect(cell('uQ').textContent).toBe('Second')
     })
     it('a run on PRV is not on air: Playing clip is a dash and Cued still shows the next entry', () => {
       setup(viewOf({ live: false, speed: 1 }), { open: null, playlist: run(0, 'freeze'), tab: 'clips', runOnAir: false })

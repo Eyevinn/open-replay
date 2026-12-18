@@ -483,13 +483,10 @@ describe('polling the run', () => {
 })
 
 describe('a run and the rest of the page', () => {
-  it('while the open playlist runs, switching and deleting are refused with the toasts and nothing changes', async () => {
+  it('while the open playlist runs, deleting it is refused with the toast and nothing is deleted', async () => {
     run({ index: 0 })
     await setup()
     await vi.waitFor(() => expect(nowRows()).toEqual([0]))
-    fireEvent.click(chip('Replays'))
-    expect(toastText()).toBe('"Highlights" is playing. Stop the playlist first.')
-    expect(openChip()).toBe('Highlights')
     fireEvent.contextMenu(chip('Highlights'))
     fireEvent.click(screen.getByText('Delete playlist'))
     expect(toastText()).toBe('"Highlights" is playing. Stop the playlist first.')
@@ -856,18 +853,146 @@ describe('chips', () => {
 
 describe('switching while one plays out', () => {
   // The `isPlaying` option stands in for the run here; the real one is tested under "playing a playlist" below.
-  it('refuses to switch away from a playlist that plays out, with the exact toast, and changes nothing', async () => {
+  it('opens another playlist while one plays, with no toast, and the playing one is the hook\'s `playing`', async () => {
     await prepare()
     const { usePlaylistCtl } = await import('./usePlaylistCtl')
-    let playing = true
-    const { result } = renderHook(() => usePlaylistCtl('g1', { isPlaying: () => playing }))
+    const { result } = renderHook(() => usePlaylistCtl('g1', { isPlaying: (p) => p.id === 'p1' }))
     await vi.waitFor(() => expect(result.current.open?.id).toBe('p1'))
-    act(() => void result.current.switchTo('p2'))
-    expect(toastText()).toBe('"Highlights" is playing. Stop the playlist first.')
-    expect(result.current.open?.id).toBe('p1')
-    playing = false
-    act(() => void result.current.switchTo('p2'))
+    expect(result.current.playing?.id).toBe('p1')
+    let opened = false
+    act(() => void (opened = result.current.switchTo('p2')))
+    expect(opened).toBe(true)
+    expect(toastText()).toBe('')
     expect(result.current.open?.id).toBe('p2')
+    expect(result.current.playing?.id).toBe('p1')
+    expect(calls('DELETE')).toEqual([])
+    act(() => void (opened = result.current.switchTo('p2')))
+    expect(opened).toBe(false) // the same playlist: nothing to do
+  })
+  it('opening the playing playlist keeps its Next; opening another one starts at its first entry', async () => {
+    await prepare()
+    const { usePlaylistCtl } = await import('./usePlaylistCtl')
+    const { result } = renderHook(() => usePlaylistCtl('g1', { isPlaying: (p) => p.id === 'p1' }))
+    await vi.waitFor(() => expect(result.current.open?.id).toBe('p1'))
+    act(() => result.current.setNext(2))
+    act(() => void result.current.switchTo('p2'))
+    act(() => void result.current.switchTo('p1'))
+    expect(result.current.next).toBe(2)
+    act(() => result.current.setNext(1))
+    act(() => void result.current.switchTo('p2')) // p2 is not playing: it opens at its first entry
+    expect(result.current.next).toBe(0)
+  })
+})
+
+describe('another playlist open while one plays (#213)', () => {
+  const strip = () => document.querySelector<HTMLElement>('.plnow')
+  const marked = () => [...document.querySelectorAll<HTMLElement>('.pltabs .pt')].filter((b) => b.querySelector('.plmark')).map((b) => b.querySelector('span')!.textContent)
+  /** A (Highlights) plays; B (Replays) is open. */
+  async function aPlaysBIsOpen(entryScreen?: 'pgm' | 'prv') {
+    run({ index: 1 })
+    await setup(undefined, false, undefined, undefined, entryScreen)
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    fireEvent.click(chip('Replays'))
+    expect(openChip()).toBe('Replays')
+  }
+  it('opens B with no toast; the tab row marks A, the strip names it with Show and Stop, and B shows no playing row or progress', async () => {
+    await aPlaysBIsOpen()
+    expect(toastText()).toBe('')
+    expect(marked()).toEqual(['Highlights'])
+    expect(strip()!.textContent).toContain('Playing: Highlights')
+    expect([...strip()!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Show', 'Stop'])
+    expect(nowRows()).toEqual([])
+    expect(document.querySelector('.prow .prog.on, .prow .playing')).toBeNull()
+    expect(playBtn().textContent).toContain('Play playlist') // B itself is not running
+    expect(calls('DELETE')).toEqual([])
+  })
+  it('the marker follows the screen the run is on', async () => {
+    await aPlaysBIsOpen('prv')
+    expect(document.querySelector('.plmark')!.getAttribute('data-screen')).toBe('prv')
+    expect(strip()!.getAttribute('data-screen')).toBe('prv')
+  })
+  it('no strip while the playing playlist is the open one', async () => {
+    run({ index: 1 })
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    expect(strip()).toBeNull()
+    expect(marked()).toEqual(['Highlights'])
+  })
+  it('Show opens A again with its playing row intact and the strip goes', async () => {
+    await aPlaysBIsOpen()
+    fireEvent.click(strip()!.querySelector<HTMLElement>('[data-a="show"]')!)
+    expect(openChip()).toBe('Highlights')
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    expect(playBtn().textContent).toContain('Stop')
+    expect(strip()).toBeNull()
+    expect(calls('DELETE')).toEqual([])
+  })
+  it('Stop in the strip stops the run: the marker and the strip go', async () => {
+    await aPlaysBIsOpen()
+    fireEvent.click(strip()!.querySelector<HTMLElement>('[data-a="stop"]')!)
+    await vi.waitFor(() => expect(strip()).toBeNull())
+    expect(calls('DELETE')).toEqual([{ method: 'DELETE', path: '/groups/g1/playback/playlist?player=a', json: undefined }])
+    expect(marked()).toEqual([])
+    expect(openChip()).toBe('Replays')
+  })
+  it('the marker and the strip go when the run ends by itself', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      await aPlaysBIsOpen()
+      srv.run = { running: false, state: 'finished', playlistId: 'p1', index: 3 }
+      await act(async () => void vi.advanceTimersByTime(1000))
+      await vi.waitFor(() => expect(strip()).toBeNull())
+      expect(marked()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('Cue and Play on B are refused with the toast, and nothing is sent', async () => {
+    await aPlaysBIsOpen()
+    fireEvent.click(document.querySelector<HTMLElement>('#cuePl')!)
+    expect(toastText()).toBe('"Highlights" is playing. Stop it first.')
+    resetOverlays()
+    fireEvent.click(playBtn())
+    expect(toastText()).toBe('"Highlights" is playing. Stop it first.')
+    await Promise.resolve()
+    expect(calls('PUT')).toEqual([])
+    expect(calls('DELETE')).toEqual([])
+  })
+  it('B can be edited: remove an entry, speed, rename; A keeps playing', async () => {
+    srv.playlists = [plDoc('p1', 'Highlights', [item(1), item(2), item(3)]), plDoc('p2', 'Replays', [item(1), item(2)]), plDoc('px', 'Other group', [item(1)], 'g2')]
+    await aPlaysBIsOpen()
+    fireEvent.click(screen.getByLabelText('Speed of Clip 1'))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /50%/ }))
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+    expect(calls('PATCH')[0]!.path).toBe('/playlists/p2')
+    removeItem(1)
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(2))
+    expect((calls('PATCH')[1]!.json as { items: Item[] }).items).toHaveLength(1)
+    expect(calls('DELETE')).toEqual([])
+    expect(strip()!.textContent).toContain('Playing: Highlights')
+  })
+  it('deleting A is refused with its message and deleting B works', async () => {
+    await aPlaysBIsOpen()
+    fireEvent.contextMenu(chip('Highlights'))
+    fireEvent.click(screen.getByText('Delete playlist'))
+    expect(toastText()).toBe('"Highlights" is playing. Stop the playlist first.')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(calls('DELETE')).toEqual([])
+    fireEvent.contextMenu(chip('Replays'))
+    fireEvent.click(screen.getByText('Delete playlist'))
+    fireEvent.click(within(dialog()).getByText('Delete'))
+    await vi.waitFor(() => expect(calls('DELETE')).toEqual([{ method: 'DELETE', path: '/playlists/p2', json: undefined }]))
+  })
+  it('the All playlists list marks the playing one and opens another without a refusal', async () => {
+    run({ index: 1 })
+    await setup()
+    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
+    fireEvent.click(document.querySelector<HTMLElement>('.pltabs .pt.more')!)
+    const rows = [...document.querySelectorAll<HTMLElement>('.mlist .mrow')]
+    expect(rows.filter((r) => r.querySelector('.plmark')).map((r) => r.querySelector('.mn')!.textContent)).toEqual(['Highlights'])
+    fireEvent.click(rows.find((r) => r.querySelector('.mn')!.textContent === 'Replays')!)
+    expect(toastText()).toBe('Opened "Replays"')
+    expect(openChip()).toBe('Replays')
   })
 })
 
@@ -1648,7 +1773,7 @@ describe('a run that failed (#45)', () => {
     expect(toastText()).toBe('')
     expect(note()).toBe(WHY)
   })
-  it('Play playlist, Stop and opening another playlist take the note away; it stays gone when the playlist is opened again', async () => {
+  it('Play playlist and Stop take the note away; opening another playlist only hides it until the failed one is open again (#213)', async () => {
     const play = await failedCtl()
     play.unmount()
     for (const how of ['play', 'stop', 'switch'] as const) {
@@ -1660,11 +1785,12 @@ describe('a run that failed (#45)', () => {
         await act(async () => result.current.stop())
         expect(result.current.failed).toBeNull()
       } else {
+        // The note belongs to the playlist that failed: viewing another one hides it and does not dismiss it.
         act(() => void result.current.switchTo('p2'))
         expect(result.current.failed).toBeNull()
         act(() => void result.current.switchTo('p1'))
         expect(result.current.open?.id).toBe('p1')
-        expect(result.current.failed).toBeNull()
+        expect(result.current.failed).toBe(WHY)
       }
       unmount()
       cleanup()

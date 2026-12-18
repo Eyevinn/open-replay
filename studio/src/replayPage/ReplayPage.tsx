@@ -322,7 +322,7 @@ export function ReplayPage({
     if (pgmWentLive) setPgmClipId(null)
   }, [pgmWentLive])
   // PRV needs nothing here: its clip edit ends by itself when its player goes live (useClipping), so a click is then a plain PRV camera click.
-  const playlistNow = output?.playlist?.now ?? null
+  const playlistNow = output?.playlist?.runNow ?? null
   useEffect(() => {
     if (playlistNow !== null) setPgmClipId(null)
   }, [playlistNow])
@@ -353,9 +353,10 @@ export function ReplayPage({
   // entry starts, so a move during one entry never reaches the next, and goes back to 100 % when the run ends or is stopped. The run is on the screen
   // that was selected when it started.
   const playlistCtl = output?.playlist ?? null
-  const entryNow = playlistCtl && playlistCtl.now !== null ? (playlistCtl.open?.items[playlistCtl.now] ?? null) : null
+  // All of it follows the playlist the run is on, not the one open in the tab (#213).
+  const entryNow = playlistCtl && playlistCtl.runNow !== null ? (playlistCtl.playing?.items[playlistCtl.runNow] ?? null) : null
   const entrySpeed = entryNow ? effectiveSpeed(entryNow, allClips.find((c) => c.id === entryNow.clipId)) : null
-  const entryKey = playlistCtl?.open && playlistCtl.now !== null ? `${playlistCtl.open.id}:${playlistCtl.now}` : null
+  const entryKey = playlistCtl?.playing && playlistCtl.runNow !== null ? `${playlistCtl.playing.id}:${playlistCtl.runNow}` : null
   const runScreen = useRef<'pgm' | 'prv'>('pgm')
   const entrySpeedRef = useRef(entrySpeed)
   entrySpeedRef.current = entrySpeed
@@ -484,7 +485,7 @@ export function ReplayPage({
   // What a camera tile or key also changes (#57): the playlist entry playing on PGM, or the clip loaded on the active screen.
   // A camera click on PRV with a playlist cued or playing there: the run ends (or the cued clip is cleared) so the camera can go live.
   const releasePrv = async () => {
-    if (playlistCtl && playlistCtl.now !== null) await playlistCtl.stop()
+    if (playlistCtl && playlistCtl.runNow !== null) await playlistCtl.stop()
     else if (prv) await clearClip(prv.flowGroupId ?? prv.groupId, prvPlayerId)
     // The cameras followed the clip's cursor and stay where it was left: PRV goes back to its live edge, so the camera is shown live.
     await players.prv.client.send({ cmd: 'live' })
@@ -494,7 +495,7 @@ export function ReplayPage({
   }
   // The same on PGM: the run ends (or the cued clip is cleared) and PGM goes back to its live edge, so the camera is shown live.
   const releasePgm = async () => {
-    if (playlistCtl && playlistCtl.now !== null) await playlistCtl.stop()
+    if (playlistCtl && playlistCtl.runNow !== null) await playlistCtl.stop()
     else if (pgmPlayerId) await clearClip(allClips.find((c) => c.id === pgmClipId)?.groupId ?? session?.groupId ?? '', pgmPlayerId)
     await players.pgm.client.send({ cmd: 'live' })
     setPgmClipId(null)
@@ -506,7 +507,7 @@ export function ReplayPage({
           screen: drive.screen,
           indexOf: angles.indexOfStream,
           streamIdOf: angles.streamIdOf,
-          playlist: output?.playlist ?? null,
+          playlist: playlistCtl ? { open: playlistCtl.playing, now: playlistCtl.runNow } : null, // the run's playlist, not the one open in the tab
           clips: allClips,
           prvClip: prvClipping.open,
           pgmClip: pgmClipId ? (allClips.find((c) => c.id === pgmClipId) ?? null) : null,
@@ -515,7 +516,7 @@ export function ReplayPage({
           prvFromPlaylist,
           pgmFromPlaylist,
           releasePgm,
-          prvRunning: drive.screen === 'prv' && playlistCtl !== null && playlistCtl.now !== null,
+          prvRunning: drive.screen === 'prv' && playlistCtl !== null && playlistCtl.runNow !== null,
           releasePrv,
           recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true, keepPosition: true, endAction, secondsAfter }),
         })

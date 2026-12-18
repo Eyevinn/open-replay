@@ -4,7 +4,7 @@
 .rp .rp-transport .play{background:var(--teal);border-color:var(--teal);color:var(--tealText);width:64px}
 .rp .rp-transport .play:hover:not(:disabled){border-color:var(--teal)}
 .rp .rp-transport .play .ic{width:20px;height:20px}
-/* The marks group (#7): three amber buttons joined into one pill, at the right end of the row. */
+/* The marks group (#7): four amber buttons (Clear marks, previous, add, next) joined into one pill, at the right end of the row. */
 .rp .rp-transport .mkgrp{display:inline-flex;margin-left:auto}
 .rp .rp-transport .mkgrp button{color:var(--amber);border-radius:0;padding-left:11px;padding-right:11px}
 .rp .rp-transport .mkgrp button:first-child{border-radius:8px 0 0 8px}
@@ -18,6 +18,8 @@
 .rp .rp-transport #markIn.set{background:var(--amber);color:#2a1d00}
 .rp .rp-transport #markOut{border-color:#ff8a1f;color:#ff8a1f;background:#ff8a1f14}
 .rp .rp-transport #markOut:hover:not(:disabled){border-color:#ff8a1f}
-/* Back to live (#84): amber frame, faint tint and text while behind live, like the "Paused" label on the window. */
-.rp .rp-transport #liveBtn.behind{border-color:var(--amber);color:var(--amber);background:#ffc53114}
-.rp .rp-transport #liveBtn.behind:hover:not(:disabled){border-color:var(--amber)}
+/* Back to live (#84, #206): frame, faint tint and text in the screen's colour while behind live, red on PGM and green on PRV (amber when no screen is given). */
+.rp .rp-transport #liveBtn.behind{--live:var(--amber);border-color:var(--live);color:var(--live);background:color-mix(in srgb,var(--live) 8%,transparent)}
+.rp .rp-transport #liveBtn.behind.pgm{--live:var(--rp-pgm)}
+.rp .rp-transport #liveBtn.behind.prv{--live:var(--rp-prv)}
+.rp .rp-transport #liveBtn.behind:hover:not(:disabled){border-color:var(--live)}

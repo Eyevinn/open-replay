@@ -89,3 +89,18 @@ describe('PRV-only mode paints Play and the playing clip or entry PGM red (#104)
     expect(decls(page, '.rp .a-pl #cuePl:not(.on)')).toMatch(/var\(--rp-screen\)/)
   })
 })
+
+// #206: Back to live behind live is red on PGM and green on PRV, a faint tint behind the text, by the screen's class; the live badge is unchanged.
+describe('Back to live by screen (#206)', () => {
+  it('takes its colour from the screen: --rp-pgm on PGM, --rp-prv on PRV, and the border, text and tint follow it', () => {
+    expect(decls(transport, '.rp .rp-transport #liveBtn.behind.pgm')).toMatch(/--live:var\(--rp-pgm\)/)
+    expect(decls(transport, '.rp .rp-transport #liveBtn.behind.prv')).toMatch(/--live:var\(--rp-prv\)/)
+    const base = decls(transport, '.rp .rp-transport #liveBtn.behind')
+    expect(base).toMatch(/border-color:var\(--live\)/)
+    expect(base).toMatch(/(^|;)color:var\(--live\)/)
+    expect(base).toMatch(/background:color-mix\(in srgb,var\(--live\) 8%,transparent\)/)
+  })
+  it('keeps the live badge on the picture as it was', () => {
+    expect(decls(viewer, '.rp .rp-live.behind')).toMatch(/amber/)
+  })
+})

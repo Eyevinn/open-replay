@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { UndoBar, useUndoOffer } from './useUndo'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { Command, ReplayView } from '../lib/replayV3/types'
 import type { MarksCtl } from './useMarks'
@@ -33,12 +34,12 @@ export interface TransportProps {
   screen?: 'pgm' | 'prv'
   /** The saved speed of the clip open on this screen (ADR-0015), when it is not 1: Space then plays it at that speed. Left out or 1: Space plays at 1x (#73). */
   clipSpeed?: number
+  /** The cameras' group behind the strip, when `client` is a clip player on program (#204): Back to live lets it go and sends it live too, so no source stays at a mark. */
+  strip?: Pick<ReplayV3Client, 'send'>
   /**
    * A one-shot (#194): the key bound to Play / pause rolls this other screen's player instead of the one driven here (with only PRV on view, after a
    * Cue that went to PGM). `done` is called once it has rolled. The Play / pause button, Shift+Space and every other control are not affected.
    */
-  /** The cameras' group behind the strip, when `client` is a clip player on program (#204): Back to live lets it go and sends it live too, so no source stays at a mark. */
-  strip?: Pick<ReplayV3Client, 'send'>
   spaceTo?: { client: Pick<ReplayV3Client, 'send'>; speed: number; setSpeed: (factor: number) => void; done: () => void }
 }
 
@@ -185,53 +186,71 @@ export function Transport({ client, view, setResumeSpeed, marks, clipping, scree
   })
   const keyTitle = useKeyTitle()
 
+  // Clear marks (#206): the marks of the screen the arrows work on go at once, and a bar offers Undo for 5 s (ADR-0016). It stays with that screen.
+  const [cleared, setCleared] = useUndoOffer<{ screen?: 'pgm' | 'prv'; count: number; undo: () => void }>()
+  useEffect(() => setCleared((c) => (c && c.screen !== screen ? null : c)), [screen, setCleared])
+  const clearMarks = () => {
+    if (!marks) return
+    const count = marks.marks.length
+    const undo = marks.clear()
+    if (undo) setCleared({ screen, count, undo })
+  }
+
   return (
-    <div className="rp-transport">
-      <button type="button" title={keyTitle('Jump back 10 s', 'jumpBack10')} onClick={() => jump(-10_000)}>
-        -10 s
-      </button>
-      <button type="button" title={keyTitle('Jump back 1 s', 'jumpBack1')} onClick={() => jump(-1_000)}>
-        -1 s
-      </button>
-      <button type="button" className="play" id="playBtn" title={`${keyTitle('Play / pause', 'play')}${screen ? ` · drives ${screen.toUpperCase()}` : ''}`} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
-        <RpIcon name={playing ? 'pause' : 'play'} size={20} />
-      </button>
-      <button type="button" title={keyTitle('Jump forward 1 s', 'jumpFwd1')} onClick={() => jump(1_000)}>
-        +1 s
-      </button>
-      <button type="button" title={keyTitle('Jump forward 10 s', 'jumpFwd10')} onClick={() => jump(10_000)}>
-        +10 s
-      </button>
-      <button type="button" id="liveBtn" className={isLive ? undefined : 'behind'} title={keyTitle('Back to live', 'live')} disabled={isLive} onClick={goLive}>
-        Back to live
-      </button>
-      {marks && (
-        <span className="mkgrp">
-          <button type="button" id="mkPrev" title={keyTitle('Previous mark', 'prevMark')} aria-label="Previous mark" onClick={() => marks.step(-1)}>
-            <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M17 4.5v15L4.5 12z" fill="currentColor" />
-            </svg>
-          </button>
-          <button type="button" id="mkAdd" title={`${keyTitle('Drop a mark here', 'dropMark')}. Click a mark on the timeline to go there, right-click to delete it.`} aria-label="Drop a mark" onClick={() => marks.drop()}>
-            ◆
-          </button>
-          <button type="button" id="mkNext" title={keyTitle('Next mark', 'nextMark')} aria-label="Next mark" onClick={() => marks.step(1)}>
-            <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M7 4.5v15L19.5 12z" fill="currentColor" />
-            </svg>
-          </button>
-        </span>
-      )}
-      {clipping && (
-        <>
-          <button type="button" id="markIn" className={clipping.inT !== null ? 'set' : undefined} title={keyTitle('Mark In', 'markIn')} onClick={() => clipping.markIn()}>
-            Mark In
-          </button>
-          <button type="button" id="markOut" title={`${keyTitle('Mark Out', 'markOut')}. With Mark In set, this saves the clip.`} onClick={() => clipping.markOut()}>
-            Mark Out
-          </button>
-        </>
-      )}
-    </div>
+    <>
+      <div className="rp-transport">
+        <button type="button" title={keyTitle('Jump back 10 s', 'jumpBack10')} onClick={() => jump(-10_000)}>
+          -10 s
+        </button>
+        <button type="button" title={keyTitle('Jump back 1 s', 'jumpBack1')} onClick={() => jump(-1_000)}>
+          -1 s
+        </button>
+        <button type="button" className="play" id="playBtn" title={`${keyTitle('Play / pause', 'play')}${screen ? ` · drives ${screen.toUpperCase()}` : ''}`} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
+          <RpIcon name={playing ? 'pause' : 'play'} size={20} />
+        </button>
+        <button type="button" title={keyTitle('Jump forward 1 s', 'jumpFwd1')} onClick={() => jump(1_000)}>
+          +1 s
+        </button>
+        <button type="button" title={keyTitle('Jump forward 10 s', 'jumpFwd10')} onClick={() => jump(10_000)}>
+          +10 s
+        </button>
+        <button type="button" id="liveBtn" className={isLive ? undefined : `behind${screen ? ` ${screen}` : ''}`} title={keyTitle('Back to live', 'live')} disabled={isLive} onClick={goLive}>
+          Back to live
+        </button>
+        {marks && (
+          <span className="mkgrp">
+            <button type="button" id="mkClear" title="Clear all marks" aria-label="Clear all marks" disabled={marks.marks.length === 0} onClick={clearMarks}>
+              <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7M10.5 10.5v6M13.5 10.5v6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            <button type="button" id="mkPrev" title={keyTitle('Previous mark', 'prevMark')} aria-label="Previous mark" onClick={() => marks.step(-1)}>
+              <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M17 4.5v15L4.5 12z" fill="currentColor" />
+              </svg>
+            </button>
+            <button type="button" id="mkAdd" title={`${keyTitle('Drop a mark here', 'dropMark')}. Click a mark on the timeline to go there, right-click to delete it.`} aria-label="Drop a mark" onClick={() => marks.drop()}>
+              ◆
+            </button>
+            <button type="button" id="mkNext" title={keyTitle('Next mark', 'nextMark')} aria-label="Next mark" onClick={() => marks.step(1)}>
+              <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7 4.5v15L19.5 12z" fill="currentColor" />
+              </svg>
+            </button>
+          </span>
+        )}
+        {clipping && (
+          <>
+            <button type="button" id="markIn" className={clipping.inT !== null ? 'set' : undefined} title={keyTitle('Mark In', 'markIn')} onClick={() => clipping.markIn()}>
+              Mark In
+            </button>
+            <button type="button" id="markOut" title={`${keyTitle('Mark Out', 'markOut')}. With Mark In set, this saves the clip.`} onClick={() => clipping.markOut()}>
+              Mark Out
+            </button>
+          </>
+        )}
+      </div>
+      {cleared && <UndoBar text={`${cleared.count === 1 ? '1 mark' : `${cleared.count} marks`} cleared`} onUndo={() => (cleared.undo(), setCleared(null))} />}
+    </>
   )
 }

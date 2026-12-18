@@ -17,6 +17,11 @@ export interface MarksCtl {
   /** Go to a mark, paused. */
   goto: (mark: NumberedMark) => void
   remove: (id: string) => void
+  /**
+   * Delete every mark of this group at once (the Transport's Clear marks). Returns a function that puts them back (same times and names, new ids),
+   * or null when there was nothing to clear. A mark the API refuses to delete stays and a toast says so.
+   */
+  clear: () => (() => void) | null
 }
 
 /** The playhead's exact time, or the live point (live edge minus the margin) while live. Null when not known. */
@@ -100,5 +105,21 @@ export function useMarks(groupId: string, client: Pick<ReplayV3Client, 'send'>, 
     [goto],
   )
 
-  return { marks, drop, step, goto, remove: actions.deleteMark }
+  const mineRef = useRef(mine)
+  mineRef.current = mine
+  const clear = useCallback(() => {
+    const gone = mineRef.current
+    if (gone.length === 0) return null
+    const deleted = actions.deleteMarks(gone.map((m) => m.id)).then((failed) => {
+      if (failed.length > 0) toast(failed.length === gone.length ? 'Could not clear the marks' : `Could not clear ${failed.length} of ${gone.length} marks`)
+      return new Set(failed)
+    })
+    // Undo waits for the deletes, so a mark the API refused (it stays, or comes back on the reload) is not made twice.
+    return () =>
+      void deleted.then((failed) => {
+        for (const m of gone) if (!failed.has(m.id)) actions.addMark({ groupId: m.groupId, at: m.at, t: m.t, ...(m.name !== undefined ? { name: m.name } : {}) })
+      })
+  }, [])
+
+  return { marks, drop, step, goto, remove: actions.deleteMark, clear }
 }

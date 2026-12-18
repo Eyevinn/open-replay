@@ -69,15 +69,18 @@ const sendTo = (d: Driven, cmd: Parameters<Sender['send']>[0]) =>
 
 /**
  * The marks the transport and timeline get while `d` is the active screen. PGM keeps the page's. For PRV, M, previous /
- * next and going to a mark use PRV's own `own` marks (its client and view: on a camera they send nothing). The marks
- * themselves and deleting one stay the group's. Without `own`, PRV can only go by its view.
+ * next, going to a mark, the list (`marks`) and Clear marks all use PRV's own `own` marks (its client and view: on a camera they
+ * send nothing), so what the Transport enables and what Clear acts on are one list. Deleting one stays the group's.
+ * Without `own`, PRV can only go by its view and the group's marks.
  */
 export function marksFor(d: Driven, marks: MarksCtl | undefined, own?: MarksCtl): MarksCtl | undefined {
   if (!marks || d.screen === 'pgm') return marks
   const goto = own ? own.goto : (m: { t: string }) => sendTo(d, { cmd: 'seek', to: { t: m.t }, speed: 0 })
   return {
-    marks: marks.marks,
+    marks: own ? own.marks : marks.marks,
     remove: marks.remove,
+    // The marks the arrows work on: PRV's own when it has them, else the group's.
+    clear: own ? own.clear : marks.clear,
     goto,
     drop: () => {
       if (d.inert) return void toast(PRV_INERT)

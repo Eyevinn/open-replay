@@ -24,12 +24,12 @@ import { nextCamera, type CameraChoice } from './angleMenuLogic'
 import { usePageKeys } from './pageKeys'
 import { useKeyTitle, useShortcuts } from './useShortcuts'
 import { useArmedDelete } from './useArmedDelete'
+import { UndoBar, useUndoOffer } from './useUndo'
 import { Thumb } from './Thumb'
 import './playlistTab.css'
 
 const NO_CAMERAS: CameraChoice[] = []
-/** How long the Undo bar stays, and how long ADDED shows, ms. */
-const UNDO_MS = 5000
+/** How long ADDED shows, ms. */
 const ADDED_MS = 3000
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -86,12 +86,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   const running = open ? ctl.isPlaying(open) : false
 
   // Remove (ADR-0016): the row goes at once; a bar offers Undo for 5 seconds. A later removal replaces the bar.
-  const [removed, setRemoved] = useState<{ pl: string; index: number; item: PlaylistItem; name: string; next: number | null } | null>(null)
-  useEffect(() => {
-    if (!removed) return
-    const t = setTimeout(() => setRemoved(null), UNDO_MS)
-    return () => clearTimeout(t)
-  }, [removed])
+  const [removed, setRemoved] = useUndoOffer<{ pl: string; index: number; item: PlaylistItem; name: string; next: number | null }>()
   useEffect(() => setRemoved((r) => (r && r.pl !== open?.id ? null : r)), [open?.id])
   // A clip added while the playlist plays shows ADDED for 3 seconds. An Undo puts a row back and is not an add (`quiet`).
   const quiet = useRef(false)
@@ -300,12 +295,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
         })}
       </div>
       {removed && (
-        <div className="undobar" role="status">
-          <span>{removed.name} removed</span>
-          <button type="button" onClick={undo}>
-            Undo
-          </button>
-        </div>
+        <UndoBar text={`${removed.name} removed`} onUndo={undo} />
       )}
       {editedClip && (
         <div className="editnote" role="status">

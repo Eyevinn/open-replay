@@ -266,7 +266,7 @@ function ctls(open: Clip | null = clipOf, markAt = 1750) {
     inT: null, outT: null, clips: [clipOf], open,
     markIn: vi.fn(), markOut: vi.fn(), openClip: vi.fn(() => Promise.resolve()), closeClip: vi.fn(), leave: vi.fn(), gotoMark: vi.fn(), trim: vi.fn(), preparePlay: vi.fn(() => Promise.resolve()),
   }
-  const marks: MarksCtl = { marks: [{ ...markOf, t: ns(markAt) }], drop: vi.fn(), step: vi.fn(), goto: vi.fn(), remove: vi.fn() }
+  const marks: MarksCtl = { marks: [{ ...markOf, t: ns(markAt) }], drop: vi.fn(), step: vi.fn(), goto: vi.fn(), remove: vi.fn(), clear: vi.fn(() => null) }
   const clip = { name: 'Clip 1', lengthMs: 60_000 }
   return { clipping, marks, extra: { clipping, marks, clip } }
 }

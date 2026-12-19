@@ -126,3 +126,24 @@ export async function requireSwitcherDefinition(strom: StromClient, timeoutMs: n
   const missing = SWITCHER_PROPERTIES.filter((p) => !have.has(p));
   if (missing.length > 0) throw new StromTooOldError(`This Strom cannot run a replay yet: its strip switcher has no ${missing.join(', ')} ${missing.length > 1 ? 'properties' : 'property'}. Update Strom to a build with the two-bus strip switcher (${need}). Nothing was started.`);
 }
+
+/**
+ * Whether Strom's `builtin.media_player` can render a list of clips in one offline player (its `clips` property, #182). Reads
+ * `GET /api/blocks/builtin.media_player` the way `requireSwitcherDefinition` reads the switcher. A 404 or a definition without `clips`
+ * is an older Strom: false (the caller keeps the real-time export). A definition that cannot be read (Strom unreachable, a timeout,
+ * any other status, no property list) throws a plain error: never a silent pass.
+ */
+export async function mediaPlayerHasClips(strom: StromClient, timeoutMs: number): Promise<boolean> {
+  let res: StromReply;
+  try {
+    res = await strom.request('/api/blocks/builtin.media_player', { timeoutMs });
+  } catch (err) {
+    throw new Error(`Could not check what this Strom can do (reading the media player definition failed: ${err instanceof Error ? err.message : String(err)}). Nothing was started.`);
+  }
+  if (res.status === 404) return false;
+  if (!res.ok) throw new Error(`Could not check what this Strom can do: reading the media player definition answered ${res.status}. Nothing was started.`);
+  const block = (res.body['block'] ?? res.body) as { exposed_properties?: unknown };
+  const listed = Array.isArray(block.exposed_properties) ? block.exposed_properties : null;
+  if (!listed) throw new Error('Could not check what this Strom can do: its media player definition lists no properties. Nothing was started.');
+  return listed.some((p) => (p as { name?: unknown } | null)?.name === 'clips');
+}

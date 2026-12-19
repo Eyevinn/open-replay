@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { PlaylistRunner, type EndAction, type RunnerItem } from './playlist-runner.js';
 import { StromReplayLink } from './replay-link.js';
 import type { EncoderPreference } from './replay-flow.js';
-import { StromClient } from './strom.js';
+import { StromClient, mediaPlayerHasClips } from './strom.js';
+import type { StromEvents } from './strom-events.js';
 import { START_TIMING, waitPlaying, type Timing } from './take.js';
 
 /**
@@ -84,6 +85,8 @@ interface Internal {
   flowId?: string;
   playingSince?: number;
   runner?: PlaylistRunner;
+  /** Stops listening to Strom's events (the offline path waits for the end of the stream there). */
+  unsubscribe?: () => void;
   guard?: ReturnType<typeof setTimeout>;
   /** Deletes the file when it has been kept for `EXPORT_KEEP_MS`. */
   expiry?: ReturnType<typeof setTimeout>;
@@ -94,6 +97,8 @@ interface Internal {
 }
 
 export interface ExportsOptions {
+  /** Strom's event stream. The offline export (#182) ends on its `PipelineEos`; without it every export is real time. */
+  events?: Pick<StromEvents, 'subscribe'>;
   encoderPreference?: EncoderPreference;
   oscAccessToken?: string;
   timing?: Timing;
@@ -108,8 +113,15 @@ export interface ExportsOptions {
 
 const requestMs = 10_000;
 
+/** Strom's end-of-stream event for a flow, as `{ type: 'PipelineEos', data: { flow_id } }`. */
+const isFlowEvent = (ev: { type: string; data?: Record<string, unknown> }, type: string, flowId: string | undefined) => ev.type === type && flowId !== undefined && ev.data?.['flow_id'] === flowId;
+
 /** The Strom flow of one export. */
-export function buildExportFlow(jobId: string, name: string, firstSource: string, tams: { authMode: 'osc' | 'static' }, encoderPreference: EncoderPreference = 'auto') {
+export function buildExportFlow(jobId: string, name: string, firstSource: string, tams: { authMode: 'osc' | 'static' }, encoderPreference: EncoderPreference = 'auto', offlineClips?: string) {
+  // One offline player renders the whole list faster than real time (#182): its own group is empty (Strom refuses a shared one), and no layout or live-follow settings apply.
+  const player = offlineClips !== undefined
+    ? { mode: 'timeline', pacing: 'offline', source: firstSource, clips: offlineClips, auth_mode: tams.authMode, output_framerate: '25/1', audio: true }
+    : { mode: 'timeline', group: exportGroupOf(jobId), source: firstSource, auth_mode: tams.authMode, output_framerate: '25/1', audio: true, layout_changes: true, follow_live: false };
   return {
     id: randomUUID(),
     name: `Open Replay export: ${name}`.slice(0, 100),
@@ -118,7 +130,7 @@ export function buildExportFlow(jobId: string, name: string, firstSource: string
     blocks: [
       {
         id: 'clipx', block_definition_id: 'builtin.media_player', name: 'Export player',
-        properties: { mode: 'timeline', group: exportGroupOf(jobId), source: firstSource, auth_mode: tams.authMode, output_framerate: '25/1', audio: true, layout_changes: true, follow_live: false },
+        properties: player,
         position: { x: 100, y: 100 },
       },
       { id: 'enc_x', block_definition_id: 'builtin.videoenc', name: 'Enc export', properties: { encoder_preference: encoderPreference, bitrate: 8000, keyframe_interval: 50, quality_preset: 'medium' }, position: { x: 400, y: 100 } },
@@ -133,6 +145,17 @@ export function buildExportFlow(jobId: string, name: string, firstSource: string
       { from: 'aenc_x:encoded_out', to: 'rec_x:audio_in_0' },
     ],
   };
+}
+
+/**
+ * The `clips` property of the offline player: a JSON string of `{in, out, speed, audio_tracks?}` per enabled item, in order. `in` and `out` are the
+ * `t` values the runner sends. `audio_tracks` follows the entry's channels (ADR-0022): absent leaves it out (all tracks), an empty list is `[]` (silent).
+ */
+export function offlineClips(items: RunnerItem[]): string {
+  return JSON.stringify(items.filter((i) => i.enabled).map((i) => ({
+    in: i.inT, out: i.outT, speed: i.speed,
+    ...(i.audioChannels ? { audio_tracks: i.audioChannels } : i.audio === false ? { audio_tracks: [] } : {}),
+  })));
 }
 
 export const exportGroupOf = (jobId: string) => `export-${jobId}`;
@@ -208,6 +231,7 @@ export class PlaylistExports {
     e.cancelled = true;
     clearTimeout(e.guard);
     clearTimeout(e.expiry);
+    e.unsubscribe?.();
     if (e.job.state === 'starting' || e.job.state === 'running') {
       void e.runner?.stop().catch(() => undefined);
       await e.setup;
@@ -240,7 +264,13 @@ export class PlaylistExports {
     const { jobId } = e.job;
     await this.cleanAll();
     if (e.cancelled) return;
-    const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference);
+    // One camera and a Strom that renders a clip list offline: one offline player (#182). Otherwise the real-time export below.
+    // An unreadable definition throws here, which fails the job.
+    const offline = this.opts.events !== undefined && new Set(enabled.map((i) => i.source)).size === 1 && await mediaPlayerHasClips(strom, requestMs);
+    if (e.cancelled) return;
+    // Listen before the flow exists, so the connection is up long before its end of stream.
+    if (offline) e.unsubscribe = this.opts.events!.subscribe((ev) => this.onEvent(e, ev));
+    const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference, offline ? offlineClips(enabled) : undefined);
     const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: requestMs });
     const flowId = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
     if (!flowId) throw new Error(`Strom would not create the export flow: ${JSON.stringify(created.body).slice(0, 200)}`);
@@ -249,6 +279,7 @@ export class PlaylistExports {
     if (req.tams.isOsc) await strom.request(`/api/osc/pat/${flowId}`, { method: 'PUT', json: { pat: this.opts.oscAccessToken }, timeoutMs: requestMs });
     const started = await strom.request(`/api/flows/${flowId}/start`, { method: 'POST', timeoutMs: requestMs });
     if (!started.ok) throw new Error(`Strom would not start the export (${started.status}).`);
+    if (offline) return this.playOffline(e);
     await waitPlaying(strom, flowId, this.opts.timing ?? START_TIMING);
     if (e.cancelled) return;
     const runner = new PlaylistRunner(new StromReplayLink(strom, flowId, exportGroupOf(jobId)), req.items, {
@@ -268,10 +299,30 @@ export class PlaylistExports {
     e.guard = setTimeout(() => this.fail(e, new Error('The export did not finish in time.')), e.job.totalMs + (this.opts.graceMs ?? 60_000));
   }
 
+  /** The offline flow is started: it renders on its own and Strom says `PipelineEos` when the last clip is done (a `PipelineError` fails it). */
+  private playOffline(e: Internal): void {
+    if (e.cancelled || e.job.state === 'failed' || e.job.state === 'finished') return;
+    e.playingSince = Date.now();
+    if (e.job.state === 'starting') e.job.state = 'running';
+    // A missed end of stream (the event lost, Strom stalled) must not hold the one export slot for ever.
+    e.guard = setTimeout(() => this.fail(e, new Error('The export did not finish in time.')), e.job.totalMs + (this.opts.graceMs ?? 60_000));
+  }
+
+  private onEvent(e: Internal, ev: { type: string; data?: Record<string, unknown> }): void {
+    if (e.cancelled || e.failing || e.job.state === 'failed' || e.job.state === 'finished') return;
+    if (isFlowEvent(ev, 'PipelineEos', e.flowId)) {
+      e.unsubscribe?.();
+      void this.finish(e).catch((err: unknown) => this.fail(e, err));
+    } else if (isFlowEvent(ev, 'PipelineError', e.flowId)) {
+      this.fail(e, new Error(`Strom reported an error while rendering the export: ${String(ev.data?.['error'] ?? 'unknown error')}`));
+    }
+  }
+
   /** The playlist has played to its end: close the file, then take the flow down. */
   private async finish(e: Internal): Promise<void> {
     const { strom } = this;
     clearTimeout(e.guard);
+    e.unsubscribe?.();
     if (e.cancelled) return;
     await strom.request(`/api/flows/${e.flowId}/stop`, { method: 'POST', timeoutMs: requestMs });
     const dir = `${EXPORT_DIR}/${e.job.jobId}`;
@@ -362,6 +413,7 @@ export class PlaylistExports {
     if (e.cancelled || e.failing || e.job.state === 'failed' || e.job.state === 'finished') return;
     e.failing = true;
     clearTimeout(e.guard);
+    e.unsubscribe?.();
     void e.runner?.stop().catch(() => undefined);
     void this.teardown(e).finally(() => {
       clearTimeout(e.guard);

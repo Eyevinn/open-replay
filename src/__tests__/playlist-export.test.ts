@@ -59,6 +59,8 @@ let mockUrl = '';
 let refuseAudioTracks = false;
 /** Set by a test before `setup`: more options for the mock (the media player definition, #182). */
 let mockExtra: Partial<MockOptions> = {};
+/** Set by a test before `setup`: how long the export waits for the group's media (#220). */
+let startTiming: { timeoutMs: number; pollMs: number } | undefined;
 
 async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (path: string) => Promise<unknown>, timeScale = 0.02) {
   mock = new MockStrom({ timeScale, refuseAudioTracks, ...mockExtra, ...(features ? { features } : {}) });
@@ -69,7 +71,7 @@ async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (pa
   mockUrl = await mock.listen();
   const strom = new StromClient({ url: mockUrl, key: undefined });
   db = fakeDb();
-  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, stromEvents: new StromEvents(strom, 50), tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}`, ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
+  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, stromEvents: new StromEvents(strom, 50), ...(startTiming ? { startTiming } : {}), tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}`, ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
 }
 
 async function library(autoPlay = true) {
@@ -84,6 +86,7 @@ async function library(autoPlay = true) {
 afterEach(async () => {
   vi.useRealTimers();
   mockExtra = {};
+  startTiming = undefined;
   await mock?.close();
 });
 
@@ -191,6 +194,56 @@ describe('exporting a playlist as an MP4', () => {
     const file = await app.inject(exp(`/exports/${job.jobId}/file`));
     expect(file.statusCode).toBe(409);
     expect(file.json().error).toMatch(/Strom wrote no file/);
+  });
+
+  describe('waiting for the group\'s media (#220)', () => {
+    const exportOf = async (playlist: string) => (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(playlist)}/export`) })).json();
+
+    it('does not cue before the group has media, and finishes once it does', async () => {
+      await mock.close();
+      mockExtra = { groupReadyAfterMs: 300 };
+      startTiming = { timeoutMs: 5000, pollMs: 20 };
+      await setup(true);
+      const { playlist } = await library();
+      const t0 = Date.now();
+      const job = await exportOf(playlist);
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished' });
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(300);
+      // Two cameras: the cue and the next one went out, and no command was refused for the missing media.
+      expect(mock.commands.filter((c) => c['cmd'] === 'cue')).toHaveLength(1);
+      expect(mock.commands.some((c) => c['cmd'] === 'cue_next')).toBe(true);
+      expect((await app.inject(exp(`/exports/${job.jobId}/file`))).statusCode).toBe(200);
+    });
+
+    it('fails within the wait, with a clear message, when the group never gets media; flow torn down, slot freed', async () => {
+      await mock.close();
+      mockExtra = { groupReadyAfterMs: Infinity };
+      startTiming = { timeoutMs: 200, pollMs: 20 };
+      await setup(true);
+      const { playlist } = await library();
+      const job = await exportOf(playlist);
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'failed', error: expect.stringMatching(/did not get its media within/) });
+      expect(mock.commands).toHaveLength(0);
+      expect(mock.requests).toContain('DELETE /api/flows/flow-1');
+      // The slot is free: the next export starts (and fails the same way) at once.
+      const next = await exportOf(playlist);
+      expect(next.state).toBe('starting');
+      await finished(next.jobId);
+    });
+
+    it('puts Strom\'s reason in the error of a refused cue', async () => {
+      await mock.close();
+      // The group has media, yet the cue is refused: what is tested is that the refusal's reason reaches the job.
+      mockExtra = { refuseCue: { status: 409, error: 'conflict', details: 'the group\'s time domain is not known yet' } };
+      await setup(true);
+      const { playlist } = await library();
+      const job = await exportOf(playlist);
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'failed', error: expect.stringContaining('conflict (the group\'s time domain is not known yet)') });
+      expect(mock.requests).toContain('DELETE /api/flows/flow-1');
+    });
   });
 
   it('fails when Strom will not start the flow', async () => {

@@ -35,7 +35,10 @@ export class StromReplayLink implements ReplayLink {
   private async command(cmd: Record<string, unknown>): Promise<void> {
     const r = await this.strom.request(`${this.base}/command`, { method: 'POST', json: cmd });
     if (!r.ok) {
-      const detail = typeof r.body['message'] === 'string' ? r.body['message'] : typeof r.body['error'] === 'string' ? r.body['error'] : `status ${r.status}`;
+      // Strom's reply is `{ error, details }`: the code and the reason (an older build may send `message`).
+      const code = typeof r.body['error'] === 'string' ? r.body['error'] : null;
+      const reason = typeof r.body['details'] === 'string' ? r.body['details'] : typeof r.body['message'] === 'string' ? r.body['message'] : null;
+      const detail = code && reason && reason !== code ? `${code} (${reason})` : (reason ?? code ?? `status ${r.status}`);
       const hint = (cmd['cmd'] === 'cue' || cmd['cmd'] === 'cue_next') && 'source' in cmd && r.status === 400 ? ' (this Strom may not take a source in a cue yet)' : '';
       throw new StromRefusal(`Strom refused ${String(cmd['cmd'])} on ${this.group}: ${detail}${hint}`, r.status);
     }
@@ -133,6 +136,21 @@ export class StromReplayLink implements ReplayLink {
     }
   }
 
+  /**
+   * Wait until the group has media: Strom refuses every command with 409 until then, and a `cue {source}` until the time domain
+   * is known (REPLAY_API.md). Ready is `time_domain` `tai` and `motion` not null. Resolves true when ready, false when `timeoutMs`
+   * ran out. Never throws; a state that cannot be read counts as not ready.
+   */
+  async awaitMedia(timeoutMs: number, pollMs: number): Promise<boolean> {
+    const until = Date.now() + timeoutMs;
+    for (;;) {
+      const r = await this.strom.request(this.base + '/state').catch(() => null);
+      if (r?.ok && groupHasMedia(r.body)) return true;
+      if (Date.now() >= until) return false;
+      await new Promise((res) => setTimeout(res, pollMs));
+    }
+  }
+
   async state(): Promise<ClipPlayerState> {
     const r = await this.strom.request(`${this.base}/state`);
     if (!r.ok) throw new Error(`Strom answered ${r.status}`);
@@ -177,6 +195,11 @@ function sameInstant(a: string | null | undefined, b: string | null | undefined)
   } catch {
     return a === b;
   }
+}
+
+/** The group has read its media: the time domain is known (`tai`) and there is a `motion`. */
+export function groupHasMedia(body: Record<string, unknown>): boolean {
+  return body['time_domain'] === 'tai' && body['motion'] != null;
 }
 
 /** The cue of `item` is held and its first frame is going out: see `awaitCue`. */

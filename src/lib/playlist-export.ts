@@ -282,7 +282,13 @@ export class PlaylistExports {
     if (offline) return this.playOffline(e);
     await waitPlaying(strom, flowId, this.opts.timing ?? START_TIMING);
     if (e.cancelled) return;
-    const runner = new PlaylistRunner(new StromReplayLink(strom, flowId, exportGroupOf(jobId)), req.items, {
+    // The flow plays before its clip player has read its sources; Strom refuses a cue with 409 until the group has media.
+    const link = new StromReplayLink(strom, flowId, exportGroupOf(jobId));
+    const wait = this.opts.timing ?? START_TIMING;
+    const hasMedia = await link.awaitMedia(wait.timeoutMs, wait.pollMs);
+    if (e.cancelled) return;
+    if (!hasMedia) throw new Error(`The export player did not get its media within ${Math.round(wait.timeoutMs / 1000)} s.`);
+    const runner = new PlaylistRunner(link, req.items, {
       endAction: 'freeze', autoPlay: true, debug: this.opts.debug, warn: (m) => this.warn(m),
       onChange: (s) => {
         if (e.cancelled || e.job.state === 'failed' || e.job.state === 'finished') return;

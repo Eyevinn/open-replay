@@ -38,6 +38,10 @@ interface Group {
   timer?: ReturnType<typeof setTimeout>;
   seq: number;
   sockets: Set<WebSocket>;
+  /** Made by a flow created through the API: once it has media it shows a parked `motion`, as Strom's does, and not null. */
+  fromFlow?: boolean;
+  /** The group has no media before this time (ms since the epoch). */
+  readyAt?: number;
   /** Paused with no cue, at `cursor`: the state of the cameras' group after a seek. */
   parked?: boolean;
   /** The source of the last cue, which stays when the cue is dropped. */
@@ -68,6 +72,10 @@ export interface MockOptions {
   mediaPlayerStatus?: number;
   /** Answer the start of a flow with a 500 and Strom's `{ error, details }` body (a body of any other shape is sent as is). */
   failStart?: { error?: string; details?: string } | string;
+  /** Groups of flows created through the API have no media for this many ms (`Infinity`: never). Until then the state reads `time_domain: 'unknown'`, `motion: null`, and a command is refused with 409 `conflict` (#220). */
+  groupReadyAfterMs?: number;
+  /** Refuse every `cue` with this status and Strom's `{ error, details }` body. */
+  refuseCue?: { status: number; error: string; details: string };
   /** Act like a Strom without channel selection: an `audio` command with any field besides `cmd` and `on` is refused with a 400 `invalid`, as Strom's replay commands reject unknown fields. */
   refuseAudioTracks?: boolean;
 }
@@ -198,6 +206,15 @@ export class MockStrom {
     this.switcherProperties = opts.switcherProperties ?? CURRENT_SWITCHER_PROPERTIES;
     this.mediaPlayerProperties = opts.mediaPlayerProperties;
     this.mediaPlayerStatus = opts.mediaPlayerStatus;
+    this.groupReadyAfterMs = opts.groupReadyAfterMs;
+    this.refuseCue = opts.refuseCue;
+  }
+
+  private readonly groupReadyAfterMs: number | undefined;
+  private readonly refuseCue: MockOptions['refuseCue'];
+
+  private ready(g: Group): boolean {
+    return g.readyAt === undefined || Date.now() >= g.readyAt;
   }
 
   addGroup(flowId: string, name: string): void {
@@ -332,7 +349,12 @@ export class MockStrom {
       this.flowBodies.set(id, JSON.parse(text) as Record<string, any>);
       for (const b of (JSON.parse(text) as { blocks?: { properties?: Record<string, unknown> }[] }).blocks ?? []) {
         const group = b.properties?.['group'];
-        if (typeof group === 'string') this.addGroup(id, group);
+        if (typeof group === 'string') {
+          this.addGroup(id, group);
+          const made = this.groups.get(`${id}/${group}`)!;
+          made.fromFlow = true;
+          if (this.groupReadyAfterMs !== undefined) made.readyAt = Date.now() + this.groupReadyAfterMs;
+        }
       }
       return send(200, { flow: { id } });
     }
@@ -445,7 +467,7 @@ export class MockStrom {
       // `audio` (ADR-0018, not final) is kept apart, so the tests of the transport commands read as they did.
       (cmd['cmd'] === 'audio' ? this.audioCommands : this.commands).push(cmd);
       const refused = this.apply(g, cmd);
-      return refused ? send(refused.status, { error: refused.error, message: refused.message }) : send(200, this.state(g));
+      return refused ? send(refused.status, { error: refused.error, details: refused.message }) : send(200, this.state(g));
     }
     return send(200, { group: g.name, flow_id: g.flowId });
   }
@@ -477,17 +499,17 @@ export class MockStrom {
     const onAir = g.current || g.parked || g.live ? { at: t(stale ? '5' : cursorNow) } : null;
     return {
       ready: 'ready',
-      time_domain: 'tai',
+      time_domain: this.ready(g) ? 'tai' : 'unknown',
       range: { start: t('1'), live_edge: t(this.liveEdge) },
       // The angle shows the source of the last cue, else its placeholder: the first camera.
       angles: [{ block: /-([ab])$/.test(g.name) ? `clip${/-([ab])$/.exec(g.name)![1]!.toUpperCase()}` : 'cam1', source: g.current?.source ?? g.lastSource ?? 'tams+https://gw.test/flows/cam-flow-1', pending_source: pending ? 'tams+https://gw.test/flows/next' : null }],
       on_air: onAir,
       // `motion` is null until there is media. The cue is {in, out, end_action} with `in` and `out` as instants {t}, as Strom gives them.
-      motion: g.current
+      motion: !this.ready(g) ? null : g.current
         ? { speed: g.playing ? g.current.speed : 0, live: false, cursor: { at: t(this.cursorOf(g)) }, cue: { in: t(g.current.in), out: t(g.current.out), end_action: g.current.end_action }, ramp: null }
         : g.live ? { speed: 1, live: true, cursor: { at: t(g.cursor) }, cue: null, ramp: null }
           : (g as { behind?: boolean }).behind ? { speed: 1, live: false, cursor: { at: t(g.cursor) }, cue: null, ramp: null }
-            : g.parked ? { speed: 0, live: false, cursor: { at: t(g.cursor) }, cue: null, ramp: null } : null,
+            : g.parked || g.fromFlow ? { speed: 0, live: false, cursor: { at: t(g.cursor) }, cue: null, ramp: null } : null,
       queue: { clip_ref: g.current?.client_ref ?? null, waiting: g.queue.length },
     };
   }
@@ -504,8 +526,10 @@ export class MockStrom {
   }
 
   private apply(g: Group, cmd: Record<string, unknown>): { status: number; error: string; message: string } | null {
+    if (!this.ready(g)) return { status: 409, error: 'conflict', message: 'the group has no media yet' };
     switch (cmd['cmd']) {
       case 'cue': {
+        if (this.refuseCue) return { status: this.refuseCue.status, error: this.refuseCue.error, message: this.refuseCue.details };
         const it = this.item(cmd, 1);
         if ('status' in it) return it;
         this.halt(g);

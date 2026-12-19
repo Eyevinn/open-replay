@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../db/index.js';
+import { PlaylistExports, offlineClips } from '../lib/playlist-export.js';
+import type { RunnerItem } from '../lib/playlist-runner.js';
 import { StromClient } from '../lib/strom.js';
+import { StromEvents, type StromEvent } from '../lib/strom-events.js';
 import { TamsHttpError, type TamsClient } from '../lib/tams.js';
 import { buildServer } from '../server.js';
-import { MockStrom } from './mock-strom.js';
+import { MockStrom, type MockOptions } from './mock-strom.js';
 
 /** In-memory nano stand-in that honours equality selectors. */
 function fakeDb(): Db {
@@ -54,9 +57,11 @@ const post = async (path: string, payload: object): Promise<Reply> => (await app
 let mockUrl = '';
 /** Set by a test before `setup`: the mock acts like a Strom without channel selection. */
 let refuseAudioTracks = false;
+/** Set by a test before `setup`: more options for the mock (the media player definition, #182). */
+let mockExtra: Partial<MockOptions> = {};
 
 async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (path: string) => Promise<unknown>, timeScale = 0.02) {
-  mock = new MockStrom({ timeScale, refuseAudioTracks, ...(features ? { features } : {}) });
+  mock = new MockStrom({ timeScale, refuseAudioTracks, ...mockExtra, ...(features ? { features } : {}) });
   mock.addGroup('f1', 'studio-g1');
   if (withClipPlayer) {
     mock.addGroup('f1', 'studio-g1-a');
@@ -64,7 +69,7 @@ async function setup(withClipPlayer: boolean, features?: string[], tamsGet?: (pa
   mockUrl = await mock.listen();
   const strom = new StromClient({ url: mockUrl, key: undefined });
   db = fakeDb();
-  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}`, ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
+  app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { strom, stromEvents: new StromEvents(strom, 50), tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}`, ...(tamsGet ? { get: tamsGet } : {}) } as unknown as TamsClient });
 }
 
 async function library(autoPlay = true) {
@@ -78,6 +83,7 @@ async function library(autoPlay = true) {
 
 afterEach(async () => {
   vi.useRealTimers();
+  mockExtra = {};
   await mock?.close();
 });
 
@@ -431,6 +437,152 @@ describe('the export queue (#192)', () => {
       expect(await list()).toEqual([]);
       // Whatever flow was created is deleted again.
       expect(mock.requests.filter((r) => r === 'POST /api/flows').length).toBe(mock.requests.filter((r) => /^DELETE \/api\/flows\/flow-\d+$/.test(r)).length);
+    });
+  });
+});
+
+describe('offline export with one media player (#182)', () => {
+  const CLIPS = ['mode', 'source', 'clips'];
+  const startExport = async (playlist: string) => (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(playlist)}/export`) })).json();
+  const playerOf = (flow: Record<string, any>) => (flow['blocks'] as { block_definition_id: string; properties: Record<string, any> }[]).find((b) => b.block_definition_id === 'builtin.media_player')!.properties;
+  /** Wait for the offline flow to be started and the API to listen, then end its stream as Strom does. */
+  const endStream = async (flowId = 'flow-1') => {
+    await until(async () => mock.requests.includes(`POST /api/flows/${flowId}/start`) && mock.eventSockets.size > 0);
+    mock.sendPipelineEos(flowId);
+  };
+  const oneCamera = async (entries: object[]) => {
+    const clip = async (name: string, from: number, len: number) => (await post('/clips', { groupId: 'g1', name, streamId: 'cam-1', inT: sec(T0 + from), outT: sec(T0 + from + len) })).json().id as string;
+    const a = await clip('A', 0, 4);
+    const b = await clip('B', 10, 6);
+    const ids = { a, b } as Record<string, string>;
+    const items = entries.map((e) => { const { clip: c, ...rest } = e as { clip: string }; return { clipId: ids[c]!, ...rest }; });
+    return (await post('/playlists', { groupId: 'g1', name: 'One camera', autoPlay: true, items })).json().id as string;
+  };
+
+  describe('through the route', () => {
+    beforeEach(() => { mockExtra = { mediaPlayerProperties: CLIPS }; return setup(true); });
+
+    it('renders one camera with one offline player and no runner, and finishes on the end of the stream', async () => {
+      const pl = await oneCamera([{ clip: 'a', audioChannels: [0, 2] }, { clip: 'b', speed: 0.5, enabled: false }, { clip: 'b', speed: 0.5, audioChannels: [] }, { clip: 'a' }]);
+      const job = await startExport(pl);
+      await endStream();
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished', progress: 1 });
+      const flow = mock.createdFlows[0]!;
+      const props = playerOf(flow);
+      expect(props).toMatchObject({ mode: 'timeline', pacing: 'offline', audio: true, source: 'tams+https://gw.test/flows/cam-1' });
+      expect(props).not.toHaveProperty('group');
+      expect(JSON.parse(props['clips'])).toEqual([
+        { in: sec(T0), out: sec(T0 + 4), speed: 1, audio_tracks: [0, 2] },
+        { in: sec(T0 + 10), out: sec(T0 + 16), speed: 0.5, audio_tracks: [] },
+        { in: sec(T0), out: sec(T0 + 4), speed: 1 },
+      ]);
+      // The encoders and the recorder are as in the real-time flow, and nothing was cued.
+      expect((flow['blocks'] as { block_definition_id: string }[]).map((b) => b.block_definition_id).sort()).toEqual(['builtin.audioenc', 'builtin.media_player', 'builtin.recorder', 'builtin.videoenc']);
+      expect(mock.commands).toEqual([]);
+      expect(mock.requests).toContain('DELETE /api/flows/flow-1');
+      const file = await app.inject(exp(`/exports/${job.jobId}/file`));
+      expect(file.body).toBe('MP4-BYTES');
+    });
+
+    it('takes the real-time export when the entries come from two cameras', async () => {
+      const { playlist } = await library();
+      const job = await startExport(playlist);
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished' });
+      const props = playerOf(mock.createdFlows[0]!);
+      expect(props).toMatchObject({ group: expect.stringMatching(/^export-/) });
+      expect(props).not.toHaveProperty('clips');
+      expect(mock.commands.some((c) => c['cmd'] === 'cue')).toBe(true);
+    });
+
+    it('ignores another camera on a disabled entry', async () => {
+      const { a, b } = await library();
+      const pl = (await post('/playlists', { groupId: 'g1', name: 'Mixed', autoPlay: true, items: [{ clipId: a }, { clipId: b, enabled: false }] })).json().id;
+      const job = await startExport(pl);
+      await endStream();
+      await finished(job.jobId);
+      expect(playerOf(mock.createdFlows[0]!)).toMatchObject({ pacing: 'offline' });
+    });
+
+    it('fails the job on a pipeline error, tearing the flow down', async () => {
+      const pl = await oneCamera([{ clip: 'a' }]);
+      const job = await startExport(pl);
+      await until(async () => mock.requests.includes('POST /api/flows/flow-1/start') && mock.eventSockets.size > 0);
+      mock.sendEvent({ type: 'PipelineError', data: { flow_id: 'flow-1', error: 'no decoder' } });
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'failed', error: expect.stringContaining('no decoder') });
+      expect(mock.requests).toContain('DELETE /api/flows/flow-1');
+    });
+
+    it('does not end on another flow\'s end of stream, and keeps progress at or below 0.99 while it renders', async () => {
+      const pl = await oneCamera([{ clip: 'a' }]);
+      const job = await startExport(pl);
+      await until(async () => mock.requests.includes('POST /api/flows/flow-1/start') && mock.eventSockets.size > 0);
+      mock.sendPipelineEos('some-other-flow');
+      await new Promise((r) => setTimeout(r, 100));
+      const mid = await jobState(job.jobId);
+      expect(mid.state).toBe('running');
+      expect(mid.progress).toBeLessThanOrEqual(0.99);
+      mock.sendPipelineEos('flow-1');
+      await finished(job.jobId);
+      expect((await jobState(job.jobId)).state).toBe('finished');
+    });
+  });
+
+  describe('choosing the path', () => {
+    const run = async (extra: Partial<MockOptions>, entries: object[] = [{ clip: 'a' }]) => {
+      mockExtra = extra;
+      await setup(true);
+      const pl = await oneCamera(entries);
+      return startExport(pl);
+    };
+
+    it('takes the real-time export when the media player has no clips property', async () => {
+      const job = await run({ mediaPlayerProperties: ['mode', 'source'] });
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished' });
+      expect(playerOf(mock.createdFlows[0]!)).not.toHaveProperty('clips');
+    });
+
+    it('takes the real-time export when the definition is a 404 (an older Strom)', async () => {
+      const job = await run({});
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished' });
+      expect(playerOf(mock.createdFlows[0]!)).toMatchObject({ group: expect.any(String) });
+    });
+
+    it('fails the job, creating nothing, when the definition cannot be read', async () => {
+      const job = await run({ mediaPlayerStatus: 500 });
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'failed', error: expect.stringContaining('media player definition answered 500') });
+      expect(mock.createdFlows).toHaveLength(0);
+    });
+  });
+
+  describe('offlineClips', () => {
+    const item = (over: Partial<RunnerItem>): RunnerItem => ({ entryId: 'e', enabled: true, clipId: 'c', name: 'n', source: 's', inT: '10', outT: '20', speed: 1, audio: true, ...over });
+    it('leaves audio_tracks out when the entry has no channel list, and sends [] for a silent one', () => {
+      expect(JSON.parse(offlineClips([item({}), item({ audio: false, audioChannels: [] }), item({ audioChannels: [1, 3] }), item({ enabled: false })]))).toEqual([
+        { in: '10', out: '20', speed: 1 }, { in: '10', out: '20', speed: 1, audio_tracks: [] }, { in: '10', out: '20', speed: 1, audio_tracks: [1, 3] },
+      ]);
+    });
+  });
+
+  describe('a missed end of stream', () => {
+    it('fails the job after the playing time plus the grace, and takes the flow down', async () => {
+      mock = new MockStrom({ mediaPlayerProperties: CLIPS });
+      const url = await mock.listen();
+      const listeners = new Set<(e: StromEvent) => void>();
+      const events = { subscribe: (l: (e: StromEvent) => void) => { listeners.add(l); return () => listeners.delete(l); } };
+      const exports = new PlaylistExports(new StromClient({ url, key: undefined }), { events, graceMs: 60 });
+      const items: RunnerItem[] = [{ entryId: 'e', enabled: true, clipId: 'c', name: 'n', source: 'tams+https://gw.test/flows/cam-1', inT: sec(T0), outT: (BigInt(sec(T0)) + 40_000_000n).toString(), speed: 1, audio: true }];
+      const job = exports.start({ playlistId: 'p', name: 'Short', items, tams: { authMode: 'static', isOsc: false } });
+      expect(job.totalMs).toBe(40);
+      await until(async () => exports.get(job.jobId)!.state === 'failed');
+      expect(exports.get(job.jobId)).toMatchObject({ state: 'failed', error: 'The export did not finish in time.' });
+      expect(mock.requests).toContain('DELETE /api/flows/flow-1');
+      expect(listeners.size).toBe(0);
     });
   });
 });

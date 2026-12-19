@@ -42,7 +42,7 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
   const { strom } = opts.services;
   const error = z.object({ error: z.string() });
   const exports = strom
-    ? new PlaylistExports(strom, { encoderPreference: opts.services.encoderPreference, oscAccessToken: opts.services.oscAccessToken, ...(opts.services.startTiming ? { timing: opts.services.startTiming } : {}), debug: (m) => app.log.debug(m), warn: (m) => app.log.warn(m) })
+    ? new PlaylistExports(strom, { ...(opts.services.stromEvents ? { events: opts.services.stromEvents } : {}), encoderPreference: opts.services.encoderPreference, oscAccessToken: opts.services.oscAccessToken, ...(opts.services.startTiming ? { timing: opts.services.startTiming } : {}), debug: (m) => app.log.debug(m), warn: (m) => app.log.warn(m) })
     : undefined;
   // A restart leaves nothing behind (ADR-0023). Not awaited: a failure must not block the start (the cleanup never throws).
   void exports?.cleanAll();

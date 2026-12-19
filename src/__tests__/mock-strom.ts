@@ -62,6 +62,10 @@ export interface MockOptions {
   prepareEarly?: boolean;
   /** The `exposed_properties` its `builtin.strip_switcher` definition lists; the current ones when absent. Give an older list to play an old Strom. */
   switcherProperties?: string[];
+  /** The `exposed_properties` its `builtin.media_player` definition lists (#182). Absent: it answers 404, as a Strom from before the offline clip list does. */
+  mediaPlayerProperties?: string[];
+  /** Answer `GET /api/blocks/builtin.media_player` with this status and an error body instead (a 500, to test a definition that cannot be read). */
+  mediaPlayerStatus?: number;
   /** Answer the start of a flow with a 500 and Strom's `{ error, details }` body (a body of any other shape is sent as is). */
   failStart?: { error?: string; details?: string } | string;
   /** Act like a Strom without channel selection: an `audio` command with any field besides `cmd` and `on` is refused with a 400 `invalid`, as Strom's replay commands reject unknown fields. */
@@ -76,6 +80,9 @@ export const OLD_SWITCHER_PROPERTIES = ['num_inputs', 'strip_inputs', 'columns',
 
 /** What Strom's `GET /api/blocks/builtin.strip_switcher` answers: `{ block: { id, exposed_properties: [{ name }] } }`. */
 export const switcherDefinition = (names: string[] = CURRENT_SWITCHER_PROPERTIES) => ({ block: { id: 'builtin.strip_switcher', name: 'Strip Switcher', exposed_properties: names.map((name) => ({ name, label: name })) } });
+
+/** What Strom's `GET /api/blocks/builtin.media_player` answers; `clips` is there once Strom renders a clip list offline. */
+export const mediaPlayerDefinition = (names: string[]) => ({ block: { id: 'builtin.media_player', name: 'Media Player', exposed_properties: names.map((name) => ({ name, label: name })) } });
 
 export class MockStrom {
   readonly commands: Record<string, unknown>[] = [];
@@ -130,6 +137,8 @@ export class MockStrom {
   private readonly failSource: string | undefined;
   private readonly prepareEarly: boolean;
   private readonly switcherProperties: string[];
+  private readonly mediaPlayerProperties: string[] | undefined;
+  private readonly mediaPlayerStatus: number | undefined;
   /** The end of the recording, which every group reports as `range.live_edge`. */
   liveEdge = '1800000100000000000';
   private readonly groups = new Map<string, Group>();
@@ -187,6 +196,8 @@ export class MockStrom {
     this.failSource = opts.failSource;
     this.prepareEarly = opts.prepareEarly === true;
     this.switcherProperties = opts.switcherProperties ?? CURRENT_SWITCHER_PROPERTIES;
+    this.mediaPlayerProperties = opts.mediaPlayerProperties;
+    this.mediaPlayerStatus = opts.mediaPlayerStatus;
   }
 
   addGroup(flowId: string, name: string): void {
@@ -245,6 +256,11 @@ export class MockStrom {
     for (const s of this.eventSockets) s.send(JSON.stringify(event));
   }
 
+  /** Strom's end of stream for a flow: `PipelineEos`, which an offline export waits for. */
+  sendPipelineEos(flowId: string): void {
+    this.sendEvent({ type: 'PipelineEos', data: { flow_id: flowId } });
+  }
+
   /** Drop every `/api/ws` socket, as a Strom restart does. */
   dropEventSockets(): void {
     for (const s of this.eventSockets) s.terminate();
@@ -282,6 +298,10 @@ export class MockStrom {
       res.end(JSON.stringify(body));
     };
     if (path === '/api/replay') return send(200, { api_version: 2, features: this.features, groups: [...this.groups.values()].map((g) => ({ flow_id: g.flowId, group: g.name })) });
+    if (path === '/api/blocks/builtin.media_player') {
+      if (this.mediaPlayerStatus !== undefined) return send(this.mediaPlayerStatus, { error: 'mock failure' });
+      return this.mediaPlayerProperties ? send(200, mediaPlayerDefinition(this.mediaPlayerProperties)) : send(404, { error: 'Block not found' });
+    }
     if (path === '/api/blocks/builtin.strip_switcher') return send(200, switcherDefinition(this.switcherProperties));
     if (path === '/api/flows' && req.method !== 'POST') {
       const flows = new Map<string, { id: string; gst_state: string; blocks: unknown[] }>();

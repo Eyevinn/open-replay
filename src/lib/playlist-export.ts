@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { PlaylistRunner, type EndAction, type RunnerItem } from './playlist-runner.js';
+import { exportRefusalMessage, findGapNs, findRangeRefusal, utcClock } from './range-check.js';
 import { StromReplayLink } from './replay-link.js';
 import type { EncoderPreference } from './replay-flow.js';
 import { S3_PART_SIZE, describeS3Failure, putObjectMultipart, type S3Target } from './s3.js';
+import type { TamsClient } from './tams.js';
 import { StromClient, mediaPlayerHasClips } from './strom.js';
 import type { StromEvents } from './strom-events.js';
 import { START_TIMING, waitPlaying, type Timing } from './take.js';
@@ -111,6 +113,8 @@ export interface ExportRequest {
   items: RunnerItem[];
   endAction?: EndAction;
   tams: { authMode: 'osc' | 'static'; isOsc: boolean };
+  /** The store the entries are read from. With it the job checks each entry's range before it builds the flow and, when Strom fails, looks for a gap in the recording. */
+  store?: Pick<TamsClient, 'get'>;
 }
 
 interface Internal {
@@ -159,9 +163,15 @@ export interface ExportsOptions {
   storage?: StorageResolver;
   /** The size of one upload part in bytes (default 16 MiB; tests make it small). */
   partSize?: number;
+  /** The longest wait for a clip that ends just past what the store holds, and how often it is read again, in ms (as playback: 10 s and 500 ms). */
+  liveEdgeWaitMs?: number;
+  liveEdgePollMs?: number;
 }
 
 const requestMs = 10_000;
+
+/** One frame of the export's output (the flow renders at 25/1): a hole in the recording longer than this is a gap. */
+const OUTPUT_FRAME_NS = 40_000_000n;
 
 /** Strom's end-of-stream event for a flow, as `{ type: 'PipelineEos', data: { flow_id } }`. */
 const isFlowEvent = (ev: { type: string; data?: Record<string, unknown> }, type: string, flowId: string | undefined) => ev.type === type && flowId !== undefined && ev.data?.['flow_id'] === flowId;
@@ -326,11 +336,44 @@ export class PlaylistExports {
     const { strom } = this;
     await this.cleanAll();
     if (e.cancelled) return;
+    await this.checkRanges(e, req, enabled);
+    if (e.cancelled) return;
     // A Strom that renders a clip list offline: one offline player for the whole list, whatever its cameras (#224). Otherwise the real-time export below.
     // An unreadable definition throws here, which fails the job.
     const offline = this.opts.events !== undefined && await mediaPlayerHasClips(strom, requestMs);
     if (e.cancelled) return;
     return this.build(e, req, enabled, offline);
+  }
+
+  /**
+   * ADR-0023 decision 2: the file means what playback means, so an entry whose media the store no longer holds is refused for the same
+   * reason (the range check playback runs), before any flow is built. Throws the reason, which fails the job.
+   */
+  private async checkRanges(e: Internal, req: ExportRequest, enabled: RunnerItem[]): Promise<void> {
+    if (!req.store) return;
+    const playable = enabled.flatMap((i) => (i.streamId ? [{ name: i.name, streamId: i.streamId, inT: i.inT, outT: i.outT }] : []));
+    const refused = await findRangeRefusal(req.store as TamsClient, playable, { liveEdgeWaitMs: this.opts.liveEdgeWaitMs ?? 10_000, liveEdgePollMs: this.opts.liveEdgePollMs ?? 500 });
+    if (refused) throw new Error(exportRefusalMessage(refused));
+  }
+
+  /**
+   * Strom says only that "a general stream error" happened (the reason is in a debug field it does not send). The recording is read for the
+   * cause instead: the first hole of more than one output frame in an entry's segments gives the clip's name and the UTC time the media is
+   * missing from. `undefined` when none is found or the store cannot be read; the caller then keeps Strom's text.
+   */
+  private async gapReason(e: Internal): Promise<string | undefined> {
+    const store = e.req.store;
+    if (!store) return undefined;
+    try {
+      for (const it of e.enabled) {
+        if (!it.streamId) continue;
+        const at = await findGapNs(store, it.streamId, it.inT, it.outT, OUTPUT_FRAME_NS);
+        if (at !== null) return `Clip "${it.name}": media missing at ${utcClock(at)}, the recording has a gap.`;
+      }
+    } catch {
+      // The diagnosis is best effort: Strom's text stands.
+    }
+    return undefined;
   }
 
   /** Build and start the export flow, offline or real time. An offline refusal that an older Strom gives (the clip `source`) falls back to real time. */
@@ -375,7 +418,7 @@ export class PlaylistExports {
     e.playingSince = Date.now();
     if (e.job.state === 'starting') e.job.state = 'running';
     // A run that never ends (Strom stalls) must not hold the one export slot for ever.
-    e.guard = setTimeout(() => this.fail(e, new Error('The export did not finish in time.')), e.job.totalMs + (this.opts.graceMs ?? 60_000));
+    e.guard = setTimeout(() => void this.failWithCause(e, new Error('The export did not finish in time.')), e.job.totalMs + (this.opts.graceMs ?? 60_000));
   }
 
   /**
@@ -407,7 +450,7 @@ export class PlaylistExports {
     e.playingSince = Date.now();
     if (e.job.state === 'starting') e.job.state = 'running';
     // A missed end of stream (the event lost, Strom stalled) must not hold the one export slot for ever.
-    e.guard = setTimeout(() => this.fail(e, new Error('The export did not finish in time.')), e.job.totalMs + (this.opts.graceMs ?? 60_000));
+    e.guard = setTimeout(() => void this.failWithCause(e, new Error('The export did not finish in time.')), e.job.totalMs + (this.opts.graceMs ?? 60_000));
   }
 
   private onEvent(e: Internal, ev: { type: string; data?: Record<string, unknown> }): void {
@@ -420,7 +463,7 @@ export class PlaylistExports {
         void this.fallBack(e).catch((err: unknown) => this.fail(e, err));
         return;
       }
-      this.fail(e, new Error(`Strom reported an error while rendering the export: ${String(ev.data?.['error'] ?? 'unknown error')}`));
+      void this.failWithCause(e, new Error(`Strom reported an error while rendering the export: ${String(ev.data?.['error'] ?? 'unknown error')}`));
     }
   }
 
@@ -570,6 +613,16 @@ export class PlaylistExports {
     } catch (err) {
       this.warn(`Export cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  /** Fails the job with the cause found in the recording when there is one, else with `err` (Strom's own text). */
+  private async failWithCause(e: Internal, err: Error): Promise<void> {
+    if (e.cancelled || e.failing || e.job.state === 'failed' || e.job.state === 'finished') return;
+    // Stop the second event and the guard from failing it again while the store is read.
+    clearTimeout(e.guard);
+    e.unsubscribe?.();
+    const reason = await this.gapReason(e);
+    this.fail(e, reason ? new Error(reason) : err);
   }
 
   /**

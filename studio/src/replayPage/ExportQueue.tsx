@@ -28,9 +28,9 @@ function Row({ job, downloaded }: { job: ExportJob; downloaded: boolean }) {
             {job.connectionName ?? 'Storage'} · {job.bucket}/{job.key}
           </span>
         )}
-        {failed && bucketRow && (
+        {failed && (
           <span className="exerr" role="alert">
-            {job.error ?? 'The upload failed.'}
+            {job.error ?? (bucketRow ? 'The upload failed.' : 'The export failed.')}
           </span>
         )}
         {running && job.progress > 0 && (

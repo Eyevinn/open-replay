@@ -12,7 +12,8 @@ import { loadPlaylistItems } from '../lib/playlist-items.js';
 import { readQueueFeatures, StromReplayLink } from '../lib/replay-link.js';
 import { baseGroupOf, clipGroupOf, type ClipPlayer, type Side } from '../lib/replay-flow.js';
 import { resolveRoles, type Resolved } from '../lib/roles.js';
-import { streamChannels, streamExtentNs, streamLabel } from '../lib/streams.js';
+import { findRangeRefusal, playRefusalMessage } from '../lib/range-check.js';
+import { streamChannels } from '../lib/streams.js';
 import type { StromClient } from '../lib/strom.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { TamsClient } from '../lib/tams.js';
@@ -131,57 +132,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
    * clip outside the range (in point before the start, out point further past the end, no stream) is refused at once.
    */
   const refusalFor = async (client: TamsClient, playable: { name: string; streamId: string; inT: string; outT: string }[]): Promise<string | null> => {
-    type Extent = { start: bigint; end: bigint } | null | 'unknown';
-    const readExtents = async (ids: string[]) =>
-      new Map<string, Extent>(await Promise.all(ids.map(async (id) => [id, await streamExtentNs(client, id).catch(() => 'unknown' as const)] as const)));
-    const ids = [...new Set(playable.map((p) => p.streamId))];
-    const waitNs = BigInt(liveEdgeWaitMs) * 1_000_000n;
-    /** `ok`, `wait` (out point just past the end) or `refuse`, for one item against the extents read. */
-    const verdict = (p: (typeof playable)[number], ext: Extent | undefined): 'ok' | 'wait' | 'refuse' => {
-      if (ext === 'unknown' || ext === undefined) return 'ok';
-      if (ext === null || BigInt(p.inT) < ext.start) return 'refuse';
-      const outT = BigInt(p.outT);
-      if (outT <= ext.end) return 'ok';
-      return outT - ext.end <= waitNs ? 'wait' : 'refuse';
-    };
-    const message = async (p: (typeof playable)[number], ext: Extent | undefined): Promise<string> => {
-      const l = await streamLabel(client, p.streamId);
-      const label = l ? `"${l}" (${p.streamId})` : p.streamId;
-      if (ext === null) return `Clip "${p.name}" cannot play: its source ${label} no longer exists or has no footage.`;
-      const { start, end } = ext as { start: bigint; end: bigint };
-      const iso = (ns: bigint) => new Date(Number(ns / 1_000_000n)).toISOString();
-      return `Clip "${p.name}" cannot play: its range is outside what source ${label} holds (${iso(start)} to ${iso(end)}).`;
-    };
-    /** The first item that is not fine against `extents` and, if `atOnly`, is refused outright. */
-    const firstBad = (extents: Map<string, Extent>, only?: 'refuse') => {
-      for (const p of playable) {
-        const v = verdict(p, extents.get(p.streamId));
-        if (v === 'refuse' || (v === 'wait' && !only)) return p;
-      }
-      return null;
-    };
-
-    let extents = await readExtents(ids);
-    const hard = firstBad(extents, 'refuse');
-    if (hard) return message(hard, extents.get(hard.streamId));
-    if (!firstBad(extents)) return null;
-
-    // Something is just past the end: wait for the store to catch up.
-    const deadline = Date.now() + liveEdgeWaitMs;
-    while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, Math.min(liveEdgePollMs, Math.max(0, deadline - Date.now()))));
-      const waiting = ids.filter((id) => playable.some((p) => p.streamId === id && verdict(p, extents.get(id)) === 'wait'));
-      const fresh = await readExtents(waiting);
-      extents = new Map([...extents, ...fresh]);
-      const refused = firstBad(extents, 'refuse');
-      if (refused) return message(refused, extents.get(refused.streamId));
-      if (!firstBad(extents)) return null;
-    }
-    // Timed out: read once more so the message shows the range as it is now.
-    const waiting = ids.filter((id) => playable.some((p) => p.streamId === id && verdict(p, extents.get(id)) === 'wait'));
-    extents = new Map([...extents, ...(await readExtents(waiting))]);
-    const bad = firstBad(extents);
-    return bad ? message(bad, extents.get(bad.streamId)) : null;
+    const refused = await findRangeRefusal(client, playable, { liveEdgeWaitMs, liveEdgePollMs });
+    return refused ? playRefusalMessage(client, refused) : null;
   };
 
   /** A cut of group `side`'s player, in the replay's queue (with the Take), on the screen that group is on when it runs. */

@@ -25,12 +25,17 @@ import { replayStateRoutes } from './routes/replay-state.js';
 import { ReplayHub, type HubTiming } from './lib/replay-hub.js';
 import { metricsRoutes, usageRoutes } from './routes/usage.js';
 import { streamRoutes } from './routes/streams.js';
+import { storageConnectionRoutes } from './routes/storage-connections.js';
+import { StorageConnections } from './lib/storage-connections.js';
 import { tamsConnectionRoutes } from './routes/tams-connections.js';
 import { Thumbnails, defaultThumbTiming } from './lib/thumbnails.js';
 import { Connections } from './lib/tams-connections.js';
 import type { Services } from './services.js';
 import httpProxy from '@fastify/http-proxy';
 import fastifyStatic from '@fastify/static';
+
+/** Log fields that hold a secret, by name at any depth up to three levels, and under `req.body`. */
+export const REDACTED_PATHS = ['secretKey', '*.secretKey', '*.*.secretKey', 'req.body.secretKey', 'body.secretKey'];
 
 function keyMatches(given: string | undefined, expected: string): boolean {
   if (!given) return false;
@@ -53,8 +58,9 @@ function keyHook(expected: string): onRequestAsyncHookHandler {
   };
 }
 
-export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' | 'logLevel'> & Partial<Pick<Config, 'gpuPool' | 'gpuClass'>> & { studioDir?: string; liveEdgeWaitMs?: number; liveEdgePollMs?: number; hubTiming?: Partial<HubTiming> }, db: Db, services: Services = {}): Promise<FastifyInstance> {
-  const app = Fastify({ logger: { level: config.logLevel } });
+export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' | 'logLevel'> & Partial<Pick<Config, 'gpuPool' | 'gpuClass' | 'storageConnectionKey' | 'trustedStorageHosts'>> & { studioDir?: string; logStream?: { write(msg: string): void }; liveEdgeWaitMs?: number; liveEdgePollMs?: number; hubTiming?: Partial<HubTiming> }, db: Db, services: Services = {}): Promise<FastifyInstance> {
+  // A stored credential is sent to the API in a request body. Nothing logs a body, but if one is ever logged the secret is not in it.
+  const app = Fastify({ logger: { level: config.logLevel, redact: REDACTED_PATHS, ...(config.logStream ? { stream: config.logStream } : {}) } });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 
@@ -99,6 +105,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     app.addHook('onClose', async () => thumbnails.stop());
     await v1.register(libraryRoutes, { db, runs, connections, thumbnails });
     await v1.register(tamsConnectionRoutes, { connections });
+    await v1.register(storageConnectionRoutes, { storage: new StorageConnections(db, config.storageConnectionKey, config.trustedStorageHosts ?? []) });
     await v1.register(streamRoutes, { services, connections });
     // The shared state of each running replay, pushed over one WebSocket per replay set (ADR-0025).
     const hub = new ReplayHub({ services, db, log: (m) => app.log.warn(m) }, config.hubTiming);

@@ -9,6 +9,11 @@ const deleteMark = vi.fn((id: string) => {
   stored = stored.filter((m) => m.id !== id)
   listeners.forEach((l) => l())
 })
+const deleteMarks = vi.fn(async (ids: string[]) => {
+  stored = stored.filter((m) => !ids.includes(m.id))
+  listeners.forEach((l) => l())
+  return [] as string[]
+})
 const renameMark = vi.fn(async (id: string, name: string) => {
   stored = stored.map((m) => {
     if (m.id !== id) return m
@@ -18,7 +23,11 @@ const renameMark = vi.fn(async (id: string, name: string) => {
   listeners.forEach((l) => l())
 })
 vi.mock('../state/store', () => ({
-  actions: { deleteMark: (id: string) => deleteMark(id), renameMark: (id: string, n: string) => renameMark(id, n), addMark: vi.fn(), renameClip: vi.fn(), deleteClip: vi.fn(), updateClip: vi.fn(), saveClip: vi.fn() },
+  actions: { deleteMarks: (ids: string[]) => deleteMarks(ids), deleteMark: (id: string) => deleteMark(id), renameMark: (id: string, n: string) => renameMark(id, n), addMark: (m: Omit<Mark, 'id'>) => {
+      stored = [...stored, { ...m, id: `n${stored.length}` }]
+      listeners.forEach((l) => l())
+      return `n${stored.length}`
+    }, renameClip: vi.fn(), deleteClip: vi.fn(), updateClip: vi.fn(), saveClip: vi.fn() },
   loadLibrary: vi.fn(),
   useData: () => ({
     clips: [],
@@ -66,6 +75,7 @@ beforeEach(() => {
   localStorage.clear()
   resetOverlays()
   deleteMark.mockClear()
+  deleteMarks.mockClear()
   renameMark.mockClear()
 })
 afterEach(cleanup)
@@ -76,8 +86,9 @@ describe('the Marks tab list', () => {
     setup(true)
     fireEvent.click(screen.getByText('Marks'))
     expect(rows().map((r) => r.textContent)).toEqual(['3◆Mark 310:01:05', '2◆Mark 210:00:20', '1◆Mark 110:00:05'])
-    expect([...document.querySelectorAll('.mhead span')].map((s) => s.textContent)).toEqual(['#', '', 'Mark', 'Time', ''])
+    expect([...document.querySelectorAll('.mhead span')].map((s) => s.textContent)).toEqual(['#', '', 'Mark', 'Time'])
     expect(document.querySelectorAll('.mrow button')).toHaveLength(3)
+    expect([...document.querySelectorAll('.mhead button')].map((b) => b.textContent)).toEqual(['Clear'])
   })
   it('shows the empty text', () => {
     setup(true)
@@ -99,6 +110,23 @@ describe('the Marks tab list', () => {
   it('sorts and formats without surprises', () => {
     expect(newestFirst([{ id: 'a', n: 1, t: '1' }, { id: 'b', n: 2, t: '2' }]).map((m) => m.id)).toEqual(['b', 'a'])
     expect(clockOf(undefined)).toBe('--:--:--')
+  })
+})
+
+describe('Clear in the Marks tab header (#223)', () => {
+  it('sits at the right end of the header; Undo shows after the list is empty and puts the marks back', async () => {
+    stored = [mk('a', 5), mk('b', 20)]
+    setup(true)
+    fireEvent.click(screen.getByText('Marks'))
+    const btn = screen.getByRole('button', { name: 'Clear' })
+    expect(document.querySelector('.mhead')!.lastElementChild).toBe(btn)
+    await act(async () => void fireEvent.click(btn))
+    expect(deleteMarks).toHaveBeenCalledWith(['a', 'b'])
+    expect(screen.getByText('No marks yet. Press M or ◆ to drop one at the playhead.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
+    expect(screen.getByText('2 marks cleared')).toBeTruthy()
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Undo' })))
+    expect(rows()).toHaveLength(2)
   })
 })
 

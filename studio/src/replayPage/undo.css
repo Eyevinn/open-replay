@@ -1,4 +1,4 @@
-/* The Undo bar (ADR-0016), shared by the playlist (a removed entry) and the transport (cleared marks). */
+/* The Undo bar (ADR-0016), shared by the playlist (a removed entry) and the Marks tab (cleared marks). */
 .rp .undobar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;margin-top:8px;padding:6px 8px 6px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--panel2);font-size:14px}
 .rp .undobar span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rp .undobar button{flex:none;color:var(--teal);font-weight:600}

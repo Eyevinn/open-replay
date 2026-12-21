@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mark } from '../model'
 import type { ReplayView } from '../lib/replayV3/types'
 
-// #206: Clear marks in the transport (with Undo, ADR-0016) and Back to live in the screen's colour.
+// #223 (was #206): Clear marks on the Marks tab (with Undo, ADR-0016), the transport's marks group, and Back to live in the screen's colour (#206).
 let stored: Mark[] = []
 let refuse = new Set<string>()
 let nextId = 1
@@ -34,6 +34,7 @@ vi.mock('../state/store', () => ({
 
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { Transport } from './Transport'
+import { MarksTab } from './MarksTab'
 import { useMarks } from './useMarks'
 import { marksFor, type Driven } from './screens'
 import { UNDO_MS } from './useUndo'
@@ -64,7 +65,17 @@ function setup(active: 'pgm' | 'prv', view: ReplayView = behind()) {
   }
   return render(<Host />)
 }
-const clearBtn = () => document.getElementById('mkClear') as HTMLButtonElement
+/** The Marks tab on its own, on the active screen's marks (PGM's are group g1's, PRV's g2's). */
+function Tab({ active }: { active: 'pgm' | 'prv' }) {
+  const view = behind()
+  const { client } = useMemo(() => fakeReplayClient(view), []) // eslint-disable-line react-hooks/exhaustive-deps
+  const pgm = useMarks('g1', client, view)
+  const prv = useMarks('g2', client, view)
+  const d: Driven = { screen: active, client, view, inert: false, speed: 1, setSpeed: () => {} } as Driven
+  return <MarksTab marks={marksFor(d, pgm, prv)!} screen={active} />
+}
+const setupTab = (active: 'pgm' | 'prv') => render(<Tab active={active} />)
+const clearBtn = () => screen.getByRole('button', { name: 'Clear' }) as HTMLButtonElement
 const live$ = () => document.getElementById('liveBtn') as HTMLButtonElement
 const left = (g: string) => stored.filter((m) => m.groupId === g).map((m) => m.t)
 
@@ -79,52 +90,52 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('Clear marks (#206)', () => {
-  it('is the first button of the mark group, titled Clear all marks, and disabled with no marks', () => {
-    setup('pgm')
-    const group = document.querySelector('.mkgrp')!
-    expect(group.firstElementChild).toBe(clearBtn())
-    expect(clearBtn().title).toBe('Clear all marks')
-    expect(clearBtn().nextElementSibling?.id).toBe('mkPrev')
-    expect(clearBtn().disabled).toBe(true)
-  })
-  it('is enabled with marks', () => {
+describe('Clear marks on the Marks tab (#223)', () => {
+  it('is a text button in the header, and there is none in the empty state', () => {
     seed(mk('a', 'g1', 10))
-    setup('pgm')
-    expect(clearBtn().disabled).toBe(false)
+    setupTab('pgm')
+    const btn = clearBtn()
+    expect(btn.textContent).toBe('Clear')
+    expect(btn.parentElement?.className).toBe('mhead')
+    expect(btn.parentElement?.lastElementChild).toBe(btn)
+    expect(btn.disabled).toBe(false)
+    cleanup()
+    seed()
+    setupTab('pgm')
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
   })
-  it('follows the list Clear acts on: PRV with marks while PGM has none enables it in PRV; the reverse disables it', () => {
+  it('follows the list it acts on: PRV with marks while PGM has none shows it in PRV only; the reverse likewise', () => {
     seed(mk('c', 'g2', 30))
-    setup('prv')
-    expect(clearBtn().disabled).toBe(false)
+    setupTab('prv')
+    expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeNull()
     cleanup()
-    setup('pgm')
-    expect(clearBtn().disabled).toBe(true)
+    setupTab('pgm')
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
     cleanup()
     seed(mk('a', 'g1', 10))
-    setup('prv')
-    expect(clearBtn().disabled).toBe(true)
+    setupTab('prv')
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
     cleanup()
-    setup('pgm')
-    expect(clearBtn().disabled).toBe(false)
+    setupTab('pgm')
+    expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeNull()
   })
   it('in PGM removes PGM\'s marks and leaves PRV\'s', () => {
     seed(mk('a', 'g1', 10), mk('b', 'g1', 20), mk('c', 'g2', 30))
-    setup('pgm')
+    setupTab('pgm')
     fireEvent.click(clearBtn())
     expect(left('g1')).toEqual([])
     expect(left('g2')).toEqual([ns(30)])
   })
   it('in PRV removes PRV\'s marks and leaves PGM\'s', () => {
     seed(mk('a', 'g1', 10), mk('c', 'g2', 30), mk('d', 'g2', 40))
-    setup('prv')
+    setupTab('prv')
     fireEvent.click(clearBtn())
     expect(left('g2')).toEqual([])
     expect(left('g1')).toEqual([ns(10)])
   })
   it('shows the Undo bar, and Undo puts back the same times and names', async () => {
     seed(mk('a', 'g1', 10, 'Goal'), mk('b', 'g1', 20))
-    setup('pgm')
+    setupTab('pgm')
     fireEvent.click(clearBtn())
     expect(screen.getByText('2 marks cleared')).toBeTruthy()
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Undo' })))
@@ -133,12 +144,12 @@ describe('Clear marks (#206)', () => {
       ['g1', ns(10), 10_000, 'Goal'],
       ['g1', ns(20), 20_000, undefined],
     ])
-    expect(clearBtn().disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeNull()
   })
   it('the Undo bar goes after 5 seconds', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     seed(mk('a', 'g1', 10))
-    setup('pgm')
+    setupTab('pgm')
     fireEvent.click(clearBtn())
     expect(screen.getByText('1 mark cleared')).toBeTruthy()
     act(() => void vi.advanceTimersByTime(UNDO_MS - 100))
@@ -148,28 +159,31 @@ describe('Clear marks (#206)', () => {
   })
   it('the bar does not stay when the other screen is made active', () => {
     seed(mk('a', 'g1', 10))
-    const { client } = fakeReplayClient(behind())
-    const view = behind()
-    const Host = ({ active }: { active: 'pgm' | 'prv' }) => {
-      const pgm = useMarks('g1', client, view)
-      const prv = useMarks('g2', client, view)
-      return <Transport client={client} view={view} resumeSpeed={1} setResumeSpeed={() => {}} marks={marksFor({ screen: active, client, view, inert: false, speed: 1, setSpeed: () => {} } as Driven, pgm, prv)} screen={active} />
-    }
-    const r = render(<Host active="pgm" />)
+    const r = render(<Tab active="pgm" />)
     fireEvent.click(clearBtn())
     expect(screen.queryByText('1 mark cleared')).not.toBeNull()
-    r.rerender(<Host active="prv" />)
+    r.rerender(<Tab active="prv" />)
     expect(screen.queryByText('1 mark cleared')).toBeNull()
   })
   it('a delete the API refuses leaves that mark and shows a toast; Undo does not make it twice', async () => {
     seed(mk('a', 'g1', 10), mk('b', 'g1', 20))
     refuse = new Set(['b'])
-    setup('pgm')
+    setupTab('pgm')
     await act(async () => void fireEvent.click(clearBtn()))
     expect(left('g1')).toEqual([ns(20)])
     expect(getOverlayState().toast).toMatchObject({ text: 'Could not clear 1 of 2 marks', show: true })
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Undo' })))
     expect(left('g1').sort()).toEqual([ns(10), ns(20)])
+  })
+})
+
+describe('the transport\'s marks group (#223)', () => {
+  it('has three buttons, previous, drop and next, and no bin', () => {
+    seed(mk('a', 'g1', 10))
+    setup('pgm')
+    const group = document.querySelector('.mkgrp')!
+    expect([...group.querySelectorAll('button')].map((b) => b.id)).toEqual(['mkPrev', 'mkAdd', 'mkNext'])
+    expect(document.getElementById('mkClear')).toBeNull()
   })
 })
 

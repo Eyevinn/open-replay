@@ -1,5 +1,5 @@
 /* The Marks tab (#64). Headings like the compact playlist (#54); rows sized like the playlist's. */
-.rp .a-pl .mhead,.rp .a-pl .mrow{display:grid;align-items:center;grid-template-columns:26px 14px minmax(0,1fr) 72px 30px;column-gap:8px;padding:0 8px}
+.rp .a-pl .mhead,.rp .a-pl .mrow{display:grid;align-items:center;grid-template-columns:26px 14px minmax(0,1fr) 72px 56px;column-gap:8px;padding:0 8px}
 .rp .a-pl .mhead{font:600 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding-bottom:6px;border-bottom:1px solid var(--line);margin-bottom:2px;flex:none}
 .rp .a-pl .mhead .tm,.rp .a-pl .mrow .tm{text-align:right}
 .rp .a-pl .mrow{padding-top:8px;padding-bottom:8px;border-radius:9px;border-bottom:1px solid var(--line);cursor:pointer}
@@ -11,3 +11,6 @@
 .rp .a-pl .mrow .tm{font:500 13px var(--mono);font-variant-numeric:tabular-nums;color:var(--dim)}
 .rp .a-pl .mrow .more{background:none;border:none;color:var(--dim);width:30px;height:28px;border-radius:6px;padding:4px 6px}
 .rp .a-pl .mrow .more:hover{background:#ffffff14;color:var(--red)}
+
+.rp .a-pl .mhead .mclear{justify-self:end;font:600 12px/1 var(--sans,inherit);letter-spacing:0;text-transform:none;color:var(--teal);padding:4px 6px;border-radius:6px;margin-top:-3px}
+.rp .a-pl .mrow .more{justify-self:end}

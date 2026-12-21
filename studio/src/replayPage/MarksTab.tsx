@@ -1,10 +1,11 @@
 // The Marks tab (#64, a trial): the group's marks, newest first. Self-contained so it can be taken out: this file,
 // marksTab.css, the `marks` tab in SidePanel (ClipsTab.tsx) and the Marks switch (panelsLogic.ts, PanelStrip.tsx).
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { RpIcon } from './overlays'
 import { markLabel, type NumberedMark } from './marksLogic'
 import { MarkName } from './MarkName'
 import type { MarksCtl } from './useMarks'
+import { UndoBar, useUndoOffer } from './useUndo'
 import './marksTab.css'
 
 /** HH:MM:SS (UTC, like the timecode on the video) of an epoch-ms time; `--:--:--` when unknown. */
@@ -18,11 +19,29 @@ export function clockOf(at: number | undefined): string {
 /** Newest first: the highest number first. A copy. */
 export const newestFirst = (marks: readonly NumberedMark[]): NumberedMark[] => [...marks].sort((a, b) => b.n - a.n)
 
-/** `marks` is the active screen's, the same object `[` and `]` use. A row reads the mark's name, else `Mark <n>`; double-click the name to rename it. */
-export function MarksTab({ marks }: { marks: Pick<MarksCtl, 'marks' | 'goto' | 'remove'> }) {
+/**
+ * `marks` is the active screen's, the same object `[` and `]` use; `screen` says which one. A row reads the mark's name, else `Mark <n>`; double-click the name to rename it.
+ * Clear (#223, was #206 in the transport) takes the screen's marks at once and a bar offers Undo for 5 s (ADR-0016); the offer stays with that screen.
+ */
+export function MarksTab({ marks, screen }: { marks: Pick<MarksCtl, 'marks' | 'goto' | 'remove' | 'clear'>; screen?: 'pgm' | 'prv' }) {
   const [editing, setEditing] = useState<string | null>(null)
   const rows = useMemo(() => newestFirst(marks.marks), [marks.marks])
-  if (rows.length === 0) return <div className="empty">No marks yet. Press M or ◆ to drop one at the playhead.</div>
+  const [cleared, setCleared] = useUndoOffer<{ screen?: 'pgm' | 'prv'; count: number; undo: () => void }>()
+  useEffect(() => setCleared((c) => (c && c.screen !== screen ? null : c)), [screen, setCleared])
+  const clearMarks = () => {
+    const count = marks.marks.length
+    const undo = marks.clear()
+    if (undo) setCleared({ screen, count, undo })
+  }
+  // Outside the empty-state return: after Clear the list is empty and the bar has to stay.
+  const bar = cleared && <UndoBar text={`${cleared.count === 1 ? '1 mark' : `${cleared.count} marks`} cleared`} onUndo={() => (cleared.undo(), setCleared(null))} />
+  if (rows.length === 0)
+    return (
+      <>
+        <div className="empty">No marks yet. Press M or ◆ to drop one at the playhead.</div>
+        {bar}
+      </>
+    )
   return (
     <>
       <div className="mhead">
@@ -30,7 +49,9 @@ export function MarksTab({ marks }: { marks: Pick<MarksCtl, 'marks' | 'goto' | '
         <span />
         <span>Mark</span>
         <span className="tm">Time</span>
-        <span />
+        <button type="button" className="mclear" title="Clear all marks" onClick={clearMarks}>
+          Clear
+        </button>
       </div>
       <div className="list mlist">
         {rows.map((m) => (
@@ -55,6 +76,7 @@ export function MarksTab({ marks }: { marks: Pick<MarksCtl, 'marks' | 'goto' | '
           </div>
         ))}
       </div>
+      {bar}
     </>
   )
 }

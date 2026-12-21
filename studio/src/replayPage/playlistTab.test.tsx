@@ -3,6 +3,7 @@
 // (`../lib/api`), so what is asserted on the wire is what the page would send. Nothing here plays a playlist: that is part B.
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { resetDestinations } from './exportDestination'
 import { exportPoll, resetExports } from './playlistExport'
 import { act, cleanup, createEvent, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,6 +24,8 @@ const srv = vi.hoisted(() => ({
   exportPolls: 0,
   /** What GET /streams answers: the cameras' channels (ADR-0022). */
   streams: [] as Doc[],
+  /** What GET /storage-connections lists (#232). */
+  buckets: [] as Doc[],
 }))
 
 vi.mock('../lib/api', () => {
@@ -81,6 +84,7 @@ vi.mock('../lib/api', () => {
       return { jobId: `j${srv.exportPolls}`, playlistId: decodeURIComponent(exp[1]!), name: 'Highlights', clips: 3, state: path.endsWith('/export') && srv.exportPolls > 1 ? 'waiting' : 'starting', progress: 0, totalMs: 10000 }
     }
     if (path === '/exports') return []
+    if (path === '/storage-connections') return { connections: srv.buckets }
     const copy = /^\/playlists\/(.+)\/copy$/.exec(path)
     if (copy) {
       if (srv.fail) throw new ApiError(srv.fail, 500)
@@ -561,6 +565,8 @@ beforeEach(() => {
   srv.transport409 = false
   srv.gets = 0
   srv.exportRefuse = null
+  srv.buckets = []
+  resetDestinations()
   srv.streams = []
   downloads.length = 0
   exportPoll.ms = 1000
@@ -1704,6 +1710,25 @@ describe('footer', () => {
     expect(btn().disabled).toBe(false)
     expect(downloads).toEqual([])
     click.mockRestore()
+  })
+  it('Export goes to local disk with no body while there is no storage connection, and the destination choice is not shown (#232)', async () => {
+    await setup()
+    await loaded()
+    expect(screen.queryByLabelText('Export destination')).toBeNull()
+    fireEvent.click(screen.getByText('Export'))
+    await vi.waitFor(() => expect(srv.calls.filter((c) => c.path.endsWith('/export'))).toHaveLength(1))
+    expect(srv.calls.find((c) => c.path.endsWith('/export'))!.json).toBeUndefined()
+  })
+  it('Export sends the chosen storage connection as the destination (#232)', async () => {
+    srv.buckets = [{ id: 'storageconn-1', name: 'Archive MinIO', bucket: 'replays', prefix: '' }]
+    await setup()
+    await loaded()
+    const pick = await screen.findByLabelText('Export destination')
+    expect((pick as HTMLSelectElement).value).toBe('local')
+    fireEvent.change(pick, { target: { value: 'storageconn-1' } })
+    fireEvent.click(screen.getByText('Export'))
+    await vi.waitFor(() => expect(srv.calls.filter((c) => c.path.endsWith('/export'))).toHaveLength(1))
+    expect(srv.calls.find((c) => c.path.endsWith('/export'))!.json).toEqual({ destination: 'storageconn-1' })
   })
   it('Export says why when the API refuses it', async () => {
     srv.exportRefuse = 'The playlist plays for 12 min 0 s, which is more than an export takes (10 min 0 s).'

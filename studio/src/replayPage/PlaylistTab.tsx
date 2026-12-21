@@ -10,6 +10,8 @@ import { RpIcon, ask, modal, toast } from './overlays'
 import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, segmentFills, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
 import { END_OPTIONS } from './outputLogic'
+import { DestinationPick } from './DestinationPick'
+import { chosenDestination } from './exportDestination'
 import { startPlaylistExport } from './playlistExport'
 import { TimesFooter } from './TimesFooter'
 import { RowName } from './RowName'
@@ -144,7 +146,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     if (!items.length) return
     ask({ title: 'Clear the playlist?', text: 'The clips stay under Clips.', ok: 'Clear', danger: true }, () => ctl.clear())
   }
-  const exportPlaylist = () => open && startPlaylistExport(open.id)
+  const exportPlaylist = () => open && startPlaylistExport(open.id, chosenDestination())
   // The keys of the buttons below; they work while this tab is open. Export only where its button is enabled.
   useShortcuts({
     cuePlaylist: cue,
@@ -334,6 +336,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
         <button type="button" id="exportPl" disabled={!open || items.length === 0} title={keyTitle('Add an MP4 of the playlist to the export list in the Output panel: enabled entries, each at its speed and audio. Takes as long as the playlist plays.', 'exportPlaylist')} onClick={exportPlaylist}>
           <RpIcon name="save" /> Export
         </button>
+        <DestinationPick />
         <span className="sp" />
         <button type="button" id="cuePl" className={cued ? 'on' : ''} title={keyTitle("Park the output on the Next clip's first frame, ready to roll", 'cuePlaylist')} onClick={cue}>
           <RpIcon name="cue" size={14} /> {cued ? 'Cued' : 'Cue'}

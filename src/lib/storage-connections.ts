@@ -72,6 +72,13 @@ export function normalisePrefix(raw: string): string | null {
   return parts.length ? `${parts.join('/')}/` : '';
 }
 
+/** A connection ready to write to: the target with its secret key decrypted, and the folder for object keys. Held only for the length of a write. */
+export interface ResolvedStorage {
+  name: string;
+  target: S3Target;
+  prefix: string;
+}
+
 export class StorageConnections {
   private readonly docs: DocumentScope<StorageDoc>;
   private crypto: Promise<CredentialCrypto> | undefined;
@@ -178,6 +185,22 @@ export class StorageConnections {
     if (!d) return { error: 'not found', status: 404 };
     await this.docs.destroy(d._id, d._rev!);
     return { ok: true };
+  }
+
+  /** The connection as a write target (#232), or the reason it cannot be used. The endpoint guard runs again, as for Test. */
+  async resolve(id: string): Promise<ResolvedStorage | { error: string }> {
+    const d = await this.load(id);
+    if (!d) return { error: 'The storage connection no longer exists.' };
+    const checked = checkEndpoint(d.endpoint, d.useSsl, this.trustedHosts);
+    if ('error' in checked) return { error: checked.error };
+    let secretKey: string | null;
+    try {
+      secretKey = (await this.cipher()).decrypt(d.secretKeyEnc);
+    } catch {
+      return { error: NO_KEY };
+    }
+    if (secretKey === null) return { error: WRONG_KEY };
+    return { name: d.name, prefix: d.prefix, target: { endpoint: checked.endpoint, useSsl: checked.useSsl, region: d.region, accessKey: d.accessKey, secretKey, bucket: d.bucket } };
   }
 
   /** Writes a small object under the prefix and deletes it, which shows that the endpoint answers and that the key may write. */

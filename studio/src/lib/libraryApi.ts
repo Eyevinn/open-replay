@@ -74,11 +74,21 @@ export interface ExportJob {
   /** How many enabled entries it plays (1 for a clip). */
   clips: number
   /** `waiting` is queued behind the running job; `starting` and `running` are the one job being made. */
-  state: 'waiting' | 'starting' | 'running' | 'finished' | 'failed'
+  state: 'waiting' | 'starting' | 'running' | 'uploading' | 'finished' | 'failed'
   progress: number
   totalMs: number
   error?: string
+  /** `local` (the browser downloads the file) or the id of the storage connection it is uploaded to (#232). Absent in a reply from an older API: local. */
+  destination?: string
+  /** An export to a bucket: the connection's name, the bucket and the object key. */
+  connectionName?: string
+  bucket?: string
+  key?: string
+  /** A failed upload whose file the API still holds: Retry uploads it again without rendering again. */
+  retryable?: boolean
 }
+/** A storage connection as the API lists it (no secret key). */
+export interface StorageConnection { id: string; name: string; bucket: string; prefix: string }
 export interface TagDoc { name: string; count: number }
 export interface ClipTags { id: string; rev?: string; tags: string[] }
 const tagsPath = (groupId: string) => `/groups/${encodeURIComponent(groupId)}/tags`
@@ -122,9 +132,16 @@ export const libraryApi = {
   },
 
   /** Start exporting the playlist as an MP4 (a job on the API: it plays the playlist in a Strom flow of its own, in real time). It waits its turn when another export runs; refused with a message when it is over 10 minutes or the list is full (20). */
-  startExport: (playlistId: string) => api<ExportJob>(`/playlists/${encodeURIComponent(playlistId)}/export`, { method: 'POST' }),
+  startExport: (playlistId: string, destination?: string) => api<ExportJob>(`/playlists/${encodeURIComponent(playlistId)}/export`, { method: 'POST', ...(destination ? { json: { destination } } : {}) }),
   /** Add the clip to the export queue as an MP4 (#183): its camera, In and Out, saved speed and channels. Same refusals as a playlist's, and 404 for a clip that is gone. */
-  startClipExport: (clipId: string) => api<ExportJob>(`/clips/${encodeURIComponent(clipId)}/export`, { method: 'POST' }),
+  startClipExport: (clipId: string, destination?: string) => api<ExportJob>(`/clips/${encodeURIComponent(clipId)}/export`, { method: 'POST', ...(destination ? { json: { destination } } : {}) }),
+  /** Upload a failed export's file again, without rendering again (#232). */
+  retryExportUpload: (jobId: string) => api<ExportJob>(`/exports/${encodeURIComponent(jobId)}/retry`, { method: 'POST' }),
+  /** The buckets an export can go to (Settings, storage connections). */
+  async storageConnections(): Promise<StorageConnection[]> {
+    const r = await api<{ connections?: StorageConnection[] }>('/storage-connections')
+    return Array.isArray(r?.connections) ? r.connections : []
+  },
   /** Every export the API tracks, oldest first (waiting, running, finished and failed): the queue after a reload. */
   listExports: () => api<ExportJob[]>('/exports'),
   /** Cancel a waiting or running export, or drop a finished or failed one (its file is deleted). */

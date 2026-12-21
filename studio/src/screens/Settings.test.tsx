@@ -9,6 +9,18 @@ const h = vi.hoisted(() => ({
   updateSettings: vi.fn(),
   settings: { markTags: ['Goal'] } as { markTags: string[]; liveMarginMs?: number; replayLengths?: number[] },
   config: { liveMarginMs: 2000 as number | null },
+  storage: [] as unknown[],
+  createStorage: vi.fn(),
+  updateStorage: vi.fn(),
+  deleteStorage: vi.fn(),
+  testStorage: vi.fn(),
+}))
+vi.mock('../state/storage', () => ({
+  fetchStorageConnections: vi.fn(async () => h.storage),
+  createStorageConnection: h.createStorage,
+  updateStorageConnection: h.updateStorage,
+  deleteStorageConnection: h.deleteStorage,
+  testStorageConnection: h.testStorage,
 }))
 vi.mock('../lib/api', () => ({ api: vi.fn(async () => h.config) }))
 vi.mock('../state/store', () => ({
@@ -29,6 +41,11 @@ beforeEach(() => {
   h.addConnection.mockReset().mockResolvedValue(dev)
   h.testConnection.mockReset().mockResolvedValue({ ok: true, latencyMs: 43 })
   h.removeConnection.mockReset().mockResolvedValue(undefined)
+  h.storage = []
+  h.createStorage.mockReset().mockResolvedValue({})
+  h.updateStorage.mockReset().mockResolvedValue({})
+  h.deleteStorage.mockReset().mockResolvedValue(undefined)
+  h.testStorage.mockReset().mockResolvedValue({ ok: true, latencyMs: 12 })
 })
 afterEach(cleanup)
 
@@ -202,5 +219,84 @@ describe('the replay and clip lengths setting', () => {
     fireEvent.click(save())
     expect(screen.getByRole('alert').textContent).toMatch(/1 to 6/)
     expect(h.updateSettings).not.toHaveBeenCalled()
+  })
+})
+
+describe('the Storage panel', () => {
+  const minio = { id: 'storageconn-1', name: 'Archive MinIO', endpoint: 'minio.example.com:9000', useSsl: true, region: 'eu-north-1', accessKey: 'AKIATEST', secretKeySet: true, bucket: 'replays', prefix: 'clips/', createdAt: 'x' }
+  const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+  it('is next to the TAMS stores and lists a connection without any secret', async () => {
+    h.storage = [minio]
+    render(<SettingsScreen />)
+    expect(screen.getByRole('heading', { name: 'Storage' })).toBeTruthy()
+    expect(await screen.findByText('Archive MinIO')).toBeTruthy()
+    expect(screen.getByText('https://minio.example.com:9000/replays/clips/')).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/secretKey/)
+  })
+
+  it('adds a connection with every field, the secret key typed into a password field', async () => {
+    render(<SettingsScreen />)
+    const secret = screen.getByLabelText('Secret key') as HTMLInputElement
+    expect(secret.type).toBe('password')
+    type('Storage name', 'Archive MinIO')
+    type('Endpoint', 'minio.example.com:9000')
+    type('Access key', 'AKIATEST')
+    type('Secret key', 'hunter2-secret')
+    type('Default bucket', 'replays')
+    type('Prefix (optional)', 'clips/')
+    fireEvent.click(screen.getByRole('button', { name: 'Add connection' }))
+    await waitFor(() => expect(h.createStorage).toHaveBeenCalledTimes(1))
+    expect(h.createStorage).toHaveBeenCalledWith({ name: 'Archive MinIO', endpoint: 'minio.example.com:9000', useSsl: true, region: 'us-east-1', accessKey: 'AKIATEST', secretKey: 'hunter2-secret', bucket: 'replays', prefix: 'clips/' })
+    // The secret does not stay in the form after the save.
+    await waitFor(() => expect((screen.getByLabelText('Secret key') as HTMLInputElement).value).toBe(''))
+  })
+
+  it('needs a secret key to add, and shows the refusal from the API', async () => {
+    h.createStorage.mockRejectedValue(new Error('The endpoint is a private address. Add it to TRUSTED_STORAGE_HOSTS.'))
+    render(<SettingsScreen />)
+    type('Storage name', 'x')
+    type('Endpoint', '10.0.0.5:9000')
+    type('Access key', 'k')
+    type('Default bucket', 'replays')
+    expect((screen.getByRole('button', { name: 'Add connection' }) as HTMLButtonElement).disabled).toBe(true)
+    type('Secret key', 's')
+    fireEvent.click(screen.getByRole('button', { name: 'Add connection' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/TRUSTED_STORAGE_HOSTS/)
+  })
+
+  it('edits with an empty secret field and sends no secret when it stays empty', async () => {
+    h.storage = [minio]
+    render(<SettingsScreen />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Archive MinIO' }))
+    const secret = screen.getByLabelText('Secret key') as HTMLInputElement
+    expect(secret.value).toBe('')
+    expect(secret.placeholder).toMatch(/keep the stored key/)
+    expect((screen.getByLabelText('Access key') as HTMLInputElement).value).toBe('AKIATEST')
+    type('Default bucket', 'other')
+    fireEvent.click(screen.getByRole('button', { name: 'Save connection' }))
+    await waitFor(() => expect(h.updateStorage).toHaveBeenCalledTimes(1))
+    const [id, input] = h.updateStorage.mock.calls[0]!
+    expect(id).toBe('storageconn-1')
+    expect(input).toMatchObject({ bucket: 'other', accessKey: 'AKIATEST' })
+    expect(input.secretKey).toBeFalsy()
+  })
+
+  it('tests a connection and shows the message that comes back', async () => {
+    h.storage = [minio]
+    h.testStorage.mockResolvedValueOnce({ ok: false, error: 'The bucket replays does not exist (NoSuchBucket).' })
+    render(<SettingsScreen />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Test Archive MinIO' }))
+    expect((await screen.findByText(/NoSuchBucket/)).textContent).toMatch(/does not exist/)
+    fireEvent.click(screen.getByRole('button', { name: 'Test Archive MinIO' }))
+    expect(await screen.findByText('Works (12 ms)')).toBeTruthy()
+  })
+
+  it('deletes a connection after a confirmation', async () => {
+    h.storage = [minio]
+    render(<SettingsScreen />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Archive MinIO' }))
+    fireEvent.click(within(screen.getByText('Delete this connection?').parentElement!).getByRole('button', { name: 'Delete connection' }))
+    await waitFor(() => expect(h.deleteStorage).toHaveBeenCalledWith('storageconn-1'))
   })
 })

@@ -8,6 +8,7 @@ import { LENGTHS, checkLengths } from '../replayPage/quickLogic'
 import { RpIcon } from '../replayPage/overlays'
 import { actions, useData } from '../state/store'
 import { ShortcutsTab } from './ShortcutsTab'
+import { StoragePanel } from './StoragePanel'
 
 export function SettingsScreen() {
   const { settings, store, connections, connectionId } = useData()
@@ -178,6 +179,8 @@ export function SettingsScreen() {
           </button>
         </div>
       </section>
+
+      <StoragePanel />
 
       <section className="panel">
         <h2>Tags for marks and clips</h2>

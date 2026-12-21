@@ -1,5 +1,7 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { parseKey } from './lib/credential-crypto.js';
+import { parseTrustedHosts } from './lib/url-guard.js';
 
 function optional(name: string): string | undefined {
   const v = process.env[name]?.trim();
@@ -22,6 +24,12 @@ function flag(name: string, v: string | undefined): boolean {
   if (v === undefined || v === 'false') return false;
   if (v === 'true') return true;
   throw new Error(`${name} must be true or false, got "${v}"`);
+}
+
+/** The key as written, after a check that it is a key: a bad one stops the start, and its value is not in the message. */
+function storageKey(v: string | undefined): string | undefined {
+  if (v !== undefined) parseKey(v);
+  return v;
 }
 
 /** How far behind the live edge a replay plays when `REPLAY_LIVE_MARGIN_MS` is not set. `auto` leaves it to Strom (ADR-0008). */
@@ -71,6 +79,10 @@ export interface Config {
   stromAuthToken: string | undefined;
   /** Let a TAMS connection added in the Studio point at this machine's own network (localhost, 127.0.0.1, *.local). Off by default: such an address would let a caller reach internal ports (SSRF). */
   tamsAllowLocal: boolean;
+  /** `STORAGE_CONNECTION_KEY`: the 32-byte key (base64 or hex) that encrypts stored secrets. When unset, a key is generated on first use and kept in CouchDB. */
+  storageConnectionKey: string | undefined;
+  /** `TRUSTED_STORAGE_HOSTS`: IPs and CIDR ranges a storage connection may point at although they are private, loopback or link-local. */
+  trustedStorageHosts: string[];
   /** Which encoders replay flows ask Strom for: `auto` (hardware first, then software), `hardware` or `software`. */
   encoderPreference: 'auto' | 'hardware' | 'software';
   /** How far behind the live edge a replay starts playing, in ms (Strom's `live` command). */
@@ -108,6 +120,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       stromUrl: optional('STROM_URL')?.replace(/\/+$/, ''),
       stromAuthToken: optional('STROM_AUTH_TOKEN'),
       tamsAllowLocal: flag('TAMS_ALLOW_LOCAL', optional('TAMS_ALLOW_LOCAL')),
+      storageConnectionKey: storageKey(optional('STORAGE_CONNECTION_KEY')),
+      trustedStorageHosts: parseTrustedHosts(optional('TRUSTED_STORAGE_HOSTS')),
       encoderPreference: encoderPreference(optional('ENCODER_PREFERENCE')),
       liveMarginMs: liveMargin(optional('REPLAY_LIVE_MARGIN_MS')),
       ...(gpuPool ? { gpuPool } : {}),

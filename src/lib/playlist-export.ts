@@ -46,7 +46,11 @@ export interface ExportJob {
   error?: string;
   /** The file's path in Strom's media folder, once it is there. */
   file?: string;
+  /** Which way the job rendered: one offline player (faster than real time) or the real-time player. Absent while it waits. */
+  path?: ExportPath;
 }
+
+export type ExportPath = 'offline' | 'realtime';
 
 /** A refusal to start: the route answers it with `status`. */
 export class ExportRefused extends Error {
@@ -92,6 +96,8 @@ interface Internal {
   expiry?: ReturnType<typeof setTimeout>;
   /** The file has been deleted (or its deletion was tried): a download is answered "expired". */
   expired?: boolean;
+  /** The offline attempt was refused and is being replaced by the real-time export. */
+  fallingBack?: boolean;
   /** A failure is being torn down; the state turns `failed` when the flow is gone. */
   failing?: boolean;
 }
@@ -148,15 +154,22 @@ export function buildExportFlow(jobId: string, name: string, firstSource: string
 }
 
 /**
- * The `clips` property of the offline player: a JSON string of `{in, out, speed, audio_tracks?}` per enabled item, in order. `in` and `out` are the
- * `t` values the runner sends. `audio_tracks` follows the entry's channels (ADR-0022): absent leaves it out (all tracks), an empty list is `[]` (silent).
+ * The `clips` property of the offline player: a JSON string of `{source, in, out, speed, audio_tracks?}` per enabled item, in order. `source` is the
+ * entry's own camera (the player's `source` is only the first one's). `in` and `out` are the `t` values the runner sends. `audio_tracks` follows the entry's channels (ADR-0022): absent leaves it out (all tracks), an empty list is `[]` (silent).
  */
 export function offlineClips(items: RunnerItem[]): string {
   return JSON.stringify(items.filter((i) => i.enabled).map((i) => ({
-    in: i.inT, out: i.outT, speed: i.speed,
+    source: i.source, in: i.inT, out: i.outT, speed: i.speed,
     ...(i.audioChannels ? { audio_tracks: i.audioChannels } : i.audio === false ? { audio_tracks: [] } : {}),
   })));
 }
+
+/** An old Strom refuses the `source` of a clips item at the start of the flow, as serde's "unknown field `source`" in the reply's `details`. */
+export const refusesClipSource = (status: number, body: Record<string, unknown>): boolean =>
+  (status === 400 || status === 500) && JSON.stringify(body).includes('unknown field `source`');
+
+/** Strom refuses a clip list whose pictures are not all one size, after the start, as a `PipelineError` that names `layout_changes`. */
+export const refusesPictureSize = (message: string): boolean => message.includes('layout_changes');
 
 export const exportGroupOf = (jobId: string) => `export-${jobId}`;
 
@@ -261,13 +274,20 @@ export class PlaylistExports {
 
   private async run(e: Internal, req: ExportRequest, enabled: RunnerItem[]): Promise<void> {
     const { strom } = this;
-    const { jobId } = e.job;
     await this.cleanAll();
     if (e.cancelled) return;
-    // One camera and a Strom that renders a clip list offline: one offline player (#182). Otherwise the real-time export below.
+    // A Strom that renders a clip list offline: one offline player for the whole list, whatever its cameras (#224). Otherwise the real-time export below.
     // An unreadable definition throws here, which fails the job.
-    const offline = this.opts.events !== undefined && new Set(enabled.map((i) => i.source)).size === 1 && await mediaPlayerHasClips(strom, requestMs);
+    const offline = this.opts.events !== undefined && await mediaPlayerHasClips(strom, requestMs);
     if (e.cancelled) return;
+    return this.build(e, req, enabled, offline);
+  }
+
+  /** Build and start the export flow, offline or real time. An offline refusal that an older Strom gives (the clip `source`) falls back to real time. */
+  private async build(e: Internal, req: ExportRequest, enabled: RunnerItem[], offline: boolean): Promise<void> {
+    const { strom } = this;
+    const { jobId } = e.job;
+    e.job.path = offline ? 'offline' : 'realtime';
     // Listen before the flow exists, so the connection is up long before its end of stream.
     if (offline) e.unsubscribe = this.opts.events!.subscribe((ev) => this.onEvent(e, ev));
     const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference, offline ? offlineClips(enabled) : undefined);
@@ -278,7 +298,10 @@ export class PlaylistExports {
     if (e.cancelled) return;
     if (req.tams.isOsc) await strom.request(`/api/osc/pat/${flowId}`, { method: 'PUT', json: { pat: this.opts.oscAccessToken }, timeoutMs: requestMs });
     const started = await strom.request(`/api/flows/${flowId}/start`, { method: 'POST', timeoutMs: requestMs });
-    if (!started.ok) throw new Error(`Strom would not start the export (${started.status}).`);
+    if (!started.ok) {
+      if (offline && refusesClipSource(started.status, started.body)) return this.fallBack(e);
+      throw new Error(`Strom would not start the export (${started.status}).`);
+    }
     if (offline) return this.playOffline(e);
     await waitPlaying(strom, flowId, this.opts.timing ?? START_TIMING);
     if (e.cancelled) return;
@@ -305,6 +328,29 @@ export class PlaylistExports {
     e.guard = setTimeout(() => this.fail(e, new Error('The export did not finish in time.')), e.job.totalMs + (this.opts.graceMs ?? 60_000));
   }
 
+  /**
+   * Strom refused the offline flow (an old Strom that does not know a clip's `source`, or pictures of different sizes): take that flow and its
+   * event subscription down, then run the real-time export once. The job's state goes back to starting until that player plays.
+   */
+  private async fallBack(e: Internal): Promise<void> {
+    if (e.fallingBack || e.cancelled) return;
+    e.fallingBack = true;
+    clearTimeout(e.guard);
+    e.unsubscribe?.();
+    e.unsubscribe = undefined;
+    // `cancel` and `fail` wait on / follow the setup, so the replacement run is the setup from here on.
+    const again = (async () => {
+      await this.teardown(e);
+      await this.deleteDir(e);
+      if (e.cancelled || e.job.state === 'failed' || e.job.state === 'finished') return;
+      e.playingSince = undefined;
+      e.job.state = 'starting';
+      await this.build(e, e.req, e.enabled, false);
+    })();
+    e.setup = again.catch((err: unknown) => this.fail(e, err));
+    await again;
+  }
+
   /** The offline flow is started: it renders on its own and Strom says `PipelineEos` when the last clip is done (a `PipelineError` fails it). */
   private playOffline(e: Internal): void {
     if (e.cancelled || e.job.state === 'failed' || e.job.state === 'finished') return;
@@ -320,6 +366,10 @@ export class PlaylistExports {
       e.unsubscribe?.();
       void this.finish(e).catch((err: unknown) => this.fail(e, err));
     } else if (isFlowEvent(ev, 'PipelineError', e.flowId)) {
+      if (!e.fallingBack && refusesPictureSize(String(ev.data?.['error'] ?? ''))) {
+        void this.fallBack(e).catch((err: unknown) => this.fail(e, err));
+        return;
+      }
       this.fail(e, new Error(`Strom reported an error while rendering the export: ${String(ev.data?.['error'] ?? 'unknown error')}`));
     }
   }

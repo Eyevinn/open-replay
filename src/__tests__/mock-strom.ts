@@ -72,6 +72,10 @@ export interface MockOptions {
   mediaPlayerStatus?: number;
   /** Answer the start of a flow with a 500 and Strom's `{ error, details }` body (a body of any other shape is sent as is). */
   failStart?: { error?: string; details?: string } | string;
+  /** Act like a Strom from before a clip's own `source`: starting a flow whose `clips` property has an item with `source` is refused with a 400 and serde's "unknown field" text in `details`. */
+  refuseClipSource?: boolean;
+  /** Act like a Strom that renders a clip list of mixed picture sizes badly: after the start of an offline player (`pacing: 'offline'`) it sends a `PipelineError` that names `layout_changes`. */
+  sizeRefusal?: boolean;
   /** Groups of flows created through the API have no media for this many ms (`Infinity`: never). Until then the state reads `time_domain: 'unknown'`, `motion: null`, and a command is refused with 409 `conflict` (#220). */
   groupReadyAfterMs?: number;
   /** Refuse every `cue` with this status and Strom's `{ error, details }` body. */
@@ -173,6 +177,8 @@ export class MockStrom {
   }
 
   private readonly failStart: MockOptions['failStart'];
+  private readonly refuseClipSource: boolean;
+  private readonly sizeRefusal: boolean;
   /** The bodies `POST /api/flows` was given, in order. */
   readonly createdFlows: Record<string, any>[] = [];
   /** Strom's media folder: path relative to its root to the file's bytes. A stop of a flow with a `builtin.recorder` writes its file here. */
@@ -196,6 +202,8 @@ export class MockStrom {
 
   constructor(opts: MockOptions = {}) {
     this.failStart = opts.failStart;
+    this.refuseClipSource = opts.refuseClipSource === true;
+    this.sizeRefusal = opts.sizeRefusal === true;
     this.refuseAudioTracks = opts.refuseAudioTracks === true;
     this.timeScale = opts.timeScale ?? 0.02;
     this.dropEvents = opts.dropEvents ?? false;
@@ -271,6 +279,13 @@ export class MockStrom {
   /** Send a frame on every `/api/ws` socket. */
   sendEvent(event: unknown): void {
     for (const s of this.eventSockets) s.send(JSON.stringify(event));
+  }
+
+  /** The size refusal of an offline player, as a flow error once the player thread has looked at the clips (waits for a listener). */
+  private async sendSizeRefusal(flowId: string): Promise<void> {
+    for (let i = 0; i < 200 && this.eventSockets.size === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 20));
+    this.sendEvent({ type: 'PipelineError', data: { flow_id: flowId, error: 'clips differ in picture size; set layout_changes to render them' } });
   }
 
   /** Strom's end of stream for a flow: `PipelineEos`, which an offline export waits for. */
@@ -422,6 +437,13 @@ export class MockStrom {
       if (life[2] === '/start' && this.failStart !== undefined) {
         if (typeof this.failStart === 'string') { res.writeHead(500, { 'content-type': 'text/plain' }); return void res.end(this.failStart); }
         return send(500, this.failStart);
+      }
+      if (life[2] === '/start') {
+        const player = ((this.flowBodies.get(life[1]!)?.['blocks'] as { block_definition_id: string; properties: Record<string, any> }[] | undefined) ?? []).find((b) => b.block_definition_id === 'builtin.media_player')?.properties;
+        if (this.refuseClipSource && typeof player?.['clips'] === 'string' && (JSON.parse(player['clips']) as Record<string, unknown>[]).some((c) => 'source' in c)) {
+          return send(400, { error: 'Invalid flow', details: 'invalid clips: unknown field `source`, expected one of `in`, `out`, `speed`, `audio_tracks`' });
+        }
+        if (this.sizeRefusal && player?.['pacing'] === 'offline') void this.sendSizeRefusal(life[1]!);
       }
       return send(200, {});
     }

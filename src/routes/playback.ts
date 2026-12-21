@@ -9,6 +9,7 @@ import { runnersOf } from '../lib/runner-registry.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
 import { readOnAir, resolveScreen, screenIdOfSide, writeOnAir, type Resolved } from '../lib/roles.js';
 import { fail, type Outcome } from '../lib/outcome.js';
+import { transportBody, transportCommand } from '../lib/live-command.js';
 import { limits, busProperty, localInput, onAirOfProgram, readSwitcher, setSwitcher, SW, switcherInput } from '../lib/switcher.js';
 import { cancelStarts, registerStart, serialised, settleSwitcher, START_TIMING, throwIfStopped, waitPlaying, withTimeout, type Timing } from '../lib/take.js';
 import { requireSwitcherDefinition, type StromClient } from '../lib/strom.js';
@@ -141,8 +142,8 @@ export async function setProgramInput(strom: StromClient, flow: StromFlow, targe
 }
 
 /** The replay group of one group's cameras, and of its clip player, read from the flow's blocks. */
-const camerasGroupOf = (flow: StromFlow, side: Side) => camerasOf(flow, side)[0]?.properties?.['group'];
-const clipGroupIn = (flow: StromFlow, side: Side) => (flow.blocks ?? []).find((b) => b.id === clipBlockOf(side))?.properties?.['group'];
+export const camerasGroupOf = (flow: StromFlow, side: Side) => camerasOf(flow, side)[0]?.properties?.['group'];
+export const clipGroupIn = (flow: StromFlow, side: Side) => (flow.blocks ?? []).find((b) => b.id === clipBlockOf(side))?.properties?.['group'];
 
 /**
  * Make the strip show what the program shows. While the clip player is on program the cameras follow its playhead (Strom's `follow`),
@@ -408,6 +409,19 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
     },
   }, async (req, reply) => {
     const out = await cutProgram(opts, req.params.groupId, req.body.source);
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return out.value;
+  });
+
+  r.post('/groups/:groupId/playback/command', {
+    schema: {
+      tags: ['playback'],
+      description: "Send a transport command (`play`, `pause`, `live`, `seek`, `jog`, `cue` with `in` and `out`, `uncue`) to the player on a screen's bus now: the clip player's Strom group when the bus holds the clip input, otherwise the cameras' group. `<id>` addresses PGM and `<id>-prv` PRV (ADR-0019). The body is Strom's replay command as it is. It runs in the replay's queue with a Take and a strip move, so it can wait behind one (10 s at most). The answer is Strom's state. To cue a clip by id use `PUT .../playback/clip`.",
+      params, body: transportBody,
+      response: { 200: z.record(z.string(), z.unknown()), 400: error, 404: error, 409: error, 502: error, 503: error },
+    },
+  }, async (req, reply) => {
+    const out = await transportCommand(opts, req.params.groupId, req.body);
     if (!out.ok) return reply.code(out.status).send({ error: out.error });
     return out.value;
   });

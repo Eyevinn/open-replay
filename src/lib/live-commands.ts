@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
+import { clipCueOf } from './clip-cue.js';
+import { transportCommand, TRANSPORT_COMMANDS } from './live-command.js';
 import { cutProgram } from '../routes/playback.js';
 import { setActiveScreen, takeReplay } from '../routes/replay-sets.js';
 import type { Services } from '../services.js';
@@ -40,11 +42,36 @@ function command<A>(def: CommandDef<A>): CommandDef<A> {
   return def;
 }
 
+/** A transport command: the screen it is for, and Strom's own fields for the command, which go on as they are (`live-command.ts`). */
+const transportArgs = z.object({ screen }).passthrough();
+const screenId = (ctx: CommandContext, s: 'pgm' | 'prv') => (s === 'prv' ? prvGroupOf(ctx.replayId) : ctx.replayId);
+const transport = (cmd: (typeof TRANSPORT_COMMANDS)[number]) => command({
+  args: transportArgs,
+  run: (ctx, { screen: s, ...rest }: z.infer<typeof transportArgs>) => transportCommand(ctx, screenId(ctx, s), { ...rest, cmd }),
+});
+
 export const COMMANDS: Record<string, CommandDef<any>> = {
   /** Cut a source of a screen's group to its bus: `PUT /groups/:groupId/playback/program` (`<id>` for PGM, `<id>-prv` for PRV). */
   cut: command({
     args: z.object({ screen, source: z.number().int().min(0) }),
     run: (ctx, a) => cutProgram(ctx, a.screen === 'prv' ? prvGroupOf(ctx.replayId) : ctx.replayId, a.source),
+  }),
+  /** Transport: `POST /groups/:groupId/playback/command`, to the player on the screen's bus now. */
+  play: transport('play'),
+  pause: transport('pause'),
+  live: transport('live'),
+  seek: transport('seek'),
+  jog: transport('jog'),
+  uncue: transport('uncue'),
+  /** Cue: with `in` and `out` the raw pass-through of the transport route; with a `clipId` the clip route's cue (`PUT /groups/:groupId/playback/clip`). */
+  cue: command({
+    args: transportArgs,
+    run: async (ctx, { screen: s, ...rest }: z.infer<typeof transportArgs>) => {
+      if (!('clipId' in rest)) return transportCommand(ctx, screenId(ctx, s), { ...rest, cmd: 'cue' });
+      if ('in' in rest || 'out' in rest) return fail(400, 'A cue is by `clipId` or by `in` and `out`, not both.');
+      const cue = clipCueOf(ctx.services);
+      return cue ? cue(screenId(ctx, s), rest, { warn: ((m: string | object, msg?: string) => ctx.log(m, msg)) as never }) : fail(503, 'Clips cannot be cued on this server.');
+    },
   }),
   /** Take: `POST /replay-sets/:id/take`. */
   take: command({

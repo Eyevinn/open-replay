@@ -5,7 +5,7 @@ import { StromReplayLink } from './replay-link.js';
 import type { EncoderPreference } from './replay-flow.js';
 import { S3_PART_SIZE, describeS3Failure, putObjectMultipart, type S3Target } from './s3.js';
 import type { TamsClient } from './tams.js';
-import { StromClient, mediaPlayerHasClips } from './strom.js';
+import { StromClient, mediaPlayerHasClips, recorderHasCompactMp4 } from './strom.js';
 import type { StromEvents } from './strom-events.js';
 import { START_TIMING, waitPlaying, type Timing } from './take.js';
 
@@ -180,7 +180,7 @@ const isFlowEvent = (ev: { type: string; data?: Record<string, unknown> }, type:
 export const exportVideoEncProperties = (encoderPreference: EncoderPreference = 'auto') => ({ encoder_preference: encoderPreference, bitrate: 8000, keyframe_interval: 50, quality_preset: 'medium' });
 
 /** The Strom flow of one export. */
-export function buildExportFlow(jobId: string, name: string, firstSource: string, tams: { authMode: 'osc' | 'static' }, encoderPreference: EncoderPreference = 'auto', offlineClips?: string) {
+export function buildExportFlow(jobId: string, name: string, firstSource: string, tams: { authMode: 'osc' | 'static' }, encoderPreference: EncoderPreference = 'auto', offlineClips?: string, compactMp4 = false) {
   // One offline player renders the whole list faster than real time (#182): its own group is empty (Strom refuses a shared one), and no layout or live-follow settings apply.
   const player = offlineClips !== undefined
     ? { mode: 'timeline', pacing: 'offline', source: firstSource, clips: offlineClips, auth_mode: tams.authMode, output_framerate: '25/1', audio: true }
@@ -199,7 +199,8 @@ export function buildExportFlow(jobId: string, name: string, firstSource: string
       { id: 'enc_x', block_definition_id: 'builtin.videoenc', name: 'Enc export', properties: exportVideoEncProperties(encoderPreference), position: { x: 400, y: 100 } },
       { id: 'aenc_x', block_definition_id: 'builtin.audioenc', name: 'Audio enc export', properties: { codec: 'aac' }, position: { x: 400, y: 220 } },
       // No splitting (the size and time limits are 0), so the playlist is one file.
-      { id: 'rec_x', block_definition_id: 'builtin.recorder', name: 'Recorder', properties: { container: 'mp4', num_video_tracks: 1, num_audio_tracks: 1, output_dir: `${EXPORT_DIR}/${jobId}`, filename_prefix: 'export', max_size_time_secs: 0, max_size_mb: 0, max_duration_mins: 0 }, position: { x: 700, y: 160 } },
+      // `compact_mp4` (#247) drops the reserved `moov` padding, but the file is only playable after an end of stream: the offline path alone.
+      { id: 'rec_x', block_definition_id: 'builtin.recorder', name: 'Recorder', properties: { container: 'mp4', num_video_tracks: 1, num_audio_tracks: 1, output_dir: `${EXPORT_DIR}/${jobId}`, filename_prefix: 'export', max_size_time_secs: 0, max_size_mb: 0, max_duration_mins: 0, ...(offlineClips !== undefined && compactMp4 ? { compact_mp4: true } : {}) }, position: { x: 700, y: 160 } },
     ],
     links: [
       { from: 'clipx:video_out', to: 'enc_x:video_in' },
@@ -342,7 +343,10 @@ export class PlaylistExports {
     // An unreadable definition throws here, which fails the job.
     const offline = this.opts.events !== undefined && await mediaPlayerHasClips(strom, requestMs);
     if (e.cancelled) return;
-    return this.build(e, req, enabled, offline);
+    // Only the offline flow ends with an end of stream, so only it may write a compact MP4 (#247).
+    const compactMp4 = offline && await recorderHasCompactMp4(strom, requestMs);
+    if (e.cancelled) return;
+    return this.build(e, req, enabled, offline, compactMp4);
   }
 
   /**
@@ -377,13 +381,13 @@ export class PlaylistExports {
   }
 
   /** Build and start the export flow, offline or real time. An offline refusal that an older Strom gives (the clip `source`) falls back to real time. */
-  private async build(e: Internal, req: ExportRequest, enabled: RunnerItem[], offline: boolean): Promise<void> {
+  private async build(e: Internal, req: ExportRequest, enabled: RunnerItem[], offline: boolean, compactMp4 = false): Promise<void> {
     const { strom } = this;
     const { jobId } = e.job;
     e.job.path = offline ? 'offline' : 'realtime';
     // Listen before the flow exists, so the connection is up long before its end of stream.
     if (offline) e.unsubscribe = this.opts.events!.subscribe((ev) => this.onEvent(e, ev));
-    const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference, offline ? offlineClips(enabled) : undefined);
+    const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference, offline ? offlineClips(enabled) : undefined, compactMp4);
     const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: requestMs });
     const flowId = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
     if (!flowId) throw new Error(`Strom would not create the export flow: ${JSON.stringify(created.body).slice(0, 200)}`);

@@ -190,6 +190,15 @@ export class MockStrom {
   readonly mediaDirs = new Set<string>();
   /** Paths whose deletion Strom refuses with a 500, to test a cleanup that fails. */
   readonly failDelete = new Set<string>();
+  /** Strom's URL downloads, oldest first, in the shape of `MediaDownloadJob` (`state`: downloading, done, failed, cancelled). */
+  readonly downloads: { job_id: string; url: string; directory: string; filename: string; path: string; bytes: number; total?: number; state: string; error?: string }[] = [];
+  /** Every body `POST /api/media/download` got, as sent (the URL is the whole signed URL). */
+  readonly downloadRequests: Record<string, any>[] = [];
+  /** Refuse `POST /api/media/download` with this status and `{ error }` (a private address 403, a limit 413). */
+  refuseDownload: { status: number; error: string } | undefined;
+  /** Keep every download in `downloading` for this many ms before its bytes are written (a slow download). */
+  downloadDelayMs = 0;
+  private downloadCount = 0;
   /** A file in the media folder, with its folders. */
   putMedia(path: string, bytes: Buffer = Buffer.from('MP4-BYTES')): void {
     this.media.set(path, bytes);
@@ -413,6 +422,54 @@ export class MockStrom {
       for (const p of [...this.media.keys(), ...this.mediaDirs]) { const r = inside(p); if (r !== null && r !== '' && (r.includes('/') || this.mediaDirs.has(p))) names.add(r.split('/')[0]!); }
       const entries = [...names].map((n) => ({ name: n, path: dir === '' ? n : `${dir}/${n}`, is_directory: true, size: 0, modified: 0, mime_type: null })).concat(files as never[]);
       return send(200, { current_path: dir, entries });
+    }
+    if (path === '/api/media/directory' && req.method === 'POST') {
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      const dir = (JSON.parse(text) as { path: string }).path.replace(/\/$/, '');
+      if (this.mediaDirExists(dir)) return send(409, { error: 'Directory already exists' });
+      this.mediaDirs.add(dir);
+      return send(200, { success: true });
+    }
+    if (path === '/api/media/download' && req.method === 'POST') {
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      const body = JSON.parse(text) as { url: string; path?: string; filename?: string; overwrite?: boolean };
+      this.downloadRequests.push(body);
+      if (this.refuseDownload) return send(this.refuseDownload.status, { error: this.refuseDownload.error });
+      const dir = (body.path ?? '').replace(/\/$/, '');
+      if (dir !== '' && !this.mediaDirExists(dir)) return send(404, { error: 'Target directory does not exist' });
+      const filename = body.filename ?? decodeURIComponent(new URL(body.url).pathname.split('/').pop() ?? 'file');
+      const target = dir === '' ? filename : `${dir}/${filename}`;
+      if (this.media.has(target) && !body.overwrite) return send(409, { error: 'File already exists' });
+      const job = { job_id: `dl-${++this.downloadCount}`, url: body.url.split('?')[0]!, directory: dir, filename, path: target, bytes: 0, state: 'downloading' } as MockStrom['downloads'][number];
+      this.downloads.push(job);
+      void (async () => {
+        try {
+          const got = await fetch(body.url, { redirect: 'manual' });
+          if (this.downloadDelayMs > 0) await new Promise((r) => setTimeout(r, this.downloadDelayMs));
+          if (job.state !== 'downloading') return;
+          if (!got.ok) { job.state = 'failed'; job.error = `${job.url} answered ${got.status}`; return; }
+          const bytes = Buffer.from(await got.arrayBuffer());
+          if (job.state !== 'downloading') return;
+          job.total = bytes.length;
+          job.bytes = bytes.length;
+          this.putMedia(target, bytes);
+          job.state = 'done';
+        } catch (err) {
+          if (job.state === 'downloading') { job.state = 'failed'; job.error = err instanceof Error ? err.message : String(err); }
+        }
+      })();
+      return send(202, job);
+    }
+    if (path === '/api/media/downloads' && req.method === 'GET') return send(200, { downloads: this.downloads });
+    const cancelling = /^\/api\/media\/downloads\/([^/]+)$/.exec(path);
+    if (cancelling && req.method === 'DELETE') {
+      const job = this.downloads.find((d) => d.job_id === decodeURIComponent(cancelling[1]!));
+      if (!job) return send(404, { error: 'No such download' });
+      if (job.state !== 'downloading') return send(409, { error: 'The download has already ended' });
+      job.state = 'cancelled';
+      return send(200, { success: true });
     }
     const file = /^\/api\/media\/file\/(.+)$/.exec(path);
     if (file) {

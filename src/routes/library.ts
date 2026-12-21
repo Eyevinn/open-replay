@@ -9,6 +9,7 @@ import {
   playlistCopyInput, playlistInput, playlistPatch, playlistSchema,
   thumbName, type LibraryDoc, type LibraryKind, type ThumbMarkers,
 } from '../db/library-types.js';
+import { nextClipNumber as nextNumber } from '../lib/clip-number.js';
 import { deleteStreamIfUnused } from '../lib/imported.js';
 import { hasMarker, pruneThumbs, type Thumbnails } from '../lib/thumbnails.js';
 import { RunningPlaylists } from '../lib/running-playlists.js';
@@ -139,25 +140,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
     }
   };
 
-  /** The next clip number of a group. A counter document per group; a 409 means another create got in first, so retry. A delete never lowers it. */
-  const nextClipNumber = async (groupId: string): Promise<number> => {
-    for (let attempt = 0; attempt < 50; attempt++) {
-      let cur: Doc | undefined;
-      try {
-        cur = await docs.get(counterId(groupId));
-      } catch (err) {
-        if (!isNotFound(err)) throw err;
-      }
-      const n = (cur ? Number(cur['n']) : 0) + 1;
-      try {
-        await docs.insert({ ...(cur ?? { _id: counterId(groupId) }), n, type: 'counter' } as unknown as Doc);
-        return n;
-      } catch (err) {
-        if (!isConflict(err)) throw err;
-      }
-    }
-    throw new Error('could not number the clip, too many concurrent creates');
-  };
+  const nextClipNumber = (groupId: string) => nextNumber(docs as unknown as DocumentScope<Record<string, unknown>>, groupId);
 
   const thumbnails = opts.thumbnails;
   /** A clip made or changed queues the image of its own camera (a no-op when it has one for this In, or when there is no Strom). */

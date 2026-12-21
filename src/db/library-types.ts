@@ -129,7 +129,13 @@ export const playlistPatch = playlistInput.omit({ id: true, groupId: true }).par
 const stored = { id: z.string(), rev: z.string(), createdAt: z.string(), updatedAt: z.string() };
 export const markSchema = markInput.omit({ id: true }).extend(stored);
 /** `number` is given by the server: a running number per group, never reused. */
-export const clipSchema = clipInput.omit({ id: true }).extend({ number: z.number().int().positive(), thumbs: thumbMarkers.optional(), ...stored });
+export const clipSchema = clipInput.omit({ id: true }).extend({
+  number: z.number().int().positive(),
+  thumbs: thumbMarkers.optional(),
+  /** Set by the API only (never read from a request): the clip covers a file imported into the group's store, not a camera recording. Absent on a camera clip. */
+  imported: z.literal(true).optional(),
+  ...stored,
+});
 
 export const tagNameSchema = tagName;
 export const tagSchema = z.object({ name: tagName, count: z.number().int().nonnegative() });

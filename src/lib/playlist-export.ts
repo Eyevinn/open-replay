@@ -166,6 +166,9 @@ const requestMs = 10_000;
 /** Strom's end-of-stream event for a flow, as `{ type: 'PipelineEos', data: { flow_id } }`. */
 const isFlowEvent = (ev: { type: string; data?: Record<string, unknown> }, type: string, flowId: string | undefined) => ev.type === type && flowId !== undefined && ev.data?.['flow_id'] === flowId;
 
+/** The properties of the export's `builtin.videoenc`: the encoder choice and the bitrate. The file import (#238) encodes with the same. */
+export const exportVideoEncProperties = (encoderPreference: EncoderPreference = 'auto') => ({ encoder_preference: encoderPreference, bitrate: 8000, keyframe_interval: 50, quality_preset: 'medium' });
+
 /** The Strom flow of one export. */
 export function buildExportFlow(jobId: string, name: string, firstSource: string, tams: { authMode: 'osc' | 'static' }, encoderPreference: EncoderPreference = 'auto', offlineClips?: string) {
   // One offline player renders the whole list faster than real time (#182): its own group is empty (Strom refuses a shared one), and no layout or live-follow settings apply.
@@ -183,7 +186,7 @@ export function buildExportFlow(jobId: string, name: string, firstSource: string
         properties: player,
         position: { x: 100, y: 100 },
       },
-      { id: 'enc_x', block_definition_id: 'builtin.videoenc', name: 'Enc export', properties: { encoder_preference: encoderPreference, bitrate: 8000, keyframe_interval: 50, quality_preset: 'medium' }, position: { x: 400, y: 100 } },
+      { id: 'enc_x', block_definition_id: 'builtin.videoenc', name: 'Enc export', properties: exportVideoEncProperties(encoderPreference), position: { x: 400, y: 100 } },
       { id: 'aenc_x', block_definition_id: 'builtin.audioenc', name: 'Audio enc export', properties: { codec: 'aac' }, position: { x: 400, y: 220 } },
       // No splitting (the size and time limits are 0), so the playlist is one file.
       { id: 'rec_x', block_definition_id: 'builtin.recorder', name: 'Recorder', properties: { container: 'mp4', num_video_tracks: 1, num_audio_tracks: 1, output_dir: `${EXPORT_DIR}/${jobId}`, filename_prefix: 'export', max_size_time_secs: 0, max_size_mb: 0, max_duration_mins: 0 }, position: { x: 700, y: 160 } },

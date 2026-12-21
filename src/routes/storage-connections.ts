@@ -93,4 +93,21 @@ export async function storageConnectionRoutes(app: FastifyInstance, opts: { stor
     const result = await storage.test(req.params.id);
     return result ?? reply.code(404).send({ error: 'not found' });
   });
+
+  r.get('/storage-connections/:id/objects', {
+    schema: {
+      tags: ['storage-connections'],
+      description: 'Lists the objects of a connection under its prefix, one page at a time (ListObjectsV2, flat), so a file can be chosen for an import. `folder` narrows it to a path inside the prefix; pass `nextToken` back as `token` for the next page. Each `key` is the whole object key.',
+      params: idParams,
+      querystring: z.object({ folder: z.string().max(300).optional(), token: z.string().max(2000).optional(), max: z.coerce.number().int().min(1).max(1000).optional() }),
+      response: {
+        200: z.object({ prefix: z.string(), objects: z.array(z.object({ key: z.string(), size: z.number(), lastModified: z.string() })), nextToken: z.string().optional() }),
+        400: error, 404: error, 409: error, 502: error,
+      },
+    },
+  }, async (req, reply) => {
+    const page = await storage.listObjects(req.params.id, { folder: req.query.folder, token: req.query.token, max: req.query.max });
+    if ('error' in page) return reply.code(page.status as 400 | 404 | 409 | 502).send({ error: page.error });
+    return page;
+  });
 }

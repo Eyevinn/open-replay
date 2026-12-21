@@ -223,14 +223,14 @@ describe('the replay and clip lengths setting', () => {
 })
 
 describe('the Storage panel', () => {
-  const minio = { id: 'storageconn-1', name: 'Liivo MinIO', endpoint: 'minio.example.com:9000', useSsl: true, region: 'eu-north-1', accessKey: 'AKIATEST', secretKeySet: true, bucket: 'replays', prefix: 'clips/', createdAt: 'x' }
+  const minio = { id: 'storageconn-1', name: 'Archive MinIO', endpoint: 'minio.example.com:9000', useSsl: true, region: 'eu-north-1', accessKey: 'AKIATEST', secretKeySet: true, bucket: 'replays', prefix: 'clips/', createdAt: 'x' }
   const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
   it('is next to the TAMS stores and lists a connection without any secret', async () => {
     h.storage = [minio]
     render(<SettingsScreen />)
     expect(screen.getByRole('heading', { name: 'Storage' })).toBeTruthy()
-    expect(await screen.findByText('Liivo MinIO')).toBeTruthy()
+    expect(await screen.findByText('Archive MinIO')).toBeTruthy()
     expect(screen.getByText('https://minio.example.com:9000/replays/clips/')).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/secretKey/)
   })
@@ -239,7 +239,7 @@ describe('the Storage panel', () => {
     render(<SettingsScreen />)
     const secret = screen.getByLabelText('Secret key') as HTMLInputElement
     expect(secret.type).toBe('password')
-    type('Storage name', 'Liivo MinIO')
+    type('Storage name', 'Archive MinIO')
     type('Endpoint', 'minio.example.com:9000')
     type('Access key', 'AKIATEST')
     type('Secret key', 'hunter2-secret')
@@ -247,7 +247,7 @@ describe('the Storage panel', () => {
     type('Prefix (optional)', 'clips/')
     fireEvent.click(screen.getByRole('button', { name: 'Add connection' }))
     await waitFor(() => expect(h.createStorage).toHaveBeenCalledTimes(1))
-    expect(h.createStorage).toHaveBeenCalledWith({ name: 'Liivo MinIO', endpoint: 'minio.example.com:9000', useSsl: true, region: 'us-east-1', accessKey: 'AKIATEST', secretKey: 'hunter2-secret', bucket: 'replays', prefix: 'clips/' })
+    expect(h.createStorage).toHaveBeenCalledWith({ name: 'Archive MinIO', endpoint: 'minio.example.com:9000', useSsl: true, region: 'us-east-1', accessKey: 'AKIATEST', secretKey: 'hunter2-secret', bucket: 'replays', prefix: 'clips/' })
     // The secret does not stay in the form after the save.
     await waitFor(() => expect((screen.getByLabelText('Secret key') as HTMLInputElement).value).toBe(''))
   })
@@ -268,7 +268,7 @@ describe('the Storage panel', () => {
   it('edits with an empty secret field and sends no secret when it stays empty', async () => {
     h.storage = [minio]
     render(<SettingsScreen />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Liivo MinIO' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Archive MinIO' }))
     const secret = screen.getByLabelText('Secret key') as HTMLInputElement
     expect(secret.value).toBe('')
     expect(secret.placeholder).toMatch(/keep the stored key/)
@@ -286,16 +286,16 @@ describe('the Storage panel', () => {
     h.storage = [minio]
     h.testStorage.mockResolvedValueOnce({ ok: false, error: 'The bucket replays does not exist (NoSuchBucket).' })
     render(<SettingsScreen />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Test Liivo MinIO' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Test Archive MinIO' }))
     expect((await screen.findByText(/NoSuchBucket/)).textContent).toMatch(/does not exist/)
-    fireEvent.click(screen.getByRole('button', { name: 'Test Liivo MinIO' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Test Archive MinIO' }))
     expect(await screen.findByText('Works (12 ms)')).toBeTruthy()
   })
 
   it('deletes a connection after a confirmation', async () => {
     h.storage = [minio]
     render(<SettingsScreen />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete Liivo MinIO' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Archive MinIO' }))
     fireEvent.click(within(screen.getByText('Delete this connection?').parentElement!).getByRole('button', { name: 'Delete connection' }))
     await waitFor(() => expect(h.deleteStorage).toHaveBeenCalledWith('storageconn-1'))
   })

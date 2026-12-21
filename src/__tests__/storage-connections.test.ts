@@ -21,7 +21,7 @@ async function app(extra: Record<string, unknown> = {}, useDb: FakeDb = db) {
   apps.push(a);
   return a;
 }
-const body = (over: Record<string, unknown> = {}) => ({ name: 'Liivo MinIO', endpoint: s3.endpoint, useSsl: false, region: 'us-east-1', accessKey: 'AKIATEST', secretKey: SECRET, bucket: 'replays', prefix: 'clips', ...over });
+const body = (over: Record<string, unknown> = {}) => ({ name: 'Archive MinIO', endpoint: s3.endpoint, useSsl: false, region: 'us-east-1', accessKey: 'AKIATEST', secretKey: SECRET, bucket: 'replays', prefix: 'clips', ...over });
 
 beforeEach(async () => {
   db = fakeDb();
@@ -43,7 +43,7 @@ describe('storage connections: CRUD and the secret', () => {
     const a = await app();
     const { res, json } = await create(a);
     expect(res.statusCode).toBe(201);
-    expect(json).toMatchObject({ name: 'Liivo MinIO', endpoint: s3.endpoint, useSsl: false, region: 'us-east-1', accessKey: 'AKIATEST', secretKeySet: true, bucket: 'replays', prefix: 'clips/' });
+    expect(json).toMatchObject({ name: 'Archive MinIO', endpoint: s3.endpoint, useSsl: false, region: 'us-east-1', accessKey: 'AKIATEST', secretKeySet: true, bucket: 'replays', prefix: 'clips/' });
     const id = json['id'] as string;
     const replies = [res.body];
     replies.push((await a.inject({ method: 'GET', url: '/api/v1/storage-connections' })).body);
@@ -89,7 +89,7 @@ describe('storage connections: CRUD and the secret', () => {
   it('refuses a name that exists, a bad bucket and a prefix that climbs out', async () => {
     const a = await app();
     await create(a);
-    expect((await create(a, { name: 'liivo minio' })).res.statusCode).toBe(409);
+    expect((await create(a, { name: 'archive minio' })).res.statusCode).toBe(409);
     expect((await create(a, { name: 'b', bucket: 'A_B' })).res.statusCode).toBe(400);
     expect((await create(a, { name: 'c', prefix: '../x' })).res.statusCode).toBe(400);
   });

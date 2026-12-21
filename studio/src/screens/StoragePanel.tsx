@@ -119,7 +119,7 @@ export function StoragePanel() {
       <div className="form-row">
         <label className="field">
           <span>Storage name</span>
-          <input type="text" value={form.name} placeholder="Liivo MinIO" onChange={(e) => set('name', e.target.value)} />
+          <input type="text" value={form.name} placeholder="Archive MinIO" onChange={(e) => set('name', e.target.value)} />
         </label>
         <label className="field">
           <span>Endpoint</span>

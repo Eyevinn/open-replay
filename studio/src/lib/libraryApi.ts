@@ -61,10 +61,17 @@ const playlistFromApi = (d: PlaylistDoc): Playlist => ({ id: d.id, name: d.name,
 /** An export job as the API reports it. `progress` is 0 to 1. */
 export interface ExportJob {
   jobId: string
-  playlistId: string
-  /** The playlist's name. */
+  /** What it exports: a playlist or one clip (#183). Absent in a reply from an API that only exports playlists. */
+  kind?: 'playlist' | 'clip'
+  /** The playlist's id, for a playlist export. */
+  playlistId?: string
+  /** The clip's id, for a clip export. */
+  clipId?: string
+  /** The camera's label, for a clip export, when the API could read it. */
+  camera?: string
+  /** The playlist's or the clip's name. */
   name: string
-  /** How many enabled entries it plays. */
+  /** How many enabled entries it plays (1 for a clip). */
   clips: number
   /** `waiting` is queued behind the running job; `starting` and `running` are the one job being made. */
   state: 'waiting' | 'starting' | 'running' | 'finished' | 'failed'
@@ -116,6 +123,8 @@ export const libraryApi = {
 
   /** Start exporting the playlist as an MP4 (a job on the API: it plays the playlist in a Strom flow of its own, in real time). It waits its turn when another export runs; refused with a message when it is over 10 minutes or the list is full (20). */
   startExport: (playlistId: string) => api<ExportJob>(`/playlists/${encodeURIComponent(playlistId)}/export`, { method: 'POST' }),
+  /** Add the clip to the export queue as an MP4 (#183): its camera, In and Out, saved speed and channels. Same refusals as a playlist's, and 404 for a clip that is gone. */
+  startClipExport: (clipId: string) => api<ExportJob>(`/clips/${encodeURIComponent(clipId)}/export`, { method: 'POST' }),
   /** Every export the API tracks, oldest first (waiting, running, finished and failed): the queue after a reload. */
   listExports: () => api<ExportJob[]>('/exports'),
   /** Cancel a waiting or running export, or drop a finished or failed one (its file is deleted). */

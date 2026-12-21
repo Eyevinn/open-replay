@@ -56,18 +56,29 @@ export async function loadExports(): Promise<void> {
   schedule()
 }
 
-/** Add the playlist to the queue. Never blocked by a running export. */
-export async function startPlaylistExport(playlistId: string): Promise<void> {
+async function enqueue(start: () => Promise<ExportJob>, what: string): Promise<boolean> {
   try {
-    // The API reads the playlist from the server: send the edits first.
+    // The API reads the playlist or the clip from the server: send the edits first.
     await actions.settled()
-    const job = await libraryApi.startExport(playlistId)
+    const job = await start()
     set({ jobs: [...queue.jobs.filter((j) => j.jobId !== job.jobId), job] })
     schedule()
     toast('Added to the export list.')
+    return true
   } catch (e) {
-    toast(`Could not export the playlist: ${why(e)}`)
+    toast(`Could not export the ${what}: ${why(e)}`)
+    return false
   }
+}
+
+/** Add the playlist to the queue. Never blocked by a running export. */
+export async function startPlaylistExport(playlistId: string): Promise<void> {
+  await enqueue(() => libraryApi.startExport(playlistId), 'playlist')
+}
+
+/** Add one clip to the queue (#183), behind whatever runs. Never blocked by a running export. */
+export async function startClipExport(clipId: string): Promise<void> {
+  await enqueue(() => libraryApi.startClipExport(clipId), 'clip')
 }
 
 /** The cross: cancels a waiting or running job, removes a finished or failed one. */
@@ -86,13 +97,15 @@ export async function clearFinished(): Promise<void> {
   await Promise.all(queue.jobs.filter(isDone).map((j) => removeExport(j.jobId)))
 }
 
-/** Retry a failed job: a new job for the same playlist, put last; the failed row goes. */
+/** Retry a failed job: a new job for the same playlist or clip, put last; the failed row goes (it stays when the new job is refused). */
 export async function retryExport(job: ExportJob): Promise<void> {
-  await startPlaylistExport(job.playlistId)
+  if (job.kind === 'clip' && job.clipId) await startClipExport(job.clipId)
+  else if (job.playlistId) await startPlaylistExport(job.playlistId)
+  else return
   await removeExport(job.jobId)
 }
 
-/** Hand the finished file to the browser: a link to the API's download route, which names the file after the playlist. */
+/** Hand the finished file to the browser: a link to the API's download route, which names the file after the playlist or the clip. */
 export function downloadExport(job: ExportJob): void {
   const a = document.createElement('a')
   a.href = libraryApi.exportFileUrl(job.jobId)

@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-type Job = { jobId: string; playlistId: string; name: string; clips: number; state: string; progress: number; totalMs: number; error?: string }
+type Job = { jobId: string; kind?: string; playlistId?: string; clipId?: string; camera?: string; name: string; clips: number; state: string; progress: number; totalMs: number; error?: string }
 const srv = vi.hoisted(() => ({
   jobs: [] as Record<string, unknown>[],
   calls: [] as string[],
@@ -37,6 +37,13 @@ vi.mock('../lib/api', () => {
       srv.jobs.push(job)
       return job
     }
+    const clipStart = /^\/clips\/(.+)\/export$/.exec(path)
+    if (clipStart && method === 'POST') {
+      if (srv.refuse) throw new ApiError(srv.refuse, 409)
+      const job = { jobId: `n${srv.next++}`, kind: 'clip', clipId: decodeURIComponent(clipStart[1]!), camera: 'Camera 2', name: 'Goal', clips: 1, state: 'waiting', progress: 0, totalMs: 12000 }
+      srv.jobs.push(job)
+      return job
+    }
     return []
   }
   return { api, ApiError, API_URL: 'http://api.test' }
@@ -45,7 +52,7 @@ vi.mock('../lib/api', () => {
 import { ExportQueue, clock, metaOf } from './ExportQueue'
 import { OverlayHost } from './overlays'
 import { resetOverlays } from './overlays/overlayStore'
-import { exportPoll, resetExports, startPlaylistExport } from './playlistExport'
+import { exportPoll, resetExports, startClipExport, startPlaylistExport } from './playlistExport'
 
 const job = (id: string, state: string, extra: Partial<Job> = {}): Job => ({ jobId: id, playlistId: 'p1', name: `List ${id}`, clips: 5, state, progress: 0, totalMs: 38000, ...extra })
 const rows = () => [...document.querySelectorAll<HTMLElement>('.exrow')]
@@ -213,6 +220,29 @@ describe('the export queue', () => {
     await vi.waitFor(() => expect(rows().map((r) => r.querySelector('.exname')!.textContent)).toEqual(['List b', 'Again']))
     expect(srv.calls).toContain('POST /playlists/playlist%3A7/export')
     expect(srv.calls).toContain('DELETE /exports/a')
+  })
+
+  it('a clip export is a Waiting row with the clip icon, behind a running playlist, and Retry starts the clip again (#183)', async () => {
+    srv.jobs = [job('a', 'running', { progress: 0.2 })]
+    await setup()
+    expect(metaOf({ ...job('x', 'waiting'), kind: 'clip', camera: 'Camera 2', clips: 1, totalMs: 12_000 } as never)).toBe('Clip · Camera 2 · 00:12')
+    expect(metaOf({ ...job('x', 'waiting'), kind: 'clip', clips: 1, totalMs: 12_000 } as never)).toBe('Clip · 00:12') // the camera could not be read
+    await act(async () => startClipExport('clip:9'))
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    expect(srv.calls).toContain('POST /clips/clip%3A9/export')
+    const added = rows()[1]!
+    expect(added.getAttribute('data-state')).toBe('waiting')
+    expect(within(added).getByText('Waiting')).toBeTruthy()
+    expect(within(added).getByText('Clip · Camera 2 · 00:12')).toBeTruthy()
+    expect(added.querySelector('[data-icon="film"]')).toBeTruthy()
+    expect(rows()[0]!.querySelector('[data-icon="plist"]')).toBeTruthy()
+    srv.jobs = [job('f', 'failed', { error: 'boom', kind: 'clip', clipId: 'clip:7', playlistId: undefined })]
+    cleanup()
+    resetExports()
+    await setup()
+    fireEvent.click(screen.getByText('Retry'))
+    await vi.waitFor(() => expect(srv.calls).toContain('POST /clips/clip%3A7/export'))
+    await vi.waitFor(() => expect(srv.calls).toContain('DELETE /exports/f'))
   })
 
   it('adds a row for every press, even for the same playlist, and says why when the API refuses', async () => {

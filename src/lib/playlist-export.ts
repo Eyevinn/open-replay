@@ -33,10 +33,17 @@ export type ExportState = 'waiting' | 'starting' | 'running' | 'finished' | 'fai
 
 export interface ExportJob {
   jobId: string;
-  playlistId: string;
-  /** The playlist's name, which names the downloaded file. */
+  /** What the job exports: a playlist, or one clip (#183). */
+  kind: ExportKind;
+  /** The playlist's id, for a playlist export. */
+  playlistId?: string;
+  /** The clip's id, for a clip export. */
+  clipId?: string;
+  /** The camera's label, for a clip export, when it could be read. */
+  camera?: string;
+  /** The playlist's or clip's name, which names the downloaded file. */
   name: string;
-  /** How many enabled entries the export plays. */
+  /** How many enabled entries the export plays (1 for a clip). */
   clips: number;
   state: ExportState;
   /** Playing time of the enabled entries, each at its own speed, in ms. */
@@ -49,6 +56,8 @@ export interface ExportJob {
   /** Which way the job rendered: one offline player (faster than real time) or the real-time player. Absent while it waits. */
   path?: ExportPath;
 }
+
+export type ExportKind = 'playlist' | 'clip';
 
 export type ExportPath = 'offline' | 'realtime';
 
@@ -70,7 +79,10 @@ export function playingMs(items: RunnerItem[]): number {
 }
 
 export interface ExportRequest {
-  playlistId: string;
+  /** One of `playlistId` and `clipId` says what is exported. */
+  playlistId?: string;
+  clipId?: string;
+  camera?: string;
   name: string;
   items: RunnerItem[];
   endAction?: EndAction;
@@ -211,15 +223,15 @@ export class PlaylistExports {
   /** Check the limits and start the job. Returns at once; the flow is built and played in the background. */
   start(req: ExportRequest): ExportJob {
     const enabled = req.items.filter((i) => i.enabled);
-    if (enabled.length === 0) throw new ExportRefused(409, 'The playlist has no enabled clips to export.');
+    if (enabled.length === 0) throw new ExportRefused(409, req.clipId ? 'The clip has nothing to export.' : 'The playlist has no enabled clips to export.');
     const totalMs = playingMs(req.items);
     if (totalMs > MAX_EXPORT_MS) {
       const min = (ms: number) => `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
-      throw new ExportRefused(422, `The playlist plays for ${min(totalMs)}, which is more than an export takes (${min(MAX_EXPORT_MS)}). Untick or shorten entries and try again.`);
+      throw new ExportRefused(422, `${req.clipId ? 'The clip' : 'The playlist'} plays for ${min(totalMs)}, which is more than an export takes (${min(MAX_EXPORT_MS)}). Untick or shorten entries and try again.`);
     }
     if (this.jobs.size >= MAX_EXPORT_JOBS) throw new ExportRefused(409, `There are already ${MAX_EXPORT_JOBS} exports in the list. Remove finished ones (Clear finished), then export again.`);
     const jobId = randomUUID().slice(0, 8);
-    const e: Internal = { req, enabled, job: { jobId, playlistId: req.playlistId, name: req.name, clips: enabled.length, state: 'waiting', totalMs, progress: 0 } };
+    const e: Internal = { req, enabled, job: { jobId, kind: req.clipId ? 'clip' : 'playlist', ...(req.clipId ? { clipId: req.clipId } : req.playlistId ? { playlistId: req.playlistId } : {}), ...(req.camera ? { camera: req.camera } : {}), name: req.name, clips: enabled.length, state: 'waiting', totalMs, progress: 0 } };
     this.jobs.set(jobId, e);
     this.pump();
     return this.view(e);

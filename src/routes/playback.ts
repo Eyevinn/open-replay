@@ -8,6 +8,7 @@ import { baseGroupOf, buildReplayFlow, CLIP_PLAYERS, clipBlockOf, endpointOf, gr
 import { runnersOf } from '../lib/runner-registry.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
 import { readOnAir, resolveScreen, screenIdOfSide, writeOnAir, type Resolved } from '../lib/roles.js';
+import { fail, type Outcome } from '../lib/outcome.js';
 import { limits, busProperty, localInput, onAirOfProgram, readSwitcher, setSwitcher, SW, switcherInput } from '../lib/switcher.js';
 import { cancelStarts, registerStart, serialised, settleSwitcher, START_TIMING, throwIfStopped, waitPlaying, withTimeout, type Timing } from '../lib/take.js';
 import { requireSwitcherDefinition, type StromClient } from '../lib/strom.js';
@@ -318,6 +319,28 @@ export async function stopReplay(services: Services, strom: StromClient, groupId
   })(), limits.workMs, 'Stopping the replay');
 }
 
+/**
+ * Cut a source of a screen's group to that screen's bus: the body of `PUT /groups/:groupId/playback/program`, which the live socket (ADR-0025) calls
+ * as well. Runs in the replay's queue with the Take and the strip move, and reads the roles there, right before the cut.
+ */
+export async function cutProgram(deps: { services: Services; db?: Db }, groupId: string, source: number): Promise<Outcome<z.infer<typeof mixerSchema>, 404 | 409 | 502 | 503>> {
+  const { strom } = deps.services;
+  if (!strom) return fail(503, 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to run replays.');
+  try {
+    return await serialised<Outcome<z.infer<typeof mixerSchema>, 404 | 409 | 502 | 503>>(baseGroupOf(groupId), async () => {
+      const flow = flowOf(await listFlows(strom), groupId);
+      if (!flow) return fail(404, 'This group has no replay running.');
+      if (!hasSwitcher(flow)) return fail(409, 'This replay was started before the one switcher: start it again.');
+      const roles = await rolesNow(deps.db, strom, flow, groupId);
+      if (source >= inputCount(flow, roles.side)) return fail(409, `There is no source ${source + 1}.`);
+      await cutToInput(strom, flow, roles, source);
+      return { ok: true, value: await mixerState(strom, flow, roles) };
+    });
+  } catch (err) {
+    return fail(502, stromFailed(err));
+  }
+}
+
 /** Run the replay of a group on Strom: one flow with two groups and ONE switcher with a program and a preview bus and one strip; the program goes out over SRT. */
 export async function playbackRoutes(app: FastifyInstance, opts: { services: Services; db?: Db }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
@@ -384,24 +407,9 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
       response: { 200: mixerSchema, 404: error, 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
-    if (!strom) return reply.code(503).send({ error: notReady });
-    try {
-      // In the replay's queue with the Take and the strip: the roles are read in it, right before the cut.
-      type Out = { ok: true; mixer: z.infer<typeof mixerSchema> } | { ok: false; status: 404 | 409; error: string };
-      const out = await serialised<Out>(baseGroupOf(req.params.groupId), async () => {
-        const flow = flowOf(await listFlows(strom), req.params.groupId);
-        if (!flow) return { ok: false, status: 404, error: 'This group has no replay running.' };
-        if (!hasSwitcher(flow)) return { ok: false, status: 409, error: 'This replay was started before the one switcher: start it again.' };
-        const roles = await rolesNow(opts.db, strom, flow, req.params.groupId);
-        if (req.body.source >= inputCount(flow, roles.side)) return { ok: false, status: 409, error: `There is no source ${req.body.source + 1}.` };
-        await cutToInput(strom, flow, roles, req.body.source);
-        return { ok: true, mixer: await mixerState(strom, flow, roles) };
-      });
-      if (!out.ok) return reply.code(out.status).send({ error: out.error });
-      return out.mixer;
-    } catch (err) {
-      return reply.code(502).send({ error: failed(err) });
-    }
+    const out = await cutProgram(opts, req.params.groupId, req.body.source);
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return out.value;
   });
 
 }

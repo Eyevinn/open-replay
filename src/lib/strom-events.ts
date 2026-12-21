@@ -19,23 +19,30 @@ export type MeterFrame = Partial<Record<Screen, Level>>;
 
 /** The floor of the scale, in dB: what silence and anything unreadable becomes (Strom's `audio_levels` floor too). */
 export const FLOOR_DB = -120;
-const RECONNECT_MS = 5000;
+/** The first reconnect waits this long; each failure to get back doubles the wait, up to `MAX_RECONNECT_MS`. A connection that opened starts again from the first. */
+const RECONNECT_MS = 1000;
+const MAX_RECONNECT_MS = 30_000;
 /** About 15 frames a second, whatever the meter's own interval is. */
 export const METER_FEED_MS = 66;
 
 type Listener = (event: StromEvent) => void;
+/** Told when the socket to Strom opens (`true`) and when one that was open is lost (`false`). */
+type StatusListener = (up: boolean) => void;
 
 /**
  * One server-side connection to Strom's WebSocket (`/api/ws`, with the key from the server's environment, never the browser's),
- * shared by everyone who listens. It opens on the first listener, closes with the last, and after a drop reconnects every 5 s
- * for as long as someone listens.
+ * shared by everyone who listens. It opens on the first listener, closes with the last, and after a drop reconnects with a backoff
+ * (1 s, doubling to 30 s, from the first again once a connection opens) for as long as someone listens.
  */
 export class StromEvents {
   private readonly listeners = new Set<Listener>();
   private socket: WebSocket | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly statuses = new Map<Listener, StatusListener>();
+  /** Failures to get a connection since the last one that opened: the backoff doubles with each. */
+  private failures = 0;
 
-  constructor(private readonly strom: Pick<StromClient, 'url' | 'authHeaders'>, private readonly reconnectMs = RECONNECT_MS) {}
+  constructor(private readonly strom: Pick<StromClient, 'url' | 'authHeaders'>, private readonly reconnectMs = RECONNECT_MS, private readonly maxReconnectMs = MAX_RECONNECT_MS) {}
 
   /** How many are listening. */
   get listenerCount(): number {
@@ -47,12 +54,24 @@ export class StromEvents {
     return this.socket !== null;
   }
 
-  /** Listen to every event. Returns the function that stops. */
-  subscribe(listener: Listener): () => void {
+  /** Whether the socket to Strom is open now. */
+  get up(): boolean {
+    return this.socket?.readyState === WebSocket.OPEN;
+  }
+
+  /**
+   * Listen to every event. `onStatus`, when given, hears every time the socket opens (`true`, at once when it already is) and every time an open
+   * one is lost (`false`): a listener that keeps state built from the events rebuilds it on `true`, since events were missed while it was down.
+   * Returns the function that stops.
+   */
+  subscribe(listener: Listener, onStatus?: StatusListener): () => void {
     this.listeners.add(listener);
+    if (onStatus) this.statuses.set(listener, onStatus);
     if (this.listeners.size === 1) this.connect();
+    if (onStatus && this.up) onStatus(true);
     return () => {
       this.listeners.delete(listener);
+      this.statuses.delete(listener);
       if (this.listeners.size === 0) this.disconnect();
     };
   }
@@ -62,6 +81,12 @@ export class StromEvents {
     const ws = new WebSocket(`${this.strom.url.replace(/^http/, 'ws')}/api/ws`, { headers: this.strom.authHeaders });
     this.socket = ws;
     ws.on('error', () => { /* the close that follows reconnects */ });
+    let opened = false;
+    ws.on('open', () => {
+      opened = true;
+      this.failures = 0;
+      for (const s of [...this.statuses.values()]) s(true);
+    });
     ws.on('message', (data) => {
       let event: StromEvent;
       try {
@@ -75,7 +100,12 @@ export class StromEvents {
     ws.on('close', () => {
       if (this.socket !== ws) return;
       this.socket = null;
-      if (this.listeners.size > 0) this.timer = setTimeout(() => { this.timer = null; this.connect(); }, this.reconnectMs);
+      if (opened) for (const s of [...this.statuses.values()]) s(false);
+      if (this.listeners.size > 0) {
+        const wait = Math.min(this.reconnectMs * 2 ** this.failures, this.maxReconnectMs);
+        this.failures++;
+        this.timer = setTimeout(() => { this.timer = null; this.connect(); }, wait);
+      }
     });
   }
 

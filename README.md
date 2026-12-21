@@ -134,6 +134,51 @@ Either way, create the first instance with: a CouchDB (OSC has one as a service)
 A replay is an in/out range on one angle, as TAI nanoseconds (decimal strings), plus a speed.
 The database and a `type`/`createdAt` index are created on startup.
 
+### The replay's shared state over one WebSocket (ADR-0025)
+
+`GET /api/v1/replay-sets/:id/ws` (a WebSocket upgrade) is one socket per replay set. The server holds the state of the running replay and pushes it, so the Studio, a Stream Deck panel and a script agree at once. It is under `/api/v1`, so it takes `API_KEY` like the rest (`Authorization: Bearer` or `X-API-Key` on the upgrade; a browser cannot set a header on a WebSocket, which is also true of the Strom proxy socket and is open for hosted instances). An unknown replay set is `404`, a wrong key `401`, no `STROM_URL` `503`, all as the answer to the upgrade. Text frames, JSON, one message each.
+
+**From the server.** Every message has a `seq` that goes up by one with each message of the replay set.
+
+- `{"type":"snapshot","seq":12,"state":{...}}` is sent first, and again after any reconnect to Strom (and when the client sends `resync`). It is the whole state.
+- `{"type":"change","seq":13,"changes":[{"path":"screens.pgm.input","value":1}]}` carries the leaves that changed: a dotted `path` and its new `value` (a `null` is a value). A client sets each path in its copy. When a `change` has a `seq` other than the last one plus one, a message was missed: send `{"cmd":"resync"}` and carry on from the `snapshot` that comes back.
+
+The state:
+
+```json
+{
+  "running": true,
+  "flowId": "…",
+  "onAir": "a",
+  "activeScreen": "prv",
+  "stripSet": 0,
+  "screens": {
+    "pgm": { "side": "a", "input": 0, "mode": { "state": "live", "speed": 1, "behindLiveMs": 1500 } },
+    "prv": { "side": "b", "input": 0, "mode": { "state": "paused", "speed": 0, "behindLiveMs": 8200 } }
+  },
+  "playlist": { "playlistId": "…", "state": "running", "entryId": "…", "index": 0, "total": 3 }
+}
+```
+
+- `input` is the camera on the screen's bus, group-local (the same number as `mixer.program` of `GET /groups/:id/playback`; the group's clip player is the number after the last camera); `side` is the group that holds the screen's role now (a Take moves it). `onAir` is PGM's group.
+- `mode.state` is `live`, `playing` or `paused` (null while the group has no media or the link to Strom is down), from the group's replay socket on Strom. A change of `state` or `speed` is pushed at once; `behindLiveMs` changes at most once a second. The playhead, ranges and audio levels are not here: they stay on Strom's replay socket (`/api/v1/strom/api/replay/...`).
+- `activeScreen` (`pgm` or `prv`) is one per replay set, last writer wins, kept in memory (`prv` after a restart of this service). Set it with the `active_screen` command or `PUT /api/v1/replay-sets/:id/active-screen` (body `{"screen":"pgm"|"prv"}`, same answer and errors as `PUT .../strip`, which it also does: it moves the strip to the group that holds the screen's role, and is not set when that fails).
+- `playlist` is the active playlist run on one of the replay's clip players, or null.
+- `running` is false when there is no replay flow, or while the service has lost its link to Strom (it reads Strom again with a backoff of 1 s doubling to 30 s, and sends a new `snapshot` when it is back; a Strom restart wipes flows, so the snapshot may say the replay is gone).
+
+**From the client.** Commands are `{"cmd": "<name>", "seq": <any JSON value>, "client_ref": "<text>", ...fields}`. `seq` and `client_ref` are optional and are echoed in the answer (the client's `seq` is its own, apart from the server's). Each is answered by one message:
+
+- `{"type":"ack","seq":…,"client_ref":…,"cmd":…,"result":{...}}`, where `result` is what the REST route answers as its body, or
+- `{"type":"error","seq":…,"client_ref":…,"cmd":…,"code":"conflict","status":409,"error":"…"}`, where `status` is what the REST route answers in the same case and `code` is `invalid` (400, also a message that is not JSON or an unknown `cmd`), `not_found` (404), `conflict` (409), `upstream` (502), `unavailable` (503) or `connection_closed`.
+
+| `cmd` | Fields | Same as REST |
+|---|---|---|
+| `cut` | `screen` (`pgm`/`prv`), `source` (group-local input, from 0) | `PUT /api/v1/groups/:id/playback/program` (`<id>` for PGM, `<id>-prv` for PRV) |
+| `take` | none | `POST /api/v1/replay-sets/:id/take` |
+| `active_screen` | `screen` | `PUT /api/v1/replay-sets/:id/active-screen` |
+
+The socket and the REST route call the same function, so they check, queue (with the Take and the strip move of the replay) and fail the same way. Commands on one connection run in the order sent, one at a time. A command in flight when the connection drops is answered `connection_closed` (to nobody: the socket is gone) and is not retried; the ones waiting behind it never start. The one that was running cannot be taken back: it may have reached Strom, so a client that reconnects reads the new `snapshot` rather than assuming. `{"cmd":"resync"}` is answered with a `snapshot` and has no `ack`. REST stays the route for scripts and simple clients; a client falls back to it (and to polling the status routes) while the socket is down. The seven transport commands (play, pause, live, seek, jog, cue, uncue) are not on the socket yet.
+
 ## Keys stay here
 
 The OSC access token (`OSC_ACCESS_TOKEN`) and the Strom key (`STROM_AUTH_TOKEN`) are set on this service only. The Studio

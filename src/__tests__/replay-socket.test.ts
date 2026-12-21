@@ -1,0 +1,508 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { Connection, COMMANDS, type CommandContext, type CommandDef, type Outgoing } from '../lib/live-commands.js';
+import { ReplayHub } from '../lib/replay-hub.js';
+import { applyChanges, type ReplayView, type ServerMessage } from '../lib/replay-state.js';
+import { runnersOf } from '../lib/runner-registry.js';
+import { StromEvents } from '../lib/strom-events.js';
+import { StromClient } from '../lib/strom.js';
+import type { TamsClient } from '../lib/tams.js';
+import type { Services } from '../services.js';
+import { buildServer } from '../server.js';
+import { fakeDb, type FakeDb } from './fake-db.js';
+import { MockStrom } from './mock-strom.js';
+import { z } from 'zod';
+
+const until = async (check: () => boolean, ms = 4000) => {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await new Promise((r) => setTimeout(r, 5));
+  }
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A client of the socket: keeps every message, and the state a real client would hold (a snapshot, then the changes, which must come in order). */
+class Client {
+  readonly messages: any[] = [];
+  state: ReplayView | null = null;
+  /** `change` messages whose `seq` was not the one after the last message. */
+  gaps = 0;
+  private last: number | null = null;
+  closed = false;
+  private constructor(readonly ws: WebSocket) {
+    ws.on('message', (data) => {
+      const m = JSON.parse(data.toString());
+      this.messages.push(m);
+      if (m.type === 'snapshot') {
+        this.state = m.state;
+        this.last = m.seq;
+      } else if (m.type === 'change') {
+        if (this.last === null || m.seq !== this.last + 1) this.gaps++;
+        this.last = m.seq;
+        if (this.state) this.state = applyChanges(this.state, m.changes);
+      }
+    });
+    ws.on('close', () => { this.closed = true; });
+  }
+  static open(url: string, headers: Record<string, string> = {}): Promise<Client> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(url, { headers });
+      const c = new Client(ws);
+      ws.once('open', () => resolve(c));
+      ws.once('error', reject);
+    });
+  }
+  /** Wait for a message after the first `from` ones that satisfies `pred`. */
+  async waitFor(pred: (m: any) => boolean, from = 0, ms = 4000): Promise<any> {
+    let found: any;
+    await until(() => (found = this.messages.slice(from).find(pred)) !== undefined, ms);
+    return found;
+  }
+  send(message: unknown): void {
+    this.ws.send(JSON.stringify(message));
+  }
+  async command(message: Record<string, unknown>): Promise<any> {
+    const from = this.messages.length;
+    this.send(message);
+    return this.waitFor((m) => (m.type === 'ack' || m.type === 'error') && m.seq === message['seq'], from);
+  }
+  close(): void {
+    this.ws.terminate();
+  }
+}
+
+interface Fixture {
+  mock: MockStrom;
+  app: Awaited<ReturnType<typeof buildServer>>;
+  db: FakeDb;
+  services: Services;
+  events: StromEvents;
+  url: string;
+}
+const fixtures: Fixture[] = [];
+const clients: Client[] = [];
+
+async function fixture(opts: { apiKey?: string; flows?: boolean } = {}): Promise<Fixture> {
+  const mock = new MockStrom({ timeScale: 0.02 });
+  if (opts.flows !== false) for (const g of ['studio-g1', 'studio-g1-a', 'studio-g1-prv', 'studio-g1-prv-a']) mock.addGroup('f1', g);
+  const strom = new StromClient({ url: await mock.listen(), key: undefined });
+  const db = fakeDb();
+  await db.docs.insert({ _id: 'g1', type: 'replay-set', onAir: 'a' } as never);
+  const events = new StromEvents(strom, 40);
+  const services: Services = { strom, stromEvents: events, tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}` } as unknown as TamsClient };
+  const app = await buildServer({ apiKey: opts.apiKey, corsOrigin: undefined, logLevel: 'silent', hubTiming: { refreshMs: 20, retryMs: 50, socketRetryMs: 30, playlistMs: 40 } }, db, services);
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  const port = (app.server.address() as { port: number }).port;
+  const f = { mock, app, db, services, events, url: `ws://127.0.0.1:${port}/api/v1/replay-sets` };
+  fixtures.push(f);
+  return f;
+}
+async function connect(f: Fixture, id = 'g1', headers: Record<string, string> = {}): Promise<Client> {
+  const c = await Client.open(`${f.url}/${id}/ws`, headers);
+  clients.push(c);
+  // The hub's own socket to Strom's events opens a moment after the first client: what is meant by "an open socket" starts when it is up.
+  await until(() => f.events.up);
+  return c;
+}
+afterEach(async () => {
+  for (const c of clients.splice(0)) c.close();
+  for (const f of fixtures.splice(0)) {
+    await f.app.close();
+    await f.mock.close();
+  }
+});
+
+const first = async (c: Client) => (await c.waitFor((m) => m.type === 'snapshot')) as ServerMessage & { type: 'snapshot' };
+
+describe('the snapshot', () => {
+  it('a new client gets a snapshot equal to what GET /groups/:id/playback says, then changes with a seq that goes up by one', async () => {
+    const f = await fixture();
+    f.mock.setRest('studio-g1', '1800000000000000000', true);
+    const c = await connect(f);
+    const snap = await first(c);
+    expect(c.messages[0]).toBe(snap);
+    const pgm = (await f.app.inject('/api/v1/groups/g1/playback')).json();
+    const prv = (await f.app.inject('/api/v1/groups/g1-prv/playback')).json();
+    expect(snap.state).toMatchObject({ running: true, flowId: pgm.flowId, onAir: pgm.onAir, activeScreen: 'prv' });
+    expect(snap.state.screens.pgm).toMatchObject({ side: pgm.side, input: pgm.mixer.program });
+    expect(snap.state.screens.prv).toMatchObject({ side: prv.side, input: prv.mixer.program });
+    expect(snap.state.screens.pgm.mode).toMatchObject({ state: 'live', speed: 1 });
+    expect(snap.state.playlist).toBeNull();
+    // Every message after the first is the next seq.
+    await f.app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 1 } });
+    await f.app.inject({ method: 'PUT', url: '/api/v1/groups/g1-prv/playback/program', payload: { source: 1 } });
+    await until(() => c.state?.screens.prv.input === 1 && c.state?.screens.pgm.input === 1);
+    expect(c.gaps).toBe(0);
+    const seqs = c.messages.map((m) => m.seq);
+    expect(seqs).toEqual(seqs.map((_, i) => seqs[0] + i));
+  });
+
+  it('answers a resync with the current snapshot, with the seq the last message had', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    await f.app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 1 } });
+    const change = await c.waitFor((m) => m.type === 'change');
+    c.send({ cmd: 'resync' });
+    const snap = await c.waitFor((m) => m.type === 'snapshot' && m.seq === change.seq, 1);
+    expect(snap.state).toEqual(c.state);
+    expect(snap.state.screens.pgm.input).toBe(1);
+  });
+
+  it('says the replay is not running when it has no flow', async () => {
+    const f = await fixture({ flows: false });
+    const snap = await first(await connect(f));
+    expect(snap.state).toMatchObject({ running: false, flowId: null });
+    expect(snap.state.screens.pgm.input).toBeNull();
+  });
+});
+
+describe('a change made elsewhere', () => {
+  it('a cut by REST from another client is a change within 300 ms', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    const from = c.messages.length;
+    const t0 = Date.now();
+    const res = await f.app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 1 } });
+    expect(res.statusCode).toBe(200);
+    const change = await c.waitFor((m) => m.type === 'change' && m.changes.some((x: any) => x.path === 'screens.pgm.input'), from, 300);
+    expect(Date.now() - t0).toBeLessThan(300);
+    expect(change.changes).toContainEqual({ path: 'screens.pgm.input', value: 1 });
+  });
+
+  it('a Take is one change: the group on air and the screens\' sides move together', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    const res = await f.app.inject({ method: 'POST', url: '/api/v1/replay-sets/g1/take' });
+    expect(res.json()).toEqual({ onAir: 'b', roles: { pgm: 'b', prv: 'a' } });
+    await until(() => c.state?.onAir === 'b');
+    expect(c.state).toMatchObject({ onAir: 'b', screens: { pgm: { side: 'b', input: 0 }, prv: { side: 'a', input: 0 } } });
+    // Program and preview are swapped in one call, so the two events reach the client as one change, never with a screen between.
+    expect(c.messages.filter((m) => m.type === 'change')).toHaveLength(1);
+  });
+
+  it('a cut made straight in Strom (no call to this API) is seen through its event stream', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    f.mock.sendEvent({ type: 'PropertyChanged', data: { flow_id: 'f1', element_id: 'sw:selector_prv', property_name: 'active_input', value: 3 } });
+    await until(() => c.state?.screens.prv.input === 1); // input 3 is group b's clip player: local input 1 (N = 1)
+    f.mock.sendEvent({ type: 'PropertyChanged', data: { flow_id: 'f1', element_id: 'sw:strip_mixer', property_name: 'strip_set', value: 1 } });
+    await until(() => c.state?.stripSet === 1);
+  });
+
+  it('the mode goes at once, the time behind live no more than once a second', async () => {
+    const f = await fixture();
+    f.mock.setRest('studio-g1', '1800000000000000000', true);
+    f.mock.behindLiveMs = 1500;
+    const c = await connect(f);
+    await first(c);
+    expect(c.state?.screens.pgm.mode).toEqual({ state: 'live', speed: 1, behindLiveMs: 1500 });
+    // Paused: at once, with the time behind live as it is then.
+    f.mock.behindLiveMs = 2000;
+    f.mock.setRest('studio-g1', '1799999990000000000', false);
+    f.mock.pushState('studio-g1');
+    await until(() => c.state?.screens.pgm.mode.state === 'paused', 1000);
+    expect(c.state?.screens.pgm.mode).toEqual({ state: 'paused', speed: 0, behindLiveMs: 2000 });
+    // The time alone changes: held back until a second has passed since it last went.
+    f.mock.behindLiveMs = 2100;
+    f.mock.pushState('studio-g1');
+    await sleep(300);
+    expect(c.state?.screens.pgm.mode.behindLiveMs).toBe(2000);
+    await sleep(800);
+    f.mock.pushState('studio-g1');
+    await until(() => c.state?.screens.pgm.mode.behindLiveMs === 2100, 1000);
+  });
+
+  it('shows the playlist run that owns a clip player', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    const runner = { status: () => ({ state: 'running', entryId: 'e1', index: 0, total: 2 }) };
+    runnersOf(f.services).set('g1/a', { runner, playlistId: 'p1', skipped: [], clipIds: new Set(), refresh: async () => undefined } as never);
+    await until(() => c.state?.playlist !== null);
+    expect(c.state?.playlist).toEqual({ playlistId: 'p1', state: 'running', entryId: 'e1', index: 0, total: 2 });
+    runnersOf(f.services).delete('g1/a');
+    await until(() => c.state?.playlist === null);
+  });
+});
+
+describe('Strom going away and coming back', () => {
+  it('after Strom drops its sockets and returns, every client gets a new snapshot that is true again', async () => {
+    const f = await fixture();
+    const a = await connect(f);
+    const b = await connect(f);
+    await first(a);
+    await first(b);
+    const seen = [a.messages.length, b.messages.length];
+    f.mock.dropSockets();
+    // While it is away the replay is not running (as far as is known).
+    for (const [c, n] of [[a, seen[0]], [b, seen[1]]] as const) await c.waitFor((m) => m.type === 'snapshot' && m.state.running === false, n!);
+    // A cut that happens while the link is down is not seen as an event: the snapshot after the return has it.
+    f.mock.sw.program = 2;
+    f.mock.restoreSockets();
+    for (const [c, n] of [[a, seen[0]], [b, seen[1]]] as const) {
+      const snap = await c.waitFor((m) => m.type === 'snapshot' && m.state.running === true, n!);
+      expect(snap.state.screens.pgm.input).toBe(1);
+    }
+    // And it follows again: a cut after the return is a change, and the mode sockets were opened anew.
+    await f.app.inject({ method: 'PUT', url: '/api/v1/groups/g1-prv/playback/program', payload: { source: 1 } });
+    await until(() => a.state?.screens.prv.input === 1 && b.state?.screens.prv.input === 1);
+    expect(a.gaps + b.gaps).toBe(0);
+  });
+
+  it('a Strom that came back without the flow (a restart wipes flows) gives a snapshot that says not running', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    const n = c.messages.length;
+    f.mock.dropSockets();
+    f.mock.removeFlow('f1');
+    f.mock.restoreSockets();
+    // The snapshot after the drop already says it; the one after the return still does.
+    await until(() => c.messages.slice(n).filter((m) => m.type === 'snapshot').length >= 2);
+    expect(c.state).toMatchObject({ running: false, flowId: null });
+  });
+
+  it('follows a replay that is started later', async () => {
+    const f = await fixture({ flows: false });
+    const c = await connect(f);
+    await first(c);
+    for (const g of ['studio-g1', 'studio-g1-a', 'studio-g1-prv', 'studio-g1-prv-a']) f.mock.addGroup('f1', g);
+    f.mock.sendEvent({ type: 'FlowStarted', data: { flow_id: 'f1' } });
+    await until(() => c.state?.running === true);
+    expect(c.state?.flowId).toBe('f1');
+  });
+});
+
+describe('the commands: cut, Take and the active screen', () => {
+  const reset = (mock: MockStrom) => mock.removeFlow('f1');
+  // Each row is run once over REST on one fixture and once over the socket on another; both must leave Strom the same and answer the same.
+  const rows: { name: string; rest: { method: 'PUT' | 'POST'; url: string; payload?: unknown }; socket: Record<string, unknown>; before?: (m: MockStrom) => void }[] = [
+    { name: 'cut on PGM', rest: { method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 1 } }, socket: { cmd: 'cut', screen: 'pgm', source: 1 } },
+    { name: 'cut on PRV', rest: { method: 'PUT', url: '/api/v1/groups/g1-prv/playback/program', payload: { source: 1 } }, socket: { cmd: 'cut', screen: 'prv', source: 1 } },
+    { name: 'cut to a source that does not exist (409)', rest: { method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 7 } }, socket: { cmd: 'cut', screen: 'pgm', source: 7 } },
+    { name: 'cut with no replay running (404)', rest: { method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 1 } }, socket: { cmd: 'cut', screen: 'pgm', source: 1 }, before: reset },
+    { name: 'Take', rest: { method: 'POST', url: '/api/v1/replay-sets/g1/take' }, socket: { cmd: 'take' } },
+    { name: 'Take with no replay running (409)', rest: { method: 'POST', url: '/api/v1/replay-sets/g1/take' }, socket: { cmd: 'take' }, before: reset },
+    { name: 'active screen PGM', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/active-screen', payload: { screen: 'pgm' } }, socket: { cmd: 'active_screen', screen: 'pgm' } },
+    { name: 'active screen PRV', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/active-screen', payload: { screen: 'prv' } }, socket: { cmd: 'active_screen', screen: 'prv' } },
+    { name: 'active screen with no replay running (409)', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/active-screen', payload: { screen: 'pgm' } }, socket: { cmd: 'active_screen', screen: 'pgm' }, before: reset },
+  ];
+
+  it.each(rows)('$name gives the same result over the socket and over REST', async ({ rest, socket, before }) => {
+    const viaRest = await fixture();
+    before?.(viaRest.mock);
+    const res = await viaRest.app.inject({ method: rest.method, url: rest.url, ...(rest.payload ? { payload: rest.payload as object } : {}) });
+
+    const viaSocket = await fixture();
+    before?.(viaSocket.mock);
+    const c = await connect(viaSocket);
+    await first(c);
+    const answer = await c.command({ ...socket, seq: 7, client_ref: 'r-7' });
+
+    expect(answer).toMatchObject({ seq: 7, client_ref: 'r-7', cmd: socket['cmd'] });
+    if (res.statusCode === 200) {
+      expect(answer.type).toBe('ack');
+      expect(answer.result).toEqual(res.json());
+    } else {
+      expect(answer).toMatchObject({ type: 'error', status: res.statusCode, error: res.json().error });
+    }
+    expect(viaSocket.mock.swPatches).toEqual(viaRest.mock.swPatches);
+    expect(viaSocket.mock.sw).toEqual(viaRest.mock.sw);
+  });
+
+  it('keeps the order: commands sent one after the other are run and answered in that order', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    const from = c.messages.length;
+    // Sent without waiting for an answer. Each cut would be lost or doubled if they ran side by side.
+    c.send({ cmd: 'cut', screen: 'pgm', source: 1, seq: 1 });
+    c.send({ cmd: 'cut', screen: 'pgm', source: 0, seq: 2 });
+    c.send({ cmd: 'take', seq: 3 });
+    c.send({ cmd: 'cut', screen: 'pgm', source: 1, seq: 4 });
+    c.send({ cmd: 'active_screen', screen: 'pgm', seq: 5 });
+    await c.waitFor((m) => m.seq === 5 && m.type === 'ack', from);
+    expect(c.messages.slice(from).filter((m) => m.type === 'ack' || m.type === 'error').map((m) => [m.seq, m.type])).toEqual([[1, 'ack'], [2, 'ack'], [3, 'ack'], [4, 'ack'], [5, 'ack']]);
+    // Group a's clip player (2), group a's camera (0), then the Take puts b on air, and its clip player is 3; the strip goes to b (set 1).
+    expect(f.mock.swPatches).toEqual([{ program: 2 }, { program: 0 }, { program: 1, preview: 0 }, { program: 3 }, { strip_set: 1 }]);
+  });
+
+  it('answers a message it cannot run with an error that echoes its seq and client_ref, and carries on', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    expect(await c.command({ cmd: 'nonsense', seq: 'a', client_ref: 'x' })).toMatchObject({ type: 'error', code: 'invalid', status: 400, seq: 'a', client_ref: 'x', cmd: 'nonsense' });
+    expect(await c.command({ cmd: 'cut', screen: 'pgm', source: -1, seq: 2 })).toMatchObject({ type: 'error', code: 'invalid', seq: 2 });
+    expect(await c.command({ cmd: 'active_screen', screen: 'both', seq: 3 })).toMatchObject({ type: 'error', code: 'invalid', seq: 3 });
+    const from = c.messages.length;
+    c.ws.send('not json');
+    expect(await c.waitFor((m) => m.type === 'error', from)).toMatchObject({ code: 'invalid', seq: null });
+    expect(await c.command({ cmd: 'cut', screen: 'pgm', source: 1, seq: 4 })).toMatchObject({ type: 'ack', seq: 4, result: { program: 1 } });
+  });
+});
+
+describe('the active screen is shared', () => {
+  it('set from one client it reaches the others, moves the strip, and a REST call does the same (last writer wins)', async () => {
+    const f = await fixture();
+    const a = await connect(f);
+    const b = await connect(f);
+    expect((await first(a)).state.activeScreen).toBe('prv');
+    await first(b);
+    // Over the socket from A: B hears it, and the strip moved to the group that holds PGM's role (a, set 0)... after it was on b's (set 1) for PRV.
+    expect(await a.command({ cmd: 'active_screen', screen: 'prv', seq: 1 })).toMatchObject({ type: 'ack', result: { screen: 'prv', side: 'b', stripSet: 1 } });
+    await until(() => b.state?.stripSet === 1);
+    expect(f.mock.sw.strip_set).toBe(1);
+    expect(await a.command({ cmd: 'active_screen', screen: 'pgm', seq: 2 })).toMatchObject({ type: 'ack', result: { screen: 'pgm', side: 'a', stripSet: 0 } });
+    await until(() => b.state?.activeScreen === 'pgm' && b.state?.stripSet === 0);
+    expect(f.mock.sw.strip_set).toBe(0);
+    expect(a.state?.activeScreen).toBe('pgm');
+    // By REST from a script: both hear it.
+    const res = await f.app.inject({ method: 'PUT', url: '/api/v1/replay-sets/g1/active-screen', payload: { screen: 'prv' } });
+    expect(res.json()).toEqual({ screen: 'prv', side: 'b', stripSet: 1 });
+    await until(() => a.state?.activeScreen === 'prv' && b.state?.activeScreen === 'prv' && b.state?.stripSet === 1);
+    // A client that comes later starts from it.
+    expect((await first(await connect(f))).state.activeScreen).toBe('prv');
+    expect(a.gaps + b.gaps).toBe(0);
+  });
+
+  it('is not set when the strip could not be moved', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    f.mock.failSw = { status: 500 };
+    expect(await c.command({ cmd: 'active_screen', screen: 'pgm', seq: 1 })).toMatchObject({ type: 'error', code: 'upstream', status: 502 });
+    expect(c.state?.activeScreen).toBe('prv');
+    expect((await f.app.inject({ method: 'PUT', url: '/api/v1/replay-sets/nope/active-screen', payload: { screen: 'pgm' } })).statusCode).toBe(404);
+    expect((await f.app.inject({ method: 'PUT', url: '/api/v1/replay-sets/g1/active-screen', payload: { screen: 'both' } })).statusCode).toBe(400);
+  });
+});
+
+describe('who may connect', () => {
+  it('needs the shared key like the rest of /api/v1, and a replay set that exists', async () => {
+    const f = await fixture({ apiKey: 'secret' });
+    await expect(Client.open(`${f.url}/g1/ws`)).rejects.toThrow(/401|socket hang up|Unexpected/);
+    await expect(Client.open(`${f.url}/g1/ws`, { authorization: 'Bearer wrong' })).rejects.toThrow();
+    const ok = await connect(f, 'g1', { authorization: 'Bearer secret' });
+    expect((await first(ok)).state.running).toBe(true);
+    const viaHeader = await connect(f, 'g1', { 'x-api-key': 'secret' });
+    expect((await first(viaHeader)).state.running).toBe(true);
+    await expect(Client.open(`${f.url}/nope/ws`, { authorization: 'Bearer secret' })).rejects.toThrow(/404/);
+  });
+
+  it('stops following Strom when the last client leaves, and the app closes with a client connected', async () => {
+    const f = await fixture();
+    const a = await connect(f);
+    const b = await connect(f);
+    await first(a);
+    await first(b);
+    await until(() => f.mock.eventSockets.size === 1);
+    a.close();
+    await sleep(100);
+    expect(f.mock.eventSockets.size).toBe(1);
+    b.close();
+    await until(() => f.mock.eventSockets.size === 0);
+    const last = await connect(f);
+    await first(last);
+    // closing the app (afterEach) must not wait for this client
+  });
+});
+
+describe('a command in flight when the connection drops', () => {
+  const ctx = {} as CommandContext;
+  const deferred = () => {
+    let release!: (v: { ok: true; value: unknown }) => void;
+    const promise = new Promise<{ ok: true; value: unknown }>((r) => { release = r; });
+    return { promise, release };
+  };
+
+  it('is rejected, not retried; those waiting behind it never start; nothing is sent after the close', async () => {
+    const gate = deferred();
+    const ran: string[] = [];
+    const table: Record<string, CommandDef<any>> = {
+      slow: { args: z.object({}), run: async () => { ran.push('slow'); return gate.promise; } },
+      quick: { args: z.object({}), run: async () => { ran.push('quick'); return { ok: true, value: 'done' }; } },
+    };
+    const sent: Outgoing[] = [];
+    const conn = new Connection(ctx, (m) => sent.push(m), () => null, table);
+    const inFlight = conn.receive(JSON.stringify({ cmd: 'slow', seq: 1, client_ref: 'a' }));
+    const queued = conn.receive(JSON.stringify({ cmd: 'quick', seq: 2, client_ref: 'b' }));
+    await until(() => ran.length === 1);
+    conn.close();
+    await Promise.all([inFlight, queued]);
+    // Strom's answer arrives after the close: it goes nowhere.
+    gate.release({ ok: true, value: 'late' });
+    await sleep(20);
+    expect(ran).toEqual(['slow']);
+    expect(sent).toEqual([]);
+    // Asked for the answer by code, both are rejected with the connection's own code.
+    const again = await conn.submit('slow', 3, 'c', {});
+    expect(again).toMatchObject({ type: 'error', code: 'connection_closed', seq: 3, client_ref: 'c' });
+    expect(ran).toEqual(['slow']);
+  });
+
+  it('answers each rejected command with its own seq and client_ref', async () => {
+    const gate = deferred();
+    const table: Record<string, CommandDef<any>> = { slow: { args: z.object({}), run: () => gate.promise } };
+    const conn = new Connection(ctx, () => undefined, () => null, table);
+    const one = conn.submit('slow', 1, 'a', {});
+    const two = conn.submit('slow', 2, 'b', {});
+    conn.close();
+    expect(await one).toMatchObject({ type: 'error', code: 'connection_closed', seq: 1, client_ref: 'a' });
+    expect(await two).toMatchObject({ type: 'error', code: 'connection_closed', seq: 2, client_ref: 'b' });
+    gate.release({ ok: true, value: null });
+  });
+
+  it('over a real socket: a cut that Strom is slow to answer is not answered to a client that left, and the next client is not held up', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    f.mock.hangSw = 1;
+    c.send({ cmd: 'cut', screen: 'pgm', source: 1, seq: 1 });
+    await until(() => f.mock.hangSw === 0);
+    c.close();
+    await until(() => c.closed);
+    const other = await connect(f);
+    await first(other);
+    // The hung call is cut off by the replay's own time limit, not by this client; nothing the client left behind is sent to the new one as an answer.
+    expect(other.messages.filter((m) => m.type === 'ack' || m.type === 'error')).toEqual([]);
+  });
+
+  it('keeps the table open for the next commands: one entry is all a new command needs', () => {
+    expect(Object.keys(COMMANDS).sort()).toEqual(['active_screen', 'cut', 'take']);
+  });
+});
+
+describe('ReplayHub', () => {
+  it('follows a replay while someone listens and lets go of Strom with the last', async () => {
+    const mock = new MockStrom();
+    for (const g of ['studio-g1', 'studio-g1-a', 'studio-g1-prv', 'studio-g1-prv-a']) mock.addGroup('f1', g);
+    const strom = new StromClient({ url: await mock.listen(), key: undefined });
+    const db = fakeDb();
+    await db.docs.insert({ _id: 'g1', type: 'replay-set', onAir: 'a' } as never);
+    const hub = new ReplayHub({ services: { strom }, db }, { refreshMs: 20 });
+    try {
+      const got: ServerMessage[] = [];
+      const stop = await hub.subscribe('g1', (m) => got.push(m));
+      expect(got[0]).toMatchObject({ type: 'snapshot', state: { running: true, activeScreen: 'prv' } });
+      expect(hub.following).toBe(1);
+      hub.setActiveScreen('g1', 'pgm');
+      expect(got[1]).toMatchObject({ type: 'change', seq: 2, changes: [{ path: 'activeScreen', value: 'pgm' }] });
+      // A replay set nobody follows still keeps its active screen.
+      stop();
+      expect(hub.following).toBe(0);
+      hub.setActiveScreen('g1', 'prv');
+      const again: ServerMessage[] = [];
+      await (await hub.subscribe('g1', (m) => again.push(m)))();
+      expect(again[0]).toMatchObject({ type: 'snapshot', state: { activeScreen: 'prv' } });
+      await until(() => mock.eventSockets.size === 0);
+    } finally {
+      hub.close();
+      await mock.close();
+    }
+  });
+});

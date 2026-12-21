@@ -1,0 +1,413 @@
+import WebSocket from 'ws';
+import type { Db } from '../db/index.js';
+import { camerasOf, cameraCount, flowOf, hasSwitcher, listFlows, type StromFlow } from '../routes/playback.js';
+import type { Services } from '../services.js';
+import { baseGroupOf, SIDES, type Screen, type Side } from './replay-flow.js';
+import { applyEvent, BEHIND_EVERY_MS, diff, emptyRaw, modeOf, NO_MODE, throttleMode, view, type PlaylistView, type Raw, type ReplayView, type ServerMessage } from './replay-state.js';
+import { readOnAir } from './roles.js';
+import { runnersOf } from './runner-registry.js';
+import { isActive } from './playlist-runner.js';
+import { StromEvents, type StromEvent } from './strom-events.js';
+import { limits, onAirOfProgram, readSwitcher } from './switcher.js';
+
+/** The times the hub works to, in ms. A test makes them short. */
+export interface HubTiming {
+  /** Events that arrive within this time of each other (a Take is two) are sent as one `change`. */
+  coalesceMs: number;
+  /** A burst of flow events asks for one new read of Strom, this long after the last. */
+  refreshMs: number;
+  /** After a read of Strom failed, try again after this. */
+  retryMs: number;
+  /** The first wait before a lost replay socket is opened again; doubles up to 10 s. */
+  socketRetryMs: number;
+  /** How often Strom's replay socket is asked for the state (`state_ms`; Strom clamps it to 50..1000). */
+  stateMs: number;
+  /** How often the playlist runs are looked at. */
+  playlistMs: number;
+  /** The time behind live goes out at most this often. */
+  behindMs: number;
+  /** A snapshot waits this long, at most, for the first state of each group's replay socket, so that it carries the mode. */
+  modeWaitMs: number;
+}
+export const HUB_TIMING: HubTiming = { coalesceMs: 10, refreshMs: 150, retryMs: 1000, socketRetryMs: 1000, stateMs: 100, playlistMs: 1000, behindMs: BEHIND_EVERY_MS, modeWaitMs: 400 };
+
+export type Listener = (message: ServerMessage) => void;
+
+/** The Strom events that say a flow came, went or changed: a new read of the flow list is due when one is of this replay's flow (or the replay has none). */
+const FLOW_EVENTS = new Set(['FlowCreated', 'FlowStarted', 'FlowStopped', 'FlowDeleted', 'FlowUpdated']);
+
+/** The playlist run that owns a clip player of the replay now, or null. */
+function playlistOf(services: object, base: string): PlaylistView | null {
+  for (const [key, run] of runnersOf(services).entries) {
+    if (baseGroupOf(key.split('/')[0]!) !== base) continue;
+    const status = run.runner.status();
+    if (!isActive(status.state)) continue;
+    return { playlistId: run.playlistId, state: status.state, entryId: status.entryId, index: status.index, total: status.total };
+  }
+  return null;
+}
+
+/** One socket to Strom's replay API for a group (`/api/replay/<flow>/<group>/ws`), opened again with a backoff when it is lost, until closed. */
+class ModeSocket {
+  private ws: WebSocket | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private failures = 0;
+  private closed = false;
+  private settle!: () => void;
+  /** Resolves with the first `state` the socket gets, or when it is lost first. */
+  readonly first = new Promise<void>((resolve) => { this.settle = resolve; });
+
+  constructor(
+    private readonly url: string,
+    private readonly headers: Record<string, string>,
+    private readonly retryMs: number,
+    private readonly on: { state: (message: Record<string, unknown>) => void; lost: () => void; ended: () => void },
+  ) {
+    this.connect();
+  }
+
+  private connect(): void {
+    if (this.closed) return;
+    const ws = new WebSocket(this.url, { headers: this.headers });
+    this.ws = ws;
+    ws.on('error', () => { /* the close that follows is handled */ });
+    ws.on('open', () => { this.failures = 0; });
+    ws.on('message', (data) => {
+      try {
+        const message = JSON.parse(data.toString()) as Record<string, unknown>;
+        if (message && message['type'] === 'state') {
+          this.on.state(message);
+          this.settle();
+        }
+      } catch {
+        // not JSON: ignored
+      }
+    });
+    ws.on('close', (code) => {
+      if (this.ws !== ws || this.closed) return;
+      this.ws = null;
+      this.on.lost();
+      this.settle();
+      // 1001: Strom says the group ended (the flow stopped or was replaced): the flow list says what is there now.
+      if (code === 1001) this.on.ended();
+      this.timer = setTimeout(() => { this.timer = null; this.connect(); }, Math.min(this.retryMs * 2 ** this.failures++, 10_000));
+    });
+  }
+
+  close(): void {
+    this.closed = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.ws?.terminate();
+    this.ws = null;
+    this.settle();
+  }
+}
+
+/** The state of one replay set and the clients that follow it. Lives while someone follows. */
+class Feed {
+  readonly listeners = new Set<Listener>();
+  refs = 0;
+  /** Resolves once the first read of Strom is in, so the first snapshot has something in it. */
+  readonly ready: Promise<void>;
+  private raw: Raw = emptyRaw();
+  private current: ReplayView;
+  private seq = 0;
+  private closed = false;
+  /** Set when the link to Strom was lost: the next time it is up the clients get a new snapshot. */
+  private wasDown = false;
+  /** Events applied so far; a read of Strom that overlapped one is read again (it may be older than the event). */
+  private applied = 0;
+  private chain: Promise<void> = Promise.resolve();
+  private readonly sockets = new Map<Side, { key: string; socket: ModeSocket }>();
+  private readonly modeAt: Record<Side, number> = { a: 0, b: 0 };
+  private commitTimer: ReturnType<typeof setTimeout> | null = null;
+  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private playlistTimer: ReturnType<typeof setInterval> | null = null;
+  private off: (() => void) | null = null;
+
+  constructor(private readonly hub: ReplayHub, readonly base: string) {
+    this.current = view(this.raw, hub.activeScreenOf(base), null);
+    this.ready = this.start();
+  }
+
+  snapshot(): ServerMessage {
+    return { type: 'snapshot', seq: this.seq, state: this.current };
+  }
+
+  private async start(): Promise<void> {
+    const events = this.hub.events;
+    if (events) {
+      this.off = events.subscribe((event) => this.onEvent(event), (up) => this.onStatus(up));
+    }
+    await this.refresh(true);
+    if (this.closed) return;
+    this.playlistTimer = setInterval(() => this.commit(), this.hub.timing.playlistMs);
+    this.playlistTimer.unref();
+  }
+
+  close(): void {
+    this.closed = true;
+    this.off?.();
+    for (const t of [this.commitTimer, this.refreshTimer]) if (t) clearTimeout(t);
+    if (this.playlistTimer) clearInterval(this.playlistTimer);
+    this.dropSockets();
+    this.listeners.clear();
+  }
+
+  // ---- what is sent ----
+
+  private broadcast(message: ServerMessage): void {
+    for (const l of [...this.listeners]) l(message);
+  }
+
+  /** Send what changed since the last message as a `change`, or the whole state as a `snapshot`. Nothing when nothing changed. */
+  commit(snapshot = false): void {
+    if (this.closed) return;
+    const next = view(this.raw, this.hub.activeScreenOf(this.base), playlistOf(this.hub.services, this.base));
+    if (snapshot) {
+      this.current = next;
+      this.broadcast({ type: 'snapshot', seq: ++this.seq, state: next });
+      return;
+    }
+    const changes = diff(this.current, next);
+    if (changes.length === 0) return;
+    this.current = next;
+    this.broadcast({ type: 'change', seq: ++this.seq, changes });
+  }
+
+  private commitSoon(): void {
+    if (this.commitTimer) return;
+    this.commitTimer = setTimeout(() => { this.commitTimer = null; this.commit(); }, this.hub.timing.coalesceMs);
+  }
+
+  // ---- what is learned ----
+
+  private onEvent(event: StromEvent): void {
+    if (this.closed) return;
+    if (FLOW_EVENTS.has(event.type)) {
+      const id = event.data?.['flow_id'];
+      if (id === this.raw.flowId || !this.raw.running) this.refreshSoon();
+      return;
+    }
+    const next = applyEvent(this.raw, event);
+    if (next === this.raw) return;
+    this.raw = next;
+    this.applied++;
+    this.commitSoon();
+  }
+
+  private onStatus(up: boolean): void {
+    if (this.closed) return;
+    if (up) {
+      // Events were missed while it was down, and a Strom restart wipes flows: read it all again, and say so with a snapshot.
+      const snapshot = this.wasDown;
+      this.wasDown = false;
+      void this.refresh(snapshot);
+    } else {
+      this.wasDown = true;
+      this.dropSockets();
+      this.raw = { ...this.raw, running: false, modes: { a: NO_MODE, b: NO_MODE } };
+      this.commit(true);
+    }
+  }
+
+  private refreshSoon(): void {
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    this.refreshTimer = setTimeout(() => { this.refreshTimer = null; void this.refresh(false); }, this.hub.timing.refreshMs);
+  }
+
+  /** Read the replay from Strom (the flow list, the switcher, the document's `onAir`), one read at a time. `snapshot`: send the result as a `snapshot` whether or not it differs. */
+  refresh(snapshot: boolean): Promise<void> {
+    const run = this.chain.then(() => this.read(snapshot));
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async read(snapshot: boolean): Promise<void> {
+    const { strom } = this.hub.services;
+    if (this.closed) return;
+    if (!strom) return this.commit(snapshot);
+    try {
+      let flow: StromFlow | undefined;
+      let next: Raw;
+      // A read that overlapped an event may be older than it: read again (a few times at most).
+      for (let attempt = 0; ; attempt++) {
+        const mark = this.applied;
+        flow = flowOf(await listFlows(strom), this.base);
+        if (!flow) {
+          next = emptyRaw(this.raw.onAir);
+        } else {
+          const sw = hasSwitcher(flow) ? await readSwitcher(strom, flow.id, limits.requestMs) : null;
+          const cameras = cameraCount(flow);
+          const program = sw?.program ?? null;
+          const stored = await readOnAir(this.hub.db, this.base);
+          next = {
+            running: true,
+            flowId: flow.id,
+            cameras,
+            program,
+            preview: sw?.preview ?? null,
+            stripSet: sw?.stripSet ?? null,
+            onAir: onAirOfProgram(program, cameras, stored),
+            modes: this.raw.flowId === flow.id ? this.raw.modes : { a: NO_MODE, b: NO_MODE },
+          };
+        }
+        if (this.applied === mark || attempt >= 2) break;
+      }
+      if (this.closed) return;
+      this.raw = next;
+      const opened = this.syncSockets(flow);
+      // The mode comes on the replay sockets, which have only just been opened: give them a moment, so that the snapshot has it.
+      if (opened.length > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([Promise.all(opened), new Promise((r) => { timer = setTimeout(r, this.hub.timing.modeWaitMs); })]);
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      this.hub.log(`replay ${this.base}: could not read Strom: ${err instanceof Error ? err.message : String(err)}`);
+      if (!this.closed) {
+        this.refreshTimer ??= setTimeout(() => { this.refreshTimer = null; void this.refresh(false); }, this.hub.timing.retryMs);
+        // A first read that failed still gives the first client a snapshot (the replay is not running as far as is known).
+        if (this.seq === 0) this.commit(true);
+      }
+      return;
+    }
+    this.commit(snapshot || this.seq === 0);
+  }
+
+  // ---- the mode, from each group's replay socket ----
+
+  /** Open the replay sockets the flow needs and close the others. Answers when each new one has had its first state. */
+  private syncSockets(flow: StromFlow | undefined): Promise<void>[] {
+    const opened: Promise<void>[] = [];
+    for (const side of SIDES) {
+      const group = flow ? camerasOf(flow, side)[0]?.properties?.['group'] : undefined;
+      const key = flow && typeof group === 'string' ? `${flow.id}/${group}` : '';
+      const have = this.sockets.get(side);
+      if (have && have.key === key) continue;
+      have?.socket.close();
+      this.sockets.delete(side);
+      if (!key || !flow || typeof group !== 'string') continue;
+      const strom = this.hub.services.strom!;
+      const url = `${strom.url.replace(/^http/, 'ws')}/api/replay/${encodeURIComponent(flow.id)}/${encodeURIComponent(group)}/ws?state_ms=${this.hub.timing.stateMs}`;
+      const socket = new ModeSocket(url, strom.authHeaders, this.hub.timing.socketRetryMs, {
+        state: (message) => this.onState(side, message),
+        lost: () => this.setMode(side, NO_MODE, true),
+        ended: () => this.refreshSoon(),
+      });
+      this.sockets.set(side, { key, socket });
+      opened.push(socket.first);
+      // A group of the flow before this one has no mode that carries over.
+      this.modeAt[side] = 0;
+    }
+    return opened;
+  }
+
+  private dropSockets(): void {
+    for (const { socket } of this.sockets.values()) socket.close();
+    this.sockets.clear();
+  }
+
+  private onState(side: Side, message: Record<string, unknown>): void {
+    if (this.closed) return;
+    const { mode, at } = throttleMode(this.raw.modes[side], modeOf(message), this.modeAt[side], Date.now(), this.hub.timing.behindMs);
+    if (mode === this.raw.modes[side]) return;
+    this.modeAt[side] = at;
+    this.setMode(side, mode, false);
+  }
+
+  private setMode(side: Side, mode: Raw['modes'][Side], reset: boolean): void {
+    if (reset) this.modeAt[side] = 0;
+    this.raw = { ...this.raw, modes: { ...this.raw.modes, [side]: mode } };
+    // A mode that changed goes at once.
+    this.commit();
+  }
+}
+
+/**
+ * The shared state of the replays (ADR-0025): one `Feed` per replay set that has a client, built from Strom's event stream and each group's replay
+ * socket, and the active screen of each replay set (in memory, `prv` until set). A client `subscribe`s and gets a `snapshot`, then `change`s.
+ */
+export class ReplayHub {
+  readonly timing: HubTiming;
+  /** Strom's event stream: the server's shared one, or one of the hub's own when the services have none. */
+  readonly events: StromEvents | undefined;
+  private readonly feeds = new Map<string, Feed>();
+  private readonly active = new Map<string, Screen>();
+
+  constructor(readonly deps: { services: Services; db: Db; log?: (message: string) => void }, timing: Partial<HubTiming> = {}) {
+    this.timing = { ...HUB_TIMING, ...timing };
+    this.events = deps.services.stromEvents ?? (deps.services.strom ? new StromEvents(deps.services.strom) : undefined);
+  }
+
+  get services(): Services {
+    return this.deps.services;
+  }
+  get db(): Db {
+    return this.deps.db;
+  }
+  log(message: string): void {
+    this.deps.log?.(message);
+  }
+
+  /** Whether there is a Strom to follow. */
+  get available(): boolean {
+    return this.deps.services.strom !== undefined;
+  }
+
+  /** How many replay sets are being followed. */
+  get following(): number {
+    return this.feeds.size;
+  }
+
+  activeScreenOf(base: string): Screen {
+    return this.active.get(base) ?? 'prv';
+  }
+
+  /** Make `screen` the replay set's active one and tell its clients. */
+  setActiveScreen(base: string, screen: Screen): void {
+    this.active.set(base, screen);
+    this.feeds.get(base)?.commit();
+  }
+
+  /**
+   * Follow a replay set: `listener` gets a `snapshot` first, once the replay has been read from Strom, and then every `change` (or a new `snapshot`) in order.
+   * Returns the function that stops following.
+   */
+  async subscribe(base: string, listener: Listener): Promise<() => void> {
+    let feed = this.feeds.get(base);
+    if (!feed) {
+      feed = new Feed(this, base);
+      this.feeds.set(base, feed);
+    }
+    const mine = feed;
+    mine.refs++;
+    let done = false;
+    const stop = () => {
+      if (done) return;
+      done = true;
+      mine.listeners.delete(listener);
+      if (--mine.refs === 0) {
+        mine.close();
+        if (this.feeds.get(base) === mine) this.feeds.delete(base);
+      }
+    };
+    await mine.ready;
+    if (done) return stop;
+    mine.listeners.add(listener);
+    listener(mine.snapshot());
+    return stop;
+  }
+
+  /** A fresh snapshot for one client that asked for it (`resync`). */
+  snapshotOf(base: string): ServerMessage | null {
+    return this.feeds.get(base)?.snapshot() ?? null;
+  }
+
+  /** Stop every feed (the app is closing). */
+  close(): void {
+    for (const f of this.feeds.values()) f.close();
+    this.feeds.clear();
+  }
+}

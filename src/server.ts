@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import type { IncomingHttpHeaders } from 'node:http';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import swagger from '@fastify/swagger';
@@ -20,6 +21,8 @@ import { playbackRoutes, STROM_PROXY_PREFIX } from './routes/playback.js';
 import { reauthRoutes } from './routes/reauth.js';
 import { replayRoutes } from './routes/replays.js';
 import { replaySetRoutes } from './routes/replay-sets.js';
+import { replayStateRoutes } from './routes/replay-state.js';
+import { ReplayHub, type HubTiming } from './lib/replay-hub.js';
 import { metricsRoutes, usageRoutes } from './routes/usage.js';
 import { streamRoutes } from './routes/streams.js';
 import { tamsConnectionRoutes } from './routes/tams-connections.js';
@@ -36,18 +39,21 @@ function keyMatches(given: string | undefined, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** Whether a request carries the shared key: Bearer or `X-API-Key`. */
+function hasKey(headers: IncomingHttpHeaders, expected: string): boolean {
+  const bearer = headers.authorization?.replace(/^Bearer\s+/i, '');
+  const header = headers['x-api-key'];
+  return keyMatches(bearer, expected) || keyMatches(typeof header === 'string' ? header : undefined, expected);
+}
+
 /** The shared-key check, for every surface that takes the key (`/api/v1` and `/metrics`): Bearer or `X-API-Key`. */
 function keyHook(expected: string): onRequestAsyncHookHandler {
   return async (req, reply) => {
-    const bearer = req.headers.authorization?.replace(/^Bearer\s+/i, '');
-    const header = req.headers['x-api-key'];
-    if (!keyMatches(bearer, expected) && !keyMatches(typeof header === 'string' ? header : undefined, expected)) {
-      return reply.code(401).send({ error: 'unauthorized' });
-    }
+    if (!hasKey(req.headers, expected)) return reply.code(401).send({ error: 'unauthorized' });
   };
 }
 
-export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' | 'logLevel'> & Partial<Pick<Config, 'gpuPool' | 'gpuClass'>> & { studioDir?: string; liveEdgeWaitMs?: number; liveEdgePollMs?: number }, db: Db, services: Services = {}): Promise<FastifyInstance> {
+export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' | 'logLevel'> & Partial<Pick<Config, 'gpuPool' | 'gpuClass'>> & { studioDir?: string; liveEdgeWaitMs?: number; liveEdgePollMs?: number; hubTiming?: Partial<HubTiming> }, db: Db, services: Services = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: config.logLevel } });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
@@ -94,7 +100,10 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     await v1.register(libraryRoutes, { db, runs, connections, thumbnails });
     await v1.register(tamsConnectionRoutes, { connections });
     await v1.register(streamRoutes, { services, connections });
-    await v1.register(replaySetRoutes, { db, services, connections });
+    // The shared state of each running replay, pushed over one WebSocket per replay set (ADR-0025).
+    const hub = new ReplayHub({ services, db, log: (m) => app.log.warn(m) }, config.hubTiming);
+    await v1.register(replaySetRoutes, { db, services, connections, hub });
+    await v1.register(replayStateRoutes, { services, db, hub, authorised: (req) => !config.apiKey || hasKey(req.headers, config.apiKey) });
     await v1.register(playbackRoutes, { services, db });
     await v1.register(meterRoutes, { services });
     await v1.register(usageRoutes, { db, gpu, meter: services.gpuMeter });

@@ -13,7 +13,6 @@ import { END_OPTIONS } from './outputLogic'
 import { startPlaylistExport } from './playlistExport'
 import { TimesFooter } from './TimesFooter'
 import { RowName } from './RowName'
-import { RowMenu } from './RowMenu'
 import type { PrvLoad } from './ClipsTab'
 import type { CardCtl } from './useCardClip'
 import type { ClippingCtl } from './useClipping'
@@ -303,7 +302,6 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
                 <span className="sp" />
                 <span className="mono">{mmss(entryMs(r.item, clips))}</span>
                 <SkipBox on={isOn(r.item)} onChange={(on) => open && actions.setItemEnabled(open.id, r.index, on)} label={`Play ${r.clip.name}`} />
-                <RowMenu playing={playing} onRemove={() => remove(r)} label={`More for ${r.clip.name}`} />
                 <button type="button" className={`bin${armed === `${open?.id}:${r.index}` ? ' armed' : ''}`} data-a="del" disabled={playing} title={playing ? 'Playing now' : 'Remove from playlist'} aria-label={armed === `${open?.id}:${r.index}` ? `Remove ${r.clip.name}` : `Remove ${r.clip.name} from the playlist`} onClick={(e) => (e.stopPropagation(), press(`${open?.id}:${r.index}`, () => remove(r)))}>
                   <RpIcon name="bin" />
                   {armed === `${open?.id}:${r.index}` && <span>Delete</span>}

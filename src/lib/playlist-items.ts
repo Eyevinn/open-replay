@@ -52,3 +52,17 @@ export async function loadPlaylistItems(getDoc: (id: string, type: string) => Pr
   }
   return { items, skipped, playable, startAt: (i: number) => before[i] ?? items.length };
 }
+
+/**
+ * One clip as the runner takes it (#183): a one-entry list at the clip's own camera, In, Out and saved speed, with the clip's `audioChannels`
+ * (a clip with none reads its `audio` flag: off is silent, else all channels). Goes through `loadPlaylistItems`, so the channels are
+ * resolved the same way as an entry's.
+ */
+export async function loadClipItems(getDoc: (id: string, type: string) => Promise<Doc | null>, clip: Doc, tams: TamsClient) {
+  const entry = {
+    clipId: clip._id,
+    ...(Array.isArray(clip['audioChannels']) ? { audioChannels: clip['audioChannels'] as number[] } : {}),
+    ...(clip['audio'] === false ? { audio: false } : {}),
+  };
+  return loadPlaylistItems((id, type) => (id === clip._id && type === 'clip' ? Promise.resolve(clip) : getDoc(id, type)), { _id: `clip-export:${clip._id}`, items: [entry] }, tams);
+}

@@ -179,8 +179,9 @@ const dialog = () => screen.getByRole('dialog')
 const loaded = () => vi.waitFor(() => expect(chips().length).toBeGreaterThan(0))
 const times = () => ['total', 'played', 'left'].map((k) => document.querySelector(`.tfoot [data-k="${k}"]`)?.textContent)
 const removeItem = (at = 1) => {
-  fireEvent.click(rows()[at]!.querySelector('.more')!)
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from playlist' }))
+  const bin = rows()[at]!.querySelector('.bin')!
+  fireEvent.click(bin) // arms
+  fireEvent.click(bin) // removes
 }
 const press = (key: string) => fireEvent.keyDown(document.body, { key })
 
@@ -242,7 +243,7 @@ describe('playing a playlist (part B)', () => {
     expect(sel()).toEqual([2])
     fireEvent.click(rows()[1]!)
     expect(sel()).toEqual([1])
-    fireEvent.click(rows()[0]!.querySelector('.more')!) // a button does not select
+    fireEvent.click(rows()[0]!.querySelector('.bin')!) // a button does not select
     expect(sel()).toEqual([1])
   })
   it('a double-click on the thumbnail loads the clip on PRV, marks the row edited, shows the notice and plays nothing', async () => {
@@ -286,7 +287,7 @@ describe('playing a playlist (part B)', () => {
     fireEvent.doubleClick(rows()[1]!.querySelector('.n')!)
     expect(screen.getByLabelText('Clip name')).toBeTruthy()
     fireEvent.doubleClick(screen.getByLabelText('Clip name'))
-    fireEvent.doubleClick(rows()[1]!.querySelector('button[aria-label^="More"]')!)
+    fireEvent.doubleClick(rows()[1]!.querySelector('.bin')!)
     await act(async () => {})
     expect(calls('PUT').filter((c) => c.path.includes('/playback/'))).toEqual([])
   })
@@ -1150,7 +1151,8 @@ describe('rows', () => {
       ['3', 'Clip 2', 'Camera 1▾', '01:05'],
     ])
     expect(rows()[0]!.querySelector('.n')!.getAttribute('title')).toBe('Double-click to rename')
-    expect(rows()[0]!.querySelector('.more')!.getAttribute('aria-label')).toBe('More for Clip 1')
+    expect(rows()[0]!.querySelector('.more')).toBeNull() // no three-dot menu (#183): the bin is the one way to remove an entry
+    expect(screen.queryByRole('button', { name: /^More for/ })).toBeNull()
     expect(rows()[0]!.querySelector('[data-icon="grip"]')).toBeTruthy()
     expect(rows()[0]!.querySelectorAll('.trks > .ck')).toHaveLength(0) // no channels known (the camera has one, or is not read): no selector (ADR-0022)
     expect(rows()[0]!.querySelector('.c .angbtn')!.getAttribute('title')).toBe('Camera 1: pick the angle')
@@ -1316,24 +1318,6 @@ describe('rows', () => {
     expect(calls('PATCH')[0]!.json).toEqual({ items: [{ clipId: 'clip:2', enabled: true }] })
     expect(srv.clips[1]).not.toHaveProperty('audio')
     await vi.waitFor(() => expect(rows()).toHaveLength(1))
-  })
-  it('⋯ opens a menu with "Remove from playlist": the row goes at once, with no dialog, and only that entry', async () => {
-    await setup()
-    await loaded()
-    await vi.waitFor(() => expect(rows()).toHaveLength(3))
-    fireEvent.click(rows()[1]!.querySelector('.more')!)
-    expect(screen.getByRole('menuitem', { name: 'Remove from playlist' })).toBeTruthy()
-    fireEvent.keyDown(document.body, { key: 'Escape' })
-    expect(screen.queryByRole('menu')).toBeNull()
-    expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
-    fireEvent.click(rows()[1]!.querySelector('.more')!)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from playlist' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(rowNames()).toEqual(['Clip 1', 'Clip 3'])
-    expect(screen.getByText('Clip 2 removed')).toBeTruthy()
-    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
-    expect((calls('PATCH')[0]!.json as { items: Item[] }).items.map((i) => i.clipId)).toEqual(['clip:1', 'clip:3'])
-    expect(srv.clips).toHaveLength(3) // the clip stays
   })
   it('the bin on a row removes it on the second click, with no dialog and only that entry; Undo puts it back in place', async () => {
     await setup()
@@ -2132,22 +2116,6 @@ describe('editing a running playlist (#90, ADR-0016)', () => {
     rows()[2]!.dispatchEvent(ev)
     expect(ev.defaultPrevented).toBe(true)
     expect(document.querySelector('.prow.drop')).toBeNull()
-  })
-  it('Remove is greyed out on the playing row with the hint "Playing now"; other rows have it in red and no dialog', async () => {
-    withIds()
-    playing('e2')
-    await ready90()
-    await vi.waitFor(() => expect(nowRows()).toEqual([1]))
-    fireEvent.click(rows()[1]!.querySelector('.more')!)
-    const mi = screen.getByRole('menuitem', { name: /Remove from playlist/ }) as HTMLButtonElement
-    expect(mi.disabled).toBe(true)
-    expect(mi.textContent).toContain('Playing now')
-    fireEvent.click(mi)
-    expect(rowNames()).toEqual(['Clip 1', 'Clip 2', 'Clip 3'])
-    fireEvent.keyDown(document.body, { key: 'Escape' })
-    fireEvent.click(rows()[0]!.querySelector('.more')!)
-    expect((screen.getByRole('menuitem') as HTMLButtonElement).disabled).toBe(false)
-    expect(screen.getByRole('menuitem').className).toContain('danger')
   })
   it('the bin on the playing row is disabled with the hint "Playing now" and does nothing; other rows have a live bin', async () => {
     withIds()

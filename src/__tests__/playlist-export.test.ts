@@ -196,6 +196,60 @@ describe('exporting a playlist as an MP4', () => {
     expect(file.json().error).toMatch(/Strom wrote no file/);
   });
 
+  describe('exporting one clip (#183)', () => {
+    const clipExport = (id: string) => app.inject({ method: 'POST', url: exp(`/clips/${encodeURIComponent(id)}/export`) });
+    const newClip = async (extra: object, len = 6) =>
+      (await post('/clips', { groupId: 'g1', name: 'Goal: 1/2', streamId: 'cam-2', inT: sec(T0 + 10), outT: sec(T0 + 10 + len), ...extra })).json().id as string;
+
+    it('plays the clip at its camera, In, Out, saved speed and channels, and names the file after the clip', async () => {
+      const id = await newClip({ speed: 0.5, audioChannels: [1, 2] });
+      const started = await clipExport(id);
+      expect(started.statusCode).toBe(202);
+      const job = started.json();
+      expect(job).toMatchObject({ kind: 'clip', clipId: id, name: 'Goal: 1/2', clips: 1, totalMs: 12_000, state: 'starting' });
+      expect(job.playlistId).toBeUndefined();
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished', kind: 'clip' });
+      const cues = mock.commands.filter((c) => c['cmd'] === 'cue' || c['cmd'] === 'cue_next');
+      expect(cues).toHaveLength(1);
+      expect(cues[0]).toMatchObject({ source: 'tams+https://gw.test/flows/cam-2', in: { t: sec(T0 + 10) }, out: { t: sec(T0 + 16) } });
+      expect(mock.audioCommands[0]).toEqual({ cmd: 'audio', on: true, audio_tracks: [1, 2] });
+      const file = await app.inject(exp(`/exports/${job.jobId}/file`));
+      expect(file.statusCode).toBe(200);
+      expect(file.headers['content-disposition']).toContain('filename="Goal 1 2.mp4"');
+    });
+
+    it('reads the audio flag of a clip that has no channel list: off is silent', async () => {
+      const id = await newClip({ audio: false });
+      const job = (await clipExport(id)).json();
+      await finished(job.jobId);
+      expect(mock.audioCommands[0]).toMatchObject({ cmd: 'audio', on: false });
+    });
+
+    it('adds a waiting row when another export runs, and lists it with its kind', async () => {
+      const { playlist } = await library();
+      const first = (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(playlist)}/export`) })).json();
+      expect(first).toMatchObject({ kind: 'playlist', playlistId: playlist });
+      const second = await clipExport(await newClip({}));
+      expect(second.statusCode).toBe(202);
+      expect(second.json()).toMatchObject({ state: 'waiting', kind: 'clip', clips: 1 });
+      const list = (await app.inject(exp('/exports'))).json();
+      expect(list.map((j: { kind: string }) => j.kind)).toEqual(['playlist', 'clip']);
+      await finished(second.json().jobId);
+    });
+
+    it('refuses over 10 minutes (422), 20 jobs (409) and a clip that is gone (404)', async () => {
+      expect((await clipExport('clip:nope')).statusCode).toBe(404);
+      const long = await newClip({}, 700);
+      const refused = await clipExport(long);
+      expect(refused.statusCode).toBe(422);
+      expect(refused.json().error).toMatch(/The clip plays for 11 min 40 s/);
+      const id = await newClip({}, 2);
+      for (let i = 0; i < 20; i++) expect((await clipExport(id)).statusCode).toBe(202);
+      expect((await clipExport(id)).statusCode).toBe(409);
+    });
+  });
+
   describe('waiting for the group\'s media (#220)', () => {
     const exportOf = async (playlist: string) => (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(playlist)}/export`) })).json();
 

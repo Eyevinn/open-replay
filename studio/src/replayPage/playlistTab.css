@@ -37,8 +37,6 @@
 .rp .a-pl .prow .grip{align-self:center;display:inline-flex}
 .rp .a-pl .grip{cursor:grab;color:var(--faint);user-select:none}
 .rp .a-pl .grip .ic{width:16px;height:16px}
-.rp .a-pl .prow .more{background:none;border:none;color:var(--dim);border-radius:6px;padding:4px 6px;transition:background .12s,color .12s}
-.rp .a-pl .prow .more:hover{background:#ffffff14;color:var(--text)}
 .rp .a-pl .prow .bin{background:none;border:none;color:var(--dim);width:30px;height:28px;border-radius:6px;padding:4px 6px;transition:background .12s,color .12s}
 .rp .a-pl .prow .bin:hover:not(:disabled){background:#ffffff14;color:var(--red)}
 .rp .a-pl .prow .bin:disabled{opacity:.35;cursor:not-allowed}

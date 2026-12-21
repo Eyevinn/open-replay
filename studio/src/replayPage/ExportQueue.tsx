@@ -9,15 +9,16 @@ export const clock = (ms: number): string => {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 }
 
-/** `Playlist · 5 clips · 00:38`. The API reports playlist exports only; a clip export (#183) will come with its own kind. */
-export const metaOf = (j: ExportJob): string => `Playlist · ${j.clips} ${j.clips === 1 ? 'clip' : 'clips'} · ${clock(j.totalMs)}`
+/** `Playlist · 5 clips · 00:38`, or for a clip (#183) `Clip · Camera 2 · 00:12` (the camera is left out when the API could not read it). */
+export const metaOf = (j: ExportJob): string =>
+  j.kind === 'clip' ? ['Clip', ...(j.camera ? [j.camera] : []), clock(j.totalMs)].join(' · ') : `Playlist · ${j.clips} ${j.clips === 1 ? 'clip' : 'clips'} · ${clock(j.totalMs)}`
 
 function Row({ job, downloaded }: { job: ExportJob; downloaded: boolean }) {
   const running = job.state === 'starting' || job.state === 'running'
   const failed = job.state === 'failed' && !downloaded
   return (
     <li className={`exrow ${downloaded ? 'finished' : job.state}`} data-state={downloaded ? 'downloaded' : job.state} title={failed ? (job.error ?? 'The export failed.') : undefined}>
-      <RpIcon name="plist" size={16} />
+      <RpIcon name={job.kind === 'clip' ? 'film' : 'plist'} size={16} />
       <div className="exinfo">
         <b className="exname">{job.name}</b>
         <span className="exmeta">{metaOf(job)}</span>

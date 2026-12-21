@@ -11,11 +11,12 @@ const setClipCamera = vi.fn()
 const setClipSpeed = vi.fn(async (_id: string, _s: number) => {})
 const addClipAngle = vi.fn()
 const toggleClipChannel = vi.fn()
+const startClipExport = vi.fn(async (_id: string) => ({}))
 let streams: { id: string; channels: { index: number; label: string }[] }[] = []
 vi.mock('../state/store', async () => {
   const { useSyncExternalStore } = await import('react')
   return {
-    actions: { renameClip: (id: string, n: string) => renameClip(id, n), deleteClip: (id: string) => deleteClip(id), updateClip: vi.fn(), saveClip: vi.fn(), setClipCamera: (id: string, s: string) => setClipCamera(id, s), setClipSpeed: (id: string, s: number) => setClipSpeed(id, s), toggleClipChannel: (id: string, ch: number, all: number[]) => toggleClipChannel(id, ch, all), addClipAngle: (id: string, s: string) => addClipAngle(id, s) },
+    actions: { renameClip: (id: string, n: string) => renameClip(id, n), deleteClip: (id: string) => deleteClip(id), updateClip: vi.fn(), saveClip: vi.fn(), setClipCamera: (id: string, s: string) => setClipCamera(id, s), setClipSpeed: (id: string, s: number) => setClipSpeed(id, s), toggleClipChannel: (id: string, ch: number, all: number[]) => toggleClipChannel(id, ch, all), addClipAngle: (id: string, s: string) => addClipAngle(id, s), settled: async () => {} },
     loadLibrary: vi.fn(),
     useData: () => ({
       clips: useSyncExternalStore(
@@ -30,7 +31,7 @@ vi.mock('../state/store', async () => {
     }),
   }
 })
-vi.mock('../lib/libraryApi', () => ({ libraryApi: { listTags: vi.fn(async () => []) } }))
+vi.mock('../lib/libraryApi', () => ({ libraryApi: { listTags: vi.fn(async () => [{ name: 'goal', count: 1 }, { name: 'foul', count: 1 }]), startClipExport: (id: string) => startClipExport(id), listExports: vi.fn(async () => []) } }))
 vi.mock('../lib/replayApi', () => ({ setPreview: vi.fn(), take: vi.fn(), playlistRun: vi.fn(async () => ({ running: false })) }))
 
 import { OverlayHost } from './overlays'
@@ -85,6 +86,7 @@ beforeEach(() => {
   resetOverlays()
   renameClip.mockReset().mockResolvedValue(undefined)
   deleteClip.mockReset()
+  startClipExport.mockReset().mockResolvedValue({})
   setClipCamera.mockReset()
   setClipSpeed.mockClear()
   addClipAngle.mockReset()
@@ -711,6 +713,46 @@ describe('Cue footer (#153)', () => {
       expect(b.textContent).not.toContain('Cued')
       expect(b.classList.contains('on')).toBe(false)
     }
+  })
+})
+
+describe('Export footer (#183)', () => {
+  const exportBtn = () => document.querySelector<HTMLButtonElement>('#exportClip')!
+  it('sits beside Cue and is disabled until a clip is selected', () => {
+    setup()
+    openClips()
+    expect(exportBtn().textContent).toContain('Export')
+    expect(exportBtn().disabled).toBe(true)
+    expect(exportBtn().previousElementSibling).toBe(document.querySelector('#cueClip'))
+  })
+  it('adds the selected clip to the export queue, and never disables itself while an export runs', async () => {
+    stored = [mk(1, 0, 5), mk(2, 10, 25)]
+    let release: () => void = () => {}
+    startClipExport.mockReturnValueOnce(new Promise((r) => (release = () => r({}))))
+    setup()
+    openClips()
+    expect(exportBtn().disabled).toBe(false)
+    await act(async () => void fireEvent.click(row('Clip 1')))
+    await act(async () => void fireEvent.click(exportBtn()))
+    expect(startClipExport).toHaveBeenCalledWith('clip:1')
+    expect(exportBtn().disabled).toBe(false) // the first request is still going
+    expect(exportBtn().textContent).toMatch(/Export$/)
+    await act(async () => void fireEvent.click(exportBtn()))
+    expect(startClipExport).toHaveBeenCalledTimes(2)
+    await act(async () => release())
+  })
+  it('exports a selected clip that a tag filter hides, and says why when the API refuses', async () => {
+    stored = [mk(1, 0, 5, { tags: ['goal'] }), mk(2, 10, 25, { tags: ['foul'] })]
+    setup()
+    openClips()
+    await act(async () => void fireEvent.click(row('Clip 1')))
+    await vi.waitFor(() => expect(document.querySelector('[data-tag="foul"]')).toBeTruthy())
+    await act(async () => void fireEvent.click(document.querySelector('[data-tag="foul"]')!))
+    expect(names()).toEqual(['Clip 2'])
+    startClipExport.mockRejectedValueOnce(new Error('The clip plays for 12 min 0 s, which is more than an export takes (10 min 0 s).'))
+    await act(async () => void fireEvent.click(exportBtn()))
+    expect(startClipExport).toHaveBeenCalledWith('clip:1')
+    expect(getOverlayState().toast.text).toBe('Could not export the clip: The clip plays for 12 min 0 s, which is more than an export takes (10 min 0 s).')
   })
 })
 

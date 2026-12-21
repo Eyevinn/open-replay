@@ -5,8 +5,9 @@ import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { isNotFound, type Db } from '../db/index.js';
 import { EXPORT_EXPIRED, ExportRefused, PlaylistExports } from '../lib/playlist-export.js';
-import { loadPlaylistItems } from '../lib/playlist-items.js';
+import { loadClipItems, loadPlaylistItems } from '../lib/playlist-items.js';
 import type { EndAction } from '../lib/playlist-runner.js';
+import { streamLabel } from '../lib/streams.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { Services } from '../services.js';
 
@@ -14,8 +15,15 @@ type Doc = Record<string, unknown> & { _id: string; type?: string };
 
 const jobSchema = z.object({
   jobId: z.string(),
-  playlistId: z.string(),
-  /** The playlist's name. */
+  /** What the job exports. */
+  kind: z.enum(['playlist', 'clip']),
+  /** A playlist export's playlist. */
+  playlistId: z.string().optional(),
+  /** A clip export's clip. */
+  clipId: z.string().optional(),
+  /** A clip export's camera label, when it could be read. */
+  camera: z.string().optional(),
+  /** The playlist's or the clip's name. */
   name: z.string(),
   /** How many enabled entries the export plays. */
   clips: z.number().int().min(0),
@@ -31,8 +39,8 @@ const jobSchema = z.object({
 
 const EXPIRED = EXPORT_EXPIRED;
 
-/** A file name for the download: the playlist's name, with what a header or a file system cannot take replaced. */
-export const exportFileName = (name: string): string => `${name.replace(/[\u0000-\u001f"\\/:*?<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Playlist'}.mp4`;
+/** A file name for the download: the playlist's or clip's name, with what a header or a file system cannot take replaced. */
+export const exportFileName = (name: string, fallback = 'Playlist'): string => `${name.replace(/[\u0000-\u001f"\\/:*?<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || fallback}.mp4`;
 
 /**
  * Export a playlist as an MP4 (#141): a job that plays the playlist in a Strom flow of its own and writes a file (see `lib/playlist-export.ts`),
@@ -58,7 +66,7 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
       throw err;
     }
   };
-  const view = (j: NonNullable<ReturnType<PlaylistExports['get']>>) => ({ jobId: j.jobId, playlistId: j.playlistId, name: j.name, clips: j.clips, state: j.state, progress: j.progress, totalMs: j.totalMs, ...(j.error ? { error: j.error } : {}), ...(j.path ? { path: j.path } : {}) });
+  const view = (j: NonNullable<ReturnType<PlaylistExports['get']>>) => ({ jobId: j.jobId, kind: j.kind, ...(j.playlistId ? { playlistId: j.playlistId } : {}), ...(j.clipId ? { clipId: j.clipId } : {}), ...(j.camera ? { camera: j.camera } : {}), name: j.name, clips: j.clips, state: j.state, progress: j.progress, totalMs: j.totalMs, ...(j.error ? { error: j.error } : {}), ...(j.path ? { path: j.path } : {}) });
 
   r.post('/playlists/:id/export', {
     schema: { tags: ['playlists'], params: z.object({ id: z.string().min(1) }), response: { 202: jobSchema, 404: error, 409: error, 422: error, 503: error } },
@@ -70,6 +78,24 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
     const { items } = await loadPlaylistItems(getDoc, playlist, tams);
     try {
       const job = exports.start({ playlistId: playlist._id, name: String(playlist['name'] ?? 'Playlist'), items, endAction: playlist['endAction'] as EndAction | undefined, tams: { authMode: tams.authMode, isOsc: tams.isOsc } });
+      return reply.code(202).send(view(job));
+    } catch (err) {
+      if (err instanceof ExportRefused) return reply.code(err.status).send({ error: err.message });
+      throw err;
+    }
+  });
+
+  r.post('/clips/:id/export', {
+    schema: { tags: ['clips'], params: z.object({ id: z.string().min(1) }), response: { 202: jobSchema, 404: error, 409: error, 422: error, 503: error } },
+  }, async (req, reply) => {
+    const clip = await getDoc(req.params.id, 'clip');
+    if (!clip) return reply.code(404).send({ error: 'No such clip.' });
+    const tams = await opts.connections.clientForGroup(String(clip['groupId']));
+    if (!exports || !tams) return reply.code(503).send({ error: 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to export clips.' });
+    const { items } = await loadClipItems(getDoc, clip, tams);
+    try {
+      const camera = await streamLabel(tams, String(clip['streamId']));
+      const job = exports.start({ clipId: clip._id, name: String(clip['name'] ?? 'Clip'), ...(camera ? { camera } : {}), items, tams: { authMode: tams.authMode, isOsc: tams.isOsc } });
       return reply.code(202).send(view(job));
     } catch (err) {
       if (err instanceof ExportRefused) return reply.code(err.status).send({ error: err.message });
@@ -105,7 +131,7 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
     if (job.state !== 'finished') return reply.code(409).send({ error: job.state === 'failed' ? `The export failed: ${job.error ?? 'unknown reason'}` : 'The export is not finished yet.' });
     const file = await exports!.open(job.jobId).catch(() => null);
     if (!file?.ok || !file.body) return reply.code(502).send({ error: 'Strom could not hand over the file.' });
-    const name = exportFileName(job.name);
+    const name = exportFileName(job.name, job.kind === 'clip' ? 'Clip' : 'Playlist');
     const length = file.headers.get('content-length');
     reply.header('content-type', 'video/mp4');
     if (length) reply.header('content-length', length);

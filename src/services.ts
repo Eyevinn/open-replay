@@ -25,13 +25,19 @@ export interface Services {
   thumbnailTiming?: Partial<import('./lib/thumbnails.js').ThumbTiming>;
   /** How long a started replay waits for its flow to play and its buses to be set, in ms; one minute when absent. Tests make it short. */
   startTiming?: { timeoutMs: number; pollMs: number };
+  /** Open Replay's own public address (`PUBLIC_URL`, #240): the base of the one-time address Strom downloads a local file from. Read when an import starts. */
+  publicUrl?: string;
+  /** Local-disk uploads (#240): where they are kept and their limits. Tests replace the folder, the part size, the clock and the free-space reading. */
+  localUploads?: import('./lib/local-upload.js').LocalUploadOptions;
+  /** The short-lived service token Strom sends with a local-file download. Left out: minted from `oscAccessToken` (`exchangeServiceToken`). Tests replace it. */
+  serviceToken?: () => Promise<string | undefined>;
   /** The size of one part of an export's upload to a bucket, in bytes. Left out: 16 MiB. Tests make it small. */
   exportPartSize?: number;
   /** Pauses and limits of the file import (#238), in ms; the defaults apply to any left out. Tests make them short. */
   importTiming?: Partial<import('./lib/media-import.js').ImportTiming>;
 }
 
-export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' | 'stromUrl' | 'stromAuthToken' | 'encoderPreference' | 'liveMarginMs'> & { tamsAllowLocal?: boolean }): Services {
+export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' | 'stromUrl' | 'stromAuthToken' | 'encoderPreference' | 'liveMarginMs'> & { publicUrl?: string | undefined } & { tamsAllowLocal?: boolean }): Services {
   const strom = config.stromUrl ? new StromClient({ url: config.stromUrl, key: config.stromAuthToken }) : undefined;
   return {
     // An OSC gateway needs the OSC token; a local one (http://localhost:3500) does not.
@@ -44,5 +50,6 @@ export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' 
     allowLocalGateways: config.tamsAllowLocal === true,
     encoderPreference: config.encoderPreference,
     liveMarginMs: config.liveMarginMs,
+    ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
   };
 }

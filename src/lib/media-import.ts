@@ -3,6 +3,7 @@ import type { DocumentScope } from 'nano';
 import { readSelector } from '../db/replay-set-types.js';
 import { nextClipNumber } from './clip-number.js';
 import { IMPORTED_TAG_FILTER, deleteStreamIfUnused } from './imported.js';
+import type { LocalUploads } from './local-upload.js';
 import { exportVideoEncProperties } from './playlist-export.js';
 import type { EncoderPreference } from './replay-flow.js';
 import { checkCameras, resolveCameras } from './replay-set.js';
@@ -22,6 +23,11 @@ import type { TamsClient } from './tams.js';
  *    (`imported.ts`). The frame rate is the file's own.
  * 3. When the file has played, one clip covers the written stream, from its first segment to its last (`imported: true` on the clip).
  *
+ * A file from the operator's own disk (#240) takes the place of step 1's S3 URL: the Studio has uploaded it to Open Replay (`local-upload.ts`),
+ * and Strom downloads it from a one-time address of Open Replay with a service token in the `Authorization` header. Open Replay's copy is deleted
+ * when the job ends, done or failed. Strom's `done` is not trusted alone: a sign-in page that a proxy answered with 200 also ends `done`, so the job
+ * fails unless the one-time address was served and the byte count is the assembled size.
+ *
  * A failed or cancelled job makes no clip and deletes the partial stream through the imported-stream delete. The downloaded file is deleted
  * from Strom's media folder whatever the outcome. Owner's decision on #234 amends ADR-0020 for streams Open Replay imports.
  */
@@ -37,6 +43,9 @@ export const IMPORT_JOB_TAG = 'openreplay_import_job';
 
 /** How long the signed URL handed to Strom lives, in seconds. Strom reads it once, when the download starts. */
 export const IMPORT_URL_SECONDS = 900;
+
+/** The `connectionId` of a job whose file came from the operator's own disk. */
+export const LOCAL_CONNECTION = 'local';
 
 export type ImportState = 'waiting' | 'downloading' | 'importing' | 'finished' | 'failed';
 
@@ -86,6 +95,11 @@ export interface ImportsOptions {
   docs: DocumentScope<Record<string, unknown>>;
   encoderPreference?: EncoderPreference;
   oscAccessToken?: string;
+  /** Import from local disk (#240): where uploads are kept, Open Replay's public address (read when a job starts) and the service token for Strom's header. */
+  uploads?: LocalUploads;
+  publicUrl?: () => string | undefined;
+  /** A short-lived service token for Open Replay's own service, or undefined where there is no platform proxy (no `OSC_ACCESS_TOKEN`). */
+  serviceToken?: () => Promise<string | undefined>;
   timing?: Partial<ImportTiming>;
   warn?: (message: string) => void;
 }
@@ -114,6 +128,11 @@ interface Internal {
   cancelled?: boolean;
   /** The URL handed to Strom, to be kept out of any message. */
   url?: string;
+  /** A local-disk job: the upload it reads, and the one-time token of its address. */
+  uploadId?: string;
+  /** The size of the assembled upload in bytes. */
+  uploadSize?: number;
+  token?: string;
   run?: Promise<void>;
 }
 
@@ -219,6 +238,34 @@ export class MediaImports {
     return { ...e.job };
   }
 
+  /** Strom's largest download in bytes, or undefined when Strom does not say (older versions) or cannot be asked. Part of the Strom shape of #240. */
+  async downloadLimit(): Promise<number | undefined> {
+    try {
+      const res = await this.strom.request('/api/media/downloads', { timeoutMs: requestMs });
+      const n = Number(res.body['download_max_bytes']);
+      return res.ok && Number.isFinite(n) && n > 0 ? n : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Queues the import of a finished upload (#240). The job takes the upload: it is deleted when the job ends. */
+  async startLocal(req: { groupId: string; uploadId: string }): Promise<ImportJob> {
+    const uploads = this.opts.uploads;
+    if (!uploads) throw new ImportRefused(422, 'Import from local disk is not available.');
+    if (this.jobs.size >= MAX_IMPORT_JOBS) throw new ImportRefused(409, `There are already ${MAX_IMPORT_JOBS} imports in the list. Remove finished ones, then import again.`);
+    const up = await uploads.get(req.uploadId);
+    if (!up) throw new ImportRefused(404, 'No such upload. It may have been removed after a day; upload the file again.');
+    if (!up.complete) throw new ImportRefused(409, `The upload is not finished: ${up.parts} of ${up.totalParts} parts have arrived.`);
+    if ([...this.jobs.values()].some((j) => j.uploadId === up.uploadId)) throw new ImportRefused(409, 'This upload is already being imported.');
+    uploads.claim(up.uploadId);
+    const jobId = randomUUID().slice(0, 8);
+    const e: Internal = { uploadId: up.uploadId, uploadSize: up.size, job: { jobId, groupId: req.groupId, connectionId: LOCAL_CONNECTION, connectionName: 'This computer', key: up.fileName, fileName: up.fileName, state: 'waiting', progress: 0, totalBytes: up.size } };
+    this.jobs.set(jobId, e);
+    this.pump();
+    return { ...e.job };
+  }
+
   private pump(): void {
     if (this.active()) return;
     const e = [...this.jobs.values()].find((j) => j.job.state === 'waiting');
@@ -241,6 +288,7 @@ export class MediaImports {
     if (e.job.state === 'waiting') {
       e.job.state = 'failed';
       e.job.error = new Cancelled().message;
+      if (e.uploadId) await this.opts.uploads?.remove(e.uploadId);
       return true;
     }
     if (e.downloadId) await this.strom.request(`/api/media/downloads/${encodeURIComponent(e.downloadId)}`, { method: 'DELETE', timeoutMs: requestMs }).catch(() => undefined);
@@ -264,7 +312,8 @@ export class MediaImports {
 
   /** Scrubs the signed URL, and anything shaped like its query, from a message. */
   private scrub(e: Internal, message: string): string {
-    const cleaned = e.url ? message.split(e.url).join('[signed URL]') : message;
+    let cleaned = e.url ? message.split(e.url).join('[signed URL]') : message;
+    if (e.token) cleaned = cleaned.split(e.token).join('[token]');
     return cleaned.replace(/X-Amz-[A-Za-z-]+=[^&\s"')]*/g, 'X-Amz-...');
   }
 
@@ -278,6 +327,8 @@ export class MediaImports {
     e.unsubscribe?.();
     await this.teardown(e);
     await this.deleteDir(e);
+    // Open Replay's own copy of a local file goes with the job, whatever the outcome.
+    if (e.uploadId) await this.opts.uploads?.remove(e.uploadId);
     if (failure !== undefined) {
       await this.deletePartial(e);
       e.job.error = this.scrub(e, messageOf(failure));
@@ -293,10 +344,12 @@ export class MediaImports {
   private async work(e: Internal): Promise<void> {
     const { strom } = this;
     const { job } = e;
-    const dest = await this.opts.storage.resolve(job.connectionId);
-    if ('error' in dest) throw new Error(dest.error);
-    job.connectionName = dest.name;
-    if (!job.key.startsWith(dest.prefix)) throw new Error(`The file is not under the connection's folder (${dest.prefix || '/'}).`);
+    const dest = e.uploadId ? undefined : await this.opts.storage.resolve(job.connectionId);
+    if (dest) {
+      if ('error' in dest) throw new Error(dest.error);
+      job.connectionName = dest.name;
+      if (!job.key.startsWith(dest.prefix)) throw new Error(`The file is not under the connection's folder (${dest.prefix || '/'}).`);
+    }
     const tams = await this.opts.tamsFor(job.groupId);
     if (!tams) throw new Error('The store of this group is not available. Set TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC).');
     e.tams = tams;
@@ -310,12 +363,17 @@ export class MediaImports {
     if (!made.ok && made.status !== 409) throw new Error(`Strom would not make a folder for the file (${made.status}).`);
     const ext = /\.[A-Za-z0-9]{1,8}$/.exec(job.key)?.[0]?.toLowerCase() ?? '';
     const filename = `source${ext}`;
-    const url = presignGetUrl(dest.target, job.key, { expiresSec: IMPORT_URL_SECONDS });
-    e.url = url;
-    const started = await strom.request('/api/media/download', { method: 'POST', json: { url, path: dir, filename, overwrite: false }, timeoutMs: requestMs });
+    const source: { url: string; bearer?: string | undefined } = dest ? { url: presignGetUrl(dest.target, job.key, { expiresSec: IMPORT_URL_SECONDS }) } : await this.localSource(e);
+    e.url = source.url;
+    // The one place that knows the shape of Strom's download request (`headers`: Strom PR #1621): a list of `{ name, value }`.
+    const started = await strom.request('/api/media/download', {
+      method: 'POST', timeoutMs: requestMs,
+      json: { url: source.url, path: dir, filename, overwrite: false, ...(source.bearer ? { headers: [{ name: 'Authorization', value: `Bearer ${source.bearer}` }] } : {}) },
+    });
     if (!started.ok) throw new Error(`Strom would not download the file (${started.status}): ${detailOf(started.body)}`);
     e.downloadId = String(started.body['job_id'] ?? '');
-    await this.awaitDownload(e);
+    const done = await this.awaitDownload(e);
+    if (e.uploadId) this.checkLocalDownload(e, done);
 
     // 2. The file plays once into the group's store.
     job.state = 'importing';
@@ -356,8 +414,38 @@ export class MediaImports {
     job.clipId = await this.makeClip(job, streamId, extent);
   }
 
+  /**
+   * The one-time address of a local file, and the service token Strom sends with it. The token is minted just before the download request, so
+   * it has the whole of its life when Strom uses it.
+   */
+  private async localSource(e: Internal): Promise<{ url: string; bearer: string | undefined }> {
+    const base = this.opts.publicUrl?.();
+    if (!base) throw new Error('Import from local disk needs PUBLIC_URL (Open Replay\'s public address) to be set.');
+    e.token = this.opts.uploads!.oneTimeToken(e.uploadId!);
+    let bearer: string | undefined;
+    try {
+      bearer = await this.opts.serviceToken?.();
+    } catch (err) {
+      throw new Error(`Open Replay could not get a service token for Strom's download: ${messageOf(err)}`);
+    }
+    return { url: `${base}/api/v1/local-files/${e.token}`, bearer };
+  }
+
+  /**
+   * A platform proxy answers a request without a valid token with a redirect to its sign-in page, which Strom follows and saves as the file
+   * (a `done` download of a small HTML page). So `done` is only believed when Open Replay served the file and the size is the assembled one.
+   */
+  private checkLocalDownload(e: Internal, d: { bytes: number }): void {
+    if (!this.opts.uploads!.wasServed(e.token!)) {
+      throw new Error('Strom did not fetch the file from Open Replay: the download address was refused or had expired (a sign-in page may have been saved instead). Try again.');
+    }
+    if (d.bytes !== e.uploadSize) {
+      throw new Error(`Strom downloaded ${d.bytes} bytes but the uploaded file is ${e.uploadSize} bytes. Try again.`);
+    }
+  }
+
   /** Waits for Strom's download of the file, and fails with Strom's own reason. */
-  private async awaitDownload(e: Internal): Promise<void> {
+  private async awaitDownload(e: Internal): Promise<{ bytes: number }> {
     const { job } = e;
     let last = -1;
     let movedAt = Date.now();
@@ -371,7 +459,7 @@ export class MediaImports {
       job.bytes = d.bytes;
       if (d.total !== undefined) job.totalBytes = d.total;
       if (d.total) job.progress = Math.min(0.5, 0.5 * (d.bytes / d.total));
-      if (d.state === 'done') return;
+      if (d.state === 'done') return d;
       if (d.state === 'failed') throw new Error(`The download failed: ${d.error ?? 'Strom gave no reason'}`);
       if (d.state === 'cancelled') throw e.cancelled ? new Cancelled() : new Error('Strom cancelled the download.');
       if (d.bytes !== last) {

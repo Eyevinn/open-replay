@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { libraryApi, type StorageObject } from '../lib/libraryApi'
 import { useDestinations } from './exportDestination'
-import { startImport } from './mediaImport'
+import { startImport, startLocalImport } from './mediaImport'
 
 const size = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} kB`)
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -9,15 +9,14 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 /**
  * The Import action of the Clips tab (#239): pick a storage connection, then an object of its list or type an object key, and the file is
  * imported as a clip of this group. The button is hidden while there is no storage connection (the same rule as the export destination pick).
- * Local disk is not offered here.
+ * "This computer" (#240) uploads a file from the operator's disk to Open Replay in parts and imports it; the API refuses a file above Strom's
+ * limit or one that does not fit on its disk before the first part, and the reason is shown here.
  */
 export function ImportButton({ groupId }: { groupId: string }) {
-  const { connections } = useDestinations()
   const [open, setOpen] = useState(false)
-  if (connections.length === 0) return null
   return (
     <>
-      <button type="button" id="importClip" className={open ? 'on' : ''} aria-expanded={open} title="Import a file from a storage connection as a clip" onClick={() => setOpen(!open)}>
+      <button type="button" id="importClip" className={open ? 'on' : ''} aria-expanded={open} title="Import a file from a storage connection or from this computer as a clip" onClick={() => setOpen(!open)}>
         Import
       </button>
       {open && <ImportPanel groupId={groupId} onClose={() => setOpen(false)} />}
@@ -34,6 +33,11 @@ function ImportPanel({ groupId, onClose }: { groupId: string; onClose: () => voi
   const [err, setErr] = useState<string | null>(null)
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
+  // Without a storage connection only this computer is left.
+  const [source, setSource] = useState<'storage' | 'local'>(connections.length === 0 ? 'local' : 'storage')
+  const [file, setFile] = useState<File | null>(null)
+  const [share, setShare] = useState<number | null>(null)
+  const stop = useRef<AbortController | null>(null)
 
   const list = async (token?: string) => {
     setErr(null)
@@ -52,8 +56,66 @@ function ImportPanel({ groupId, onClose }: { groupId: string; onClose: () => voi
     setBusy(false)
     if (ok) onClose()
   }
+  const goLocal = async () => {
+    if (!file) return
+    setBusy(true)
+    setErr(null)
+    setShare(0)
+    stop.current = new AbortController()
+    const problem = await startLocalImport(groupId, file, setShare, stop.current.signal)
+    stop.current = null
+    setBusy(false)
+    setShare(null)
+    if (problem) setErr(`Could not import the file: ${problem}`)
+    else onClose()
+  }
+  const cancel = () => {
+    stop.current?.abort()
+    onClose()
+  }
+  const pickSource = (
+    <span role="radiogroup" aria-label="Import from">
+      <label>
+        <input type="radio" name="impsrc" checked={source === 'storage'} disabled={busy || connections.length === 0} onChange={() => { setSource('storage'); setErr(null) }} />
+        <span>Storage connection</span>
+      </label>
+      <label>
+        <input type="radio" name="impsrc" checked={source === 'local'} disabled={busy} onChange={() => { setSource('local'); setErr(null) }} />
+        <span>This computer</span>
+      </label>
+    </span>
+  )
+  if (source === 'local') {
+    return (
+      <div className="impanel" role="dialog" aria-label="Import a file">
+        {pickSource}
+        <label>
+          <span>File</span>
+          <input type="file" aria-label="Local file" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setErr(null) }} />
+        </label>
+        {file && <span className="mono">{file.name} {size(file.size)}</span>}
+        {share !== null && (
+          <span role="progressbar" aria-label="Upload" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}>
+            Uploading {Math.round(share * 100)}%
+          </span>
+        )}
+        {err && (
+          <span className="exerr" role="alert">
+            {err}
+          </span>
+        )}
+        <button type="button" className="go" disabled={busy || !file} onClick={() => void goLocal()}>
+          Import file
+        </button>
+        <button type="button" onClick={cancel}>
+          Cancel
+        </button>
+      </div>
+    )
+  }
   return (
     <div className="impanel" role="dialog" aria-label="Import a file">
+      {pickSource}
       <label>
         <span>Connection</span>
         <select

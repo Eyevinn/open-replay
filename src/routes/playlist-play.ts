@@ -1,7 +1,9 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { DocumentScope } from 'nano';
 import { z } from 'zod';
+import { fail, type Outcome } from '../lib/outcome.js';
+import { setClipCue } from '../lib/clip-cue.js';
 import { isNotFound, type Db } from '../db/index.js';
 import { isActive, later, PlaylistRunner, RunnerStateError, type EndAction, type Playhead, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
 import { runnersOf } from '../lib/runner-registry.js';
@@ -315,11 +317,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
 
   const clipReply = z.object({ player: z.enum(['a']), clipId: z.string(), streamId: z.string(), playing: z.boolean(), /** Set when the clip is cued but the cut to the screen failed: the cue stands, the operator can cut by hand. */ warning: z.string().optional() });
 
-  /** Put a clip on a clip player, from its own camera or another one at the same range, held on its first frame or playing. */
-  r.put('/groups/:groupId/playback/clip', {
-    schema: {
-      tags: ['playback'], params, querystring: z.object({ player: z.enum(['a']).default('a') }),
-      body: z.object({
+  const clipBody = z.object({
         clipId: z.string().min(1),
         /** Another camera of the group at the clip's range ("check another angle"). The clip's own camera when left out. */
         streamId: z.string().min(1).optional(),
@@ -335,31 +333,34 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         endAction: z.enum(['freeze', 'live', 'loop']).default('freeze'),
         /** The player already holds this clip: change the angle where it is, at the same instant and still playing or paused as it was. */
         keepPosition: z.boolean().default(false),
-      }),
-      response: { 200: clipReply, 404: error, 409: error, 502: error, 503: error },
-    },
-  }, async (req, reply) => {
-    const roles = await rolesOf(req.params.groupId);
+      });
+  type ClipBody = z.infer<typeof clipBody>;
+
+  /**
+   * Put a clip on a clip player: the body of `PUT /groups/:groupId/playback/clip`, which the live socket's `cue` with a `clipId` (ADR-0025) calls as
+   * well, so both give the same result and the same errors. `screenId` is a screen id (`<id>` PGM, `<id>-prv` PRV).
+   */
+  const cueClip = async (screenId: string, player: 'a', body: ClipBody, log: Pick<FastifyBaseLogger, 'warn'>): Promise<Outcome<z.infer<typeof clipReply>, 404 | 409 | 502 | 503>> => {
+    const roles = await rolesOf(screenId);
     const groupId = roles.groupId;
     const tams = await tamsOf(groupId);
-    if (!strom || !tams) return reply.code(503).send({ error: notConfigured });
-    const { player } = req.query;
-    const clip = await getDoc(req.body.clipId, 'clip');
-    if (!clip) return reply.code(404).send({ error: 'No such clip.' });
+    if (!strom || !tams) return fail(503, notConfigured);
+    const clip = await getDoc(body.clipId, 'clip');
+    if (!clip) return fail(404, 'No such clip.');
     const found = await clipPlayerOf(strom, roles, player, false);
-    if ('error' in found) return reply.code(found.status).send({ error: found.error });
+    if ('error' in found) return fail(found.status, found.error);
 
-    const streamId = req.body.streamId ?? String(clip['streamId']);
+    const streamId = body.streamId ?? String(clip['streamId']);
     const refusal = await refusalFor(tams, [{ name: String(clip['name']), streamId, inT: String(clip['inT']), outT: String(clip['outT']) }]);
-    if (refusal) return reply.code(409).send({ error: refusal });
+    if (refusal) return fail(409, refusal);
     const clipSpeed = clip['speed'];
-    const speed = req.body.speed ?? (typeof clipSpeed === 'number' && clipSpeed > 0 && clipSpeed <= 1 ? clipSpeed : 1);
+    const speed = body.speed ?? (typeof clipSpeed === 'number' && clipSpeed > 0 && clipSpeed <= 1 ? clipSpeed : 1);
     const link = new StromReplayLink(strom, found.flowId, found.group);
     // Read before the playlist run is released: `stop` drops the cue, and the player would then no longer be seen to hold the clip.
-    const before = req.body.keepPosition ? await link.state().catch(() => null) : null;
+    const before = body.keepPosition ? await link.state().catch(() => null) : null;
     // The player holds this clip when its reference says so, or its cue is this clip's range: a command of the page's own (Play after the
     // clip ended) carries a reference of its own, and Strom then reports that one. A playlist entry holds it by its range.
-    const holdsClip = before !== null && (before.currentRef === `clip-${req.body.clipId}` || (before.cueIn !== null && before.cueIn === String(clip['inT'])));
+    const holdsClip = before !== null && (before.currentRef === `clip-${body.clipId}` || (before.cueIn !== null && before.cueIn === String(clip['inT'])));
     if (before && holdsClip) {
       // Another angle of what the player holds, while a playlist runs on it (cued, playing or paused): the run ends, and the player stays
       // as it is, so the angle changes in place below. The playlist is released, not stopped: its cue and cursor stay.
@@ -368,7 +369,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     } else {
       await release(groupId, player);
     }
-    let play = req.body.play;
+    let play = body.play;
     let sameClip = false;
     let warning: string | undefined;
     let clipReady = true;
@@ -391,11 +392,11 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
           await link.switchSource(sourceOf(tams, streamId));
           if (bridge) await link.settle();
         } finally {
-          if (bridge) await cutQueued(groupId, found.roles.side, (flow, roles) => setProgramInput(strom, flow, roles, found.input)).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not put the clip player back on its screen after the angle change'));
+          if (bridge) await cutQueued(groupId, found.roles.side, (flow, roles) => setProgramInput(strom, flow, roles, found.input)).catch((err: unknown) => log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not put the clip player back on its screen after the angle change'));
         }
         play = (before.speed ?? 0) > 0;
       } else {
-        const cued = { source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), req.body.secondsAfter), speed, end_action: req.body.endAction, client_ref: `clip-${req.body.clipId}` };
+        const cued = { source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), body.secondsAfter), speed, end_action: body.endAction, client_ref: `clip-${body.clipId}` };
         await link.cue(cued);
         // The player shows its old picture until it has the clip's first frame: cut to it and play only then, so the clip starts on that frame.
         clipReady = await link.awaitCue(cued);
@@ -406,27 +407,45 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
           const has = await streamChannels(tams, streamId).catch(() => null);
           if (has && has.length > 0) clipChannels = clipChannels.filter((c) => has.some((x) => x.index === c));
         }
-        await (clipChannels ? link.setAudio(clipChannels.length > 0, clipChannels) : link.setAudio(clip['audio'] !== false)).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not switch the clip player\'s audio'));
+        await (clipChannels ? link.setAudio(clipChannels.length > 0, clipChannels) : link.setAudio(clip['audio'] !== false)).catch((err: unknown) => log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not switch the clip player\'s audio'));
       }
       // The cameras follow the clip's cursor from its first frame on, so they are already at the clip's moment when it rolls.
       // A cued clip is not shown yet: the strip stays live until it plays or is paused (Strom's `live_while_held`).
       // The clip is cued by now: a failed cut must not turn that into a 502 (and the clip would sit cued with the operator told it failed).
-      if (req.body.program && !clipReady) {
+      if (body.program && !clipReady) {
         // Its first frame did not come in time (Strom gives up a source switch at 10 s): a cut now would show the old picture. The program input stays.
         warning = 'The clip is cued, but it could not be cut to the screen: the player did not show the clip\'s first frame in time';
-        req.log.warn('clip: the clip player did not show the first frame of the cue in time, not cut to its screen');
-      } else if (req.body.program) {
+        log.warn('clip: the clip player did not show the first frame of the cue in time, not cut to its screen');
+      } else if (body.program) {
         await cutQueued(groupId, found.roles.side, (flow, roles) => cutToInput(strom, flow, roles, found.input, { liveWhileHeld: true })).catch((err: unknown) => {
           warning = `The clip is cued, but it could not be cut to the screen: ${err instanceof Error ? err.message : String(err)}`;
-          req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not cut the clip player to its screen after the cue');
+          log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not cut the clip player to its screen after the cue');
         });
       }
       // A switched angle keeps playing by itself; a new cue starts here.
       if (play && !sameClip) await link.play(speed);
     } catch (err) {
-      return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
+      return fail(502, err instanceof Error ? err.message : String(err));
     }
-    return { player, clipId: req.body.clipId, streamId, playing: play, ...(warning ? { warning } : {}) };
+    return { ok: true, value: { player, clipId: body.clipId, streamId, playing: play, ...(warning ? { warning } : {}) } };
+  };
+
+  /** Put a clip on a clip player, from its own camera or another one at the same range, held on its first frame or playing. */
+  r.put('/groups/:groupId/playback/clip', {
+    schema: {
+      tags: ['playback'], params, querystring: z.object({ player: z.enum(['a']).default('a') }),
+      body: clipBody,
+      response: { 200: clipReply, 404: error, 409: error, 502: error, 503: error },
+    },
+  }, async (req, reply) => {
+    const out = await cueClip(req.params.groupId, req.query.player, req.body, req.log);
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return out.value;
+  });
+
+  setClipCue(opts.services, async (screenId, body, log) => {
+    const parsed = clipBody.safeParse(body);
+    return parsed.success ? cueClip(screenId, 'a', parsed.data, log) : fail(400, parsed.error.issues.map((i) => `${i.path.join('.') || 'cue'}: ${i.message}`).join('; '));
   });
 
   r.delete('/groups/:groupId/playback/clip', {

@@ -79,6 +79,7 @@ interface Fixture {
   services: Services;
   events: StromEvents;
   url: string;
+  stromUrl: string;
 }
 const fixtures: Fixture[] = [];
 const clients: Client[] = [];
@@ -86,7 +87,8 @@ const clients: Client[] = [];
 async function fixture(opts: { apiKey?: string; flows?: boolean } = {}): Promise<Fixture> {
   const mock = new MockStrom({ timeScale: 0.02 });
   if (opts.flows !== false) for (const g of ['studio-g1', 'studio-g1-a', 'studio-g1-prv', 'studio-g1-prv-a']) mock.addGroup('f1', g);
-  const strom = new StromClient({ url: await mock.listen(), key: undefined });
+  const stromUrl = await mock.listen();
+  const strom = new StromClient({ url: stromUrl, key: undefined });
   const db = fakeDb();
   await db.docs.insert({ _id: 'g1', type: 'replay-set', onAir: 'a' } as never);
   const events = new StromEvents(strom, 40);
@@ -94,7 +96,7 @@ async function fixture(opts: { apiKey?: string; flows?: boolean } = {}): Promise
   const app = await buildServer({ apiKey: opts.apiKey, corsOrigin: undefined, logLevel: 'silent', hubTiming: { refreshMs: 20, retryMs: 50, socketRetryMs: 30, playlistMs: 40 } }, db, services);
   await app.listen({ port: 0, host: '127.0.0.1' });
   const port = (app.server.address() as { port: number }).port;
-  const f = { mock, app, db, services, events, url: `ws://127.0.0.1:${port}/api/v1/replay-sets` };
+  const f = { mock, app, db, services, events, stromUrl, url: `ws://127.0.0.1:${port}/api/v1/replay-sets` };
   fixtures.push(f);
   return f;
 }
@@ -281,10 +283,50 @@ describe('Strom going away and coming back', () => {
   });
 });
 
+/** Send a command straight to a Strom replay group, as a Studio on Strom's own proxy would: it sets up what a row starts from. */
+const direct = (f: Fixture, group: string, cmd: Record<string, unknown>) =>
+  fetch(`${f.stromUrl}/api/replay/f1/${group}/command`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cmd) });
+const T = (s: number) => ({ t: String(BigInt(s) * 1_000_000_000n) });
+const CLIP = { _id: 'clip-1', type: 'clip', name: 'Goal', streamId: 'cam-1', inT: String(1_800_000_000n * 1_000_000_000n), outT: String(1_800_000_004n * 1_000_000_000n) };
+
 describe('the commands: cut, Take and the active screen', () => {
-  const reset = (mock: MockStrom) => mock.removeFlow('f1');
+  const reset = (f: Fixture) => f.mock.removeFlow('f1');
+  const playable = (f: Fixture) => { f.mock.setRest('studio-g1', '1800000000000000000', true); f.mock.setRest('studio-g1-a', '1800000000000000000', true); };
+  /** The cameras' group holds a cue, and it is paused on it. */
+  const cued = async (f: Fixture) => { playable(f); await direct(f, 'studio-g1', { cmd: 'cue', in: T(1_800_000_000), out: T(1_800_000_004) }); };
+  /** The clip player is on PGM's bus (input 2 of 4: the clip player of group a) and holds a cue. */
+  const onClip = async (f: Fixture) => { playable(f); f.mock.sw.program = 2; await direct(f, 'studio-g1-a', { cmd: 'cue', in: T(1_800_000_000), out: T(1_800_000_004) }); };
+  const transport = (cmd: string, fields: Record<string, unknown>, before?: (f: Fixture) => void | Promise<unknown>, name = cmd, screen: 'pgm' | 'prv' = 'pgm') => ({
+    name, rest: { method: 'POST' as const, url: `/api/v1/groups/${screen === 'pgm' ? 'g1' : 'g1-prv'}/playback/command`, payload: { cmd, ...fields } }, socket: { cmd, screen, ...fields }, ...(before ? { before } : {}),
+  });
+  const transportRows = [
+    transport('pause', {}, cued, 'pause on the cameras'),
+    transport('play', { speed: 0.5 }, cued, 'play on the cameras'),
+    transport('seek', { to: T(1_800_000_001) }, cued, 'seek on the cameras'),
+    transport('jog', { frames: 1 }, cued, 'jog on the cameras'),
+    transport('live', {}, cued, 'live on the cameras'),
+    transport('uncue', {}, cued, 'uncue on the cameras'),
+    transport('cue', { in: T(1_800_000_000), out: T(1_800_000_003) }, playable, 'raw cue with in and out on the cameras'),
+    transport('play', { speed: 1 }, onClip, 'play goes to the clip player when it is on the bus'),
+    transport('seek', { to: T(1_800_000_002) }, onClip, 'seek goes to the clip player when it is on the bus'),
+    transport('pause', {}, async (f) => { await onClip(f); }, 'PRV is a camera while PGM has the clip player', 'prv'),
+    transport('pause', {}, undefined, 'a Strom refusal (409, no media yet) is the same error'),
+    transport('play', {}, playable, 'a Strom refusal (409, nothing cued) is the same error'),
+    transport('pause', {}, reset, 'no replay running (404)'),
+    {
+      name: 'cue by clip id (clip route)', rest: { method: 'PUT' as const, url: '/api/v1/groups/g1/playback/clip', payload: { clipId: 'clip-1', play: true } }, socket: { cmd: 'cue', screen: 'pgm', clipId: 'clip-1', play: true },
+      before: async (f: Fixture) => { playable(f); await f.db.docs.insert(CLIP as never); },
+    },
+    {
+      name: 'cue by clip id for a clip that does not exist (404)', rest: { method: 'PUT' as const, url: '/api/v1/groups/g1/playback/clip', payload: { clipId: 'nope' } }, socket: { cmd: 'cue', screen: 'pgm', clipId: 'nope' }, before: playable,
+    },
+    {
+      name: 'cue by clip id with no replay running (409)', rest: { method: 'PUT' as const, url: '/api/v1/groups/g1/playback/clip', payload: { clipId: 'clip-1' } }, socket: { cmd: 'cue', screen: 'pgm', clipId: 'clip-1' },
+      before: async (f: Fixture) => { await f.db.docs.insert(CLIP as never); f.mock.removeFlow('f1'); },
+    },
+  ];
   // Each row is run once over REST on one fixture and once over the socket on another; both must leave Strom the same and answer the same.
-  const rows: { name: string; rest: { method: 'PUT' | 'POST'; url: string; payload?: unknown }; socket: Record<string, unknown>; before?: (m: MockStrom) => void }[] = [
+  const rows: { name: string; rest: { method: 'PUT' | 'POST'; url: string; payload?: unknown }; socket: Record<string, unknown>; before?: (f: Fixture) => void | Promise<unknown> }[] = [
     { name: 'cut on PGM', rest: { method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 1 } }, socket: { cmd: 'cut', screen: 'pgm', source: 1 } },
     { name: 'cut on PRV', rest: { method: 'PUT', url: '/api/v1/groups/g1-prv/playback/program', payload: { source: 1 } }, socket: { cmd: 'cut', screen: 'prv', source: 1 } },
     { name: 'cut to a source that does not exist (409)', rest: { method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 7 } }, socket: { cmd: 'cut', screen: 'pgm', source: 7 } },
@@ -294,15 +336,17 @@ describe('the commands: cut, Take and the active screen', () => {
     { name: 'active screen PGM', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/active-screen', payload: { screen: 'pgm' } }, socket: { cmd: 'active_screen', screen: 'pgm' } },
     { name: 'active screen PRV', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/active-screen', payload: { screen: 'prv' } }, socket: { cmd: 'active_screen', screen: 'prv' } },
     { name: 'active screen with no replay running (409)', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/active-screen', payload: { screen: 'pgm' } }, socket: { cmd: 'active_screen', screen: 'pgm' }, before: reset },
+    // ---- the transport commands and cue by id (#230) ----
+    ...transportRows,
   ];
 
   it.each(rows)('$name gives the same result over the socket and over REST', async ({ rest, socket, before }) => {
     const viaRest = await fixture();
-    before?.(viaRest.mock);
+    await before?.(viaRest);
     const res = await viaRest.app.inject({ method: rest.method, url: rest.url, ...(rest.payload ? { payload: rest.payload as object } : {}) });
 
     const viaSocket = await fixture();
-    before?.(viaSocket.mock);
+    await before?.(viaSocket);
     const c = await connect(viaSocket);
     await first(c);
     const answer = await c.command({ ...socket, seq: 7, client_ref: 'r-7' });
@@ -316,6 +360,51 @@ describe('the commands: cut, Take and the active screen', () => {
     }
     expect(viaSocket.mock.swPatches).toEqual(viaRest.mock.swPatches);
     expect(viaSocket.mock.sw).toEqual(viaRest.mock.sw);
+    expect(viaSocket.mock.commands).toEqual(viaRest.mock.commands);
+  });
+
+  it('sends a transport command to the group of the player on the screen\'s bus, and only there', async () => {
+    const f = await fixture();
+    await onClip(f);
+    const before = f.mock.commands.length;
+    const c = await connect(f);
+    await first(c);
+    expect((await c.command({ cmd: 'pause', screen: 'pgm', seq: 1 })).type).toBe('ack');
+    expect((await c.command({ cmd: 'pause', screen: 'prv', seq: 2 })).type).toBe('ack');
+    expect(f.mock.commands.slice(before)).toEqual([{ cmd: 'pause' }, { cmd: 'pause' }]);
+    const log = f.mock.requests.filter((r) => r.endsWith('/command')).slice(-2);
+    expect(log).toEqual(['POST /api/replay/f1/studio-g1-a/command', 'POST /api/replay/f1/studio-g1-prv/command']);
+  });
+
+  it('refuses a cmd that is not one of the seven, over REST and over the socket, and sends nothing to Strom', async () => {
+    const f = await fixture();
+    playable(f);
+    const c = await connect(f);
+    await first(c);
+    for (const cmd of ['follow', 'unfollow', 'speed', 'ramp', 'end']) {
+      const res = await f.app.inject({ method: 'POST', url: '/api/v1/groups/g1/playback/command', payload: { cmd } });
+      expect(res.statusCode).toBe(400);
+      expect(await c.command({ cmd, screen: 'pgm', seq: cmd })).toMatchObject({ type: 'error', status: 400 });
+    }
+    expect(f.mock.commands).toEqual([]);
+  });
+
+  it('refuses a raw cue without in and out, and a cue with both a clipId and in/out', async () => {
+    const f = await fixture();
+    playable(f);
+    const c = await connect(f);
+    await first(c);
+    expect((await f.app.inject({ method: 'POST', url: '/api/v1/groups/g1/playback/command', payload: { cmd: 'cue' } })).statusCode).toBe(400);
+    expect(await c.command({ cmd: 'cue', screen: 'pgm', seq: 1 })).toMatchObject({ type: 'error', status: 400 });
+    expect(await c.command({ cmd: 'cue', screen: 'pgm', seq: 2, clipId: 'x', in: T(1), out: T(2) })).toMatchObject({ type: 'error', status: 400 });
+    expect(f.mock.commands).toEqual([]);
+  });
+
+  it('answers 503 without Strom on the REST route', async () => {
+    const f = await fixture();
+    const bare = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, f.db, {} as Services);
+    expect((await bare.inject({ method: 'POST', url: '/api/v1/groups/g1/playback/command', payload: { cmd: 'pause' } })).statusCode).toBe(503);
+    await bare.close();
   });
 
   it('keeps the order: commands sent one after the other are run and answered in that order', async () => {
@@ -476,7 +565,7 @@ describe('a command in flight when the connection drops', () => {
   });
 
   it('keeps the table open for the next commands: one entry is all a new command needs', () => {
-    expect(Object.keys(COMMANDS).sort()).toEqual(['active_screen', 'cut', 'take']);
+    expect(Object.keys(COMMANDS).sort()).toEqual(['active_screen', 'cue', 'cut', 'jog', 'live', 'pause', 'play', 'seek', 'take', 'uncue']);
   });
 });
 

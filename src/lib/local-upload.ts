@@ -261,9 +261,19 @@ export class LocalUploads {
     if (!t) throw new UploadRefused(404, 'No such file.');
     if (t.used) throw new UploadRefused(410, 'This address has been used.');
     if (this.now() > t.expires) throw new UploadRefused(410, 'This address has expired.');
-    const m = await this.readMeta(t.uploadId);
-    if (!m) throw new UploadRefused(404, 'No such file.');
+    // Claimed before the first await: two overlapping requests must not both get the file.
     t.used = true;
+    let m;
+    try {
+      m = await this.readMeta(t.uploadId);
+    } catch (e) {
+      this.tokens.delete(token);
+      throw e;
+    }
+    if (!m) {
+      this.tokens.delete(token);
+      throw new UploadRefused(404, 'No such file.');
+    }
     return { stream: createReadStream(this.pathOf(t.uploadId, 'data')), size: m.size, fileName: m.fileName };
   }
 }

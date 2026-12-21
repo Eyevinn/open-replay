@@ -303,6 +303,23 @@ describe('the one-time address', () => {
     expect((await bare.inject('/api/v1/local-files/not-a-token')).statusCode).toBe(404);
   });
 
+  it('gives the file to exactly one of two parallel requests (200 and 410)', async () => {
+    const { uploads, id } = await fresh();
+    const token = uploads.oneTimeToken(id);
+    const bare = Fastify();
+    await bare.register(localFileRoutes, { uploads, prefix: '/api/v1' });
+    const res = await Promise.all([bare.inject(`/api/v1/local-files/${token}`), bare.inject(`/api/v1/local-files/${token}`)]);
+    expect(res.map((r) => r.statusCode).sort()).toEqual([200, 410]);
+  });
+
+  it('retires the token when the file is gone', async () => {
+    const { uploads, id } = await fresh();
+    const token = uploads.oneTimeToken(id);
+    await uploads.remove(id);
+    await expect(uploads.serve(token)).rejects.toMatchObject({ status: 404 });
+    await expect(uploads.serve(token)).rejects.toMatchObject({ status: 404 });
+  });
+
   it('expires after its short life, unused', async () => {
     let now = 1000;
     const { uploads, id } = await fresh({ tokenMs: 60_000, now: () => now });

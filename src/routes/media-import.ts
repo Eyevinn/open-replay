@@ -4,6 +4,8 @@ import type { DocumentScope } from 'nano';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import { ImportRefused, MediaImports } from '../lib/media-import.js';
+import { PART_BODY_LIMIT, UploadRefused, type LocalUploads } from '../lib/local-upload.js';
+import { exchangeServiceToken, SERVICE_ID } from '../lib/osc-token.js';
 import type { StorageConnections } from '../lib/storage-connections.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { Services } from '../services.js';
@@ -37,7 +39,7 @@ const startBody = z.object({
  * Importing a file from an S3 connection as a clip (#238): a job that has Strom download the object, plays it into the group's store and makes one
  * clip that covers it (see `lib/media-import.ts`). One import runs at a time; the others wait. Jobs live in memory; the clip is kept.
  */
-export async function mediaImportRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections; storage: StorageConnections }) {
+export async function mediaImportRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections; storage: StorageConnections; uploads: LocalUploads }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<Record<string, unknown>>;
   const { strom, stromEvents } = opts.services;
@@ -46,6 +48,8 @@ export async function mediaImportRoutes(app: FastifyInstance, opts: { db: Db; se
     ? new MediaImports(strom, {
       events: stromEvents, storage: opts.storage, docs, tamsFor: (g) => opts.connections.clientForGroup(g),
       encoderPreference: opts.services.encoderPreference, oscAccessToken: opts.services.oscAccessToken,
+      uploads: opts.uploads, publicUrl: () => opts.services.publicUrl,
+      serviceToken: opts.services.serviceToken ?? (opts.services.oscAccessToken ? async () => (await exchangeServiceToken(opts.services.oscAccessToken!, SERVICE_ID)).token : async () => undefined),
       ...(opts.services.importTiming ? { timing: opts.services.importTiming } : {}), warn: (m) => app.log.warn(m),
     })
     : undefined;
@@ -77,6 +81,74 @@ export async function mediaImportRoutes(app: FastifyInstance, opts: { db: Db; se
     }
   });
 
+  // ---- Import from the operator's own disk (#240) ----
+  const noAddress = { error: 'Import from local disk needs the environment variable PUBLIC_URL: Open Replay\'s own public address, which Strom downloads the file from. Set it and restart.' };
+  const refusals = { 404: error, 409: error, 410: error, 413: error, 422: error, 503: error, 507: error } as const;
+  const uploadSchema = z.object({ uploadId: z.string(), fileName: z.string(), size: z.number(), partBytes: z.number(), totalParts: z.number(), parts: z.number(), complete: z.boolean() });
+
+  // A part is up to a few tens of MB; Fastify's default of about 1 MiB would refuse it. Raised on this route only, and only for this content type.
+  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: PART_BODY_LIMIT }, (_req, body, done) => done(null, body));
+
+  r.post('/local-uploads', {
+    schema: {
+      tags: ['imports'],
+      description: 'Starts uploading a file from the operator\'s disk for import, or continues the unfinished upload with the same `fingerprint` (the answer\'s `parts` is how many parts have arrived: send from there). Refused before any part is sent: a file above the largest download Strom accepts (`413`, the limit in the message) or one that does not fit on this service\'s disk (`507`). `503` without `PUBLIC_URL`.',
+      body: z.object({ fileName: z.string().trim().min(1).max(255), size: z.number().int().positive(), fingerprint: z.string().min(1).max(1000) }),
+      response: { 200: uploadSchema, ...refusals },
+    },
+  }, async (req, reply) => {
+    if (!opts.services.publicUrl) return reply.code(503).send(noAddress);
+    if (!imports) return reply.code(503).send({ error: 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to import files.' });
+    try {
+      return await opts.uploads.create(req.body, await imports.downloadLimit());
+    } catch (err) {
+      if (err instanceof UploadRefused || err instanceof ImportRefused) return reply.code(err.status).send({ error: err.message });
+      throw err;
+    }
+  });
+
+  r.put('/local-uploads/:uploadId/parts/:n', {
+    bodyLimit: PART_BODY_LIMIT,
+    schema: {
+      tags: ['imports'],
+      description: 'Sends one part of an upload as `application/octet-stream`, each `partBytes` long (the last one the rest). Parts go in order; a part sent again is harmless. Answers the upload as it stands.',
+      params: z.object({ uploadId: z.string().min(1).max(100), n: z.coerce.number().int().min(0) }),
+      response: { 200: uploadSchema, ...refusals },
+    },
+  }, async (req, reply) => {
+    if (!opts.services.publicUrl) return reply.code(503).send(noAddress);
+    if (!Buffer.isBuffer(req.body)) return reply.code(422).send({ error: 'Send the part as application/octet-stream.' });
+    try {
+      return await opts.uploads.putPart(req.params.uploadId, req.params.n, req.body);
+    } catch (err) {
+      if (err instanceof UploadRefused || err instanceof ImportRefused) return reply.code(err.status).send({ error: err.message });
+      throw err;
+    }
+  });
+
+  r.post('/groups/:groupId/imports/local', {
+    schema: {
+      tags: ['imports'],
+      description: 'Imports a finished upload as a clip, like the import from a storage connection (`POST /groups/:groupId/imports`): Strom downloads the file once from a one-time address of this service, with a short-lived service token in the `Authorization` header; the job fails, with no clip, when Strom did not fetch it from here or the size is not the upload\'s. This service\'s copy is deleted when the job ends. The job has `connectionId: "local"`.',
+      params: z.object({ groupId: z.string().min(1).max(100) }),
+      body: z.object({ uploadId: z.string().min(1).max(100) }),
+      response: { 202: jobSchema, ...refusals },
+    },
+  }, async (req, reply) => {
+    if (!opts.services.publicUrl) return reply.code(503).send(noAddress);
+    if (!imports) return reply.code(503).send({ error: 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to import files.' });
+    const { groupId } = req.params;
+    const set = await docs.get(groupId).catch(() => null);
+    if (!set || set['type'] !== 'replay-set') return reply.code(404).send({ error: 'No such replay.' });
+    if (!(await opts.connections.clientForGroup(groupId))) return reply.code(503).send({ error: 'Set STROM_URL and TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to import files.' });
+    try {
+      return reply.code(202).send(await imports.startLocal({ groupId, uploadId: req.body.uploadId }));
+    } catch (err) {
+      if (err instanceof UploadRefused || err instanceof ImportRefused) return reply.code(err.status).send({ error: err.message });
+      throw err;
+    }
+  });
+
   r.get('/imports', {
     schema: { tags: ['imports'], description: 'The import jobs, oldest first, so the Studio can rebuild its list after a reload. `groupId` narrows it to one group.', querystring: z.object({ groupId: z.string().min(1).optional() }), response: { 200: z.array(jobSchema) } },
   }, async (req) => imports?.list(req.query.groupId) ?? []);
@@ -104,5 +176,21 @@ export async function mediaImportRoutes(app: FastifyInstance, opts: { db: Db; se
       throw err;
     }
     return reply.code(204).send(null);
+  });
+}
+
+/**
+ * The one-time address Strom downloads a local file from (#240). It sits outside the shared-key check: Strom sends a service token for the
+ * platform's proxy in `Authorization`, not Open Replay's key, and the random token in the path is what grants the one file, once, for a short time.
+ */
+export async function localFileRoutes(app: FastifyInstance, opts: { uploads: LocalUploads }) {
+  app.get('/local-files/:token', { schema: { hide: true } }, async (req, reply) => {
+    try {
+      const file = await opts.uploads.serve((req.params as { token: string }).token);
+      return reply.header('content-type', 'application/octet-stream').header('content-length', file.size).header('cache-control', 'no-store').send(file.stream);
+    } catch (err) {
+      if (err instanceof UploadRefused) return reply.code(err.status).send({ error: err.message });
+      throw err;
+    }
   });
 }

@@ -198,6 +198,15 @@ export class MockStrom {
   refuseDownload: { status: number; error: string } | undefined;
   /** Keep every download in `downloading` for this many ms before its bytes are written (a slow download). */
   downloadDelayMs = 0;
+  /** Strom's `download_max_bytes` as `GET /api/media/downloads` reports it (PR #1621; the default there is 2 GiB). */
+  downloadMaxBytes = 2 * 1024 ** 3;
+  /**
+   * Plays a platform proxy in front of the file's address: a download ends `done` at once with a small HTML sign-in page as its body, and the
+   * address is never fetched (Strom followed the proxy's 302 to the sign-in page, which answered 200).
+   */
+  proxySignInPage = false;
+  /** Report this many bytes for a finished download instead of what was fetched (a truncated or padded file). */
+  reportBytes: number | undefined;
   private downloadCount = 0;
   /** A file in the media folder, with its folders. */
   putMedia(path: string, bytes: Buffer = Buffer.from('MP4-BYTES')): void {
@@ -434,7 +443,7 @@ export class MockStrom {
     if (path === '/api/media/download' && req.method === 'POST') {
       let text = '';
       for await (const chunk of req) text += chunk;
-      const body = JSON.parse(text) as { url: string; path?: string; filename?: string; overwrite?: boolean };
+      const body = JSON.parse(text) as { url: string; path?: string; filename?: string; overwrite?: boolean; headers?: { name: string; value: string }[] };
       this.downloadRequests.push(body);
       if (this.refuseDownload) return send(this.refuseDownload.status, { error: this.refuseDownload.error });
       const dir = (body.path ?? '').replace(/\/$/, '');
@@ -446,14 +455,23 @@ export class MockStrom {
       this.downloads.push(job);
       void (async () => {
         try {
-          const got = await fetch(body.url, { redirect: 'manual' });
+          if (this.proxySignInPage) {
+            const page = Buffer.from('<html><body>Sign in</body></html>');
+            job.total = page.length;
+            job.bytes = page.length;
+            this.putMedia(target, page);
+            job.state = 'done';
+            return;
+          }
+          // Like Strom: the request's headers go with the first request.
+          const got = await fetch(body.url, { redirect: 'manual', headers: Object.fromEntries((body.headers ?? []).map((h) => [h.name, h.value])) });
           if (this.downloadDelayMs > 0) await new Promise((r) => setTimeout(r, this.downloadDelayMs));
           if (job.state !== 'downloading') return;
           if (!got.ok) { job.state = 'failed'; job.error = `${job.url} answered ${got.status}`; return; }
           const bytes = Buffer.from(await got.arrayBuffer());
           if (job.state !== 'downloading') return;
           job.total = bytes.length;
-          job.bytes = bytes.length;
+          job.bytes = this.reportBytes ?? bytes.length;
           this.putMedia(target, bytes);
           job.state = 'done';
         } catch (err) {
@@ -462,7 +480,7 @@ export class MockStrom {
       })();
       return send(202, job);
     }
-    if (path === '/api/media/downloads' && req.method === 'GET') return send(200, { downloads: this.downloads });
+    if (path === '/api/media/downloads' && req.method === 'GET') return send(200, { downloads: this.downloads, download_max_bytes: this.downloadMaxBytes });
     const cancelling = /^\/api\/media\/downloads\/([^/]+)$/.exec(path);
     if (cancelling && req.method === 'DELETE') {
       const job = this.downloads.find((d) => d.job_id === decodeURIComponent(cancelling[1]!));

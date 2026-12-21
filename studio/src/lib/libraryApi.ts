@@ -104,6 +104,8 @@ export interface ImportJob {
   streamId?: string
   clipId?: string
 }
+/** An upload of a local file as the API reports it (#240): `parts` of `totalParts` have arrived, in order. */
+export interface LocalUpload { uploadId: string; fileName: string; size: number; partBytes: number; totalParts: number; parts: number; complete: boolean }
 export interface StorageObject { key: string; size: number; lastModified: string }
 export interface StorageObjects { prefix: string; objects: StorageObject[]; nextToken?: string }
 export interface TagDoc { name: string; count: number }
@@ -172,6 +174,12 @@ export const libraryApi = {
   },
   /** Start importing one object of a storage connection as a clip of the group (#238). One import runs at a time; the others wait. */
   startImport: (groupId: string, connectionId: string, key: string) => api<ImportJob>(`/groups/${encodeURIComponent(groupId)}/imports`, { method: 'POST', json: { connectionId, key } }),
+  /** Start an upload of a local file, or continue the unfinished one with the same fingerprint. Refused (413, 507, 503) with a readable message before any part is sent. */
+  createUpload: (fileName: string, size: number, fingerprint: string) => api<LocalUpload>('/local-uploads', { method: 'POST', json: { fileName, size, fingerprint } }),
+  /** One part of an upload, in order. */
+  uploadPart: (uploadId: string, n: number, part: Blob, signal?: AbortSignal) => api<LocalUpload>(`/local-uploads/${encodeURIComponent(uploadId)}/parts/${n}`, { method: 'PUT', body: part, signal }),
+  /** Import a finished upload as a clip of the group; the API deletes its copy when the job ends. */
+  startLocalImport: (groupId: string, uploadId: string) => api<ImportJob>(`/groups/${encodeURIComponent(groupId)}/imports/local`, { method: 'POST', json: { uploadId } }),
   listImports: (groupId?: string) => api<ImportJob[]>(groupId ? `/imports?groupId=${encodeURIComponent(groupId)}` : '/imports'),
   /** Cancels a waiting or running import: it ends failed ("The import was cancelled."). */
   cancelImport: (jobId: string) => api<ImportJob>(`/imports/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }),

@@ -29,6 +29,7 @@ import { MarksTab } from './MarksTab'
 import type { MarksCtl } from './useMarks'
 import { TimesFooter } from './TimesFooter'
 import { DestinationPick } from './DestinationPick'
+import { ImportButton } from './ImportPanel'
 import { chosenDestination } from './exportDestination'
 import { startClipExport } from './playlistExport'
 import { Thumb } from './Thumb'
@@ -294,7 +295,11 @@ function ClipList({ run = null, noBar = false, stopRun, client, clipping, prv, p
               <div className="tline">
                 <RowName clip={c} editing={editing === c.id} onEdit={() => setEditing(c.id)} onDone={() => setEditing(null)} />
                 <span className="c">
-                  <AngleMenu variant="clip" cameras={cameras} streamId={c.streamId} name={cameraName(c.streamId)} canAdd={nextCamera(cameras, c.streamId) !== null} onPick={(sid) => actions.setClipCamera(c.id, sid)} onAdd={() => addAngle(c)} />
+                  {c.imported ? (
+                    <span className="imptag" title="Imported from a storage connection; not a camera">Imported</span>
+                  ) : (
+                    <AngleMenu variant="clip" cameras={cameras} streamId={c.streamId} name={cameraName(c.streamId)} canAdd={nextCamera(cameras, c.streamId) !== null} onPick={(sid) => actions.setClipCamera(c.id, sid)} onAdd={() => addAngle(c)} />
+                  )}
                 </span>
                 <SpeedMenu speed={c.speed ?? 1} label={`Speed of ${c.name}`} onPick={(s) => void actions.setClipSpeed(c.id, s).catch((e: unknown) => toast(`Could not save the speed: ${why(e)}`))} />
                 <span className="sp" />
@@ -346,6 +351,7 @@ function ClipList({ run = null, noBar = false, stopRun, client, clipping, prv, p
           <RpIcon name="save" /> Export
         </button>
         <DestinationPick />
+        <ImportButton groupId={groupId} />
       </div>
     </>
   )

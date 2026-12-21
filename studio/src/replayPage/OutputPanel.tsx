@@ -8,6 +8,7 @@ import type { PlaylistCtl } from './usePlaylistCtl'
 import { endLabel, outputState } from './outputLogic'
 import { resendPlay, useOutputSettings } from './useOutputSettings'
 import { ExportQueue } from './ExportQueue'
+import { ImportQueue } from './ImportQueue'
 import type { SideTab } from './clipsTabLogic'
 import './output.css'
 
@@ -25,6 +26,7 @@ export function OutputPanel({
   tab,
   prv = null,
   runOnAir = true,
+  groupId,
 }: {
   client: Pick<ReplayV3Client, 'send'>
   /** PGM's player (the program role). */
@@ -37,6 +39,8 @@ export function OutputPanel({
   prv?: { view: ReplayView; open: Clip | null } | null
   /** False when the playlist run is on PRV: it is not on air, so Playing clip does not name its entry. */
   runOnAir?: boolean
+  /** The group whose imports the panel lists (#239). */
+  groupId?: string
 }) {
   const set = useOutputSettings(view.grid.outputFrameNs)
   const { clips } = useData()
@@ -109,6 +113,7 @@ export function OutputPanel({
           />
         </div>
       </div>
+      <ImportQueue groupId={groupId} />
       <ExportQueue />
     </>
   )

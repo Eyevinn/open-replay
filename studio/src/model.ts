@@ -97,6 +97,8 @@ export interface Clip {
   tags: string[]
   /** The speed the clip is saved at (1, 0.5 or 0.25, ADR-0015). Absent only in old fixtures: read it as `speed ?? 1`. */
   speed?: number
+  /** The clip was made by importing a file (#238): its stream is not a camera. Set by the API only. */
+  imported?: boolean
   /** When the server stored the clip (ISO 8601); a clip not yet answered has the browser's time. Orders clips with the same In (#57). Absent only in old fixtures. */
   createdAt?: string
   /** Audio on or off when the clip is played on its own, outside a playlist (ADR-0018). Absent (old fixtures) means on. */

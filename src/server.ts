@@ -15,7 +15,8 @@ import { healthRoutes } from './routes/health.js';
 import { libraryRoutes } from './routes/library.js';
 import { meterRoutes } from './routes/meters.js';
 import { runnersOf } from './lib/runner-registry.js';
-import { mediaImportRoutes } from './routes/media-import.js';
+import { LocalUploads } from './lib/local-upload.js';
+import { localFileRoutes, mediaImportRoutes } from './routes/media-import.js';
 import { playlistExportRoutes } from './routes/playlist-export.js';
 import { playlistPlayRoutes } from './routes/playlist-play.js';
 import { playbackRoutes, STROM_PROXY_PREFIX } from './routes/playback.js';
@@ -92,6 +93,15 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
   // browser here instead: a whole-page visit passes the gate, and this sends it on to the Studio (at / when it ships, which in turn redirects to /index.html). Outside the key check, and not in the API docs.
   app.get('/api/v1/signin', { schema: { hide: true } }, async (_req, reply) => reply.redirect('/'));
 
+  // Import from local disk (#240): the uploads on this service's disk. Stale ones are swept now and then; the timer does not keep the process alive.
+  const uploads = new LocalUploads(services.localUploads);
+  const sweeper = setInterval(() => void uploads.sweep().catch(() => undefined), 60 * 60_000);
+  sweeper.unref();
+  app.addHook('onClose', async () => clearInterval(sweeper));
+  void uploads.sweep().catch(() => undefined);
+  // Strom fetches a file from here with a platform service token, not the shared key: the path's one-time token is the credential.
+  await app.register(localFileRoutes, { uploads, prefix: '/api/v1' });
+
   await app.register(async (v1) => {
     if (config.apiKey) v1.addHook('onRequest', keyHook(config.apiKey));
     await v1.register(configRoutes, { services });
@@ -118,7 +128,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     await v1.register(usageRoutes, { db, gpu, meter: services.gpuMeter });
     await v1.register(playlistPlayRoutes, { db, services, connections, runs, ...(config.liveEdgeWaitMs !== undefined ? { liveEdgeWaitMs: config.liveEdgeWaitMs } : {}), ...(config.liveEdgePollMs !== undefined ? { liveEdgePollMs: config.liveEdgePollMs } : {}) });
     await v1.register(playlistExportRoutes, { db, services, connections, storage });
-    await v1.register(mediaImportRoutes, { db, services, connections, storage });
+    await v1.register(mediaImportRoutes, { db, services, connections, storage, uploads });
     // Strom for the browser: the operator screen's WebSocket and WHEP video go through here, so the key stays on this side.
     if (services.strom) {
       await v1.register(httpProxy, {

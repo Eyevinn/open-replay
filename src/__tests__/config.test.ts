@@ -21,6 +21,16 @@ describe('couchdbUrl', () => {
   });
 });
 
+describe('PUBLIC_URL', () => {
+  it('is optional, loses a trailing slash, and must be an http(s) address', () => {
+    expect(loadConfig(env()).publicUrl).toBeUndefined();
+    expect(loadConfig(env({ PUBLIC_URL: 'https://open-replay.example.com/' })).publicUrl).toBe('https://open-replay.example.com');
+    expect(() => loadConfig(env({ PUBLIC_URL: 'open-replay.example.com' }))).toThrow(/PUBLIC_URL/);
+    expect(() => loadConfig(env({ PUBLIC_URL: 'ftp://example.com' }))).toThrow(/PUBLIC_URL/);
+    expect(() => loadConfig(env({ PUBLIC_URL: 'https://example.com/?x=1' }))).toThrow(/PUBLIC_URL/);
+  });
+});
+
 describe('loadConfig', () => {
   it('needs only the database; everything else is optional', () => {
     const c = loadConfig(env());

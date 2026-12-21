@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { ApiError } from '../lib/api'
 import { libraryApi, type ImportJob } from '../lib/libraryApi'
 import { loadLibrary } from '../state/store'
 import { toast } from './overlays'
@@ -67,6 +68,45 @@ export async function startImport(groupId: string, connectionId: string, key: st
   } catch (e) {
     toast(`Could not import the file: ${why(e)}`)
     return false
+  }
+}
+
+/** How a part that failed on the network is tried again, before the upload stops (it can be continued). Tests make the pause short. */
+export const uploadRetry = { tries: 3, delayMs: 1000 }
+
+const kept = (e: unknown) => e instanceof ApiError && e.status >= 400 && e.status < 500
+
+/**
+ * Import a file from this computer (#240): send it to the API in parts, in order, then start the import. Asks the API first, so a file above
+ * Strom's limit, or one that does not fit on the API's disk, is refused with the reason before any part is sent. An upload that was interrupted
+ * (the same file again, name, size and date) is continued from the first part the API does not have. Resolves null when the import was started, else the message to show.
+ * `onProgress` gets the share sent, 0 to 1. A part that fails is tried again; when it keeps failing the message says the upload can be continued.
+ */
+export async function startLocalImport(groupId: string, file: File, onProgress: (share: number) => void, signal?: AbortSignal): Promise<string | null> {
+  try {
+    const up = await libraryApi.createUpload(file.name, file.size, `${file.name}|${file.size}|${file.lastModified}`)
+    onProgress(Math.min(1, (up.parts * up.partBytes) / file.size))
+    for (let n = up.parts; n < up.totalParts; n++) {
+      const part = file.slice(n * up.partBytes, Math.min(file.size, (n + 1) * up.partBytes))
+      for (let attempt = 1; ; attempt++) {
+        if (signal?.aborted) throw new Error('The upload was stopped. Choose the file again to continue it.')
+        try {
+          await libraryApi.uploadPart(up.uploadId, n, part, signal)
+          break
+        } catch (e) {
+          if (kept(e) || attempt >= uploadRetry.tries || signal?.aborted) throw e
+          await new Promise((r) => setTimeout(r, uploadRetry.delayMs))
+        }
+      }
+      onProgress(Math.min(1, ((n + 1) * up.partBytes) / file.size))
+    }
+    const job = await libraryApi.startLocalImport(groupId, up.uploadId)
+    set([...jobs.filter((j) => j.jobId !== job.jobId), job])
+    schedule()
+    toast('Added to the import list.')
+    return null
+  } catch (e) {
+    return `${why(e)}${kept(e) ? '' : ' Choose the same file again to continue the upload.'}`
   }
 }
 

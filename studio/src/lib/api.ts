@@ -37,7 +37,7 @@ function signIn(): boolean {
  * GET or send JSON to the API, and turn an error reply into a thrown message. With `timeoutMs` the call is given up after that time (the
  * request is aborted) and throws an `ApiError` with status 0; without it the call waits as long as the browser does.
  */
-export async function api<T>(path: string, init?: { method?: string; json?: unknown; signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
+export async function api<T>(path: string, init?: { method?: string; json?: unknown; body?: Blob; signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
   const limit = init?.timeoutMs === undefined ? undefined : new AbortController()
   let timedOut = false
   const timer = limit ? setTimeout(() => { timedOut = true; limit.abort() }, init?.timeoutMs) : undefined
@@ -48,8 +48,8 @@ export async function api<T>(path: string, init?: { method?: string; json?: unkn
       // A redirect is not followed: it is a sign-in gate, and the page goes through it as a whole (see `signIn`).
       redirect: 'manual',
       signal: signals.length > 1 ? AbortSignal.any(signals) : signals[0],
-      headers: init?.json !== undefined ? { 'content-type': 'application/json' } : undefined,
-      body: init?.json !== undefined ? JSON.stringify(init.json) : undefined,
+      headers: init?.json !== undefined ? { 'content-type': 'application/json' } : init?.body ? { 'content-type': 'application/octet-stream' } : undefined,
+      body: init?.json !== undefined ? JSON.stringify(init.json) : init?.body,
     })
     return await read<T>(res)
   } catch (err) {

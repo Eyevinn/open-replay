@@ -1,5 +1,5 @@
 // Import in the Clips tab (#239): pick a connection and a key, the job shows in the queue with its progress, then the clip appears marked
-// Imported; a failed job shows its message and adds no clip; the local-disk choice is not offered. The API is a small fake.
+// Imported; a failed job shows its message and adds no clip; a file from this computer is offered too (see localImport.test.tsx). The API is a small fake.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Clip } from '../model'
@@ -140,16 +140,20 @@ describe('import in the Clips tab', () => {
     expect(document.querySelectorAll('.imptag')).toHaveLength(0)
   })
 
-  it('does not offer local disk, and hides Import without a connection', async () => {
+  it('offers this computer next to the storage connections, and only that without a connection', async () => {
     setup()
     fireEvent.click(await screen.findByRole('button', { name: 'Import' }))
     const sel = screen.getByLabelText('Import connection') as HTMLSelectElement
     expect([...sel.options].map((o) => o.textContent)).toEqual(['Archive (b)'])
+    expect(screen.getByLabelText('Storage connection')).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('This computer'))
+    expect(screen.getByLabelText('Local file')).toBeTruthy()
     cleanup()
     connections = []
     resetDestinations()
     setup()
-    await act(async () => {})
-    expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }))
+    expect(screen.getByLabelText('Local file')).toBeTruthy()
+    expect((screen.getByLabelText('Storage connection') as HTMLInputElement).disabled).toBe(true)
   })
 })

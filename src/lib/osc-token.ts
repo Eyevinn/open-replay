@@ -1,6 +1,9 @@
 /** The platform's token service, fixed to the `prod` environment (ADR-0010). */
 export const TOKEN_URL = 'https://token.svc.prod.osaas.io/servicetoken';
 
+/** Open Replay's own service id on the platform: the token Strom sends back when it downloads a local file is minted for it (#240). */
+export const SERVICE_ID = 'eyevinn-open-replay';
+
 /** A service token and when it expires (seconds since the epoch, as the token service reports it). */
 export interface ServiceToken {
   token: string;

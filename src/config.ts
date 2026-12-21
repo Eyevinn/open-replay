@@ -26,6 +26,19 @@ function flag(name: string, v: string | undefined): boolean {
   throw new Error(`${name} must be true or false, got "${v}"`);
 }
 
+/** The public address without a trailing slash: it must be an http(s) address, and has no query or fragment. */
+function publicUrl(v: string | undefined): string | undefined {
+  if (v === undefined) return undefined;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    throw new Error(`PUBLIC_URL must be a web address such as https://open-replay.example.com, got "${v}"`);
+  }
+  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.search || u.hash) throw new Error(`PUBLIC_URL must be an http(s) address with no query or fragment, got "${v}"`);
+  return v.replace(/\/+$/, '');
+}
+
 /** The key as written, after a check that it is a key: a bad one stops the start, and its value is not in the message. */
 function storageKey(v: string | undefined): string | undefined {
   if (v !== undefined) parseKey(v);
@@ -83,6 +96,8 @@ export interface Config {
   storageConnectionKey: string | undefined;
   /** `TRUSTED_STORAGE_HOSTS`: IPs and CIDR ranges a storage connection may point at although they are private, loopback or link-local. */
   trustedStorageHosts: string[];
+  /** `PUBLIC_URL`: Open Replay's own public address, which Strom downloads a file imported from local disk from (#240). Without it those routes answer 503. */
+  publicUrl: string | undefined;
   /** Which encoders replay flows ask Strom for: `auto` (hardware first, then software), `hardware` or `software`. */
   encoderPreference: 'auto' | 'hardware' | 'software';
   /** How far behind the live edge a replay starts playing, in ms (Strom's `live` command). */
@@ -122,6 +137,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       tamsAllowLocal: flag('TAMS_ALLOW_LOCAL', optional('TAMS_ALLOW_LOCAL')),
       storageConnectionKey: storageKey(optional('STORAGE_CONNECTION_KEY')),
       trustedStorageHosts: parseTrustedHosts(optional('TRUSTED_STORAGE_HOSTS')),
+      publicUrl: publicUrl(optional('PUBLIC_URL')),
       encoderPreference: encoderPreference(optional('ENCODER_PREFERENCE')),
       liveMarginMs: liveMargin(optional('REPLAY_LIVE_MARGIN_MS')),
       ...(gpuPool ? { gpuPool } : {}),

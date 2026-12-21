@@ -43,7 +43,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function page(over: { take?: { run: () => void; busy: boolean; onAir: 'a' | 'b' } | null; mode?: 'both' | 'pgm' | 'prv'; onAir?: 'a' | 'b'; onStrip?: (screen: 'pgm' | 'prv') => Promise<unknown> } = {}) {
+function page(over: { take?: { run: () => void; busy: boolean; onAir: 'a' | 'b' } | null; mode?: 'both' | 'pgm' | 'prv'; onAir?: 'a' | 'b'} = {}) {
   localStorage.setItem('open-replay.replay.view', over.mode ?? 'both')
   const onAir = over.onAir ?? 'a'
   const client = fakeReplayClient().client
@@ -57,7 +57,6 @@ function page(over: { take?: { run: () => void; busy: boolean; onAir: 'a' | 'b' 
       previewUrl="preview-bus"
       angle={null}
       take={take ? { ...take, onAir: a } : undefined}
-      onStrip={over.onStrip}
       angles={{ groupId: 'g1', sources, strip: oneStrip, program: 0 }}
       prvAngles={{ groupId: 'g1-prv', sources, strip: oneStrip, program: 1 }}
     />
@@ -174,32 +173,10 @@ describe('the one strip', () => {
     fireEvent.pointerDown(document.querySelector('#vid')!)
     expect(tilesOn()).toEqual(['angle-0'])
   })
-  it('asks for the strip of the active screen when it opens, when the screen changes and after a Take', async () => {
-    const onStrip = vi.fn((_screen: "pgm" | "prv") => Promise.resolve({}))
-    const m = page({ onStrip })
-    await act(async () => {})
-    expect(onStrip.mock.calls.map((c) => c[0])).toEqual(['prv'])
+  it('never moves the strip itself: the active screen is set on the replay, which moves it', async () => {
+    const m = page()
     fireEvent.pointerDown(document.querySelector('#vid')!)
-    await act(async () => {})
-    expect(onStrip.mock.calls.map((c) => c[0])).toEqual(['prv', 'pgm'])
-    m.rerender(m.ui('b')) // a Take: the roles moved, so the strip is asked for again
-    await act(async () => {})
-    expect(onStrip.mock.calls.map((c) => c[0])).toEqual(['prv', 'pgm', 'pgm'])
-  })
-  it('dims the tiles and takes no clicks while the strip moves, and is back when it is there', async () => {
-    let done: () => void = () => {}
-    const onStrip = vi.fn(() => new Promise<unknown>((resolve) => { done = () => resolve({}) }))
-    page({ onStrip })
-    await act(async () => {})
-    expect(strips()[0]!.className).toContain('moving')
-    await act(async () => done())
-    expect(strips()[0]!.className).not.toContain('moving')
-  })
-  it('leaves the strip alone without onStrip, and says so when the move fails', async () => {
-    page()
-    expect(strips()[0]!.className).not.toContain('moving')
-    cleanup()
-    page({ onStrip: () => Promise.reject(new Error('refused')) })
+    m.rerender(m.ui('b'))
     await act(async () => {})
     expect(strips()[0]!.className).not.toContain('moving')
   })

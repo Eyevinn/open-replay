@@ -47,6 +47,7 @@ export class ReplayV3Client {
   private pending = new Map<number, { resolve: (r: CommandResult) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
   private readonly session = Math.random().toString(36).slice(2, 7)
   private readonly own = new Set<string>()
+  private route: ((cmd: Command) => Promise<CommandResult> | null) | null = null
 
   constructor(private readonly opts: ReplayClientOptions) {}
 
@@ -185,8 +186,18 @@ export class ReplayV3Client {
     }
   }
 
+  /**
+   * Let a command take another way first: `route` returns the answer, or null to send it as usual. The page sets it on the player that is on a
+   * screen's bus, so its transport commands go over the shared socket while it is open (ADR-0025); `null` takes it off.
+   */
+  setRoute(route: ((cmd: Command) => Promise<CommandResult> | null) | null) {
+    this.route = route
+  }
+
   /** Send a command. Rejects with ReplayCommandError (`invalid`, `conflict`, `out_of_range`, `timeout`). */
   send(cmd: Command): Promise<CommandResult> {
+    const routed = this.route?.(cmd)
+    if (routed) return routed
     const clientRef = `${this.session}-${++this.refCount}`
     this.own.add(clientRef)
     const body = { ...cmd, client_ref: clientRef }

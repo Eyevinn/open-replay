@@ -1,4 +1,5 @@
 import { api, API_URL } from './api'
+import { overSocketForGroup } from './replayShared/live'
 
 /** An address on the API, whole: the replay screen opens WebSockets and video from it, and those need an absolute address even when the API is this page's own origin. */
 const onApi = (path: string) => new URL(`${API_URL}${path}`, window.location.href).href
@@ -153,7 +154,8 @@ export const stopReplay = async (groupId: string) => resolve(await api<Playback>
  * Cut a source of a flow straight to its program: what a camera click does. Address PGM's flow by the replay's id and PRV's by
  * `prvGroupOf(id)`; the other flow is not touched (ADR-0013).
  */
-export const cutToProgram = (groupId: string, source: number) => api<Mixer>(`${path(groupId)}/program`, { method: 'PUT', json: { source } })
+export const cutToProgram = (groupId: string, source: number) =>
+  overSocketForGroup<Mixer>(groupId, 'cut', { source }) ?? api<Mixer>(`${path(groupId)}/program`, { method: 'PUT', json: { source } })
 
 // ---- Clips and playlists on the clip players of a group's replay ----
 // A replay flow has one clip player.
@@ -195,10 +197,11 @@ export const pausePlaylist = (groupId: string, p: PlayerId = 'a') => api<Playlis
 export const resumePlaylist = (groupId: string, p: PlayerId = 'a') => api<PlaylistRun>(`${path(groupId)}/playlist/resume${player(p)}`, { method: 'POST' })
 
 /** Put a clip on a clip player: from its own camera, or another camera at the same range. It waits on its first frame unless `play`. */
-export const cueClip = (groupId: string, clipId: string, o: { streamId?: string; play?: boolean; speed?: number; player?: PlayerId; program?: boolean; keepPosition?: boolean; endAction?: 'freeze' | 'live' | 'loop'; secondsAfter?: number } = {}) =>
-  api<{ player: PlayerId; clipId: string; streamId: string; playing: boolean }>(`${path(groupId)}/clip${player(o.player ?? 'a')}`, {
-    method: 'PUT',
-    // `program` cuts the player to the flow's program once the clip is cued.
-    json: { clipId, ...(o.streamId ? { streamId: o.streamId } : {}), play: o.play ?? false, ...(o.speed ? { speed: o.speed } : {}), ...(o.program ? { program: true } : {}), ...(o.keepPosition ? { keepPosition: true } : {}), ...(o.endAction && o.endAction !== 'freeze' ? { endAction: o.endAction } : {}), ...(o.secondsAfter ? { secondsAfter: o.secondsAfter } : {}) },
-  })
+export const cueClip = (groupId: string, clipId: string, o: { streamId?: string; play?: boolean; speed?: number; player?: PlayerId; program?: boolean; keepPosition?: boolean; endAction?: 'freeze' | 'live' | 'loop'; secondsAfter?: number } = {}) => {
+  // `program` cuts the player to the flow's program once the clip is cued.
+  const json = { clipId, ...(o.streamId ? { streamId: o.streamId } : {}), play: o.play ?? false, ...(o.speed ? { speed: o.speed } : {}), ...(o.program ? { program: true } : {}), ...(o.keepPosition ? { keepPosition: true } : {}), ...(o.endAction && o.endAction !== 'freeze' ? { endAction: o.endAction } : {}), ...(o.secondsAfter ? { secondsAfter: o.secondsAfter } : {}) }
+  type Cued = { player: PlayerId; clipId: string; streamId: string; playing: boolean }
+  // Over the replay's socket while it is open (the `cue` command with a `clipId`, the clip route's own body), else over REST.
+  return overSocketForGroup<Cued>(groupId, 'cue', json) ?? api<Cued>(`${path(groupId)}/clip${player(o.player ?? 'a')}`, { method: 'PUT', json })
+}
 export const clearClip = (groupId: string, p: PlayerId = 'a') => api<{ cleared: boolean }>(`${path(groupId)}/clip${player(p)}`, { method: 'DELETE' })

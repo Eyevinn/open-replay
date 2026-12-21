@@ -8,6 +8,7 @@ vi.mock('../lib/replayV3/client', async () => {
   class ReplayV3Client {
     view = { ...makeView(), angles: [] }
     start() {}
+    setRoute() {}
     dispose() {}
     subscribe = () => () => {}
     getView = () => this.view
@@ -15,7 +16,7 @@ vi.mock('../lib/replayV3/client', async () => {
   return { ReplayV3Client, detectReplayApi: async () => ({ version: 2, features: [] }) }
 })
 vi.mock('../lib/replayApi', async (orig) => ({ ...(await orig<typeof import('../lib/replayApi')>()), replayStatus: vi.fn() }))
-vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), takeReplay: vi.fn(), moveStrip: vi.fn() }))
+vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), takeReplay: vi.fn(), setActiveScreen: vi.fn().mockResolvedValue({}) }))
 vi.mock('../state/store', () => ({ actions: { setCameras: vi.fn() }, loadLibrary: vi.fn(), useData: () => ({ clips: [], marks: [], playlists: [], tally: false, library: { status: 'loading' }, settings: { markTags: [] }, outputs: [] }) }))
 vi.mock('../lib/meters/useProgramMeters', () => ({ useProgramMeters: () => null }))
 vi.mock('../lib/libraryApi', () => ({ libraryApi: { listTags: vi.fn(async () => []) } }))
@@ -42,7 +43,6 @@ beforeEach(() => {
   page.take = null
   vi.useFakeTimers()
   localStorage.clear()
-  vi.mocked(sets.moveStrip).mockResolvedValue({} as never)
 })
 afterEach(() => {
   cleanup()

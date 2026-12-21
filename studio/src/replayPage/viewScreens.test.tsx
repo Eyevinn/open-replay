@@ -271,3 +271,69 @@ describe('a popped-out window (#47)', () => {
     expect(localStorage.getItem('open-replay.replay.view')).toBe('both')
   })
 })
+
+describe('the active screen is the replay\'s (ADR-0025)', () => {
+  const shared = (screen: 'pgm' | 'prv' | null, set = vi.fn().mockResolvedValue({})) => ({ screen, set })
+
+  it('follows the shared one when another window moves it, with both screens on view', () => {
+    localStorage.setItem('open-replay.replay.view', 'both')
+    const set = vi.fn().mockResolvedValue({})
+    const { result, rerender } = renderHook(({ s }) => useViewScreens({ shared: shared(s, set) }), { initialProps: { s: 'prv' as 'pgm' | 'prv' } })
+    expect(result.current.active).toBe('prv')
+    rerender({ s: 'pgm' })
+    expect(result.current.active).toBe('pgm')
+    expect(set).not.toHaveBeenCalled() // reading it does not write it back
+  })
+  it('opens on the shared screen, not on the default', () => {
+    localStorage.setItem('open-replay.replay.view', 'both')
+    expect(renderHook(() => useViewScreens({ shared: shared('pgm') })).result.current.active).toBe('pgm')
+  })
+  it('sets it through the shared one when a screen is clicked or the PRV / PGM switch is used, and Both leaves it', () => {
+    localStorage.setItem('open-replay.replay.view', 'both')
+    const set = vi.fn().mockResolvedValue({})
+    const { result } = renderHook(() => useViewScreens({ shared: shared('prv', set) }))
+    act(() => result.current.activate('pgm'))
+    expect(set).toHaveBeenLastCalledWith('pgm')
+    expect(result.current.active).toBe('pgm') // at once, before the answer
+    act(() => result.current.setMode('prv'))
+    expect(set).toHaveBeenLastCalledWith('prv')
+    set.mockClear()
+    act(() => result.current.setMode('both'))
+    expect(set).not.toHaveBeenCalled()
+  })
+  it('keeps the view mode in this browser, whatever the other windows do', () => {
+    localStorage.setItem('open-replay.replay.view', 'prv')
+    const { result, rerender } = renderHook(({ s }) => useViewScreens({ shared: shared(s) }), { initialProps: { s: 'prv' as 'pgm' | 'prv' } })
+    rerender({ s: 'pgm' })
+    expect(result.current.mode).toBe('prv')
+    expect(result.current.active).toBe('prv') // a screen that is not shown cannot be active
+    expect(localStorage.getItem('open-replay.replay.view')).toBe('prv')
+  })
+  it('puts the other windows\' screen back and says so when the replay refuses', async () => {
+    localStorage.setItem('open-replay.replay.view', 'both')
+    const set = vi.fn().mockRejectedValue(new Error('Strom is not answering'))
+    const { result } = renderHook(() => useViewScreens({ shared: shared('prv', set) }))
+    await act(async () => result.current.activate('pgm'))
+    expect(result.current.active).toBe('prv')
+  })
+  it('keeps its own and writes it over REST while the socket is down (the shared value is null)', () => {
+    localStorage.setItem('open-replay.replay.view', 'both')
+    const set = vi.fn().mockResolvedValue({})
+    const { result } = renderHook(() => useViewScreens({ shared: shared(null, set) }))
+    expect(result.current.active).toBe('prv')
+    act(() => result.current.activate('pgm'))
+    expect(result.current.active).toBe('pgm')
+    expect(set).toHaveBeenCalledWith('pgm')
+  })
+  it('a popped-out window keeps its own: it does not read the shared one and does not write it', () => {
+    const set = vi.fn().mockResolvedValue({})
+    const { result, rerender } = renderHook(({ s }) => useViewScreens({ popped: true, shared: shared(s, set) }), { initialProps: { s: 'prv' as 'pgm' | 'prv' } })
+    expect(result.current.active).toBe('pgm') // its own start, not the shared prv
+    act(() => result.current.setMode('both'))
+    act(() => result.current.activate('prv'))
+    expect(result.current.active).toBe('prv')
+    rerender({ s: 'pgm' }) // another window moves the shared one
+    expect(result.current.active).toBe('prv')
+    expect(set).not.toHaveBeenCalled()
+  })
+})

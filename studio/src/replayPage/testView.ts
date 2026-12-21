@@ -12,6 +12,6 @@ export function makeView(over: { connected?: boolean; motion?: Partial<ReplayVie
 /** Tests only: a replay client that shows `v` and records every command in `send`. */
 export function fakeReplayClient(v: ReplayView = makeView()) {
   const send = vi.fn().mockResolvedValue({ motion: null, clientRef: null, mark: null })
-  const client = { subscribe: () => () => {}, getView: () => v, send } as unknown as ReplayV3Client
+  const client = { subscribe: () => () => {}, getView: () => v, send, setRoute: () => {} } as unknown as ReplayV3Client
   return { client, send }
 }

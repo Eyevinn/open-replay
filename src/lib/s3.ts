@@ -1,5 +1,5 @@
 /**
- * A minimal S3 client: SigV4-signed PutObject and DeleteObject, path-style addressing, no library (`node:crypto` and `fetch`).
+ * A minimal S3 client: SigV4-signed PutObject, DeleteObject and the multipart upload calls (#232), path-style addressing, no library (`node:crypto` and `fetch`).
  *
  * The signer and the two requests are adapted from Open Live's `src/lib/recording-uploader.ts` (MIT, Eyevinn Technology AB).
  * Differences: the request is not followed through a redirect (a redirect would carry the signed request to another address, past the
@@ -42,11 +42,11 @@ function encodeKey(key: string): string {
 }
 
 /** The SigV4 `Authorization` header of a request with no query. Exported for the fake S3 of the tests, which signs the same way to check a request. */
-export function authorizationFor(t: { method: string; host: string; canonicalUri: string; payloadHash: string; amzDate: string; region: string; accessKey: string; secretKey: string }): string {
+export function authorizationFor(t: { method: string; host: string; canonicalUri: string; canonicalQuery?: string; payloadHash: string; amzDate: string; region: string; accessKey: string; secretKey: string }): string {
   const dateStamp = t.amzDate.slice(0, 8);
   const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
   const canonicalHeaders = `host:${t.host}\nx-amz-content-sha256:${t.payloadHash}\nx-amz-date:${t.amzDate}\n`;
-  const canonicalRequest = [t.method, t.canonicalUri, '', canonicalHeaders, signedHeaders, t.payloadHash].join('\n');
+  const canonicalRequest = [t.method, t.canonicalUri, t.canonicalQuery ?? '', canonicalHeaders, signedHeaders, t.payloadHash].join('\n');
   const scope = `${dateStamp}/${t.region}/s3/aws4_request`;
   const stringToSign = ['AWS4-HMAC-SHA256', t.amzDate, scope, sha256Hex(canonicalRequest)].join('\n');
   const kSigning = hmac(hmac(hmac(hmac(`AWS4${t.secretKey}`, dateStamp), t.region), 's3'), 'aws4_request');
@@ -54,22 +54,35 @@ export function authorizationFor(t: { method: string; host: string; canonicalUri
   return `AWS4-HMAC-SHA256 Credential=${t.accessKey}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 }
 
-async function signedRequest(target: S3Target, method: 'PUT' | 'DELETE', key: string, body: Buffer, contentType?: string): Promise<Response> {
+const uriEncode = (v: string): string => encodeURIComponent(v).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+
+interface RequestOptions {
+  contentType?: string;
+  /** Query parameters; sorted and encoded for the signature. */
+  query?: Record<string, string>;
+  timeoutMs?: number;
+  /** Cancels the request (a cancelled export). */
+  signal?: AbortSignal;
+}
+
+async function signedRequest(target: S3Target, method: 'PUT' | 'POST' | 'DELETE', key: string, body: Buffer, o: RequestOptions = {}): Promise<Response> {
   const amzDate = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   const canonicalUri = `/${encodeKey(target.bucket)}/${encodeKey(key)}`;
+  const canonicalQuery = Object.entries(o.query ?? {}).map(([k, v]) => [uriEncode(k), uriEncode(v)] as const).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([k, v]) => `${k}=${v}`).join('&');
   const payloadHash = sha256Hex(body);
   const headers: Record<string, string> = {
     'x-amz-date': amzDate,
     'x-amz-content-sha256': payloadHash,
-    Authorization: authorizationFor({ method, host: target.endpoint, canonicalUri, payloadHash, amzDate, region: target.region, accessKey: target.accessKey, secretKey: target.secretKey }),
+    Authorization: authorizationFor({ method, host: target.endpoint, canonicalUri, canonicalQuery, payloadHash, amzDate, region: target.region, accessKey: target.accessKey, secretKey: target.secretKey }),
   };
-  if (contentType) headers['Content-Type'] = contentType;
-  return fetch(`${target.useSsl ? 'https' : 'http'}://${target.endpoint}${canonicalUri}`, {
+  if (o.contentType) headers['Content-Type'] = o.contentType;
+  const timeout = AbortSignal.timeout(o.timeoutMs ?? REQUEST_TIMEOUT_MS);
+  return fetch(`${target.useSsl ? 'https' : 'http'}://${target.endpoint}${canonicalUri}${canonicalQuery ? `?${canonicalQuery}` : ''}`, {
     method,
     headers,
     redirect: 'manual',
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    ...(method === 'PUT' ? { body: new Uint8Array(body) } : {}),
+    signal: o.signal ? AbortSignal.any([timeout, o.signal]) : timeout,
+    ...(method !== 'DELETE' ? { body: new Uint8Array(body) } : {}),
   });
 }
 
@@ -81,7 +94,7 @@ async function assertOk(res: Response): Promise<void> {
 
 /** Writes one object. Throws `S3Error` for a refusal; any other error (no answer, a timeout) is the network's. */
 export async function putObject(target: S3Target, key: string, body: Buffer, contentType = 'application/octet-stream'): Promise<void> {
-  await assertOk(await signedRequest(target, 'PUT', key, body, contentType));
+  await assertOk(await signedRequest(target, 'PUT', key, body, { contentType }));
 }
 
 /** Deletes one object. A missing key counts as done; a missing bucket does not. */
@@ -110,5 +123,72 @@ export function describeS3Failure(err: unknown, target: Pick<S3Target, 'bucket'>
       return `The bucket ${target.bucket} does not exist (NoSuchBucket).`;
     default:
       return `The store refused the request (${err.code}, status ${err.status}).`;
+  }
+}
+
+
+/** The size of one part of a multipart upload: 16 MiB, so a request stays well under a proxy's body limit (about 64 MiB) and a part is held in memory one at a time. */
+export const S3_PART_SIZE = 16 * 1024 * 1024;
+
+/** Time allowed for one part, which is far more than a small request. */
+const PART_TIMEOUT_MS = 120_000;
+
+/**
+ * Streams `body` into the object `key` as a multipart upload, one part at a time (`partSize` bytes, the last one shorter): only one part is in
+ * memory. Any failure aborts the upload, so the store keeps no half-written parts, and is thrown again. Returns the bytes written.
+ */
+export async function putObjectMultipart(target: S3Target, key: string, body: ReadableStream<Uint8Array>, opts: { partSize?: number; contentType?: string; signal?: AbortSignal } = {}): Promise<number> {
+  const partSize = opts.partSize ?? S3_PART_SIZE;
+  const { signal } = opts;
+  const created = await signedRequest(target, 'POST', key, Buffer.alloc(0), { query: { uploads: '' }, contentType: opts.contentType ?? 'application/octet-stream', signal });
+  await assertOk(created);
+  const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(await created.text())?.[1];
+  if (!uploadId) throw new S3Error('NoUploadId', created.status);
+  try {
+    const etags: string[] = [];
+    let total = 0;
+    const send = async (part: Buffer) => {
+      const n = etags.length + 1;
+      const res = await signedRequest(target, 'PUT', key, part, { query: { partNumber: String(n), uploadId }, timeoutMs: PART_TIMEOUT_MS, signal });
+      await assertOk(res);
+      await res.text().catch(() => undefined);
+      const etag = res.headers.get('etag');
+      if (!etag) throw new S3Error('NoETag', res.status);
+      etags.push(etag);
+      total += part.length;
+    };
+    let pending: Buffer[] = [];
+    let pendingLen = 0;
+    const reader = body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        pending.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+        pendingLen += value.byteLength;
+        while (pendingLen >= partSize) {
+          const all = Buffer.concat(pending);
+          await send(all.subarray(0, partSize));
+          const rest = all.subarray(partSize);
+          pending = rest.length ? [rest] : [];
+          pendingLen = rest.length;
+        }
+      }
+    } finally {
+      reader.cancel().catch(() => undefined);
+    }
+    // The last, shorter part (a store accepts it below its minimum size); an empty file is one empty part.
+    if (pendingLen > 0 || etags.length === 0) await send(Buffer.concat(pending));
+    const xml = `<CompleteMultipartUpload>${etags.map((e, i) => `<Part><PartNumber>${i + 1}</PartNumber><ETag>${e}</ETag></Part>`).join('')}</CompleteMultipartUpload>`;
+    const done = await signedRequest(target, 'POST', key, Buffer.from(xml), { query: { uploadId }, contentType: 'application/xml', signal });
+    await assertOk(done);
+    // A store may answer 200 and put the error in the body.
+    const text = await done.text().catch(() => '');
+    if (text.includes('<Error>')) throw new S3Error(/<Code>([^<]+)<\/Code>/.exec(text)?.[1] ?? 'CompleteFailed', done.status);
+    return total;
+  } catch (err) {
+    // Best effort and not tied to the caller's cancel: the parts must go either way.
+    await signedRequest(target, 'DELETE', key, Buffer.alloc(0), { query: { uploadId } }).then((r) => r.text()).catch(() => undefined);
+    throw err;
   }
 }

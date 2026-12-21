@@ -68,6 +68,8 @@ export interface MockOptions {
   switcherProperties?: string[];
   /** The `exposed_properties` its `builtin.media_player` definition lists (#182). Absent: it answers 404, as a Strom from before the offline clip list does. */
   mediaPlayerProperties?: string[];
+  /** The bytes of the file a recorder writes when its flow stops (default `MP4-BYTES`). */
+  recordedBytes?: Buffer;
   /** Answer `GET /api/blocks/builtin.media_player` with this status and an error body instead (a 500, to test a definition that cannot be read). */
   mediaPlayerStatus?: number;
   /** Answer the start of a flow with a 500 and Strom's `{ error, details }` body (a body of any other shape is sent as is). */
@@ -150,6 +152,7 @@ export class MockStrom {
   private readonly prepareEarly: boolean;
   private readonly switcherProperties: string[];
   private readonly mediaPlayerProperties: string[] | undefined;
+  private readonly recordedBytes: Buffer | undefined;
   private readonly mediaPlayerStatus: number | undefined;
   /** The end of the recording, which every group reports as `range.live_edge`. */
   liveEdge = '1800000100000000000';
@@ -188,7 +191,7 @@ export class MockStrom {
   /** Paths whose deletion Strom refuses with a 500, to test a cleanup that fails. */
   readonly failDelete = new Set<string>();
   /** A file in the media folder, with its folders. */
-  putMedia(path: string, bytes = Buffer.from('MP4-BYTES')): void {
+  putMedia(path: string, bytes: Buffer = Buffer.from('MP4-BYTES')): void {
     this.media.set(path, bytes);
     const parts = path.split('/');
     for (let i = 1; i < parts.length; i++) this.mediaDirs.add(parts.slice(0, i).join('/'));
@@ -213,6 +216,7 @@ export class MockStrom {
     this.prepareEarly = opts.prepareEarly === true;
     this.switcherProperties = opts.switcherProperties ?? CURRENT_SWITCHER_PROPERTIES;
     this.mediaPlayerProperties = opts.mediaPlayerProperties;
+    this.recordedBytes = opts.recordedBytes;
     this.mediaPlayerStatus = opts.mediaPlayerStatus;
     this.groupReadyAfterMs = opts.groupReadyAfterMs;
     this.refuseCue = opts.refuseCue;
@@ -457,7 +461,7 @@ export class MockStrom {
     if (life) {
       if (life[2] === '/stop' && !this.writeNoFile) {
         for (const b of (this.flowBodies.get(life[1]!)?.['blocks'] as { block_definition_id: string; properties: Record<string, string> }[] | undefined) ?? []) {
-          if (b.block_definition_id === 'builtin.recorder') this.putMedia(`${b.properties['output_dir']}/${b.properties['filename_prefix']}_20261215_120000_00000.mp4`);
+          if (b.block_definition_id === 'builtin.recorder') this.putMedia(`${b.properties['output_dir']}/${b.properties['filename_prefix']}_20261215_120000_00000.mp4`, this.recordedBytes);
         }
       }
       if (req.method === 'DELETE') this.removeFlow(life[1]!);

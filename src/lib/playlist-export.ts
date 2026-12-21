@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PlaylistRunner, type EndAction, type RunnerItem } from './playlist-runner.js';
 import { StromReplayLink } from './replay-link.js';
 import type { EncoderPreference } from './replay-flow.js';
+import { S3_PART_SIZE, describeS3Failure, putObjectMultipart, type S3Target } from './s3.js';
 import { StromClient, mediaPlayerHasClips } from './strom.js';
 import type { StromEvents } from './strom-events.js';
 import { START_TIMING, waitPlaying, type Timing } from './take.js';
@@ -11,7 +12,8 @@ import { START_TIMING, waitPlaying, type Timing } from './take.js';
  * a clip player, an H.264 encoder and an AAC encoder, and Strom's Recorder block writing one MP4. The playlist is played by the same runner as
  * a normal playback, so entry order, In/Out, speed, skipped entries and each entry's Audio setting (ADR-0005, ADR-0018) mean the same here.
  * When the run is over the flow is taken down and the file is left in Strom's media folder, to be streamed to the browser.
- * The job makes the file first and hands it over after, so another destination can be added later.
+ * The job makes the file first and hands it over after: to the browser (local disk, the default) or, with a storage connection (#232),
+ * streamed from Strom into an S3 bucket, after which the file is deleted from Strom.
  */
 
 /** The longest playlist a v1 export takes, in playing time (each entry at its own speed). */
@@ -29,7 +31,16 @@ export const MAX_EXPORT_JOBS = 20;
 /** What a job reports once its file is gone (downloaded or past its time). */
 export const EXPORT_EXPIRED = 'That export has expired. Export again.';
 
-export type ExportState = 'waiting' | 'starting' | 'running' | 'finished' | 'failed';
+/** The destination of an export that stays on the API host's disk and goes to the browser. */
+export const LOCAL_DESTINATION = 'local';
+
+/** `uploading`: the file is made and is being written to the bucket (an S3 export only). */
+export type ExportState = 'waiting' | 'starting' | 'running' | 'uploading' | 'finished' | 'failed';
+
+/** What a job needs of the storage connections: the connection as a write target. */
+export interface StorageResolver {
+  resolve(id: string): Promise<{ name: string; target: S3Target; prefix: string } | { error: string }>;
+}
 
 export interface ExportJob {
   jobId: string;
@@ -53,6 +64,15 @@ export interface ExportJob {
   error?: string;
   /** The file's path in Strom's media folder, once it is there. */
   file?: string;
+  /** `local` (the browser downloads the file), or the id of the storage connection the file goes to. */
+  destination: string;
+  /** The storage connection's name, for an S3 export. */
+  connectionName?: string;
+  /** The bucket and the object key, for an S3 export, once the upload has started. */
+  bucket?: string;
+  key?: string;
+  /** A failed upload whose file is still in Strom: the retry route uploads it again without rendering again. */
+  retryable?: boolean;
   /** Which way the job rendered: one offline player (faster than real time) or the real-time player. Absent while it waits. */
   path?: ExportPath;
 }
@@ -84,6 +104,10 @@ export interface ExportRequest {
   clipId?: string;
   camera?: string;
   name: string;
+  /** The file's name (`Name.mp4`): the object key of an S3 export is made from it. */
+  fileName?: string;
+  /** The id of a storage connection. Left out: local disk. */
+  destination?: string;
   items: RunnerItem[];
   endAction?: EndAction;
   tams: { authMode: 'osc' | 'static'; isOsc: boolean };
@@ -106,6 +130,10 @@ interface Internal {
   guard?: ReturnType<typeof setTimeout>;
   /** Deletes the file when it has been kept for `EXPORT_KEEP_MS`. */
   expiry?: ReturnType<typeof setTimeout>;
+  /** The file went to the bucket in full (and was deleted from Strom): the job is finished, not expired. */
+  uploaded?: boolean;
+  /** Cancels the upload in progress. */
+  uploadAbort?: AbortController;
   /** The file has been deleted (or its deletion was tried): a download is answered "expired". */
   expired?: boolean;
   /** The offline attempt was refused and is being replaced by the real-time export. */
@@ -127,6 +155,10 @@ export interface ExportsOptions {
   warn?: (message: string) => void;
   /** How long a finished file is kept, in ms (default `EXPORT_KEEP_MS`). */
   keepMs?: number;
+  /** The storage connections, to resolve an S3 destination. */
+  storage?: StorageResolver;
+  /** The size of one upload part in bytes (default 16 MiB; tests make it small). */
+  partSize?: number;
 }
 
 const requestMs = 10_000;
@@ -214,8 +246,9 @@ export class PlaylistExports {
 
   private view(e: Internal): ExportJob {
     const { job } = e;
-    if (job.state === 'finished' && e.expired) return { ...job, state: 'failed', progress: 1, error: EXPORT_EXPIRED };
-    if (job.state === 'finished') return { ...job, progress: 1 };
+    if (job.state === 'finished' && e.expired && !e.uploaded) return { ...job, state: 'failed', progress: 1, error: EXPORT_EXPIRED };
+    if (job.state === 'finished' || job.state === 'uploading') return { ...job, progress: 1 };
+    if (job.state === 'failed' && job.file) return e.expired ? { ...job, progress: 1, retryable: false, error: EXPORT_EXPIRED } : { ...job, progress: 1, retryable: true };
     if (job.state === 'running' && e.playingSince !== undefined && job.totalMs > 0) return { ...job, progress: Math.min(0.99, (Date.now() - e.playingSince) / job.totalMs) };
     return { ...job };
   }
@@ -231,7 +264,8 @@ export class PlaylistExports {
     }
     if (this.jobs.size >= MAX_EXPORT_JOBS) throw new ExportRefused(409, `There are already ${MAX_EXPORT_JOBS} exports in the list. Remove finished ones (Clear finished), then export again.`);
     const jobId = randomUUID().slice(0, 8);
-    const e: Internal = { req, enabled, job: { jobId, kind: req.clipId ? 'clip' : 'playlist', ...(req.clipId ? { clipId: req.clipId } : req.playlistId ? { playlistId: req.playlistId } : {}), ...(req.camera ? { camera: req.camera } : {}), name: req.name, clips: enabled.length, state: 'waiting', totalMs, progress: 0 } };
+    const destination = req.destination ?? LOCAL_DESTINATION;
+    const e: Internal = { req, enabled, job: { jobId, destination, kind: req.clipId ? 'clip' : 'playlist', ...(req.clipId ? { clipId: req.clipId } : req.playlistId ? { playlistId: req.playlistId } : {}), ...(req.camera ? { camera: req.camera } : {}), name: req.name, clips: enabled.length, state: 'waiting', totalMs, progress: 0 } };
     this.jobs.set(jobId, e);
     this.pump();
     return this.view(e);
@@ -254,6 +288,7 @@ export class PlaylistExports {
     const e = this.jobs.get(jobId);
     if (!e || e.cancelled) return false;
     e.cancelled = true;
+    e.uploadAbort?.abort();
     clearTimeout(e.guard);
     clearTimeout(e.expiry);
     e.unsubscribe?.();
@@ -401,11 +436,72 @@ export class PlaylistExports {
     if (e.cancelled) return;
     if (!file) throw new Error('Strom wrote no file for the export.');
     e.job.file = file.path;
-    e.job.state = 'finished';
-    // Nobody may download it: the file goes after a while anyway. The timer never keeps the process alive.
+    if (e.job.destination === LOCAL_DESTINATION) {
+      e.job.state = 'finished';
+      this.keep(e);
+    } else {
+      e.job.state = 'uploading';
+      void this.upload(e);
+    }
+    this.pump();
+  }
+
+  /** Nobody may download (or retry) it: the file goes after a while anyway. The timer never keeps the process alive. */
+  private keep(e: Internal): void {
+    clearTimeout(e.expiry);
     e.expiry = setTimeout(() => void this.removeFile(e), this.opts.keepMs ?? EXPORT_KEEP_MS);
     e.expiry.unref();
-    this.pump();
+  }
+
+  /**
+   * Stream the finished file from Strom into the bucket (#232). Success deletes the file from Strom; a failure keeps it for the usual time and
+   * leaves the job `failed` with a readable reason, and `retryUpload` tries again. Never throws.
+   */
+  private async upload(e: Internal): Promise<void> {
+    clearTimeout(e.expiry);
+    e.expiry = undefined;
+    e.job.state = 'uploading';
+    delete e.job.error;
+    const abort = new AbortController();
+    e.uploadAbort = abort;
+    let target: Pick<S3Target, 'bucket'> | undefined;
+    try {
+      const dest = await this.opts.storage?.resolve(e.job.destination);
+      if (!dest) throw new Error('Storage connections are not available.');
+      if ('error' in dest) throw new Error(dest.error);
+      target = dest.target;
+      e.job.connectionName = dest.name;
+      e.job.bucket = dest.target.bucket;
+      const name = e.req.fileName ?? `${e.req.name}.mp4`;
+      const dot = name.lastIndexOf('.');
+      // A fresh suffix for each attempt: a second export of the same name never overwrites the first.
+      const key = `${dest.prefix}${dot > 0 ? name.slice(0, dot) : name}-${randomUUID().slice(0, 8)}${dot > 0 ? name.slice(dot) : ''}`;
+      e.job.key = key;
+      const file = await this.openFile(e);
+      if (!file?.ok || !file.body) throw new Error('Strom could not hand over the file.');
+      await putObjectMultipart(dest.target, key, file.body, { partSize: this.opts.partSize ?? S3_PART_SIZE, contentType: 'video/mp4', signal: abort.signal });
+      if (e.cancelled) return;
+      e.uploaded = true;
+      // The file is in the bucket whole: it goes from Strom, and only then is the job finished.
+      await this.removeFile(e);
+      if (!e.cancelled) e.job.state = 'finished';
+    } catch (err) {
+      if (e.cancelled) return;
+      e.job.error = target ? describeUploadFailure(err, target) : err instanceof Error ? err.message : String(err);
+      e.job.state = 'failed';
+      this.keep(e);
+    } finally {
+      e.uploadAbort = undefined;
+    }
+  }
+
+  /** Upload a failed export's file again, without rendering again. False when the job is not a failed upload with its file still there. */
+  retryUpload(jobId: string): boolean {
+    const e = this.jobs.get(jobId);
+    if (!e || e.cancelled || e.expired || e.job.state !== 'failed' || !e.job.file || e.job.destination === LOCAL_DESTINATION) return false;
+    e.job.state = 'uploading';
+    void this.upload(e);
+    return true;
   }
 
   private rememberGone(jobId: string): void {
@@ -503,11 +599,21 @@ export class PlaylistExports {
   /** Open the finished file in Strom for streaming to the browser. */
   async open(jobId: string): Promise<Response | null> {
     const e = this.jobs.get(jobId);
-    const file = e?.job.file;
-    if (!file || e?.expired) return null;
+    return e ? this.openFile(e) : null;
+  }
+
+  private async openFile(e: Internal): Promise<Response | null> {
+    const file = e.job.file;
+    if (!file || e.expired) return null;
     return fetch(`${this.strom.url}/api/media/file/${encodePath(file)}`, { headers: this.strom.authHeaders });
   }
 }
+
+/** A readable reason for a failed upload: the store's refusal in words, or the message of an error of our own. Never carries the secret key. */
+const describeUploadFailure = (err: unknown, target: Pick<S3Target, 'bucket'>): string => {
+  if (err instanceof Error && err.name !== 'S3Error' && err.name !== 'TypeError' && err.name !== 'TimeoutError' && err.name !== 'AbortError') return err.message;
+  return describeS3Failure(err, target);
+};
 
 const encodePath = (p: string) => p.split('/').map(encodeURIComponent).join('/');
 

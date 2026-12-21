@@ -25,6 +25,8 @@ export interface Services {
   thumbnailTiming?: Partial<import('./lib/thumbnails.js').ThumbTiming>;
   /** How long a started replay waits for its flow to play and its buses to be set, in ms; one minute when absent. Tests make it short. */
   startTiming?: { timeoutMs: number; pollMs: number };
+  /** The size of one part of an export's upload to a bucket, in bytes. Left out: 16 MiB. Tests make it small. */
+  exportPartSize?: number;
 }
 
 export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' | 'stromUrl' | 'stromAuthToken' | 'encoderPreference' | 'liveMarginMs'> & { tamsAllowLocal?: boolean }): Services {

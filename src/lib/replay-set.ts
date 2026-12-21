@@ -1,4 +1,5 @@
 import type { CameraEdit, CameraReport, Selector, SetReport } from '../db/replay-set-types.js';
+import { isImported } from './imported.js';
 import { MAX_CAMERAS } from './replay-flow.js';
 import { parseTimerange } from './streams.js';
 
@@ -100,17 +101,25 @@ export async function resolveCameras(store: StoreReader, set: { selector: Select
   let found: Camera[] = [];
 
   if (selector.kind === 'endpoints') {
-    found = await Promise.all(selector.flowIds.map(async (id): Promise<Camera> => {
+    const importedIds: string[] = [];
+    const all = await Promise.all(selector.flowIds.map(async (id): Promise<Camera | null> => {
       try {
-        return cameraOf(await store.get<TamsFlow>(`/flows/${enc(id)}`), set.cameras);
+        const flow = await store.get<TamsFlow>(`/flows/${enc(id)}`);
+        if (isImported(flow)) {
+          importedIds.push(id);
+          return null;
+        }
+        return cameraOf(flow, set.cameras);
       } catch (err) {
         return { key: id, label: set.cameras[id]?.label ?? id.slice(0, 8), flowId: id, pad: null, input: null, missing: statusOf(err) === '404' ? 'not_found' : 'gateway_unreachable' };
       }
     }));
+    found = all.flatMap((c) => c ?? []);
+    for (const id of importedIds) problems.push(`${id} is an imported stream, not a camera.`);
   } else {
     const flows = await store.get<TamsFlow[]>(`/flows?${selector.tags.map(tagFilter).join('&')}`);
     const memberIds = new Set(flows.flatMap((f) => (f.flow_collection ?? []).map((m) => m.id)));
-    const cameraFlows = flows.filter((f) => (isMulti(f) || isVideo(f)) && !memberIds.has(f.id));
+    const cameraFlows = flows.filter((f) => (isMulti(f) || isVideo(f)) && !memberIds.has(f.id) && !isImported(f));
     // One camera per key: when a key has several flows (an old and a new recording), the one with the newest footage.
     const byKey = new Map<string, TamsFlow[]>();
     for (const f of cameraFlows) byKey.set(keyOf(f), [...(byKey.get(keyOf(f)) ?? []), f]);
@@ -128,7 +137,7 @@ export async function resolveCameras(store: StoreReader, set: { selector: Select
   const allPads = found.length > 0 && found.every((c) => c.pad !== null);
   const allInputs = found.length > 0 && found.every((c) => c.input !== null);
   found.sort((a, b) => (allPads ? (a.pad ?? 0) - (b.pad ?? 0) : allInputs ? (a.input ?? 0) - (b.input ?? 0) : 0) || a.label.localeCompare(b.label) || a.flowId.localeCompare(b.flowId));
-  if (found.length === 0) problems.push(selector.kind === 'tags' ? (selector.tags.length > 1 ? 'No source in the store carries all of these tags.' : 'No source in the store carries this tag.') : 'No source was named.');
+  if (found.length === 0 && problems.length === 0) problems.push(selector.kind === 'tags' ? (selector.tags.length > 1 ? 'No source in the store carries all of these tags.' : 'No source in the store carries this tag.') : 'No source was named.');
   if (found.length > MAX_CAMERAS) problems.push(`A replay has at most ${MAX_CAMERAS} cameras; this set has ${found.length}.`);
   return { cameras: found, problems };
 }

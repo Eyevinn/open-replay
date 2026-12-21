@@ -9,6 +9,7 @@ import {
   playlistCopyInput, playlistInput, playlistPatch, playlistSchema,
   thumbName, type LibraryDoc, type LibraryKind, type ThumbMarkers,
 } from '../db/library-types.js';
+import { deleteStreamIfUnused } from '../lib/imported.js';
 import { hasMarker, pruneThumbs, type Thumbnails } from '../lib/thumbnails.js';
 import { RunningPlaylists } from '../lib/running-playlists.js';
 import { streamChannels } from '../lib/streams.js';
@@ -40,7 +41,7 @@ interface Resource {
   /** Adds server-given fields to a new document, before it is stored. */
   beforeInsert?: (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
   /** Runs after a delete, to keep other documents consistent. */
-  afterDelete?: (id: string) => Promise<void>;
+  afterDelete?: (id: string, doc: Doc) => Promise<void>;
   /** Gives a document its server-given fields before it is stored, on create and on patch. */
   prepare?: (doc: Record<string, unknown>) => Record<string, unknown>;
   /** An async step after `prepare`, for what needs a lookup (the channels of a playlist's entries). Runs on create, and on a patch that carries the field named here. */
@@ -170,6 +171,22 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
     }
   };
 
+  /**
+   * When the last clip of an imported stream is deleted, the stream goes from the group's store (ADR-0020 as amended by the owner's decision
+   * on #234). Only a flow with the imported marker is deleted (the client refuses any other). The clip is already gone, so a store that
+   * cannot be reached is logged and does not fail the delete.
+   */
+  const dropImportedStream = async (clip: Doc) => {
+    const streamId = clip['streamId'];
+    if (typeof streamId !== 'string' || !opts.connections) return;
+    try {
+      const tams = await opts.connections.clientForGroup(String(clip['groupId']));
+      if (tams) await deleteStreamIfUnused(tams, docs, streamId);
+    } catch (err) {
+      app.log.warn({ err, streamId }, 'could not delete the imported stream from the store');
+    }
+  };
+
   const resources: Resource[] = [
     { kind: 'mark', path: '/marks', input: markInput, patch: markPatch, output: markSchema, filters: ['groupId'] },
     { kind: 'clip', path: '/clips', input: clipInput, patch: clipPatch, output: clipSchema, filters: ['groupId', 'streamId'], check: rangeCheck,
@@ -179,7 +196,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
       beforePatchSave: (cur, next) => pruneThumbs(cur, next),
       afterStore: queueClip,
       onList: (list) => list.forEach(queueClip),
-      afterDelete: async (id) => { await dropClipFromPlaylists(id); await runs.refresh({ clipId: id }); },
+      afterDelete: async (id, doc) => { await dropClipFromPlaylists(id); await runs.refresh({ clipId: id }); await dropImportedStream(doc); },
       afterPatch: (id) => runs.refresh({ clipId: id }) },
     { kind: 'playlist', path: '/playlists', input: playlistInput, patch: playlistPatch, output: playlistSchema, filters: ['groupId'], check: itemsCheck, prepare: withEntryIds, fill: { on: 'items', run: withAudioChannels },
       afterStore: queuePlaylist,
@@ -451,7 +468,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
         const blocked = res.blockDelete?.(cur._id);
         if (blocked) return reply.code(409).send({ error: blocked });
         await docs.destroy(cur._id, cur._rev!);
-        await res.afterDelete?.(cur._id);
+        await res.afterDelete?.(cur._id, cur);
         return reply.code(204).send(null);
       } catch (err) {
         if (isNotFound(err)) return reply.code(404).send({ error: 'not found' });

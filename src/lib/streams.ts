@@ -1,3 +1,4 @@
+import { isImported } from './imported.js';
 import { TamsHttpError, type TamsClient } from './tams.js';
 
 /** One audio channel of a camera: its 0-based index among the multi flow's audio members, and its label (the member's role; may be empty). */
@@ -149,9 +150,9 @@ async function toStream(tams: TamsClient, f: Flow, now: number): Promise<Stream 
   };
 }
 
-/** Every flow of the store that has recordings, newest first. */
+/** Every flow of the store that has recordings, newest first. An imported stream (`isImported`) is not a camera and is left out. */
 export async function listStreams(tams: TamsClient, now = Date.now()): Promise<Stream[]> {
   const flows = await tams.get<Flow[]>('/flows');
-  const streams = await Promise.all(flows.map((f) => toStream(tams, f, now)));
+  const streams = await Promise.all(flows.filter((f) => !isImported(f)).map((f) => toStream(tams, f, now)));
   return streams.flatMap((s) => s ?? []).sort((x, y) => y.startedAt - x.startedAt || x.label.localeCompare(y.label));
 }

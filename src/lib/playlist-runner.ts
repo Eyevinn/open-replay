@@ -89,6 +89,8 @@ export interface RunnerItem {
   clipId: string;
   name: string;
   source: string;
+  /** The TAMS flow the entry plays from, when the loader knows it (an export looks for the cause of a failure in its recording). */
+  streamId?: string;
   inT: string;
   outT: string;
   /** The speed it plays at: the entry's own, else its clip's. */

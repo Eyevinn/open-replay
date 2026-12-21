@@ -43,7 +43,7 @@ export async function loadPlaylistItems(getDoc: (id: string, type: string) => Pr
       }
     }
     items.push({
-      entryId: it.entryId ?? `entry-${at}`, enabled, clipId: it.clipId, name: String(clip['name']), source: tams.sourceOf(streamId),
+      entryId: it.entryId ?? `entry-${at}`, enabled, clipId: it.clipId, name: String(clip['name']), source: tams.sourceOf(streamId), streamId,
       inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? (typeof clip['speed'] === 'number' ? clip['speed'] : 1),
       audio: audioChannels ? audioChannels.length > 0 : true,
       ...(audioChannels ? { audioChannels } : {}),

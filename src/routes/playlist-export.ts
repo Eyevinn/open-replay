@@ -97,7 +97,7 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
     if ('error' in dest) return reply.code(422).send({ error: dest.error });
     const { items } = await loadPlaylistItems(getDoc, playlist, tams);
     try {
-      const job = exports.start({ playlistId: playlist._id, name: String(playlist['name'] ?? 'Playlist'), fileName: exportFileName(String(playlist['name'] ?? 'Playlist')), ...dest, items, endAction: playlist['endAction'] as EndAction | undefined, tams: { authMode: tams.authMode, isOsc: tams.isOsc } });
+      const job = exports.start({ playlistId: playlist._id, name: String(playlist['name'] ?? 'Playlist'), fileName: exportFileName(String(playlist['name'] ?? 'Playlist')), ...dest, items, endAction: playlist['endAction'] as EndAction | undefined, tams: { authMode: tams.authMode, isOsc: tams.isOsc }, store: tams });
       return reply.code(202).send(view(job));
     } catch (err) {
       if (err instanceof ExportRefused) return reply.code(err.status).send({ error: err.message });
@@ -117,7 +117,7 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
     const { items } = await loadClipItems(getDoc, clip, tams);
     try {
       const camera = await streamLabel(tams, String(clip['streamId']));
-      const job = exports.start({ clipId: clip._id, name: String(clip['name'] ?? 'Clip'), fileName: exportFileName(String(clip['name'] ?? 'Clip'), 'Clip'), ...dest, ...(camera ? { camera } : {}), items, tams: { authMode: tams.authMode, isOsc: tams.isOsc } });
+      const job = exports.start({ clipId: clip._id, name: String(clip['name'] ?? 'Clip'), fileName: exportFileName(String(clip['name'] ?? 'Clip'), 'Clip'), ...dest, ...(camera ? { camera } : {}), items, tams: { authMode: tams.authMode, isOsc: tams.isOsc }, store: tams });
       return reply.code(202).send(view(job));
     } catch (err) {
       if (err instanceof ExportRefused) return reply.code(err.status).send({ error: err.message });

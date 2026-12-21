@@ -211,6 +211,19 @@ describe('the export queue', () => {
     expect(srv.calls.filter((c) => c.startsWith('DELETE'))).toEqual(['DELETE /exports/b', 'DELETE /exports/a', 'DELETE /exports/c'])
   })
 
+  it('shows why a local export failed as text in its row, with the clip named, and a fallback when the API gave none', async () => {
+    srv.jobs = [
+      job('a', 'failed', { error: 'Clip "Clip 16": media missing at 19:10:48 UTC, the recording has a gap.', kind: 'clip', clipId: 'clip:16', playlistId: undefined }),
+      job('b', 'failed', { error: 'Clip "Clip 13": its media is no longer stored.' }),
+      job('c', 'failed'),
+    ]
+    await setup()
+    const [a, b, c] = rows()
+    expect(within(a!).getByRole('alert').textContent).toBe('Clip "Clip 16": media missing at 19:10:48 UTC, the recording has a gap.')
+    expect(within(b!).getByRole('alert').textContent).toBe('Clip "Clip 13": its media is no longer stored.')
+    expect(within(c!).getByRole('alert').textContent).toBe('The export failed.')
+  })
+
   it('Clear finished removes the finished and failed rows and leaves the others', async () => {
     srv.jobs = [job('a', 'finished'), job('b', 'failed', { error: 'x' }), job('c', 'running'), job('d', 'waiting')]
     await setup()

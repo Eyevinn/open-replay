@@ -245,6 +245,8 @@ export class MockStrom {
     this.wss = new WebSocketServer({ noServer: true });
     this.server.on('upgrade', (req, socket, head) => {
       const pathname = new URL(req.url ?? '/', 'http://x').pathname;
+      // A Strom whose sockets are down (`dropSockets`) refuses them, as one that is restarting does; its REST still answers.
+      if (this.socketsDown) { this.refused++; return socket.destroy(); }
       if (pathname === '/api/ws') {
         // Strom's event stream (`StromEvent` frames), which the API reads for the level meters.
         return this.wss!.handleUpgrade(req, socket, head, (ws) => {
@@ -292,6 +294,31 @@ export class MockStrom {
   sendPipelineEos(flowId: string): void {
     this.sendEvent({ type: 'PipelineEos', data: { flow_id: flowId } });
   }
+
+  /** Whether the sockets are refused (`dropSockets` until `restoreSockets`). */
+  private socketsDown = false;
+  /** How many WebSocket connects were refused while the sockets were down. */
+  refused = 0;
+
+  /** Drop every WebSocket, the event stream's and each group's, and refuse new ones until `restoreSockets`: what a Strom that restarts does. REST goes on answering. */
+  dropSockets(): void {
+    this.socketsDown = true;
+    for (const s of this.eventSockets) s.terminate();
+    for (const g of this.groups.values()) for (const s of g.sockets) s.terminate();
+  }
+
+  /** Accept WebSockets again. Clients that reconnect get a new `state` at once. */
+  restoreSockets(): void {
+    this.socketsDown = false;
+  }
+
+  /** Send the group's state on its sockets now (Strom sends it every 50 to 1000 ms; the mock only on connect and when asked). `group`: the replay group's name, e.g. `studio-g1`. */
+  pushState(group: string): void {
+    for (const g of this.groups.values()) if (g.name === group) for (const s of g.sockets) s.send(JSON.stringify({ type: 'state', ...this.state(g) }));
+  }
+
+  /** What `on_air.behind_live_ms` reports in a group's state, in ms; absent until set (the mock's `on_air` has only `at`). */
+  behindLiveMs: number | undefined;
 
   /** Drop every `/api/ws` socket, as a Strom restart does. */
   dropEventSockets(): void {
@@ -447,9 +474,9 @@ export class MockStrom {
       }
       return send(200, {});
     }
-    const sw = /^\/api\/flows\/[^/]+\/blocks\/sw\/(properties|strip-layout)$/.exec(path);
+    const sw = /^\/api\/flows\/([^/]+)\/blocks\/sw\/(properties|strip-layout)$/.exec(path);
     if (sw) {
-      if (sw[1] === 'strip-layout') { this.swGets++; return send(200, { width: 1920, height: 270, columns: 4, rows: 1, tiles: [0, 1, 2, 3].map((i) => ({ input: i, x: i * 480, y: 0, width: 480, height: 270 })) }); }
+      if (sw[2] === 'strip-layout') { this.swGets++; return send(200, { width: 1920, height: 270, columns: 4, rows: 1, tiles: [0, 1, 2, 3].map((i) => ({ input: i, x: i * 480, y: 0, width: 480, height: 270 })) }); }
       if (req.method === 'PATCH') {
         let text = '';
         for await (const chunk of req) text += chunk;
@@ -474,6 +501,8 @@ export class MockStrom {
           if (k !== 'strip_set') this.mixerCalls.push(`${k} ${v}`);
           if (k === 'program') this.stateReadsAtCut.push(this.stateReads);
           this.sw[k] = v;
+          // Strom announces each property it applies on its event stream: `active_input` of the `selector` (program) and `selector_prv` (preview), and `strip_set` of the `strip_mixer`.
+          this.sendEvent({ type: 'PropertyChanged', data: { flow_id: sw[1], element_id: k === 'program' ? 'sw:selector' : k === 'preview' ? 'sw:selector_prv' : 'sw:strip_mixer', property_name: k === 'strip_set' ? 'strip_set' : 'active_input', value: v } });
         }
         return send(200, { block_id: 'sw', properties: { ...this.sw }, rejected });
       }
@@ -518,7 +547,7 @@ export class MockStrom {
     }
     // `on_air.at` is the group time of the picture going out: the cursor once a frame is found for it, else the old (live) picture. `null` until a picture went out.
     const cursorNow = g.current ? this.cursorOf(g) : g.cursor;
-    const onAir = g.current || g.parked || g.live ? { at: t(stale ? '5' : cursorNow) } : null;
+    const onAir = g.current || g.parked || g.live ? { at: t(stale ? '5' : cursorNow), ...(this.behindLiveMs !== undefined ? { behind_live_ms: this.behindLiveMs, behind_live_estimate_ms: this.behindLiveMs } : {}) } : null;
     return {
       ready: 'ready',
       time_domain: this.ready(g) ? 'tai' : 'unknown',

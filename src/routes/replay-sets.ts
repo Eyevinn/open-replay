@@ -10,8 +10,10 @@ import type { Connections } from '../lib/tams-connections.js';
 import type { Services } from '../services.js';
 import { moveStrip, serialised, swapBuses } from '../lib/take.js';
 import { sideOfScreen } from '../lib/roles.js';
-import type { Side } from '../lib/replay-flow.js';
-import { StromTooOldError } from '../lib/strom.js';
+import type { Screen, Side } from '../lib/replay-flow.js';
+import { fail, type Outcome } from '../lib/outcome.js';
+import type { ReplayHub } from '../lib/replay-hub.js';
+import { StromTooOldError, type StromClient } from '../lib/strom.js';
 import { cameraCount, flowOf, hasSwitcher, listFlows, startReplayFlow, stopReplay, stromFailed, type StromFlow } from './playback.js';
 
 const error = z.object({ error: z.string() });
@@ -27,7 +29,7 @@ function toApi(doc: ReplaySetDoc) {
  * Replay sets (ADR-0006): how a replay finds its cameras. A set stores a selector (a tag, or named TAMS flows); its cameras are found in the store each time and checked before a replay starts. The set's id is the
  * replay's group id, so marks, clips and playlists keep using `groupId`.
  */
-export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections }) {
+export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections; hub: ReplayHub }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<ReplaySetDoc>;
   const { strom, oscAccessToken } = opts.services;
@@ -36,15 +38,7 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   const storeOf = (set: Pick<ReplaySetDoc, 'connectionId'>) => connections.clientFor(set.connectionId);
   const storeFailed = (err: unknown) => `The store could not be read: ${err instanceof Error ? err.message : String(err)}`;
 
-  const load = async (id: string): Promise<ReplaySetDoc | null> => {
-    try {
-      const doc = await docs.get(id);
-      return doc.type === 'replay-set' ? { ...doc, selector: readSelector(doc.selector) } : null;
-    } catch (err) {
-      if (isNotFound(err)) return null;
-      throw err;
-    }
-  };
+  const load = (id: string): Promise<ReplaySetDoc | null> => loadSet(opts.db, id);
 
   r.get('/replay-sets', {
     schema: { tags: ['replay-sets'], response: { 200: z.array(replaySetSchema) } },
@@ -193,18 +187,7 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
     /** Which group holds each screen's role now. */
     roles: z.object({ pgm: z.enum(['a', 'b']), prv: z.enum(['a', 'b']) }),
   });
-  const rolesOf = (onAir: Side) => ({ pgm: onAir, prv: onAir === 'a' ? ('b' as const) : ('a' as const) });
-  type Failure = { ok: false; status: 404 | 409 | 502; error: string };
-  const failure = (err: unknown): Failure => ({ ok: false, status: 502, error: err instanceof Error ? err.message : String(err) });
-
-  /** A running replay of the current layout, or why not (a 409). */
-  const runningFlow = async (id: string): Promise<{ ok: true; flow: StromFlow } | Failure> => {
-    const flow = flowOf(await listFlows(strom!), id);
-    if (!flow) return { ok: false, status: 409, error: 'This replay is not running.' };
-    if (!hasSwitcher(flow)) return { ok: false, status: 409, error: 'This replay was started before the one switcher (ADR-0019): start it again.' };
-    if (!/^playing$/i.test(flow.gst_state ?? '')) return { ok: false, status: 409, error: `The replay flow is not playing (${flow.gst_state ?? 'unknown'}).` };
-    return { ok: true, flow };
-  };
+  const stripReply = z.object({ screen: z.enum(['pgm', 'prv']), side: z.enum(['a', 'b']), stripSet: z.number().int() });
 
   r.post('/replay-sets/:id/take', {
     schema: {
@@ -214,42 +197,9 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
       response: { 200: takeReply, 404: error, 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
-    if (!strom) return reply.code(503).send({ error: 'Set STROM_URL to run replays.' });
-    const id = req.params.id;
-    type Outcome = { ok: true; onAir: Side } | Failure;
-    const outcome = await serialised<Outcome>(id, async () => {
-      const set = await load(id);
-      if (!set) return { ok: false, status: 404, error: 'not found' };
-      try {
-        const running = await runningFlow(id);
-        if (!running.ok) return running;
-        const { flow } = running;
-        // `onAir` in the document is the truth the screens are mapped by; it is derived again from what the program shows after the swap.
-        const was: Side = set.onAir === 'b' ? 'b' : 'a';
-        const cameras = cameraCount(flow);
-        const swapped = await swapBuses(strom, flow.id, cameras, was);
-        try {
-          for (let attempt = 0; attempt < 3; attempt++) {
-            const cur = (await load(id)) ?? set;
-            try {
-              await docs.insert({ ...cur, onAir: swapped.onAir });
-              break;
-            } catch (err) {
-              if (!isConflict(err) || attempt === 2) throw err;
-            }
-          }
-        } catch (err) {
-          // The roles could not be kept: swap back, so what Strom shows and what the screens are mapped by still agree.
-          await swapBuses(strom, flow.id, cameras, swapped.onAir).catch((e: unknown) => req.log.warn({ err: e instanceof Error ? e.message : String(e) }, 'take: could not swap back after the roles could not be kept; the status will follow Strom\'s program'));
-          throw err;
-        }
-        return { ok: true, onAir: swapped.onAir };
-      } catch (err) {
-        return failure(err);
-      }
-    }).catch(failure); // the work as a whole ran out of time: a 502, and the queue is free
-    if (!outcome.ok) return reply.code(outcome.status).send({ error: outcome.error });
-    return { onAir: outcome.onAir, roles: rolesOf(outcome.onAir) };
+    const out = await takeReplay(opts, req.params.id, (m) => req.log.warn(m));
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return out.value;
   });
 
   r.put('/replay-sets/:id/strip', {
@@ -258,27 +208,127 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
       description: 'Move the replay\'s one strip (the cameras shown as tiles under a screen) to the group that holds a screen\'s role now: `strip_set` 0 for group a, 1 for group b. The Studio calls it when the screen it views changes, and after a Take (the roles moved). The strip video is the same stream; only its cameras change. Same timeouts and queue as the Take. 409 as for the Take.',
       params: idParams,
       body: z.object({ screen: z.enum(['pgm', 'prv']) }),
-      response: { 200: z.object({ screen: z.enum(['pgm', 'prv']), side: z.enum(['a', 'b']), stripSet: z.number().int() }), 404: error, 409: error, 502: error, 503: error },
+      response: { 200: stripReply, 404: error, 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
-    if (!strom) return reply.code(503).send({ error: 'Set STROM_URL to run replays.' });
-    const id = req.params.id;
-    const { screen } = req.body;
-    type Outcome = { ok: true; side: Side; stripSet: number } | Failure;
-    const outcome = await serialised<Outcome>(id, async () => {
-      const set = await load(id);
-      if (!set) return { ok: false, status: 404, error: 'not found' };
-      try {
-        const running = await runningFlow(id);
-        if (!running.ok) return running;
-        const side = sideOfScreen(screen, set.onAir === 'b' ? 'b' : 'a');
-        const stripSet = await moveStrip(strom, running.flow.id, side);
-        return { ok: true, side, stripSet };
-      } catch (err) {
-        return failure(err);
-      }
-    }).catch(failure);
-    if (!outcome.ok) return reply.code(outcome.status).send({ error: outcome.error });
-    return { screen, side: outcome.side, stripSet: outcome.stripSet };
+    const out = await moveStripTo(opts, req.params.id, req.body.screen);
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return out.value;
   });
+
+  r.put('/replay-sets/:id/active-screen', {
+    schema: {
+      tags: ['replay-sets'],
+      description: 'Set the active screen of the replay set (ADR-0025): the screen the operators work on. It is shared: every client on the replay\'s state socket (`/replay-sets/:id/ws`) hears it as a `change` of `activeScreen`, last writer wins, and it is kept in memory only (`prv` after a restart). It moves the strip to the group that holds the screen\'s role, as `PUT strip` does (same queue, timeouts and 409), and is not set when the strip could not be moved.',
+      params: idParams,
+      body: z.object({ screen: z.enum(['pgm', 'prv']) }),
+      response: { 200: stripReply, 404: error, 409: error, 502: error, 503: error },
+    },
+  }, async (req, reply) => {
+    const out = await setActiveScreen(opts, req.params.id, req.body.screen);
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return out.value;
+  });
+}
+
+type SetDeps = { db: Db; services: Services };
+type SetStatus = 404 | 409 | 502 | 503;
+const rolesOf = (onAir: Side) => ({ pgm: onAir, prv: onAir === 'a' ? ('b' as const) : ('a' as const) });
+const failure = (err: unknown) => fail(502, err instanceof Error ? err.message : String(err));
+const noStrom = () => fail(503, 'Set STROM_URL to run replays.');
+
+async function loadSet(db: Db, id: string): Promise<ReplaySetDoc | null> {
+  try {
+    const doc = await (db.docs as unknown as DocumentScope<ReplaySetDoc>).get(id);
+    return doc.type === 'replay-set' ? { ...doc, selector: readSelector(doc.selector) } : null;
+  } catch (err) {
+    if (isNotFound(err)) return null;
+    throw err;
+  }
+}
+
+/** A running replay of the current layout, or why not (a 409). */
+async function runningFlow(strom: StromClient, id: string): Promise<Outcome<StromFlow, 409>> {
+  const flow = flowOf(await listFlows(strom), id);
+  if (!flow) return fail(409, 'This replay is not running.');
+  if (!hasSwitcher(flow)) return fail(409, 'This replay was started before the one switcher (ADR-0019): start it again.');
+  if (!/^playing$/i.test(flow.gst_state ?? '')) return fail(409, `The replay flow is not playing (${flow.gst_state ?? 'unknown'}).`);
+  return { ok: true, value: flow };
+}
+
+/** Whether a replay set exists (a live socket is only opened for one). */
+export async function setExists(db: Db, id: string): Promise<boolean> {
+  return (await loadSet(db, id)) !== null;
+}
+
+/** The body of `POST /replay-sets/:id/take`, which the live socket (ADR-0025) calls as well. */
+export async function takeReplay(deps: SetDeps, id: string, warn: (m: string | object, msg?: string) => void = () => undefined): Promise<Outcome<z.infer<typeof takeReplyShape>, SetStatus>> {
+  const { strom } = deps.services;
+  if (!strom) return noStrom();
+  const docs = deps.db.docs as unknown as DocumentScope<ReplaySetDoc>;
+  const outcome = await serialised<Outcome<Side, SetStatus>>(id, async () => {
+    const set = await loadSet(deps.db, id);
+    if (!set) return fail(404, 'not found');
+    try {
+      const running = await runningFlow(strom, id);
+      if (!running.ok) return running;
+      const flow = running.value;
+      // `onAir` in the document is the truth the screens are mapped by; it is derived again from what the program shows after the swap.
+      const was: Side = set.onAir === 'b' ? 'b' : 'a';
+      const cameras = cameraCount(flow);
+      const swapped = await swapBuses(strom, flow.id, cameras, was);
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const cur = (await loadSet(deps.db, id)) ?? set;
+          try {
+            await docs.insert({ ...cur, onAir: swapped.onAir });
+            break;
+          } catch (err) {
+            if (!isConflict(err) || attempt === 2) throw err;
+          }
+        }
+      } catch (err) {
+        // The roles could not be kept: swap back, so what Strom shows and what the screens are mapped by still agree.
+        await swapBuses(strom, flow.id, cameras, swapped.onAir).catch((e: unknown) => warn({ err: e instanceof Error ? e.message : String(e) }, 'take: could not swap back after the roles could not be kept; the status will follow Strom\'s program'));
+        throw err;
+      }
+      return { ok: true, value: swapped.onAir };
+    } catch (err) {
+      return failure(err);
+    }
+  }).catch(failure); // the work as a whole ran out of time: a 502, and the queue is free
+  if (!outcome.ok) return outcome;
+  return { ok: true, value: { onAir: outcome.value, roles: rolesOf(outcome.value) } };
+}
+const takeReplyShape = z.object({ onAir: z.enum(['a', 'b']), roles: z.object({ pgm: z.enum(['a', 'b']), prv: z.enum(['a', 'b']) }) });
+
+/** The body of `PUT /replay-sets/:id/strip`: move the strip to the group that holds a screen's role now. */
+export async function moveStripTo(deps: SetDeps, id: string, screen: Screen): Promise<Outcome<{ screen: Screen; side: Side; stripSet: number }, SetStatus>> {
+  const { strom } = deps.services;
+  if (!strom) return noStrom();
+  const outcome = await serialised<Outcome<{ side: Side; stripSet: number }, SetStatus>>(id, async () => {
+    const set = await loadSet(deps.db, id);
+    if (!set) return fail(404, 'not found');
+    try {
+      const running = await runningFlow(strom, id);
+      if (!running.ok) return running;
+      const side = sideOfScreen(screen, set.onAir === 'b' ? 'b' : 'a');
+      const stripSet = await moveStrip(strom, running.value.id, side);
+      return { ok: true, value: { side, stripSet } };
+    } catch (err) {
+      return failure(err);
+    }
+  }).catch(failure);
+  if (!outcome.ok) return outcome;
+  return { ok: true, value: { screen, ...outcome.value } };
+}
+
+/**
+ * The body of `PUT /replay-sets/:id/active-screen` (ADR-0025), which the live socket calls as well: move the strip as `moveStripTo` does and, when that
+ * worked, keep the screen as the replay set's active one, which the hub pushes to every client. Last writer wins.
+ */
+export async function setActiveScreen(deps: SetDeps & { hub: ReplayHub }, id: string, screen: Screen): Promise<Outcome<{ screen: Screen; side: Side; stripSet: number }, SetStatus>> {
+  const out = await moveStripTo(deps, id, screen);
+  if (out.ok) deps.hub.setActiveScreen(id, screen);
+  return out;
 }

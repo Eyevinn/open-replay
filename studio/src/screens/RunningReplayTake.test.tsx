@@ -16,6 +16,7 @@ vi.mock('../lib/replayV3/client', async () => {
       made.push(o.group)
     }
     start() {}
+    setRoute() {}
     dispose() {
       disposed.push(this.group)
     }
@@ -82,7 +83,7 @@ describe('a mixer poll that began before a Take is dropped', () => {
     let answer!: (s: unknown) => void
     vi.mocked(replayApi.replayStatus).mockImplementation(() => new Promise((r) => (answer = r)) as never)
     const mk = (onAir: 'a' | 'b', pgm: number, prv: number) => ({ running: true, ...flow('g1', 'a', onAir), mixer: { program: pgm }, prv: { ...flow('g1-prv', 'b', onAir), mixer: { program: prv } } }) as never
-    const { result, rerender } = renderHook(({ s }) => useMixerPoll('g1', s, 1000), { initialProps: { s: mk('a', 1, 2) } })
+    const { result, rerender } = renderHook(({ s }) => useMixerPoll('g1', s, { fallbackMs: 1000 }), { initialProps: { s: mk('a', 1, 2) } })
     await act(async () => {
       vi.advanceTimersByTime(1000)
     }) // a poll is in flight, asked before the Take

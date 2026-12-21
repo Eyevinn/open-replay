@@ -6,6 +6,7 @@ import { ask } from './overlays'
 import { resetOverlays } from './overlays/overlayStore'
 import * as replayApi from '../lib/replayApi'
 import { useMixerPoll } from '../lib/useProgramAngle'
+import { sharedState } from '../lib/replayShared/fakeSocket'
 
 vi.mock('../components/WhepVideo', () => ({ WhepVideo: ({ url }: { url: string }) => <video data-url={url} /> }))
 vi.mock('./overlays', async (orig) => ({ ...(await orig<typeof import('./overlays')>()), toast: vi.fn() }))
@@ -125,6 +126,42 @@ describe('the mixer poll', () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(3000)))
     expect(result.current[0]).toEqual({ pgm: { program: 2 }, prv: { program: 0 } })
     vi.useRealTimers()
+  })
+
+  describe('with the shared socket (ADR-0025)', () => {
+    const st = { running: true, ...flow(0), prv: flow(1) } as never
+    afterEach(() => vi.useRealTimers())
+
+    it('shows a cut from another client at once, without waiting for a poll', () => {
+      vi.useFakeTimers()
+      const status = vi.spyOn(replayApi, 'replayStatus').mockResolvedValue({ running: true, ...flow(0), prv: flow(1) } as never)
+      const { result, rerender } = renderHook(({ s }) => useMixerPoll('g', st, { shared: s }), { initialProps: { s: sharedState({ pgm: 0, prv: 1 }) as never } })
+      expect(result.current[0]).toEqual({ pgm: { program: 0 }, prv: { program: 1 } })
+      rerender({ s: sharedState({ pgm: 2, prv: 1 }) as never })
+      expect(result.current[0]).toEqual({ pgm: { program: 2 }, prv: { program: 1 } })
+      expect(status).not.toHaveBeenCalled()
+    })
+    it('checks the status only every 10 s while the socket is up, and every 3 s while it is down', async () => {
+      vi.useFakeTimers()
+      const status = vi.spyOn(replayApi, 'replayStatus').mockResolvedValue({ running: true, ...flow(0), prv: flow(1) } as never)
+      const { rerender } = renderHook(({ s }) => useMixerPoll('g', st, { shared: s }), { initialProps: { s: sharedState() as never } })
+      await act(async () => void (await vi.advanceTimersByTimeAsync(9_999)))
+      expect(status).not.toHaveBeenCalled()
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1)))
+      expect(status).toHaveBeenCalledTimes(1)
+      rerender({ s: null as never }) // the socket went down: polling as before
+      status.mockClear()
+      await act(async () => void (await vi.advanceTimersByTimeAsync(9_000)))
+      expect(status).toHaveBeenCalledTimes(3)
+    })
+    it('leaves a screen alone whose input the socket does not say', () => {
+      const { result } = renderHook(() => useMixerPoll('g', st, { shared: sharedState({ pgm: null, prv: 2 }) as never }))
+      expect(result.current[0]).toEqual({ pgm: { program: 0 }, prv: { program: 2 } })
+    })
+    it('does not follow a replay that is not running', () => {
+      const { result } = renderHook(() => useMixerPoll('g', st, { shared: sharedState({ pgm: 2, running: false }) as never }))
+      expect(result.current[0].pgm).toEqual({ program: 0 })
+    })
   })
 
   it('takes one flow\'s mixer at once after a cut of ours, and leaves the other alone', () => {

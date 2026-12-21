@@ -80,7 +80,6 @@ export function ReplayPage({
   panel,
   meterFrame,
   take,
-  onStrip,
   ...viewer
 }: {
   title: string
@@ -133,11 +132,6 @@ export function ReplayPage({
    * Without it there is no Take button and no T key (the replay has no PRV).
    */
   take?: { run: () => unknown; busy: boolean; onAir: 'a' | 'b' }
-  /**
-   * Ask the backend to move the one strip to the cameras of a screen's group. Called when the active screen changes and after a Take (the roles moved);
-   * while it runs the strip's tiles are dimmed. Left out: the strip is not moved.
-   */
-  onStrip?: (screen: 'pgm' | 'prv') => Promise<unknown>
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>> & { meterFrame?: MeterFrame }) {
   const { tally, clips: allClips, settings } = useData()
   const endAction = settings.clipEndAction === 'live' || settings.clipEndAction === 'loop' ? settings.clipEndAction : undefined // what a single clip does at its end (the Output panel's setting); holding the last frame is the default
@@ -203,23 +197,7 @@ export function ReplayPage({
   const outputSettings = useOutputSettings(view.grid.outputFrameNs)
   const secondsAfter = Math.min(10, outputSettings.seconds) // what a single clip runs past its Out (the Output panel's setting); the API takes up to 10 s
   const drive = players.active
-  // The strip follows the active screen: move it when the screen changes, and after a Take, which moves the roles (ADR-0019). Only the last request counts.
-  const [stripMoving, setStripMoving] = useState(false)
-  const stripAsk = useRef(0)
-  useEffect(() => {
-    // Only the main window moves the shared strip: a popped-out panel opening must not pull it off the screen the operator is on.
-    if (!onStrip || panel) return
-    const ask = ++stripAsk.current
-    setStripMoving(true)
-    onStrip(drive.screen).then(
-      () => ask === stripAsk.current && setStripMoving(false),
-      (e: unknown) => {
-        if (ask !== stripAsk.current) return
-        setStripMoving(false)
-        toast(`Could not move the strip: ${e instanceof Error ? e.message : String(e)}`)
-      },
-    )
-  }, [drive.screen, take?.onAir]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The strip follows the active screen on the backend: setting the active screen (shared by every window, ADR-0025) moves it, and so does a Take.
   const { connected } = view
   // PRV's own Mark In / Out and marks go through PRV's client: on a camera that sends nothing, so nothing moves PGM.
   const prvStream = prv?.streamId ?? (() => null)
@@ -529,7 +507,7 @@ export function ReplayPage({
   const stripAngles = drive.screen === 'prv' && prvAngles ? prvAngles : angles
   const camerasPanel = (
     <section className="rp-panel a-ang">
-      {stripAngles && <Angles key="strip" {...stripAngles} sticky={sticky} screen={drive.screen} moving={stripMoving} />}
+      {stripAngles && <Angles key="strip" {...stripAngles} sticky={sticky} screen={drive.screen} />}
     </section>
   )
   // A playlist run is on the screen that was selected when it started (the entry that starts it is on that screen from its first render, before

@@ -30,11 +30,11 @@ vi.mock('../lib/replayApi', () => ({
   stopReplay: vi.fn(),
   playlistRun: vi.fn().mockResolvedValue({ running: false }),
 }))
-vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: vi.fn(), takeReplay: vi.fn(), moveStrip: vi.fn().mockResolvedValue({ screen: 'pgm', side: 'a', stripSet: 0 }) }))
+vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: vi.fn(), takeReplay: vi.fn(), setActiveScreen: vi.fn().mockResolvedValue({}) }))
 vi.mock('../lib/replayV3/useReplayV3', () => {
   // One client with one view, as the real hook gives: a new object on every render would resubscribe every screen on every render.
   const view = { connected: true, motion: { speed: null, live: null, cue: null, ramping: false, ramp: null, cursor: null }, onAir: { behindLiveMs: null, behindLiveEstimateMs: null, ageMs: null }, range: { start: null, liveEdge: null, liveEdgeEstimate: null, end: null }, liveMargin: { ms: null, source: null }, grid: { outputFrameNs: null, sourceFrameNs: null } }
-  const client = { subscribe: () => () => {}, getView: () => view }
+  const client = { subscribe: () => () => {}, getView: () => view, setRoute: () => {} }
   return {
     useReplayApi: () => (apiVersion.v ? { version: apiVersion.v, features: [] } : undefined),
     useOptionalReplayClient: () => null,
@@ -50,9 +50,10 @@ vi.mock('../state/store', () => ({
 import { getOverlayState, resetOverlays } from '../replayPage/overlays/overlayStore'
 import { Replay } from './Replay'
 import { resetOwnTake } from '../lib/ownTake'
+import { FakeWebSocket, installFakeSocket, sharedState } from '../lib/replayShared/fakeSocket'
 import { replayStatus, stopReplay } from '../lib/replayApi'
 import { ApiError } from '../lib/api'
-import { StartRefused, moveStrip, startReplay, takeReplay } from '../lib/replaySetsApi'
+import { StartRefused, setActiveScreen, startReplay, takeReplay } from '../lib/replaySetsApi'
 
 class FakeResizeObserver {
   observe() {}
@@ -258,19 +259,60 @@ describe('the output of a stopped replay', () => {
   })
 })
 
-describe('the strip follows the active screen (ADR-0019)', () => {
-  it('asks the API to move the one strip to the screen on view, on opening and after a Take', async () => {
+describe('the active screen is the replay\'s (ADR-0025)', () => {
+  const act1 = () => ['#vid', '#vid2'].filter((id) => document.querySelector(id)!.classList.contains('act'))
+  const socketOpen = async (active: 'pgm' | 'prv') => {
+    installFakeSocket()
     vi.mocked(replayStatus).mockResolvedValue(running)
-    vi.mocked(moveStrip).mockClear()
-    vi.mocked(takeReplay).mockResolvedValue({ onAir: 'b', roles: { pgm: 'b', prv: 'a' } })
+    render(<Replay groupId="g1" />)
+    await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1))
+    const ws = FakeWebSocket.last()
+    expect(ws.url).toMatch(/\/api\/v1\/replay-sets\/g1\/ws$/)
+    act(() => {
+      ws.open()
+      ws.receive({ type: 'snapshot', seq: 1, state: sharedState({ active }) })
+    })
+    return ws
+  }
+
+  it('does not move the strip on opening, and sets the active screen on the replay when a screen is picked (REST while the socket is down)', async () => {
+    vi.mocked(replayStatus).mockResolvedValue(running)
+    vi.mocked(setActiveScreen).mockClear()
     render(<Replay groupId="g1" />)
     expect(await screen.findByText('Connected')).toBeTruthy()
-    await waitFor(() => expect(moveStrip).toHaveBeenCalledWith('g1', 'prv')) // the page opens on PRV
-    const opened = vi.mocked(moveStrip).mock.calls.length
-    vi.mocked(replayStatus).mockResolvedValue({ ...running, onAir: 'b' as const })
-    fireEvent.click(screen.getByRole('button', { name: 'Take' }))
-    await waitFor(() => expect(vi.mocked(moveStrip).mock.calls.length).toBeGreaterThan(opened))
-    expect(vi.mocked(moveStrip).mock.calls.at(-1)).toEqual(['g1', 'prv'])
+    expect(setActiveScreen).not.toHaveBeenCalled()
+    expect(act1()).toEqual(['#vid2']) // PRV, as always
+    fireEvent.pointerDown(document.querySelector('#vid')!) // PGM
+    await waitFor(() => expect(setActiveScreen).toHaveBeenCalledWith('g1', 'pgm'))
+    expect(act1()).toEqual(['#vid'])
+  })
+  it('follows another window that moves the active screen, and a click goes out over the socket', async () => {
+    const real = await vi.importActual<typeof import('../lib/replaySetsApi')>('../lib/replaySetsApi')
+    vi.mocked(setActiveScreen).mockImplementation(real.setActiveScreen)
+    const ws = await socketOpen('pgm')
+    expect(act1()).toEqual(['#vid'])
+    act(() => ws.receive({ type: 'change', seq: 2, changes: [{ path: 'activeScreen', value: 'prv' }] }))
+    expect(act1()).toEqual(['#vid2'])
+    fireEvent.pointerDown(document.querySelector('#vid')!)
+    expect(ws.sent.at(-1)).toMatchObject({ cmd: 'active_screen', screen: 'pgm' })
+    expect(act1()).toEqual(['#vid'])
+    vi.mocked(setActiveScreen).mockResolvedValue({})
+  })
+  it('a popped-out window keeps its own: it neither follows nor writes the shared one', async () => {
+    installFakeSocket()
+    vi.mocked(replayStatus).mockResolvedValue(running)
+    render(<Replay groupId="g1" panel="screens" />)
+    await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1))
+    const ws = FakeWebSocket.last()
+    act(() => {
+      ws.open()
+      ws.receive({ type: 'snapshot', seq: 1, state: sharedState({ active: 'prv' }) })
+    })
+    const before = act1()
+    act(() => ws.receive({ type: 'change', seq: 2, changes: [{ path: 'activeScreen', value: 'pgm' }] }))
+    expect(act1()).toEqual(before)
+    fireEvent.pointerDown(document.querySelector('#vid2')!)
+    expect(ws.sent.filter((m) => m['cmd'] === 'active_screen')).toEqual([])
   })
 })
 

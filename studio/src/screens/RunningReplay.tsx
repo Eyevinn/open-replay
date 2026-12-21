@@ -4,11 +4,13 @@ import type { CardRowHooks } from '../replayPage/CardRows'
 import { programLabel, useMixerPoll } from '../lib/useProgramAngle'
 import { flowIdOfSource, programFeeder, runPlayerFor } from '../replayPage/feeders'
 import { useViewScreens } from '../replayPage/viewScreens'
+import { useReplayShared, useSharedView } from '../lib/replayShared/useReplayShared'
+import { transportRoute } from '../lib/replayShared/live'
 import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import { prvGroupOf, replayStatus, type FlowStatus, type Mixer, type ReplayStatus, type Side } from '../lib/replayApi'
-import { moveStrip, takeReplay } from '../lib/replaySetsApi'
+import { setActiveScreen, takeReplay } from '../lib/replaySetsApi'
 import { guardedTake } from '../lib/takeGuard'
-import { beginOwnTake, endOwnTake } from '../lib/ownTake'
+import { beginOwnTake, endOwnTake, ownTakeActive } from '../lib/ownTake'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import type { ReplayView } from '../lib/replayV3/types'
 import { useProgramMeters } from '../lib/meters/useProgramMeters'
@@ -73,7 +75,11 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   // The replay is two flows that share nothing (ADR-0013): PGM, and PRV for finding and preparing a moment. The page only renders with both.
   const prvStatus = status.prv!
   const prvGroupId = prvGroupOf(groupId)
-  const [mixers, setMixers] = useMixerPoll(groupId, status)
+  // The replay's shared state over one socket (ADR-0025): the cameras on the screens and the active screen. While it is down the page polls and uses REST as before.
+  const socket = useReplayShared(groupId)
+  const shared = useSharedView(socket)
+  const sharedState = shared.connected && shared.state?.running ? shared.state : null
+  const [mixers, setMixers] = useMixerPoll(groupId, status, { shared: sharedState })
   // Take (ADR-0019): the API swaps program and preview of the one switcher and the roles; the status is read again, so each screen shows the group that holds its role now.
   // The program and preview videos are the switcher's two outputs and the strip is one stream: they keep their connections. Only the controllers and the strip's cameras follow the new groups.
   const [taking, setTaking] = useState(false)
@@ -101,10 +107,24 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       { setBusy: setTaking, onError: (message) => toast(message), afterTimeout: () => replayStatus(groupId).then(onStatus) },
     ).finally(endOwnTake)
   }
+  // A Take from another window or a panel moves the group on air: read the status again so each screen shows the group that holds its role now.
+  const sharedOnAir = sharedState?.onAir
+  useEffect(() => {
+    if (sharedOnAir && sharedOnAir !== status.onAir && !ownTakeActive()) void refresh()
+  }, [sharedOnAir]) // eslint-disable-line react-hooks/exhaustive-deps
   const mixer = mixers.pgm
   const phys = usePhysicalClients(status, prvStatus)
   const pgm = screenPlayers(status, mixers.pgm, phys, 'pgm')
   const prv = screenPlayers(prvStatus, mixers.prv, phys, 'prv')
+  // The transport commands of the player on each screen's bus go over the shared socket while it is open (the others stay on Strom's own socket).
+  useEffect(() => {
+    pgm.programClient.setRoute(transportRoute(groupId, 'pgm'))
+    prv.programClient.setRoute(transportRoute(groupId, 'prv'))
+    return () => {
+      pgm.programClient.setRoute(null)
+      prv.programClient.setRoute(null)
+    }
+  }, [pgm.programClient, prv.programClient, groupId])
   const { client, programClient } = pgm
   const view = useReplayView(client)
   const prvView = useReplayView(prv.client)
@@ -152,7 +172,8 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   const after = useOutputSettings(view.grid.outputFrameNs)
   // The selected screen is held here for the page. A playlist runs on a clip player of the selected screen's own flow and is cut to that flow's
   // program (ADR-0013): select PGM to put it on air, PRV to try it. The other screen is not touched.
-  const screens = useViewScreens()
+  // The active screen is the replay's, shared with the other windows; a popped-out window keeps its own (#47) and neither reads nor writes it.
+  const screens = useViewScreens(panel ? {} : { shared: { screen: sharedState?.activeScreen ?? null, set: (s) => setActiveScreen(groupId, s) } })
   // With both on view that is the selected screen; with PRV alone on view it still goes on PGM, with a notice.
   const onPrv = screens.mode === 'both' && screens.active === 'prv'
   const ctl = usePlaylistCtl(groupId, { secondsAfter: after.seconds, player: onPrv ? prv.runPlayer : pgm.runPlayer, runGroup: onPrv ? prvGroupId : groupId, takes: true })
@@ -206,7 +227,6 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       }}
       meterFrame={meterFrame}
       take={{ run: take, busy: taking, onAir: status.onAir }}
-      onStrip={(screen) => moveStrip(groupId, screen)}
       angles={anglesOf(groupId, status, view.audioLevels, mixers.pgm, (p) => setMixers({ pgm: { program: p } }), pgm.feeder, programView)}
       prvAngles={anglesOf(prvGroupId, prvStatus, prvView.audioLevels, mixers.prv, (p) => setMixers({ prv: { program: p } }), prv.feeder, prvProgramView)}
     />

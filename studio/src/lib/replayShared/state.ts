@@ -1,0 +1,73 @@
+/**
+ * The shared state of a running replay and the messages that carry it (the backend's replay socket, `GET /api/v1/replay-sets/:id/ws`, described in
+ * the README). The Studio reads the screens' cameras, the group on air and the active screen from here; the playhead, ranges and meters stay on
+ * Strom's own replay socket (`../replayV3/`).
+ */
+
+export type Screen = 'pgm' | 'prv'
+export type Side = 'a' | 'b'
+
+export interface SharedMode {
+  state: 'live' | 'playing' | 'paused' | null
+  speed: number | null
+  behindLiveMs: number | null
+}
+
+export interface SharedScreen {
+  /** The group that holds the screen's role now. */
+  side: Side
+  /** The camera on the screen's bus, group-local (the same number as `mixer.program`), or null when it is not known. */
+  input: number | null
+  mode: SharedMode
+}
+
+export interface SharedState {
+  running: boolean
+  flowId: string | null
+  /** The group on air (PGM). */
+  onAir: Side
+  /** The screen the operators work on: one per replay set, last writer wins. */
+  activeScreen: Screen
+  stripSet: number | null
+  screens: Record<Screen, SharedScreen>
+  playlist: { playlistId: string; state: string; entryId: string | null; index: number | null; total: number } | null
+}
+
+/** One leaf that changed: a dotted path and its new value. */
+export interface SharedChange {
+  path: string
+  value: unknown
+}
+
+/** What a client of the socket shows: the state once a snapshot has come, and whether the socket is open and has given it. */
+export interface SharedView {
+  /** True from a snapshot until the socket closes. While false the page reads by polling and writes over REST. */
+  connected: boolean
+  /** The last state known; null before the first snapshot. Stale while `connected` is false. */
+  state: SharedState | null
+}
+
+const UNSAFE = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** The state after `changes`. Does not modify `state`. A path that does not lead into the state is ignored. */
+export function applyChanges(state: SharedState, changes: SharedChange[]): SharedState {
+  const next = JSON.parse(JSON.stringify(state)) as Record<string, unknown>
+  for (const { path, value } of changes) {
+    const keys = path.split('.')
+    if (keys.some((k) => UNSAFE.has(k))) continue
+    let at: unknown = next
+    for (const k of keys.slice(0, -1)) {
+      at = at && typeof at === 'object' ? (at as Record<string, unknown>)[k] : undefined
+    }
+    if (at && typeof at === 'object' && !Array.isArray(at)) (at as Record<string, unknown>)[keys[keys.length - 1]!] = value
+  }
+  return next as unknown as SharedState
+}
+
+/** A refusal over the socket: the same `status` and message the REST route answers in the same case. `status` is 0 for a lost connection or no answer. */
+export class SharedCommandError extends Error {
+  constructor(message: string, readonly status: number, readonly code: string) {
+    super(message)
+    this.name = 'SharedCommandError'
+  }
+}

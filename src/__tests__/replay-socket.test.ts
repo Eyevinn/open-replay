@@ -188,6 +188,9 @@ describe('a change made elsewhere', () => {
     const f = await fixture();
     const c = await connect(f);
     await first(c);
+    // Strom's own state moves with its event (a read of the switcher, which the hub makes when its event socket first opens, must find the same).
+    f.mock.sw.preview = 3;
+    f.mock.sw.strip_set = 1;
     f.mock.sendEvent({ type: 'PropertyChanged', data: { flow_id: 'f1', element_id: 'sw:selector_prv', property_name: 'active_input', value: 3 } });
     await until(() => c.state?.screens.prv.input === 1); // input 3 is group b's clip player: local input 1 (N = 1)
     f.mock.sendEvent({ type: 'PropertyChanged', data: { flow_id: 'f1', element_id: 'sw:strip_mixer', property_name: 'strip_set', value: 1 } });

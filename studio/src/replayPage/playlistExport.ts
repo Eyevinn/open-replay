@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { libraryApi, type ExportJob } from '../lib/libraryApi'
+import { libraryApi, type ExportJob, type StorageConnection } from '../lib/libraryApi'
 import { actions } from '../state/store'
 import { toast } from './overlays'
 
@@ -34,7 +34,9 @@ export const useExports = (): ExportQueue =>
 export const exportPoll = { ms: 1000 }
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
-const isLive = (j: ExportJob) => j.state === 'waiting' || j.state === 'starting' || j.state === 'running'
+const isLive = (j: ExportJob) => j.state === 'waiting' || j.state === 'starting' || j.state === 'running' || j.state === 'uploading'
+/** The job's file goes to a bucket (#232), not to the browser. */
+export const toBucket = (j: ExportJob): boolean => j.destination !== undefined && j.destination !== 'local'
 export const isDone = (j: ExportJob) => j.state === 'finished' || j.state === 'failed'
 
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -72,13 +74,13 @@ async function enqueue(start: () => Promise<ExportJob>, what: string): Promise<b
 }
 
 /** Add the playlist to the queue. Never blocked by a running export. */
-export async function startPlaylistExport(playlistId: string): Promise<void> {
-  await enqueue(() => libraryApi.startExport(playlistId), 'playlist')
+export async function startPlaylistExport(playlistId: string, destination?: string): Promise<void> {
+  await enqueue(() => libraryApi.startExport(playlistId, destination), 'playlist')
 }
 
 /** Add one clip to the queue (#183), behind whatever runs. Never blocked by a running export. */
-export async function startClipExport(clipId: string): Promise<void> {
-  await enqueue(() => libraryApi.startClipExport(clipId), 'clip')
+export async function startClipExport(clipId: string, destination?: string): Promise<void> {
+  await enqueue(() => libraryApi.startClipExport(clipId, destination), 'clip')
 }
 
 /** The cross: cancels a waiting or running job, removes a finished or failed one. */
@@ -99,10 +101,24 @@ export async function clearFinished(): Promise<void> {
 
 /** Retry a failed job: a new job for the same playlist or clip, put last; the failed row goes (it stays when the new job is refused). */
 export async function retryExport(job: ExportJob): Promise<void> {
-  if (job.kind === 'clip' && job.clipId) await startClipExport(job.clipId)
-  else if (job.playlistId) await startPlaylistExport(job.playlistId)
+  // A failed upload keeps its file: the API uploads it again, no new render (#232).
+  if (job.retryable) return retryUpload(job)
+  const to = toBucket(job) ? job.destination : undefined
+  if (job.kind === 'clip' && job.clipId) await startClipExport(job.clipId, to)
+  else if (job.playlistId) await startPlaylistExport(job.playlistId, to)
   else return
   await removeExport(job.jobId)
+}
+
+async function retryUpload(job: ExportJob): Promise<void> {
+  try {
+    const next = await libraryApi.retryExportUpload(job.jobId)
+    set({ jobs: queue.jobs.map((j) => (j.jobId === next.jobId ? next : j)) })
+  } catch (e) {
+    toast(`Could not retry the upload: ${why(e)}`)
+    await loadExports()
+  }
+  schedule()
 }
 
 /** Hand the finished file to the browser: a link to the API's download route, which names the file after the playlist or the clip. */

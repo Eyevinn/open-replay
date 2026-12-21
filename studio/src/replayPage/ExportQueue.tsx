@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import type { ExportJob } from '../lib/libraryApi'
 import { RpIcon } from './overlays'
-import { clearFinished, downloadExport, isDone, loadExports, removeExport, retryExport, useExports } from './playlistExport'
+import { clearFinished, downloadExport, isDone, loadExports, removeExport, retryExport, toBucket, useExports } from './playlistExport'
 
 /** `00:38` for a playing time in ms. */
 export const clock = (ms: number): string => {
@@ -15,6 +15,7 @@ export const metaOf = (j: ExportJob): string =>
 
 function Row({ job, downloaded }: { job: ExportJob; downloaded: boolean }) {
   const running = job.state === 'starting' || job.state === 'running'
+  const bucketRow = toBucket(job)
   const failed = job.state === 'failed' && !downloaded
   return (
     <li className={`exrow ${downloaded ? 'finished' : job.state}`} data-state={downloaded ? 'downloaded' : job.state} title={failed ? (job.error ?? 'The export failed.') : undefined}>
@@ -22,6 +23,16 @@ function Row({ job, downloaded }: { job: ExportJob; downloaded: boolean }) {
       <div className="exinfo">
         <b className="exname">{job.name}</b>
         <span className="exmeta">{metaOf(job)}</span>
+        {job.state === 'finished' && bucketRow && job.bucket && (
+          <span className="exwhere" title={`${job.connectionName ?? 'Storage'}: ${job.bucket}/${job.key ?? ''}`}>
+            {job.connectionName ?? 'Storage'} · {job.bucket}/{job.key}
+          </span>
+        )}
+        {failed && bucketRow && (
+          <span className="exerr" role="alert">
+            {job.error ?? 'The upload failed.'}
+          </span>
+        )}
         {running && job.progress > 0 && (
           <div className="exbar" role="progressbar" aria-label={`Exporting ${job.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(job.progress * 100)}>
             <i style={{ width: `${Math.round(job.progress * 100)}%` }} />
@@ -30,8 +41,10 @@ function Row({ job, downloaded }: { job: ExportJob; downloaded: boolean }) {
       </div>
       {job.state === 'waiting' && <span className="extag wait">Waiting</span>}
       {running && <span className="extag run">Exporting</span>}
+      {job.state === 'uploading' && <span className="extag run">Uploading</span>}
       {downloaded && <span className="extag wait">Downloaded</span>}
-      {job.state === 'finished' && !downloaded && (
+      {job.state === 'finished' && !downloaded && toBucket(job) && <span className="extag done">Uploaded</span>}
+      {job.state === 'finished' && !downloaded && !toBucket(job) && (
         <button type="button" className="exact dl" onClick={() => downloadExport(job)}>
           Download
         </button>

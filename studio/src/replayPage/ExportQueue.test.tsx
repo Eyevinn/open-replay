@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-type Job = { jobId: string; kind?: string; playlistId?: string; clipId?: string; camera?: string; name: string; clips: number; state: string; progress: number; totalMs: number; error?: string }
+type Job = { destination?: string; bucket?: string; key?: string; retryable?: boolean; jobId: string; kind?: string; playlistId?: string; clipId?: string; camera?: string; name: string; clips: number; state: string; progress: number; totalMs: number; error?: string }
 const srv = vi.hoisted(() => ({
   jobs: [] as Record<string, unknown>[],
   calls: [] as string[],
@@ -29,6 +29,13 @@ vi.mock('../lib/api', () => {
     if (del && method === 'DELETE') {
       srv.jobs = srv.jobs.filter((j) => j.jobId !== del[1])
       return null
+    }
+    const retry = /^\/exports\/(.+)\/retry$/.exec(path)
+    if (retry && method === 'POST') {
+      srv.calls.push('retried')
+      const j = srv.jobs.find((x) => x.jobId === retry[1])!
+      Object.assign(j, { state: 'uploading', error: undefined, retryable: undefined })
+      return structuredClone(j)
     }
     const start = /^\/playlists\/(.+)\/export$/.exec(path)
     if (start && method === 'POST') {
@@ -257,5 +264,61 @@ describe('the export queue', () => {
     await act(async () => startPlaylistExport('p1'))
     expect(rows()).toHaveLength(2)
     expect(document.querySelector('[role="status"], .toast')?.textContent ?? document.body.textContent).toContain('Could not export the playlist: There are already 20 exports in the list.')
+  })
+})
+
+describe('exports to a bucket (#232)', () => {
+  const bucketJob = (id: string, state: string, extra: Partial<Job> & Record<string, unknown> = {}): Job => job(id, state, { destination: 'storageconn-1', connectionName: 'Archive MinIO', ...extra } as never)
+
+  it('shows the Uploading step', async () => {
+    srv.jobs = [bucketJob('a', 'uploading', { bucket: 'replays', key: 'exports/List a-1.mp4' })]
+    await setup()
+    expect(within(rows()[0]!).getByText('Uploading')).toBeTruthy()
+    expect(rows()[0]!.dataset.state).toBe('uploading')
+    expect(within(rows()[0]!).queryByText('Download')).toBeNull()
+  })
+
+  it('keeps reading the list while a job uploads, until it is done', async () => {
+    exportPoll.ms = 10
+    srv.jobs = [bucketJob('a', 'uploading', { bucket: 'replays' })]
+    await setup()
+    srv.jobs = [bucketJob('a', 'finished', { bucket: 'replays', key: 'exports/List a-1.mp4' })]
+    await vi.waitFor(() => expect(rows()[0]!.dataset.state).toBe('finished'))
+  })
+
+  it('shows the connection, bucket and key on a done row, and no Download', async () => {
+    srv.jobs = [bucketJob('a', 'finished', { bucket: 'replays', key: 'exports/List a-1.mp4' })]
+    await setup()
+    const r = rows()[0]!
+    expect(within(r).getByText('Uploaded')).toBeTruthy()
+    expect(r.querySelector('.exwhere')!.textContent).toBe('Archive MinIO · replays/exports/List a-1.mp4')
+    expect(within(r).queryByText('Download')).toBeNull()
+    expect(within(r).getByRole('button', { name: 'Remove List a' })).toBeTruthy()
+  })
+
+  it('shows the error of a failed upload and a Retry that uploads again without a new job', async () => {
+    srv.jobs = [bucketJob('a', 'failed', { bucket: 'replays', retryable: true, error: 'The secret key was not accepted (SignatureDoesNotMatch).' })]
+    await setup()
+    const r = rows()[0]!
+    expect(within(r).getByRole('alert').textContent).toBe('The secret key was not accepted (SignatureDoesNotMatch).')
+    await act(async () => void fireEvent.click(within(r).getByText('Retry')))
+    expect(srv.calls).toContain('POST /exports/a/retry')
+    expect(srv.calls.some((c) => c.endsWith('/export'))).toBe(false)
+    expect(rows()).toHaveLength(1)
+    expect(within(rows()[0]!).getByText('Uploading')).toBeTruthy()
+  })
+
+  it('exports again, to the same bucket, when the failed upload has no file left to retry', async () => {
+    srv.jobs = [bucketJob('a', 'failed', { error: 'That export has expired. Export again.' })]
+    await setup()
+    await act(async () => void fireEvent.click(within(rows()[0]!).getByText('Retry')))
+    expect(srv.calls.some((c) => c === 'POST /playlists/p1/export')).toBe(true)
+    expect(srv.calls).not.toContain('POST /exports/a/retry')
+  })
+
+  it('still shows Download for a local export of an API that sends no destination', async () => {
+    srv.jobs = [job('a', 'finished')]
+    await setup()
+    expect(within(rows()[0]!).getByText('Download')).toBeTruthy()
   })
 })

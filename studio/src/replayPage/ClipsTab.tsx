@@ -28,6 +28,8 @@ import { useArmedDelete } from './useArmedDelete'
 import { MarksTab } from './MarksTab'
 import type { MarksCtl } from './useMarks'
 import { TimesFooter } from './TimesFooter'
+import { DestinationPick } from './DestinationPick'
+import { chosenDestination } from './exportDestination'
 import { startClipExport } from './playlistExport'
 import { Thumb } from './Thumb'
 import './clipsTab.css'
@@ -340,9 +342,10 @@ function ClipList({ run = null, noBar = false, stopRun, client, clipping, prv, p
         <button type="button" id="cueClip" className={cued ? 'on' : ''} disabled={!selClip} title={keyTitle("Park the output on the selected clip's first frame, ready to roll (Space plays it)", 'cueClip')} onClick={cueSelected}>
           <RpIcon name="cue" size={14} /> {cued ? 'Cued' : 'Cue'}
         </button>
-        <button type="button" id="exportClip" disabled={!selClip} title="Add an MP4 of the selected clip to the export list in the Output panel: its camera, In and Out, saved speed and audio. Takes as long as the clip plays." onClick={() => selClip && void startClipExport(selClip.id)}>
+        <button type="button" id="exportClip" disabled={!selClip} title="Add an MP4 of the selected clip to the export list in the Output panel: its camera, In and Out, saved speed and audio. Takes as long as the clip plays." onClick={() => selClip && void startClipExport(selClip.id, chosenDestination())}>
           <RpIcon name="save" /> Export
         </button>
+        <DestinationPick />
       </div>
     </>
   )

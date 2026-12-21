@@ -29,6 +29,12 @@
 .rp .extag{font-size:12px;font-weight:700;border-radius:10px;padding:1px 8px;white-space:nowrap}
 .rp .extag.wait{background:var(--panel2);color:var(--dim)}
 .rp .extag.run{background:var(--teal);color:var(--tealText)}
+.rp .extag.done{background:var(--green);color:#06210f}
+.rp .exwhere,.rp .exerr{flex:0 1 auto;display:block;min-width:0;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp .exwhere{color:var(--dim)}
+.rp .exerr{color:var(--red)}
+.rp .expick{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--dim)}
+.rp .expick select{max-width:150px;font-size:12px}
 .rp .extag.fail{background:var(--red);color:#fff}
 .rp .exact{background:none;border:1px solid var(--line2);border-radius:6px;color:var(--text);font-size:12px;padding:2px 8px;cursor:pointer}
 .rp .exact.dl{background:var(--green);border-color:var(--green);color:#06210f;font-weight:700}

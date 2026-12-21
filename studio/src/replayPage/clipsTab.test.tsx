@@ -1,3 +1,4 @@
+import { resetDestinations } from './exportDestination'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Clip } from '../model'
@@ -11,7 +12,8 @@ const setClipCamera = vi.fn()
 const setClipSpeed = vi.fn(async (_id: string, _s: number) => {})
 const addClipAngle = vi.fn()
 const toggleClipChannel = vi.fn()
-const startClipExport = vi.fn(async (_id: string) => ({}))
+const startClipExport = vi.fn(async (_id: string, _destination?: string) => ({}))
+let connections: { id: string; name: string; bucket: string; prefix: string }[] = []
 let streams: { id: string; channels: { index: number; label: string }[] }[] = []
 vi.mock('../state/store', async () => {
   const { useSyncExternalStore } = await import('react')
@@ -31,7 +33,7 @@ vi.mock('../state/store', async () => {
     }),
   }
 })
-vi.mock('../lib/libraryApi', () => ({ libraryApi: { listTags: vi.fn(async () => [{ name: 'goal', count: 1 }, { name: 'foul', count: 1 }]), startClipExport: (id: string) => startClipExport(id), listExports: vi.fn(async () => []) } }))
+vi.mock('../lib/libraryApi', () => ({ libraryApi: { listTags: vi.fn(async () => [{ name: 'goal', count: 1 }, { name: 'foul', count: 1 }]), startClipExport: (id: string, d?: string) => (d === undefined ? startClipExport(id) : startClipExport(id, d)), storageConnections: async () => connections, listExports: vi.fn(async () => []) } }))
 vi.mock('../lib/replayApi', () => ({ setPreview: vi.fn(), take: vi.fn(), playlistRun: vi.fn(async () => ({ running: false })) }))
 
 import { OverlayHost } from './overlays'
@@ -87,6 +89,8 @@ beforeEach(() => {
   renameClip.mockReset().mockResolvedValue(undefined)
   deleteClip.mockReset()
   startClipExport.mockReset().mockResolvedValue({})
+  connections = []
+  resetDestinations()
   setClipCamera.mockReset()
   setClipSpeed.mockClear()
   addClipAngle.mockReset()
@@ -713,6 +717,34 @@ describe('Cue footer (#153)', () => {
       expect(b.textContent).not.toContain('Cued')
       expect(b.classList.contains('on')).toBe(false)
     }
+  })
+})
+
+describe('Export destination (#232)', () => {
+  const exportBtn = () => document.querySelector<HTMLButtonElement>('#exportClip')!
+  const pick = () => screen.queryByLabelText('Export destination') as HTMLSelectElement | null
+  it('shows no choice while there is no storage connection', async () => {
+    stored = [mk(1, 0, 5)]
+    setup()
+    openClips()
+    await act(async () => {})
+    expect(pick()).toBeNull()
+  })
+  it('offers Local disk and each connection, and sends the chosen one with the export', async () => {
+    connections = [{ id: 'storageconn-1', name: 'Archive MinIO', bucket: 'replays', prefix: 'exports/' }]
+    stored = [mk(1, 0, 5)]
+    setup()
+    openClips()
+    await act(async () => {})
+    expect(pick()).not.toBeNull()
+    expect([...pick()!.options].map((o) => o.textContent)).toEqual(['Local disk', 'Archive MinIO (replays)'])
+    expect(pick()!.value).toBe('local')
+    await act(async () => void fireEvent.click(row('Clip 1')))
+    await act(async () => void fireEvent.click(exportBtn()))
+    expect(startClipExport).toHaveBeenLastCalledWith('clip:1')
+    await act(async () => void fireEvent.change(pick()!, { target: { value: 'storageconn-1' } }))
+    await act(async () => void fireEvent.click(exportBtn()))
+    expect(startClipExport).toHaveBeenLastCalledWith('clip:1', 'storageconn-1')
   })
 })
 

@@ -75,7 +75,7 @@
 .rp .a-pl .crow .more[data-a="audio"]:not(.on){opacity:.45}
 
 /* Cue footer (#153): under the Played / Left / Total bar, at the Playlist footer's height. The name ellipsizes, Cue never shrinks. */
-.rp .a-pl .cfoot{display:flex;gap:8px;align-items:center;margin-top:14px;min-width:0;min-height:42px;flex:none}
+.rp .a-pl .cfoot{flex-wrap:wrap;display:flex;gap:8px;align-items:center;margin-top:14px;min-width:0;min-height:42px;flex:none}
 .rp .a-pl .cfoot .csel{flex:1;min-width:0;display:flex;gap:6px;align-items:baseline;font-size:13px;color:var(--dim);white-space:nowrap}
 .rp .a-pl .cfoot .csel.none{display:block;overflow:hidden;text-overflow:ellipsis}
 .rp .a-pl .cfoot .csel b{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--text);font-weight:600}
@@ -87,3 +87,9 @@
 /* The At clip end dropdown (#214), right of the tags row. */
 .rp .a-pl .tagbar .clipend{display:flex;align-items:center;gap:8px;flex:none;font-size:13px;color:var(--dim);white-space:nowrap;padding-top:1px}
 .rp .a-pl .tagbar .clipend select.plain{margin-top:0;font-size:13px;font-weight:600}
+.rp .imptag{font-size:12px;font-weight:700;border-radius:10px;padding:1px 8px;background:var(--panel2);color:var(--dim);white-space:nowrap}
+.rp .impanel{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px solid var(--line2);border-radius:8px;padding:8px;font-size:12px}
+.rp .impanel label{display:inline-flex;gap:4px;align-items:center;color:var(--dim)}
+.rp .implist{list-style:none;margin:0;padding:0;flex:1 0 100%;max-height:120px;overflow-y:auto}
+.rp .implist button{width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp .implist button.on{border-color:var(--teal)}

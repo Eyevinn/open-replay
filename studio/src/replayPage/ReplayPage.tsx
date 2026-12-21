@@ -532,6 +532,7 @@ export function ReplayPage({
         runOnAir={runIsOnAir}
         playlist={output?.playlist ?? null}
         tab={output?.tab ?? 'clips'}
+        groupId={side?.groupId}
       />
     </section>
   )

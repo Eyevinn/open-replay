@@ -9,7 +9,7 @@ import { api, API_URL } from './api'
  */
 
 interface MarkDoc { id: string; groupId: string; t: string; utcMs?: number; name?: string }
-interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; cameraKey?: string; inT: string; outT: string; utcMs?: number; tags?: string[]; speed?: number; createdAt?: string; audio?: boolean; audioChannels?: number[]; thumbs?: Clip['thumbs'] }
+interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; cameraKey?: string; inT: string; outT: string; utcMs?: number; tags?: string[]; speed?: number; createdAt?: string; audio?: boolean; audioChannels?: number[]; thumbs?: Clip['thumbs']; imported?: boolean }
 interface PlaylistDoc { id: string; name: string; groupId: string; items: { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number; audio?: boolean; audioChannels?: number[] }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
 
 /** TAI runs ahead of UTC by this much (leap seconds). Only used to show a time for an item the API holds no wall clock for. */
@@ -41,6 +41,7 @@ const clipFromApi = (d: ClipDoc): Clip => {
     ...(d.audioChannels ? { audioChannels: d.audioChannels } : {}),
     ...(d.thumbs ? { thumbs: d.thumbs } : {}),
     ...(d.createdAt ? { createdAt: d.createdAt } : {}),
+    ...(d.imported ? { imported: true } : {}),
   }
 }
 
@@ -89,6 +90,22 @@ export interface ExportJob {
 }
 /** A storage connection as the API lists it (no secret key). */
 export interface StorageConnection { id: string; name: string; bucket: string; prefix: string }
+/** An import job as the API reports it (#238). `progress` is 0 to 1. A finished job has the `clipId` of the clip it made. */
+export interface ImportJob {
+  jobId: string
+  groupId: string
+  connectionId: string
+  connectionName?: string
+  key: string
+  fileName: string
+  state: 'waiting' | 'downloading' | 'importing' | 'finished' | 'failed'
+  progress: number
+  error?: string
+  streamId?: string
+  clipId?: string
+}
+export interface StorageObject { key: string; size: number; lastModified: string }
+export interface StorageObjects { prefix: string; objects: StorageObject[]; nextToken?: string }
 export interface TagDoc { name: string; count: number }
 export interface ClipTags { id: string; rev?: string; tags: string[] }
 const tagsPath = (groupId: string) => `/groups/${encodeURIComponent(groupId)}/tags`
@@ -146,6 +163,20 @@ export const libraryApi = {
   listExports: () => api<ExportJob[]>('/exports'),
   /** Cancel a waiting or running export, or drop a finished or failed one (its file is deleted). */
   cancelExport: (jobId: string) => del(`/exports/${encodeURIComponent(jobId)}`),
+  /** One page of the objects of a storage connection, for choosing a file to import. */
+  storageObjects: (id: string, o: { folder?: string; token?: string } = {}) => {
+    const q = new URLSearchParams()
+    if (o.folder) q.set('folder', o.folder)
+    if (o.token) q.set('token', o.token)
+    return api<StorageObjects>(`/storage-connections/${encodeURIComponent(id)}/objects${q.size ? `?${q}` : ''}`)
+  },
+  /** Start importing one object of a storage connection as a clip of the group (#238). One import runs at a time; the others wait. */
+  startImport: (groupId: string, connectionId: string, key: string) => api<ImportJob>(`/groups/${encodeURIComponent(groupId)}/imports`, { method: 'POST', json: { connectionId, key } }),
+  listImports: (groupId?: string) => api<ImportJob[]>(groupId ? `/imports?groupId=${encodeURIComponent(groupId)}` : '/imports'),
+  /** Cancels a waiting or running import: it ends failed ("The import was cancelled."). */
+  cancelImport: (jobId: string) => api<ImportJob>(`/imports/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }),
+  /** Drops a finished or failed import from the list. The clip stays. */
+  removeImport: (jobId: string) => del(`/imports/${encodeURIComponent(jobId)}`),
   exportJob: (jobId: string) => api<ExportJob>(`/exports/${encodeURIComponent(jobId)}`),
   /** Where the browser fetches the finished file (the API names it after the playlist). */
   exportFileUrl: (jobId: string) => `${API_URL}/api/v1/exports/${encodeURIComponent(jobId)}/file`,

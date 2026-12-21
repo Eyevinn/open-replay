@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../db/index.js';
 import { PlaylistExports, offlineClips } from '../lib/playlist-export.js';
 import type { RunnerItem } from '../lib/playlist-runner.js';
-import { StromClient } from '../lib/strom.js';
+import { StromClient, recorderHasCompactMp4 } from '../lib/strom.js';
 import { StromEvents, type StromEvent } from '../lib/strom-events.js';
 import { TamsHttpError, type TamsClient } from '../lib/tams.js';
 import { buildServer } from '../server.js';
@@ -739,6 +739,73 @@ describe('offline export with one media player (#182)', () => {
     });
   });
 
+  describe('a compact MP4 (#247)', () => {
+    const COMPACT = ['container', 'compact_mp4'];
+    const recorderOf = (flow: Record<string, any>) => (flow['blocks'] as { block_definition_id: string; properties: Record<string, any> }[]).find((b) => b.block_definition_id === 'builtin.recorder')!.properties;
+    const plain = (jobId: string) => ({ container: 'mp4', num_video_tracks: 1, num_audio_tracks: 1, output_dir: `open-replay-exports/${jobId}`, filename_prefix: 'export', max_size_time_secs: 0, max_size_mb: 0, max_duration_mins: 0 });
+    const start = async (extra: Partial<MockOptions>) => {
+      mockExtra = extra;
+      await setup(true);
+      return startExport(await oneCamera([{ clip: 'a' }]));
+    };
+
+    it.each([
+      ['lists it', COMPACT, { compact_mp4: true }],
+      ['does not list it', ['container'], {}],
+      ['has no recorder definition', undefined, {}],
+    ])('sets it on the offline path only when Strom %s', async (_name, recorderProperties, added) => {
+      const job = await start({ mediaPlayerProperties: CLIPS, ...(recorderProperties ? { recorderProperties } : {}) });
+      await endStream();
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished', path: 'offline' });
+      expect(recorderOf(mock.createdFlows[0]!)).toStrictEqual({ ...plain(job.jobId), ...added });
+    });
+
+    it.each([
+      ['no media player definition', {}],
+      ['a media player without clips', { mediaPlayerProperties: ['mode', 'source'] }],
+    ])('never sets it on the real-time path: %s', async (_name, extra) => {
+      const job = await start({ ...extra, recorderProperties: COMPACT });
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished', path: 'realtime' });
+      expect(recorderOf(mock.createdFlows[0]!)).toStrictEqual(plain(job.jobId));
+      expect(mock.requests).not.toContain('GET /api/blocks/builtin.recorder');
+    });
+
+    it('never sets it on the real-time path: no event stream', async () => {
+      mock = new MockStrom({ timeScale: 0.02, mediaPlayerProperties: CLIPS, recorderProperties: COMPACT });
+      mock.addGroup('f1', 'studio-g1');
+      const exports = new PlaylistExports(new StromClient({ url: await mock.listen(), key: undefined }));
+      const items: RunnerItem[] = [{ entryId: 'e', enabled: true, clipId: 'c', name: 'n', source: 'tams+https://gw.test/flows/cam-1', inT: sec(T0), outT: sec(T0 + 2), speed: 1, audio: true }];
+      const job = exports.start({ playlistId: 'p', name: 'Short', items, tams: { authMode: 'static', isOsc: false } });
+      await until(async () => ['finished', 'failed'].includes(exports.get(job.jobId)!.state));
+      expect(exports.get(job.jobId)).toMatchObject({ state: 'finished', path: 'realtime' });
+      expect(recorderOf(mock.createdFlows[0]!)).toStrictEqual(plain(job.jobId));
+    });
+
+    it.each([
+      ['at the start', { refuseClipSource: true }],
+      ['after the start', { sizeRefusal: true }],
+    ])('leaves it out of the real-time export that follows an offline refusal %s', async (_name, refusal) => {
+      mockExtra = { mediaPlayerProperties: CLIPS, recorderProperties: COMPACT, ...refusal };
+      await setup(true);
+      const { playlist } = await library();
+      const job = await startExport(playlist);
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished', path: 'realtime' });
+      expect(mock.createdFlows).toHaveLength(2);
+      expect(recorderOf(mock.createdFlows[0]!)).toMatchObject({ compact_mp4: true });
+      expect(recorderOf(mock.createdFlows[1]!)).toStrictEqual(plain(job.jobId));
+    });
+
+    it('fails the job, creating nothing, when the recorder definition cannot be read', async () => {
+      const job = await start({ mediaPlayerProperties: CLIPS, recorderStatus: 500 });
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'failed', error: expect.stringContaining('recorder definition answered 500') });
+      expect(mock.requests).not.toContain('POST /api/flows');
+    });
+  });
+
   describe('offlineClips', () => {
     const item = (over: Partial<RunnerItem>): RunnerItem => ({ entryId: 'e', enabled: true, clipId: 'c', name: 'n', source: 's', inT: '10', outT: '20', speed: 1, audio: true, ...over });
     it('leaves audio_tracks out when the entry has no channel list, and sends [] for a silent one', () => {
@@ -763,5 +830,38 @@ describe('offline export with one media player (#182)', () => {
       expect(mock.requests).toContain('DELETE /api/flows/flow-1');
       expect(listeners.size).toBe(0);
     });
+  });
+});
+
+describe('recorderHasCompactMp4 (#247)', () => {
+  const probe = async (extra: MockOptions) => {
+    mock = new MockStrom(extra);
+    return recorderHasCompactMp4(new StromClient({ url: await mock.listen(), key: undefined }), 1000);
+  };
+
+  it('is true when the definition lists compact_mp4', async () => {
+    await expect(probe({ recorderProperties: ['container', 'compact_mp4'] })).resolves.toBe(true);
+  });
+
+  it('is false on a list without it and on a 404', async () => {
+    await expect(probe({ recorderProperties: ['container'] })).resolves.toBe(false);
+    await mock.close();
+    await expect(probe({})).resolves.toBe(false);
+  });
+
+  it('throws on another status', async () => {
+    await expect(probe({ recorderStatus: 500 })).rejects.toThrow('recorder definition answered 500');
+  });
+
+  it('throws on a definition with no property list', async () => {
+    const strom = { request: async () => ({ ok: true, status: 200, body: { block: { id: 'builtin.recorder' } } }) } as unknown as StromClient;
+    await expect(recorderHasCompactMp4(strom, 1000)).rejects.toThrow('lists no properties');
+  });
+
+  it('throws when Strom cannot be reached', async () => {
+    mock = new MockStrom({});
+    const url = await mock.listen();
+    await mock.close();
+    await expect(recorderHasCompactMp4(new StromClient({ url, key: undefined }), 1000)).rejects.toThrow('reading the recorder definition failed');
   });
 });

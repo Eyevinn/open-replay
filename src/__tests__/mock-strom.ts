@@ -72,6 +72,10 @@ export interface MockOptions {
   recordedBytes?: Buffer;
   /** Answer `GET /api/blocks/builtin.media_player` with this status and an error body instead (a 500, to test a definition that cannot be read). */
   mediaPlayerStatus?: number;
+  /** The `exposed_properties` its `builtin.recorder` definition lists (#247). Absent: it answers 404, and exports write the file as before. */
+  recorderProperties?: string[];
+  /** Answer `GET /api/blocks/builtin.recorder` with this status and an error body instead. */
+  recorderStatus?: number;
   /** Answer the start of a flow with a 500 and Strom's `{ error, details }` body (a body of any other shape is sent as is). */
   failStart?: { error?: string; details?: string } | string;
   /** Act like a Strom from before a clip's own `source`: starting a flow whose `clips` property has an item with `source` is refused with a 400 and serde's "unknown field" text in `details`. */
@@ -97,6 +101,9 @@ export const switcherDefinition = (names: string[] = CURRENT_SWITCHER_PROPERTIES
 
 /** What Strom's `GET /api/blocks/builtin.media_player` answers; `clips` is there once Strom renders a clip list offline. */
 export const mediaPlayerDefinition = (names: string[]) => ({ block: { id: 'builtin.media_player', name: 'Media Player', exposed_properties: names.map((name) => ({ name, label: name })) } });
+
+/** What Strom's `GET /api/blocks/builtin.recorder` answers; `compact_mp4` is there once Strom can write a compact MP4. */
+export const recorderDefinition = (names: string[]) => ({ block: { id: 'builtin.recorder', name: 'Recorder', exposed_properties: names.map((name) => ({ name, label: name })) } });
 
 export class MockStrom {
   readonly commands: Record<string, unknown>[] = [];
@@ -154,6 +161,8 @@ export class MockStrom {
   private readonly mediaPlayerProperties: string[] | undefined;
   private readonly recordedBytes: Buffer | undefined;
   private readonly mediaPlayerStatus: number | undefined;
+  private readonly recorderProperties: string[] | undefined;
+  private readonly recorderStatus: number | undefined;
   /** The end of the recording, which every group reports as `range.live_edge`. */
   liveEdge = '1800000100000000000';
   private readonly groups = new Map<string, Group>();
@@ -236,6 +245,8 @@ export class MockStrom {
     this.mediaPlayerProperties = opts.mediaPlayerProperties;
     this.recordedBytes = opts.recordedBytes;
     this.mediaPlayerStatus = opts.mediaPlayerStatus;
+    this.recorderProperties = opts.recorderProperties;
+    this.recorderStatus = opts.recorderStatus;
     this.groupReadyAfterMs = opts.groupReadyAfterMs;
     this.refuseCue = opts.refuseCue;
   }
@@ -382,6 +393,10 @@ export class MockStrom {
     if (path === '/api/blocks/builtin.media_player') {
       if (this.mediaPlayerStatus !== undefined) return send(this.mediaPlayerStatus, { error: 'mock failure' });
       return this.mediaPlayerProperties ? send(200, mediaPlayerDefinition(this.mediaPlayerProperties)) : send(404, { error: 'Block not found' });
+    }
+    if (path === '/api/blocks/builtin.recorder') {
+      if (this.recorderStatus !== undefined) return send(this.recorderStatus, { error: 'mock failure' });
+      return this.recorderProperties ? send(200, recorderDefinition(this.recorderProperties)) : send(404, { error: 'Block not found' });
     }
     if (path === '/api/blocks/builtin.strip_switcher') return send(200, switcherDefinition(this.switcherProperties));
     if (path === '/api/flows' && req.method !== 'POST') {

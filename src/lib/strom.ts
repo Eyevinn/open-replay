@@ -147,3 +147,23 @@ export async function mediaPlayerHasClips(strom: StromClient, timeoutMs: number)
   if (!listed) throw new Error('Could not check what this Strom can do: its media player definition lists no properties. Nothing was started.');
   return listed.some((p) => (p as { name?: unknown } | null)?.name === 'clips');
 }
+
+/**
+ * Whether Strom's `builtin.recorder` can write a compact MP4 (its `compact_mp4` property, #247): no reserved `moov` space, for a recording
+ * that ends with an end of stream. Read as `mediaPlayerHasClips` reads the media player: a 404 or a definition without `compact_mp4` is
+ * false, and a definition that cannot be read (Strom unreachable, a timeout, any other status, no property list) throws a plain error.
+ */
+export async function recorderHasCompactMp4(strom: StromClient, timeoutMs: number): Promise<boolean> {
+  let res: StromReply;
+  try {
+    res = await strom.request('/api/blocks/builtin.recorder', { timeoutMs });
+  } catch (err) {
+    throw new Error(`Could not check what this Strom can do (reading the recorder definition failed: ${err instanceof Error ? err.message : String(err)}). Nothing was started.`);
+  }
+  if (res.status === 404) return false;
+  if (!res.ok) throw new Error(`Could not check what this Strom can do: reading the recorder definition answered ${res.status}. Nothing was started.`);
+  const block = (res.body['block'] ?? res.body) as { exposed_properties?: unknown };
+  const listed = Array.isArray(block.exposed_properties) ? block.exposed_properties : null;
+  if (!listed) throw new Error('Could not check what this Strom can do: its recorder definition lists no properties. Nothing was started.');
+  return listed.some((p) => (p as { name?: unknown } | null)?.name === 'compact_mp4');
+}

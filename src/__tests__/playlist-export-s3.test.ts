@@ -6,7 +6,7 @@ import type { TamsClient } from '../lib/tams.js';
 import { buildServer } from '../server.js';
 import { fakeDb, type FakeDb } from './fake-db.js';
 import { FakeS3 } from './fake-s3.js';
-import { MockStrom } from './mock-strom.js';
+import { MockStrom, type MockOptions } from './mock-strom.js';
 
 // Exporting to an S3 bucket (#232): the multipart upload to a fake S3 on 127.0.0.1, with MockStrom for Strom.
 const SECRET = 'S3cr3t-Key-0123456789';
@@ -34,10 +34,9 @@ const jobState = async (id: string) => (await app.inject(exp(`/exports/${id}`)))
 const settled = (id: string) => until(async () => ['finished', 'failed'].includes((await jobState(id)).state));
 const mediaKeys = () => [...mock.media.keys()];
 
-beforeEach(async () => {
-  s3 = new FakeS3({ AKIATEST: SECRET }, ['replays']);
-  await s3.start();
-  mock = new MockStrom({ timeScale: 0.02, recordedBytes: BYTES });
+/** A mock Strom and the API on it. */
+async function start(extra: MockOptions = {}) {
+  mock = new MockStrom({ timeScale: 0.02, recordedBytes: BYTES, ...extra });
   mock.addGroup('f1', 'studio-g1');
   mock.addGroup('f1', 'studio-g1-a');
   const strom = new StromClient({ url: await mock.listen(), key: undefined });
@@ -46,6 +45,12 @@ beforeEach(async () => {
     strom, stromEvents: new StromEvents(strom, 50), exportPartSize: PART,
     tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}` } as unknown as TamsClient,
   });
+}
+
+beforeEach(async () => {
+  s3 = new FakeS3({ AKIATEST: SECRET }, ['replays']);
+  await s3.start();
+  await start();
 });
 afterEach(async () => {
   await app.close();
@@ -222,5 +227,26 @@ describe('exporting to a bucket (#232)', () => {
     expect(mediaKeys()).toHaveLength(1);
     expect((await app.inject({ method: 'DELETE', url: exp(`/exports/${jobId}`) })).statusCode).toBe(204);
     expect(mediaKeys()).toEqual([]);
+  });
+});
+
+describe('a compact MP4 to a bucket (#247)', () => {
+  it.each([
+    ['lists', ['container', 'compact_mp4'], true],
+    ['does not list', ['container'], false],
+  ])('when the Recorder %s compact_mp4', async (_name, recorderProperties, set) => {
+    // The offline path needs a mock of its own: the block definitions are fixed when a mock is made.
+    await app.close();
+    await mock.close();
+    await start({ mediaPlayerProperties: ['mode', 'source', 'clips'], recorderProperties });
+    const id = await connection();
+    const { playlist } = await library();
+    const jobId = (await exportPlaylist(playlist, id)).json().jobId as string;
+    await until(() => mock.requests.includes('POST /api/flows/flow-1/start') && mock.eventSockets.size > 0);
+    mock.sendPipelineEos('flow-1');
+    await settled(jobId);
+    expect(await jobState(jobId)).toMatchObject({ state: 'finished', path: 'offline' });
+    const recorder = (mock.createdFlows[0]!['blocks'] as { block_definition_id: string; properties: Record<string, unknown> }[]).find((b) => b.block_definition_id === 'builtin.recorder')!.properties;
+    expect(recorder).toStrictEqual({ container: 'mp4', num_video_tracks: 1, num_audio_tracks: 1, output_dir: `open-replay-exports/${jobId}`, filename_prefix: 'export', max_size_time_secs: 0, max_size_mb: 0, max_duration_mins: 0, ...(set ? { compact_mp4: true } : {}) });
   });
 });

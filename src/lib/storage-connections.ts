@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DocumentScope } from 'nano';
 import { isNotFound, type Db } from '../db/index.js';
 import { CredentialCrypto, resolveCredentialKey } from './credential-crypto.js';
-import { deleteObject, describeS3Failure, putObject, type S3Target } from './s3.js';
+import { deleteObject, describeS3Failure, listObjects, putObject, type ObjectPage, type S3Target } from './s3.js';
 import { checkEndpoint } from './url-guard.js';
 
 /**
@@ -201,6 +201,24 @@ export class StorageConnections {
     }
     if (secretKey === null) return { error: WRONG_KEY };
     return { name: d.name, prefix: d.prefix, target: { endpoint: checked.endpoint, useSsl: checked.useSsl, region: d.region, accessKey: d.accessKey, secretKey, bucket: d.bucket } };
+  }
+
+  /**
+   * One page of the objects under the connection's prefix (and `folder`, a path inside it), for choosing a file to import (#238). Keys are
+   * whole object keys. A connection that is gone is 404, a store that refuses or does not answer is a 502 with a readable reason.
+   */
+  async listObjects(id: string, o: { folder?: string; token?: string; max?: number } = {}): Promise<(ObjectPage & { prefix: string }) | Failure> {
+    const dest = await this.resolve(id);
+    if ('error' in dest) return { error: dest.error, status: dest.error === 'The storage connection no longer exists.' ? 404 : 409 };
+    const folder = normalisePrefix(o.folder ?? '');
+    if (folder === null) return { error: 'The folder must not hold ".." or control characters.', status: 400 };
+    const prefix = `${dest.prefix}${folder}`;
+    try {
+      const page = await listObjects(dest.target, prefix, { ...(o.token ? { token: o.token } : {}), ...(o.max ? { max: o.max } : {}) });
+      return { ...page, prefix };
+    } catch (err) {
+      return { error: describeS3Failure(err, dest.target).replace('is not allowed to write to', 'is not allowed to read'), status: 502 };
+    }
   }
 
   /** Writes a small object under the prefix and deletes it, which shows that the endpoint answers and that the key may write. */

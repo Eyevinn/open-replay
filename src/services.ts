@@ -27,6 +27,8 @@ export interface Services {
   startTiming?: { timeoutMs: number; pollMs: number };
   /** The size of one part of an export's upload to a bucket, in bytes. Left out: 16 MiB. Tests make it small. */
   exportPartSize?: number;
+  /** Pauses and limits of the file import (#238), in ms; the defaults apply to any left out. Tests make them short. */
+  importTiming?: Partial<import('./lib/media-import.js').ImportTiming>;
 }
 
 export function buildServices(config: Pick<Config, 'tamsUrl' | 'oscAccessToken' | 'stromUrl' | 'stromAuthToken' | 'encoderPreference' | 'liveMarginMs'> & { tamsAllowLocal?: boolean }): Services {

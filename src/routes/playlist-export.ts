@@ -25,6 +25,8 @@ const jobSchema = z.object({
   /** Playing time of the enabled entries, each at its own speed, in ms. */
   totalMs: z.number().int().min(0),
   error: z.string().optional(),
+  /** Which way the export rendered: one offline player (faster than real time), or the real-time player. Absent while it waits. */
+  path: z.enum(['offline', 'realtime']).optional(),
 });
 
 const EXPIRED = EXPORT_EXPIRED;
@@ -56,7 +58,7 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
       throw err;
     }
   };
-  const view = (j: NonNullable<ReturnType<PlaylistExports['get']>>) => ({ jobId: j.jobId, playlistId: j.playlistId, name: j.name, clips: j.clips, state: j.state, progress: j.progress, totalMs: j.totalMs, ...(j.error ? { error: j.error } : {}) });
+  const view = (j: NonNullable<ReturnType<PlaylistExports['get']>>) => ({ jobId: j.jobId, playlistId: j.playlistId, name: j.name, clips: j.clips, state: j.state, progress: j.progress, totalMs: j.totalMs, ...(j.error ? { error: j.error } : {}), ...(j.path ? { path: j.path } : {}) });
 
   r.post('/playlists/:id/export', {
     schema: { tags: ['playlists'], params: z.object({ id: z.string().min(1) }), response: { 202: jobSchema, 404: error, 409: error, 422: error, 503: error } },

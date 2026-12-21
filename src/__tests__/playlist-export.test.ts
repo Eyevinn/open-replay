@@ -526,9 +526,9 @@ describe('offline export with one media player (#182)', () => {
       expect(props).toMatchObject({ mode: 'timeline', pacing: 'offline', audio: true, source: 'tams+https://gw.test/flows/cam-1' });
       expect(props).not.toHaveProperty('group');
       expect(JSON.parse(props['clips'])).toEqual([
-        { in: sec(T0), out: sec(T0 + 4), speed: 1, audio_tracks: [0, 2] },
-        { in: sec(T0 + 10), out: sec(T0 + 16), speed: 0.5, audio_tracks: [] },
-        { in: sec(T0), out: sec(T0 + 4), speed: 1 },
+        { source: 'tams+https://gw.test/flows/cam-1', in: sec(T0), out: sec(T0 + 4), speed: 1, audio_tracks: [0, 2] },
+        { source: 'tams+https://gw.test/flows/cam-1', in: sec(T0 + 10), out: sec(T0 + 16), speed: 0.5, audio_tracks: [] },
+        { source: 'tams+https://gw.test/flows/cam-1', in: sec(T0), out: sec(T0 + 4), speed: 1 },
       ]);
       // The encoders and the recorder are as in the real-time flow, and nothing was cued.
       expect((flow['blocks'] as { block_definition_id: string }[]).map((b) => b.block_definition_id).sort()).toEqual(['builtin.audioenc', 'builtin.media_player', 'builtin.recorder', 'builtin.videoenc']);
@@ -538,24 +538,33 @@ describe('offline export with one media player (#182)', () => {
       expect(file.body).toBe('MP4-BYTES');
     });
 
-    it('takes the real-time export when the entries come from two cameras', async () => {
-      const { playlist } = await library();
-      const job = await startExport(playlist);
-      await finished(job.jobId);
-      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished' });
-      const props = playerOf(mock.createdFlows[0]!);
-      expect(props).toMatchObject({ group: expect.stringMatching(/^export-/) });
-      expect(props).not.toHaveProperty('clips');
-      expect(mock.commands.some((c) => c['cmd'] === 'cue')).toBe(true);
-    });
-
-    it('ignores another camera on a disabled entry', async () => {
+    it('renders entries of several cameras with one offline player, a source on each item', async () => {
       const { a, b } = await library();
-      const pl = (await post('/playlists', { groupId: 'g1', name: 'Mixed', autoPlay: true, items: [{ clipId: a }, { clipId: b, enabled: false }] })).json().id;
+      const pl = (await post('/playlists', { groupId: 'g1', name: 'Mixed', autoPlay: true, items: [{ clipId: a, audioChannels: [1] }, { clipId: b, speed: 0.5 }, { clipId: a, enabled: false }, { clipId: a }] })).json().id;
       const job = await startExport(pl);
       await endStream();
       await finished(job.jobId);
-      expect(playerOf(mock.createdFlows[0]!)).toMatchObject({ pacing: 'offline' });
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished', path: 'offline' });
+      expect(mock.createdFlows).toHaveLength(1);
+      const props = playerOf(mock.createdFlows[0]!);
+      expect(props).toMatchObject({ pacing: 'offline', source: 'tams+https://gw.test/flows/cam-1' });
+      expect(props).not.toHaveProperty('group');
+      expect(props).not.toHaveProperty('layout_changes');
+      expect(JSON.parse(props['clips'])).toEqual([
+        { source: 'tams+https://gw.test/flows/cam-1', in: sec(T0), out: sec(T0 + 4), speed: 1, audio_tracks: [1] },
+        { source: 'tams+https://gw.test/flows/cam-2', in: sec(T0 + 10), out: sec(T0 + 16), speed: 0.5 },
+        { source: 'tams+https://gw.test/flows/cam-1', in: sec(T0), out: sec(T0 + 4), speed: 1 },
+      ]);
+      expect(mock.commands).toEqual([]);
+    });
+
+    it('uses the first enabled entry\'s camera as the player source', async () => {
+      const { a, b } = await library();
+      const pl = (await post('/playlists', { groupId: 'g1', name: 'Mixed', autoPlay: true, items: [{ clipId: a, enabled: false }, { clipId: b }, { clipId: a }] })).json().id;
+      const job = await startExport(pl);
+      await endStream();
+      await finished(job.jobId);
+      expect(playerOf(mock.createdFlows[0]!)).toMatchObject({ source: 'tams+https://gw.test/flows/cam-2' });
     });
 
     it('fails the job on a pipeline error, tearing the flow down', async () => {
@@ -591,6 +600,69 @@ describe('offline export with one media player (#182)', () => {
       return startExport(pl);
     };
 
+    it('records the real-time path when the media player has no clips property', async () => {
+      const job = await run({ mediaPlayerProperties: ['mode', 'source'] });
+      await finished(job.jobId);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished', path: 'realtime' });
+    });
+
+    describe('falling back to the real-time export', () => {
+      const mixed = async (extra: Partial<MockOptions>) => {
+        mockExtra = { mediaPlayerProperties: CLIPS, ...extra };
+        await setup(true);
+        const { playlist } = await library();
+        return startExport(playlist);
+      };
+      const realTimeRan = async (jobId: string) => {
+        await finished(jobId);
+        expect(await jobState(jobId)).toMatchObject({ state: 'finished', path: 'realtime' });
+        expect(mock.createdFlows).toHaveLength(2);
+        expect(playerOf(mock.createdFlows[0]!)).toMatchObject({ pacing: 'offline' });
+        expect(playerOf(mock.createdFlows[1]!)).toMatchObject({ group: expect.stringMatching(/^export-/), layout_changes: true });
+        expect(playerOf(mock.createdFlows[1]!)).not.toHaveProperty('clips');
+        // The failed offline flow is gone, and the real-time run cued the clips.
+        expect(mock.requests).toContain('DELETE /api/flows/flow-1');
+        expect(mock.commands.some((c) => c['cmd'] === 'cue')).toBe(true);
+      };
+
+      it('on an old Strom that refuses the clip source at the start', async () => {
+        const job = await mixed({ refuseClipSource: true });
+        await realTimeRan(job.jobId);
+        expect(mock.requests.filter((r) => r === 'POST /api/flows/flow-1/start')).toHaveLength(1);
+      });
+
+      it('on the picture-size refusal after the start', async () => {
+        const job = await mixed({ sizeRefusal: true });
+        await realTimeRan(job.jobId);
+      });
+
+      it('and fails the job when the real-time run is refused as well', async () => {
+        const job = await mixed({ refuseClipSource: true, failStart: { error: 'no encoder' } });
+        await finished(job.jobId);
+        expect(await jobState(job.jobId)).toMatchObject({ state: 'failed', error: expect.stringContaining('would not start the export') });
+        expect(mock.createdFlows).toHaveLength(1);
+      });
+
+      it('but not on a pipeline error that is something else', async () => {
+        mockExtra = { mediaPlayerProperties: CLIPS };
+        await setup(true);
+        const { playlist } = await library();
+        const job = await startExport(playlist);
+        await until(async () => mock.requests.includes('POST /api/flows/flow-1/start') && mock.eventSockets.size > 0);
+        mock.sendEvent({ type: 'PipelineError', data: { flow_id: 'flow-1', error: 'no decoder' } });
+        await finished(job.jobId);
+        expect(await jobState(job.jobId)).toMatchObject({ state: 'failed', error: expect.stringContaining('no decoder') });
+        expect(mock.createdFlows).toHaveLength(1);
+      });
+
+      it('but not on any other refusal of the start', async () => {
+        const job = await mixed({ failStart: { error: 'no encoder', details: 'encoder missing' } });
+        await finished(job.jobId);
+        expect(await jobState(job.jobId)).toMatchObject({ state: 'failed', error: 'Strom would not start the export (500).' });
+        expect(mock.createdFlows).toHaveLength(1);
+      });
+    });
+
     it('takes the real-time export when the media player has no clips property', async () => {
       const job = await run({ mediaPlayerProperties: ['mode', 'source'] });
       await finished(job.jobId);
@@ -617,7 +689,7 @@ describe('offline export with one media player (#182)', () => {
     const item = (over: Partial<RunnerItem>): RunnerItem => ({ entryId: 'e', enabled: true, clipId: 'c', name: 'n', source: 's', inT: '10', outT: '20', speed: 1, audio: true, ...over });
     it('leaves audio_tracks out when the entry has no channel list, and sends [] for a silent one', () => {
       expect(JSON.parse(offlineClips([item({}), item({ audio: false, audioChannels: [] }), item({ audioChannels: [1, 3] }), item({ enabled: false })]))).toEqual([
-        { in: '10', out: '20', speed: 1 }, { in: '10', out: '20', speed: 1, audio_tracks: [] }, { in: '10', out: '20', speed: 1, audio_tracks: [1, 3] },
+        { source: 's', in: '10', out: '20', speed: 1 }, { source: 's', in: '10', out: '20', speed: 1, audio_tracks: [] }, { source: 's', in: '10', out: '20', speed: 1, audio_tracks: [1, 3] },
       ]);
     });
   });

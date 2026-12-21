@@ -276,7 +276,7 @@ describe('an import that works', () => {
     await finishRun('imp-1');
     await settled(a);
     await until(async () => (await jobOf(b.jobId)).state === 'importing');
-    expect(mock.createdFlows).toHaveLength(2);
+    await until(() => mock.createdFlows.length === 2);
     await until(() => mock.requests.filter((r) => /\/start$/.test(r)).length === 2);
     tams.write('imp-2', mock.createdFlows[1]!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output').properties.tags);
     mock.sendPipelineEos('flow-2');

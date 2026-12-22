@@ -56,6 +56,8 @@ export interface PlaylistCtl {
   removeEntry: (index: number) => void
   /** Undo of `removeEntry`: the same entry (its `entryId`, speed and skip state) goes back at `index`, and Next is where it was (`next`, as it was before the removal). */
   restoreEntry: (index: number, item: PlaylistItem, next: number | null) => void
+  /** A copy of the entry at `index` goes right below it, or at the end with `atEnd` (#300). The caller moves Next. */
+  duplicateEntry: (index: number, atEnd: boolean) => void
   /** Empties the open playlist. */
   clear: () => void
   /** For `CardRows` and the + box: the open playlist's Next pointer rules. */
@@ -261,6 +263,15 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     [setNext],
   )
 
+  const duplicateEntry = useCallback((index: number, atEnd: boolean) => {
+    const o = live.current.open
+    if (!o || !o.items[index]) return
+    const clips = ids(o)
+    clips.splice(atEnd ? clips.length : index + 1, 0, o.items[index]!.clipId)
+    seen.current = { id: o.id, clips }
+    void actions.duplicateItem(o.id, index, atEnd)
+  }, [])
+
   const clear = useCallback(() => {
     const o = live.current.open
     if (!o) return
@@ -301,5 +312,5 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     [isPlaying, hooks],
   )
 
-  return { playlists, open, next, isPlaying, playing: playingPl, runNow, now, paused, runState, seen: playedIds, finished, elapsedMs, failed, play, stop, pause, resume, switchTo, setNext, step, moveAbove, removeEntry, restoreEntry, clear, hooks, menus }
+  return { playlists, open, next, isPlaying, playing: playingPl, runNow, now, paused, runState, seen: playedIds, finished, elapsedMs, failed, play, stop, pause, resume, switchTo, setNext, step, moveAbove, removeEntry, restoreEntry, duplicateEntry, clear, hooks, menus }
 }

@@ -13,7 +13,7 @@ import { usePlaylistCtl } from './usePlaylistCtl'
 import { isCued, mmss } from './quickLogic'
 import { END_OPTIONS } from './outputLogic'
 import { resendPlay, useOutputSettings } from './useOutputSettings'
-import { barTimes, clipMs, filterClips, liveFilter, loadTab, orderTags, savedSpeed, saveTab, sortClips, type ClipRun, type SideTab } from './clipsTabLogic'
+import { barTimes, clipMs, filterClips, liveFilter, loadCompact, loadTab, orderTags, savedSpeed, saveCompact, saveTab, sortClips, type ClipRun, type SideTab } from './clipsTabLogic'
 import type { CardCtl } from './useCardClip'
 import type { ViewMode } from './viewerPrefs'
 import type { ReplayView } from '../lib/replayV3/types'
@@ -188,6 +188,13 @@ function ClipList({ run = null, noBar = false, stopRun, client, clipping, prv, p
     if (loaded && filter !== null && active === null) setFilter(null)
   }, [loaded, filter, active, setFilter])
 
+  // One line per clip, or the expanded row with its Playlist and Tags lines (#256).
+  const [compact, setCompact] = useState(loadCompact)
+  const toggleCompact = () => {
+    setCompact(!compact)
+    saveCompact(!compact)
+  }
+
   const [editing, setEditing] = useState<string | null>(null)
   // While a name field is open the list is not redrawn: it keeps the rows it had when the field opened.
   const frozen = useRef<Clip[] | null>(null)
@@ -269,6 +276,10 @@ function ClipList({ run = null, noBar = false, stopRun, client, clipping, prv, p
     <>
       <div className="tagbar">
         <TagRow tags={ordered} total={clipping.clips.length} active={active} setFilter={setFilter} store={tags} />
+        <button type="button" id="compactClips" className={`pt${compact ? ' on' : ''}`} aria-pressed={compact} title={compact ? 'Expand: show Playlist and Tags on every clip' : 'Compact: one line per clip, without Playlist and Tags'} onClick={toggleCompact}>
+          <RpIcon name={compact ? 'cards' : 'lines'} />
+          <span>{compact ? 'Expand' : 'Compact'}</span>
+        </button>
         <label className="clipend">
           <span>At clip end</span>
           <select className="plain" aria-label="At clip end" value={out.endAction} onChange={(e) => onEnd(e.target.value as EndAction)}>
@@ -287,8 +298,9 @@ function ClipList({ run = null, noBar = false, stopRun, client, clipping, prv, p
         const playing = !!run?.playing && run.clipId === c.id
         const on = screenOf(c.id)
         const channels = channelsOf(c.streamId)
+        const tracks = channels.length > 1 && <ChannelSelector channels={channels} what={c} onToggle={(ch, all) => actions.toggleClipChannel(c.id, ch, all)} />
         return (
-          <div key={c.id} className={`crow${c.id === selected ? ' sel' : ''}${playing ? ' playing' : ''}${on ? ` on-${on}` : ''}`} data-clip={c.id} title={playing ? `Playing on ${run.screen.toUpperCase()}` : undefined} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
+          <div key={c.id} className={`crow${compact ? ' compact' : ''}${c.id === selected ? ' sel' : ''}${playing ? ' playing' : ''}${on ? ` on-${on}` : ''}`} data-clip={c.id} title={playing ? `Playing on ${run.screen.toUpperCase()}` : undefined} onClick={() => select(c)} onDoubleClick={() => void prv?.load(c)}>
             <Thumb clip={c} streamId={c.streamId} />
             {playing && !noBar && <i className="prog" style={{ width: `${Math.min(1, Math.max(0, run.playedMs / Math.max(1, run.totalMs))) * 100}%` }} />}
             <div className="mid">
@@ -302,6 +314,11 @@ function ClipList({ run = null, noBar = false, stopRun, client, clipping, prv, p
                   )}
                 </span>
                 <SpeedMenu speed={c.speed ?? 1} label={`Speed of ${c.name}`} onPick={(s) => void actions.setClipSpeed(c.id, s).catch((e: unknown) => toast(`Could not save the speed: ${why(e)}`))} />
+                {compact && tracks && (
+                  <span className="ctracks" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+                    {tracks}
+                  </span>
+                )}
                 <span className="sp" />
                 <span className="mono">{mmss(clipMs(c))}</span>
                 <span className="btns" onDoubleClick={(e) => e.stopPropagation()}>
@@ -321,15 +338,17 @@ function ClipList({ run = null, noBar = false, stopRun, client, clipping, prv, p
                 </span>
               </div>
               {/* The rows below take their own clicks: a chip never selects the row, and a double-click on one never loads the clip in PRV. */}
-              <div className="lines" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-                {channels.length > 1 && (
-                  <div className="pv" data-line="tracks">
-                    <span className="pvl">Tracks</span>
-                    <ChannelSelector channels={channels} what={c} onToggle={(ch, all) => actions.toggleClipChannel(c.id, ch, all)} />
-                  </div>
-                )}
-                <CardRows clip={c} groupId={groupId} tagStore={tags} fixed={known} onSaved={noop} hooks={hooks} playlistFirst />
-              </div>
+              {!compact && (
+                <div className="lines" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+                  {tracks && (
+                    <div className="pv" data-line="tracks">
+                      <span className="pvl">Tracks</span>
+                      {tracks}
+                    </div>
+                  )}
+                  <CardRows clip={c} groupId={groupId} tagStore={tags} fixed={known} onSaved={noop} hooks={hooks} playlistFirst />
+                </div>
+              )}
             </div>
           </div>
         )

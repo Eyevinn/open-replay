@@ -4,6 +4,7 @@ import type { DocumentScope } from 'nano';
 import { z } from 'zod';
 import { fail, type Outcome } from '../lib/outcome.js';
 import { setClipCue } from '../lib/clip-cue.js';
+import { clipsOnPlayersOf, playerKey } from '../lib/clips-on-players.js';
 import { isNotFound, type Db } from '../db/index.js';
 import { clipEndAction } from '../db/replay-set-types.js';
 import { readClipEndAction } from '../lib/clip-end-action.js';
@@ -201,7 +202,16 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     if (refusal) return reply.code(409).send({ error: refusal });
 
     await release(groupId, player);
-    const runner = new PlaylistRunner(new StromReplayLink(strom, found.flowId, found.group), items, {
+    // The clip on the player is the one of the entry playing; told once per entry, so that a command of the operator's since then stands.
+    const onPlayer = playerKey(found.flowId, found.group);
+    let told: string | null = null;
+    const tell = () => {
+      const cue = isActive(runner.status().state) ? runner.playingCue() : null;
+      if (!cue || cue.key === told) return;
+      told = cue.key;
+      clipsOnPlayersOf(opts.services).put(onPlayer, cue.clipId, cue.inT);
+    };
+    const runner: PlaylistRunner = new PlaylistRunner(new StromReplayLink(strom, found.flowId, found.group), items, {
       endAction: (playlist['endAction'] as EndAction | undefined) ?? 'freeze',
       autoPlay: playlist['autoPlay'] === true,
       startIndex: first,
@@ -209,12 +219,14 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       secondsAfter: req.body.secondsAfter,
       debug: (m) => req.log.debug(m),
       warn: (m) => req.log.warn(m),
+      onChange: () => tell(),
     });
     try {
       await runner.start();
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
+    tell();
     // Straight to this screen's bus of the switcher, as a cut.
     // The cameras stay live: the clips play on the clip player while the strip shows the game.
     if (req.body.program) await cutQueued(groupId, found.roles.side, (flow, roles) => cutToInput(strom, flow, roles, found.input, { follow: false })).catch((err: unknown) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'playlist: could not cut the clip player to its screen'));
@@ -237,8 +249,15 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
   r.delete('/groups/:groupId/playback/playlist', {
     schema: { tags: ['playback'], params, querystring: playerQuery, response: { 200: statusSchema } },
   }, async (req) => {
-    const entry = runs.get(keyOf((await rolesOf(req.params.groupId)).groupId, req.query.player));
+    const { groupId } = await rolesOf(req.params.groupId);
+    const entry = runs.get(keyOf(groupId, req.query.player));
+    const stops = entry !== undefined && isBusy(groupId, req.query.player);
     await entry?.runner.stop();
+    // Stopping a run drops the player's cue. Where the player cannot be found, its readings say so.
+    if (stops && strom) {
+      const found = await clipPlayerOf(strom, await rolesOf(req.params.groupId), req.query.player, false);
+      if (!('error' in found)) clipsOnPlayersOf(opts.services).put(playerKey(found.flowId, found.group), null);
+    }
     return statusOf(entry);
   });
 
@@ -344,6 +363,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         }).catch(() => false));
         try {
           await link.switchSource(sourceOf(tams, streamId));
+          clipsOnPlayersOf(opts.services).put(playerKey(found.flowId, found.group), body.clipId, before.cueIn ?? String(clip['inT']));
           if (bridge) await link.settle();
         } finally {
           if (bridge) await cutQueued(groupId, found.roles.side, (flow, roles) => setProgramInput(strom, flow, roles, found.input)).catch((err: unknown) => log.warn({ err: err instanceof Error ? err.message : String(err) }, 'clip: could not put the clip player back on its screen after the angle change'));
@@ -352,6 +372,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       } else {
         const cued = { source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), body.secondsAfter), speed, end_action: body.endAction ?? (await readClipEndAction(opts.db, roles.base)), client_ref: `clip-${body.clipId}` };
         await link.cue(cued);
+        clipsOnPlayersOf(opts.services).put(playerKey(found.flowId, found.group), body.clipId, cued.in);
         // The player shows its old picture until it has the clip's first frame: cut to it and play only then, so the clip starts on that frame.
         clipReady = await link.awaitCue(cued);
         // The clip's own channels (ADR-0022), filtered to what the camera has as an entry's are; a clip with no list sends its on/off alone (ADR-0018).
@@ -418,6 +439,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     if ('error' in found) return reply.code(found.status).send({ error: found.error });
     try {
       await new StromReplayLink(strom, found.flowId, found.group).stop();
+      clipsOnPlayersOf(opts.services).put(playerKey(found.flowId, found.group), null);
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }

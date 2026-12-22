@@ -226,6 +226,13 @@ export class PlaylistRunner {
     };
   }
 
+  /** The cue of the entry playing now: its clip and In, and which entry of which pass it is. Null before the first starts. */
+  playingCue(): { key: string; clipId: string; inT: string } | null {
+    const p = this.playing;
+    const clipId = this.playingEntry()?.clipId;
+    return p && clipId !== undefined ? { key: `${p.pass}-${p.entryId}`, clipId, inT: p.item.in } : null;
+  }
+
   /** The entry playing now and its clip, or null before the first starts. */
   playingEntry(): { entryId: string; clipId: string } | null {
     const p = this.playing;

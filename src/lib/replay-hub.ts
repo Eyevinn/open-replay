@@ -2,9 +2,10 @@ import WebSocket from 'ws';
 import type { Db } from '../db/index.js';
 import type { ClipEndAction } from '../db/replay-set-types.js';
 import { readClipEndAction } from './clip-end-action.js';
-import { camerasOf, cameraCount, flowOf, hasSwitcher, listFlows, type StromFlow } from '../routes/playback.js';
+import { camerasOf, cameraCount, cameraInputOf, clipGroupIn, flowIdInSource, flowOf, hasSwitcher, listFlows, type StromFlow } from '../routes/playback.js';
+import { clipsOnPlayersOf, playerKey } from './clips-on-players.js';
 import type { Services } from '../services.js';
-import { baseGroupOf, SIDES, type Screen, type Side } from './replay-flow.js';
+import { baseGroupOf, prvGroupOf, SIDES, type Screen, type Side } from './replay-flow.js';
 import { applyEvent, BEHIND_EVERY_MS, diff, emptyRaw, modeOf, NO_MODE, throttleMode, view, type InPoint, type LibraryList, type PlaylistView, type Raw, type ReplayView, type ServerMessage } from './replay-state.js';
 import { readOnAir } from './roles.js';
 import { runnersOf } from './runner-registry.js';
@@ -49,6 +50,18 @@ function playlistOf(services: object, base: string): PlaylistView | null {
   }
   return null;
 }
+
+/** The players of one group: its cameras' replay group, and its clip player's. */
+type Player = 'cameras' | 'clip';
+type PlayerId = `${Side}:${Player}`;
+
+/** The In of the cue in a `state` message of Strom's replay socket, or null. */
+const cueInOf = (message: Record<string, unknown>): string | null => {
+  const t = (message['motion'] as { cue?: { in?: { t?: unknown } } } | null | undefined)?.cue?.in?.t;
+  return typeof t === 'string' ? t : null;
+};
+/** The TAMS flow the player's angle shows, or null. */
+const streamOf = (message: Record<string, unknown>): string | null => flowIdInSource((message['angles'] as { source?: unknown }[] | undefined)?.[0]?.source);
 
 /** One socket to Strom's replay API for a group (`/api/replay/<flow>/<group>/ws`), opened again with a backoff when it is lost, until closed. */
 class ModeSocket {
@@ -122,15 +135,20 @@ class Feed {
   /** Events applied so far; a read of Strom that overlapped one is read again (it may be older than the event). */
   private applied = 0;
   private chain: Promise<void> = Promise.resolve();
-  private readonly sockets = new Map<Side, { key: string; socket: ModeSocket }>();
-  private readonly modeAt: Record<Side, number> = { a: 0, b: 0 };
+  private readonly sockets = new Map<PlayerId, { key: string; socket: ModeSocket }>();
+  private readonly modeAt = new Map<PlayerId, number>();
+  /** The last state each clip player's socket gave, to tell when it reaches live. */
+  private readonly clipSeen = new Map<Side, Raw['modes'][Side]['state']>();
+  /** The flow the sockets are for, to say which camera a clip player shows. */
+  private flow: StromFlow | undefined;
+  private offClips: (() => void) | null = null;
   private commitTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private playlistTimer: ReturnType<typeof setInterval> | null = null;
   private off: (() => void) | null = null;
 
   constructor(private readonly hub: ReplayHub, readonly base: string) {
-    this.current = view(this.raw, hub.activeScreenOf(base), null, setSpeedsOf(hub.services).get(base), hub.inPointOf(base), hub.clipEndActionOf(base));
+    this.current = this.viewNow(null);
     this.ready = this.start();
   }
 
@@ -143,6 +161,7 @@ class Feed {
     if (events) {
       this.off = events.subscribe((event) => this.onEvent(event), (up) => this.onStatus(up));
     }
+    this.offClips = clipsOnPlayersOf(this.hub.services).onChange(() => this.commit());
     await this.refresh(true);
     if (this.closed) return;
     this.playlistTimer = setInterval(() => this.commit(), this.hub.timing.playlistMs);
@@ -152,6 +171,7 @@ class Feed {
   close(): void {
     this.closed = true;
     this.off?.();
+    this.offClips?.();
     for (const t of [this.commitTimer, this.refreshTimer]) if (t) clearTimeout(t);
     if (this.playlistTimer) clearInterval(this.playlistTimer);
     this.dropSockets();
@@ -171,8 +191,9 @@ class Feed {
 
   /** Send what changed since the last message as a `change`, or the whole state as a `snapshot`. Nothing when nothing changed. */
   commit(snapshot = false): void {
-    if (this.closed) return;
-    const next = view(this.raw, this.hub.activeScreenOf(this.base), playlistOf(this.hub.services, this.base), setSpeedsOf(this.hub.services).get(this.base), this.hub.inPointOf(this.base), this.hub.clipEndActionOf(this.base));
+    // Nothing goes out before the first snapshot: what is learned while the first read is on is part of it.
+    if (this.closed || (!snapshot && this.seq === 0)) return;
+    const next = this.viewNow(playlistOf(this.hub.services, this.base));
     if (snapshot) {
       this.current = next;
       this.broadcast({ type: 'snapshot', seq: ++this.seq, state: next });
@@ -182,6 +203,12 @@ class Feed {
     if (changes.length === 0) return;
     this.current = next;
     this.broadcast({ type: 'change', seq: ++this.seq, changes });
+  }
+
+  private viewNow(playlist: PlaylistView | null): ReplayView {
+    const clips = clipsOnPlayersOf(this.hub.services);
+    const id = (side: Side) => (this.raw.clipKeys[side] ? clips.get(this.raw.clipKeys[side]) : null);
+    return view(this.raw, this.hub.activeScreenOf(this.base), playlist, setSpeedsOf(this.hub.services).get(this.base), this.hub.inPointOf(this.base), this.hub.clipEndActionOf(this.base), { a: id('a'), b: id('b') });
   }
 
   private commitSoon(): void {
@@ -215,7 +242,7 @@ class Feed {
     } else {
       this.wasDown = true;
       this.dropSockets();
-      this.raw = { ...this.raw, running: false, modes: { a: NO_MODE, b: NO_MODE } };
+      this.raw = { ...this.raw, running: false, modes: { a: NO_MODE, b: NO_MODE }, clipModes: { a: NO_MODE, b: NO_MODE }, clipCameras: { a: null, b: null } };
       this.commit(true);
     }
   }
@@ -236,7 +263,7 @@ class Feed {
     const { strom } = this.hub.services;
     if (this.closed) return;
     await this.hub.loadClipEndAction(this.base);
-    if (!strom) return this.commit(snapshot);
+    if (!strom) return this.commit(snapshot || this.seq === 0);
     try {
       let flow: StromFlow | undefined;
       let next: Raw;
@@ -251,6 +278,12 @@ class Feed {
           const cameras = cameraCount(flow);
           const program = sw?.program ?? null;
           const stored = await readOnAir(this.hub.db, this.base);
+          const same = this.raw.flowId === flow.id;
+          const found = flow;
+          const clipKey = (side: Side) => {
+            const group = clipGroupIn(found, side);
+            return typeof group === 'string' ? playerKey(found.id, group) : null;
+          };
           next = {
             running: true,
             flowId: flow.id,
@@ -259,7 +292,10 @@ class Feed {
             preview: sw?.preview ?? null,
             stripSet: sw?.stripSet ?? null,
             onAir: onAirOfProgram(program, cameras, stored),
-            modes: this.raw.flowId === flow.id ? this.raw.modes : { a: NO_MODE, b: NO_MODE },
+            modes: same ? this.raw.modes : { a: NO_MODE, b: NO_MODE },
+            clipModes: same ? this.raw.clipModes : { a: NO_MODE, b: NO_MODE },
+            clipCameras: same ? this.raw.clipCameras : { a: null, b: null },
+            clipKeys: { a: clipKey('a'), b: clipKey('b') },
           };
         }
         if (this.applied === mark || attempt >= 2) break;
@@ -285,30 +321,35 @@ class Feed {
     this.commit(snapshot || this.seq === 0);
   }
 
-  // ---- the mode, from each group's replay socket ----
+  // ---- the mode, from the replay sockets of each group's players ----
 
   /** Open the replay sockets the flow needs and close the others. Answers when each new one has had its first state. */
   private syncSockets(flow: StromFlow | undefined): Promise<void>[] {
     const opened: Promise<void>[] = [];
+    this.flow = flow;
     for (const side of SIDES) {
-      const group = flow ? camerasOf(flow, side)[0]?.properties?.['group'] : undefined;
-      const key = flow && typeof group === 'string' ? `${flow.id}/${group}` : '';
-      const have = this.sockets.get(side);
-      if (have && have.key === key) continue;
-      have?.socket.close();
-      this.sockets.delete(side);
-      if (!key || !flow || typeof group !== 'string') continue;
-      const strom = this.hub.services.strom!;
-      const url = `${strom.url.replace(/^http/, 'ws')}/api/replay/${encodeURIComponent(flow.id)}/${encodeURIComponent(group)}/ws?state_ms=${this.hub.timing.stateMs}`;
-      const socket = new ModeSocket(url, strom.authHeaders, this.hub.timing.socketRetryMs, {
-        state: (message) => this.onState(side, message),
-        lost: () => this.setMode(side, NO_MODE, true),
-        ended: () => this.refreshSoon(),
-      });
-      this.sockets.set(side, { key, socket });
-      opened.push(socket.first);
-      // A group of the flow before this one has no mode that carries over.
-      this.modeAt[side] = 0;
+      for (const player of ['cameras', 'clip'] as const) {
+        const id: PlayerId = `${side}:${player}`;
+        const group = !flow ? undefined : player === 'cameras' ? camerasOf(flow, side)[0]?.properties?.['group'] : clipGroupIn(flow, side);
+        const key = flow && typeof group === 'string' ? playerKey(flow.id, group) : '';
+        const have = this.sockets.get(id);
+        if (have && have.key === key) continue;
+        have?.socket.close();
+        this.sockets.delete(id);
+        if (!key || !flow || typeof group !== 'string') continue;
+        const strom = this.hub.services.strom!;
+        const url = `${strom.url.replace(/^http/, 'ws')}/api/replay/${encodeURIComponent(flow.id)}/${encodeURIComponent(group)}/ws?state_ms=${this.hub.timing.stateMs}`;
+        const socket = new ModeSocket(url, strom.authHeaders, this.hub.timing.socketRetryMs, {
+          state: (message) => (player === 'cameras' ? this.onState(side, message) : this.onClipState(side, key, message)),
+          lost: () => this.lost(side, player),
+          ended: () => this.refreshSoon(),
+        });
+        this.sockets.set(id, { key, socket });
+        opened.push(socket.first);
+        // A group of the flow before this one has no mode that carries over.
+        this.modeAt.delete(id);
+        if (player === 'clip') this.clipSeen.delete(side);
+      }
     }
     return opened;
   }
@@ -316,18 +357,46 @@ class Feed {
   private dropSockets(): void {
     for (const { socket } of this.sockets.values()) socket.close();
     this.sockets.clear();
+    this.clipSeen.clear();
+  }
+
+  private lost(side: Side, player: Player): void {
+    this.modeAt.delete(`${side}:${player}`);
+    if (player === 'cameras') return this.setMode(side, NO_MODE);
+    this.clipSeen.delete(side);
+    this.raw = { ...this.raw, clipModes: { ...this.raw.clipModes, [side]: NO_MODE }, clipCameras: { ...this.raw.clipCameras, [side]: null } };
+    this.commit();
+  }
+
+  /** The reading to push for a player, or null when nothing changes. */
+  private throttled(id: PlayerId, held: Raw['modes'][Side], message: Record<string, unknown>): Raw['modes'][Side] | null {
+    const { mode, at } = throttleMode(held, modeOf(message), this.modeAt.get(id) ?? 0, Date.now(), this.hub.timing.behindMs);
+    if (mode === held) return null;
+    this.modeAt.set(id, at);
+    return mode;
   }
 
   private onState(side: Side, message: Record<string, unknown>): void {
     if (this.closed) return;
-    const { mode, at } = throttleMode(this.raw.modes[side], modeOf(message), this.modeAt[side], Date.now(), this.hub.timing.behindMs);
-    if (mode === this.raw.modes[side]) return;
-    this.modeAt[side] = at;
-    this.setMode(side, mode, false);
+    const mode = this.throttled(`${side}:cameras`, this.raw.modes[side], message);
+    if (mode) this.setMode(side, mode);
   }
 
-  private setMode(side: Side, mode: Raw['modes'][Side], reset: boolean): void {
-    if (reset) this.modeAt[side] = 0;
+  private onClipState(side: Side, key: string, message: Record<string, unknown>): void {
+    if (this.closed) return;
+    const reading = modeOf(message);
+    const run = runnersOf(this.hub.services).get(`${side === 'a' ? this.base : prvGroupOf(this.base)}/a`);
+    clipsOnPlayersOf(this.hub.services).read(key, { state: reading.state, cueIn: cueInOf(message) }, this.clipSeen.get(side), run !== undefined && isActive(run.runner.status().state));
+    if (reading.state !== null) this.clipSeen.set(side, reading.state);
+    const stream = streamOf(message);
+    const camera = stream && this.flow ? cameraInputOf(this.flow, side, stream) : null;
+    const mode = this.throttled(`${side}:clip`, this.raw.clipModes[side], message);
+    if (!mode && camera === this.raw.clipCameras[side]) return;
+    this.raw = { ...this.raw, clipModes: { ...this.raw.clipModes, [side]: mode ?? this.raw.clipModes[side] }, clipCameras: { ...this.raw.clipCameras, [side]: camera } };
+    this.commit();
+  }
+
+  private setMode(side: Side, mode: Raw['modes'][Side]): void {
     this.raw = { ...this.raw, modes: { ...this.raw.modes, [side]: mode } };
     setSpeedsOf(this.hub.services).note(this.base, side, mode.state);
     // A mode that changed goes at once.

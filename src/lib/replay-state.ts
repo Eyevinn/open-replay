@@ -31,12 +31,21 @@ export interface PlaylistView {
   total: number;
 }
 
+/** The clip on a screen's clip player: its id (null when no clip is cued, or not through this API) and the camera it plays from, group-local as `input` is. */
+export interface ClipView {
+  id: string | null;
+  camera: number | null;
+}
+
 export interface ScreenView {
   /** The group that holds the screen's role now (ADR-0019). */
   side: Side;
   /** The camera on the screen's bus, group-local (0..N-1, N is the group's clip player); the same number as `mixer.program` of `GET /groups/:id/playback`. Null when Strom does not say or it is not in the group. */
   input: number | null;
+  /** The mode of the player on the screen's bus: the group's clip player while the bus holds it, else its cameras. */
   mode: Mode;
+  /** Null while the screen is on a camera. */
+  clip: ClipView | null;
   /** The speed the dial is set to for the screen's group (`set-speeds.ts`): a factor, 1 by default, negative backwards. `mode.speed` is how fast the player runs. */
   setSpeed: number;
 }
@@ -78,18 +87,25 @@ export interface Raw {
   preview: number | null;
   stripSet: number | null;
   onAir: Side;
-  /** The mode of each group, by physical side. */
+  /** The mode of each group's cameras, by physical side. */
   modes: Record<Side, Mode>;
+  /** The mode of each group's clip player, the camera it plays from, and its key in `clips-on-players.ts`. */
+  clipModes: Record<Side, Mode>;
+  clipCameras: Record<Side, number | null>;
+  clipKeys: Record<Side, string | null>;
 }
 
-export const emptyRaw = (onAir: Side = 'a'): Raw => ({ running: false, flowId: null, cameras: 0, program: null, preview: null, stripSet: null, onAir, modes: { a: NO_MODE, b: NO_MODE } });
+export const emptyRaw = (onAir: Side = 'a'): Raw => ({ running: false, flowId: null, cameras: 0, program: null, preview: null, stripSet: null, onAir, modes: { a: NO_MODE, b: NO_MODE }, clipModes: { a: NO_MODE, b: NO_MODE }, clipCameras: { a: null, b: null }, clipKeys: { a: null, b: null } });
 
 /** The state clients see: the screens are the roles, so a Take moves each group's side and mode from one screen to the other. */
-export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | null, setSpeeds: Record<Side, number> = { a: 1, b: 1 }, inPoint: InPoint | null = null, clipEndAction: ClipEndAction = 'freeze'): ReplayView {
+export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | null, setSpeeds: Record<Side, number> = { a: 1, b: 1 }, inPoint: InPoint | null = null, clipEndAction: ClipEndAction = 'freeze', clipIds: Record<Side, string | null> = { a: null, b: null }): ReplayView {
   const screen = (s: Screen): ScreenView => {
     const side = sideOfScreen(s, raw.onAir);
     const bus = s === 'pgm' ? raw.program : raw.preview;
-    return { side, input: bus === null ? null : localInput(side, bus, raw.cameras), mode: raw.modes[side], setSpeed: setSpeeds[side] };
+    const input = bus === null ? null : localInput(side, bus, raw.cameras);
+    // The clip player's input follows the group's cameras, 0..N-1.
+    const onClip = input !== null && input === raw.cameras;
+    return { side, input, mode: onClip ? raw.clipModes[side] : raw.modes[side], clip: onClip ? { id: clipIds[side], camera: raw.clipCameras[side] } : null, setSpeed: setSpeeds[side] };
   };
   return { running: raw.running, flowId: raw.flowId, onAir: raw.onAir, activeScreen, stripSet: raw.stripSet, screens: { pgm: screen('pgm'), prv: screen('prv') }, inPoint, clipEndAction, playlist };
 }
@@ -149,8 +165,8 @@ export interface Change {
   value: unknown;
 }
 
-/** `playlist` and `inPoint` are leaves as a whole: the next one replaces the one before, and null means none. */
-const LEAF_OBJECTS = new Set(['playlist', 'inPoint']);
+/** `playlist`, `inPoint` and each screen's `clip` are leaves as a whole: the next one replaces the one before, and null means none. */
+const LEAF_OBJECTS = new Set(['playlist', 'inPoint', 'screens.pgm.clip', 'screens.prv.clip']);
 
 function leaves(value: unknown, path: string, into: Map<string, unknown>): void {
   const o = obj(value);

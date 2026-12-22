@@ -64,12 +64,11 @@ export const COMMANDS: Record<string, CommandDef<any>> = {
   seek: transport('seek'),
   jog: transport('jog'),
   uncue: transport('uncue'),
-  /** Cue: with `in` and `out` the raw pass-through of the transport route; with a `clipId` the clip route's cue (`PUT /groups/:groupId/playback/clip`). */
+  /** Cue: with `in` and `out` the raw pass-through of the transport route (a `clipId` then says which clip it is); with only a `clipId` the clip route's cue (`PUT /groups/:groupId/playback/clip`). */
   cue: command({
     args: transportArgs,
     run: async (ctx, { screen: s, ...rest }: z.infer<typeof transportArgs>) => {
-      if (!('clipId' in rest)) return transportCommand(ctx, screenId(ctx, s), { ...rest, cmd: 'cue' });
-      if ('in' in rest || 'out' in rest) return fail(400, 'A cue is by `clipId` or by `in` and `out`, not both.');
+      if (!('clipId' in rest) || 'in' in rest || 'out' in rest) return transportCommand(ctx, screenId(ctx, s), { ...rest, cmd: 'cue' });
       const cue = clipCueOf(ctx.services);
       return cue ? cue(screenId(ctx, s), rest, { warn: ((m: string | object, msg?: string) => ctx.log(m, msg)) as never }) : fail(503, 'Clips cannot be cued on this server.');
     },

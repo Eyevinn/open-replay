@@ -141,10 +141,10 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
     },
     [client],
   )
-  /** `cue` the clip's In to Out plus the seconds after, then `seek` to `at` when given (a cue parks on In). */
+  /** `cue` the clip's In to Out plus the seconds after (with its id, which the replay shares), then `seek` to `at` when given (a cue parks on In). */
   const cue = useCallback(
-    async (inT: Ns, outT: Ns, at?: Ns) => {
-      await send({ cmd: 'cue', in: { t: inT }, out: { t: outAfter(outT, outRef.current.frames, outRef.current.frameNs) }, end_action: outRef.current.endAction })
+    async (clipId: string, inT: Ns, outT: Ns, at?: Ns) => {
+      await send({ cmd: 'cue', in: { t: inT }, out: { t: outAfter(outT, outRef.current.frames, outRef.current.frameNs) }, end_action: outRef.current.endAction, clipId })
       await send({ cmd: 'seek', to: { t: at ?? inT }, speed: 0 })
     },
     [send],
@@ -165,7 +165,7 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
           toast(`Could not switch camera: ${e instanceof Error ? e.message : String(e)}`)
         }
       }
-      await cue(clip.inT, clip.outT)
+      await cue(clip.id, clip.inT, clip.outT)
     },
     [cue, groupId],
   )
@@ -216,7 +216,7 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
       if (!c) return
       const next = h === 'in' ? { inT: t, outT: c.outT } : { inT: c.inT, outT: t }
       actions.updateClip(c.id, h === 'in' ? { inT: t } : { outT: t })
-      void cue(next.inT, next.outT, t)
+      void cue(c.id, next.inT, next.outT, t)
     },
     [cue],
   )
@@ -229,7 +229,7 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
       // Play at or after Out (the freeze after it too) starts again from In.
       const atOut = playheadT !== null && BigInt(playheadT) >= BigInt(c.outT)
       const target = atOut ? c.inT : (playheadT ?? c.inT)
-      if (view.motion.cue === null) await cue(c.inT, c.outT, target)
+      if (view.motion.cue === null) await cue(c.id, c.inT, c.outT, target)
       else if (atOut) await send({ cmd: 'seek', to: { t: c.inT }, speed: 0 })
     },
     [cue, send],

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
+import { clipsOnPlayersOf, playerKey } from './clips-on-players.js';
 import { camerasGroupOf, clipGroupIn, clipInputIn, flowOf, hasSwitcher, listFlows, programInput, rolesNow, stromFailed } from '../routes/playback.js';
 import { fail, type Outcome } from './outcome.js';
 import { baseGroupOf } from './replay-flow.js';
@@ -11,8 +12,8 @@ import type { Services } from '../services.js';
 export const TRANSPORT_COMMANDS = ['play', 'pause', 'live', 'seek', 'jog', 'cue', 'uncue'] as const;
 export type TransportCommand = (typeof TRANSPORT_COMMANDS)[number];
 
-/** A Strom replay command of the seven. Its other fields are Strom's (`to`, `frames`, `speed`, `in`, `out`, ...) and go on as they are: Strom refuses a field it does not know. */
-export const transportBody = z.object({ cmd: z.enum(TRANSPORT_COMMANDS) }).passthrough().superRefine((b, ctx) => {
+/** A Strom replay command of the seven. Its other fields are Strom's (`to`, `frames`, `speed`, `in`, `out`, ...) and go on as they are: Strom refuses a field it does not know. A cue's `clipId` is this API's: it says which clip the cue is and is not sent on. */
+export const transportBody = z.object({ cmd: z.enum(TRANSPORT_COMMANDS), clipId: z.string().min(1).optional() }).passthrough().superRefine((b, ctx) => {
   if (b.cmd === 'cue' && !('in' in b && 'out' in b)) ctx.addIssue({ code: 'custom', message: 'A cue needs `in` and `out` (or, on the socket, a `clipId`).' });
 });
 export type TransportBody = z.infer<typeof transportBody>;
@@ -47,8 +48,14 @@ export async function transportCommand(deps: { services: Services; db?: Db }, sc
       const onClip = clipInput !== null && clipInput === (await programInput(strom, flow, roles));
       const group = onClip ? clipGroupIn(flow, roles.side) : camerasGroupOf(flow, roles.side);
       if (typeof group !== 'string') return fail(409, 'This replay has no player for that screen. Start it again.');
-      const r = await strom.request(`/api/replay/${flow.id}/${encodeURIComponent(group)}/command`, { method: 'POST', json: body, timeoutMs: limits.requestMs });
+      const { clipId, ...withoutClip } = body;
+      const json = body.cmd === 'cue' ? withoutClip : body;
+      const r = await strom.request(`/api/replay/${flow.id}/${encodeURIComponent(group)}/command`, { method: 'POST', json, timeoutMs: limits.requestMs });
       if (!r.ok) return fail(r.status === 409 ? 409 : r.status === 400 ? 400 : 502, `Strom refused ${body.cmd} on ${group}: ${reasonOf(r.body, r.status)}`);
+      if (onClip && (body.cmd === 'cue' || body.cmd === 'uncue' || body.cmd === 'live')) {
+        const inT = (body as { in?: { t?: unknown } }).in?.t;
+        clipsOnPlayersOf(deps.services).put(playerKey(flow.id, group), body.cmd === 'cue' ? (clipId ?? null) : null, typeof inT === 'string' ? inT : null);
+      }
       return { ok: true, value: r.body };
     });
   } catch (err) {

@@ -7,11 +7,12 @@ import { isConflict, isNotFound, type Db } from '../db/index.js';
 import {
   clipInput, clipPatch, clipSchema, counterId, tagListId, tagNameSchema, tagSchema, markInput, markPatch, markSchema,
   playlistCopyInput, playlistInput, playlistPatch, playlistSchema,
-  thumbName, type LibraryDoc, type LibraryKind, type ThumbMarkers,
+  thumbName, type LibraryDoc, type ThumbMarkers,
 } from '../db/library-types.js';
 import { nextClipNumber as nextNumber } from '../lib/clip-number.js';
 import { deleteStreamIfUnused } from '../lib/imported.js';
 import { hasMarker, pruneThumbs, type Thumbnails } from '../lib/thumbnails.js';
+import type { LibraryList, LibraryNotify } from '../lib/replay-state.js';
 import { RunningPlaylists } from '../lib/running-playlists.js';
 import { streamChannels } from '../lib/streams.js';
 import type { Connections } from '../lib/tams-connections.js';
@@ -22,6 +23,11 @@ type Doc = LibraryDoc<Record<string, unknown>>;
 const error = z.object({ error: z.string(), message: z.string().optional() });
 const idParams = z.object({ id: z.string().min(1) });
 
+const LIST_OF = { mark: 'marks', clip: 'clips', playlist: 'playlists' } as const;
+
+/** The tags a document carries, in one order, to see whether a write changed them (a clip's tags feed the group's tag list and its counts). */
+const tagKey = (doc: Record<string, unknown> | undefined) => JSON.stringify([...new Set((doc?.['tags'] as string[] | undefined) ?? [])].sort());
+
 function toApi(doc: Doc): Record<string, unknown> {
   const { _id, _rev, type: _type, ...rest } = doc;
   return { ...rest, id: _id, rev: _rev ?? '' };
@@ -31,7 +37,7 @@ function toApi(doc: Doc): Record<string, unknown> {
 type Check = (next: Record<string, unknown>) => Promise<string | null> | string | null;
 
 interface Resource {
-  kind: LibraryKind;
+  kind: keyof typeof LIST_OF;
   path: string;
   input: z.ZodTypeAny;
   patch: z.ZodTypeAny;
@@ -41,7 +47,9 @@ interface Resource {
   check?: Check;
   /** Adds server-given fields to a new document, before it is stored. */
   beforeInsert?: (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
-  /** Runs after a delete, to keep other documents consistent. */
+  /** Writes a delete makes to other documents, to keep them consistent. Answers the other lists it changed. */
+  cascadeDelete?: (id: string, doc: Doc) => Promise<LibraryList[]>;
+  /** Runs after a delete has been told to the clients. */
   afterDelete?: (id: string, doc: Doc) => Promise<void>;
   /** Gives a document its server-given fields before it is stored, on create and on patch. */
   prepare?: (doc: Record<string, unknown>) => Record<string, unknown>;
@@ -63,10 +71,16 @@ interface Resource {
 
 type Entries = { entryId?: string }[];
 
-export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?: RunningPlaylists; connections?: Connections; thumbnails?: Thumbnails }) {
+export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?: RunningPlaylists; connections?: Connections; thumbnails?: Thumbnails; libraryChanged?: LibraryNotify }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<Doc>;
   const runs = opts.runs ?? new RunningPlaylists();
+
+  /** Tell the clients of the group that saved lists changed (ADR-0025). Call it after the write. */
+  const changed = (groupId: unknown, ...lists: LibraryList[]) => opts.libraryChanged?.(String(groupId), lists);
+  /** A write of one document: its own list, and the tag list too when the clip's tags differ from before. */
+  const noticeOf = (kind: Resource['kind'], doc: Record<string, unknown>, before?: Record<string, unknown>) =>
+    changed(doc['groupId'], LIST_OF[kind], ...(kind === 'clip' && tagKey(before) !== tagKey(doc) ? ['tags' as const] : []));
 
   const rangeCheck: Check = (b) =>
     BigInt(b['outT'] as string) > BigInt(b['inT'] as string) ? null : 'outT must be after inT';
@@ -126,18 +140,21 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
     return { ...b, items: filled };
   };
 
-  /** Deleting a clip takes it out of every playlist that held it. */
+  /** Deleting a clip takes it out of every playlist that held it. Answers whether one did. */
   const dropClipFromPlaylists = async (clipId: string) => {
+    let dropped = false;
     const res = await docs.find({ selector: { type: 'playlist', createdAt: { $gt: null } }, limit: 1000 });
     for (const p of res.docs) {
       const items = (p['items'] as { clipId: string }[]) ?? [];
       if (!items.some((i) => i.clipId === clipId)) continue;
       try {
         await docs.insert({ ...p, items: items.filter((i) => i.clipId !== clipId), updatedAt: new Date().toISOString() });
+        dropped = true;
       } catch (err) {
         if (!isConflict(err)) throw err; // someone else edited it; their copy is newer, so skip
       }
     }
+    return dropped;
   };
 
   const nextClipNumber = (groupId: string) => nextNumber(docs as unknown as DocumentScope<Record<string, unknown>>, groupId);
@@ -179,7 +196,11 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
       beforePatchSave: (cur, next) => pruneThumbs(cur, next),
       afterStore: queueClip,
       onList: (list) => list.forEach(queueClip),
-      afterDelete: async (id, doc) => { await dropClipFromPlaylists(id); await runs.refresh({ clipId: id }); await dropImportedStream(doc); },
+      cascadeDelete: async (id, doc) => [
+        ...((await dropClipFromPlaylists(id)) ? ['playlists' as const] : []),
+        ...(tagKey(doc) !== tagKey(undefined) ? ['tags' as const] : []),
+      ],
+      afterDelete: async (id, doc) => { await runs.refresh({ clipId: id }); await dropImportedStream(doc); },
       afterPatch: (id) => runs.refresh({ clipId: id }) },
     { kind: 'playlist', path: '/playlists', input: playlistInput, patch: playlistPatch, output: playlistSchema, filters: ['groupId'], check: itemsCheck, prepare: withEntryIds, fill: { on: 'items', run: withAudioChannels },
       afterStore: queuePlaylist,
@@ -219,7 +240,9 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
   /** Rewrites the tags of every clip that carries `from`: to `to`, or just removed when `to` is null. */
   const retag = (tags: string[], from: string, to: string | null) =>
     [...new Set(tags.flatMap((t) => (t === from ? (to === null ? [] : [to]) : [t])))];
+  /** Answers whether a clip was rewritten. */
   const retagClips = async (groupId: string, from: string, to: string | null) => {
+    let rewritten = false;
     for (const listed of await clipsOf(groupId)) {
       if (!((listed['tags'] as string[] | undefined) ?? []).includes(from)) continue;
       // Read the document itself: it carries the `_attachments` stubs (the thumbnails), which a write must send back or CouchDB deletes the images.
@@ -229,6 +252,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
         if (!tags.includes(from)) break;
         try {
           await docs.insert({ ...c, tags: retag(tags, from, to), updatedAt: new Date().toISOString() });
+          rewritten = true;
           break;
         } catch (err) {
           if (!isConflict(err) || attempt === 4) throw err;
@@ -236,6 +260,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
         }
       }
     }
+    return rewritten;
   };
 
   r.get('/groups/:groupId/tags', {
@@ -252,6 +277,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
       const { doc, names } = await storedTags(groupId);
       try {
         await saveTags(groupId, doc, [...names, name]);
+        changed(groupId, 'tags');
         return reply.code(201).send({ name, count: 0 });
       } catch (err) {
         if (!isConflict(err)) throw err;
@@ -279,7 +305,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
         if (!isConflict(err) || attempt === 4) throw err;
       }
     }
-    await retagClips(groupId, from, to);
+    changed(groupId, 'tags', ...((await retagClips(groupId, from, to)) ? ['clips' as const] : []));
     return { name: to, count: cur.count };
   });
 
@@ -298,7 +324,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
         if (!isConflict(err) || attempt === 4) throw err;
       }
     }
-    await retagClips(groupId, name, null);
+    changed(groupId, 'tags', ...((await retagClips(groupId, name, null)) ? ['clips' as const] : []));
     return reply.code(204).send(null);
   });
 
@@ -318,6 +344,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
     const { _rev: _r, ...rest } = cur;
     const doc = { ...rest, name: req.body.name, items: (withEntryIds({ items: structuredClone(cur['items'] ?? []) })['items']), _id: `playlist:${randomUUID()}`, createdAt: now, updatedAt: now } as unknown as Doc;
     const saved = await docs.insert(doc);
+    noticeOf('playlist', doc);
     return reply.code(201).send(toApi({ ...doc, _rev: saved.rev }) as never);
   });
 
@@ -393,6 +420,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
       const doc = { ...full, _id: id ?? `${res.kind}:${randomUUID()}`, type: res.kind, createdAt: now, updatedAt: now } as Doc;
       try {
         const saved = await docs.insert(doc);
+        noticeOf(res.kind, doc);
         res.afterStore?.(doc);
         return reply.code(201).send(toApi({ ...doc, _rev: saved.rev }));
       } catch (err) {
@@ -431,6 +459,9 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
         if (blocked) return reply.code(409).send({ error: blocked });
         const toSave = res.beforePatchSave?.(cur, next) ?? next;
         const saved = await docs.insert(toSave);
+        noticeOf(res.kind, toSave, cur);
+        // A mark can be moved to another group: the one it left hears of it too.
+        if (cur['groupId'] !== toSave['groupId']) changed(cur['groupId'], LIST_OF[res.kind]);
         res.afterStore?.(toSave);
         // The run that plays this takes the save before the answer, so a 200 means Strom has the new queue.
         await res.afterPatch?.(cur._id);
@@ -451,6 +482,8 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
         const blocked = res.blockDelete?.(cur._id);
         if (blocked) return reply.code(409).send({ error: blocked });
         await docs.destroy(cur._id, cur._rev!);
+        const also = (await res.cascadeDelete?.(cur._id, cur)) ?? [];
+        changed(cur['groupId'], LIST_OF[res.kind], ...also);
         await res.afterDelete?.(cur._id, cur);
         return reply.code(204).send(null);
       } catch (err) {

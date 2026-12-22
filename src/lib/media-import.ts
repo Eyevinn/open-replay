@@ -7,6 +7,7 @@ import type { LocalUploads } from './local-upload.js';
 import { exportVideoEncProperties } from './playlist-export.js';
 import type { EncoderPreference } from './replay-flow.js';
 import { checkCameras, resolveCameras } from './replay-set.js';
+import type { LibraryNotify } from './replay-state.js';
 import { presignGetUrl, type S3Target } from './s3.js';
 import { mediaPlayerHasEosAtEnd, type StromClient } from './strom.js';
 import type { StromEvents } from './strom-events.js';
@@ -93,6 +94,8 @@ export interface ImportsOptions {
   tamsFor(groupId: string): Promise<TamsClient | undefined>;
   /** The library's documents: the group's replay set (its first camera) and the clip. */
   docs: DocumentScope<Record<string, unknown>>;
+  /** Told when the clip has been saved. */
+  libraryChanged?: LibraryNotify;
   encoderPreference?: EncoderPreference;
   oscAccessToken?: string;
   /** Import from local disk (#240): where uploads are kept, Open Replay's public address (read when a job starts) and the service token for Strom's header. */
@@ -518,6 +521,7 @@ export class MediaImports {
       _id: id, type: 'clip', groupId: job.groupId, name: job.fileName.slice(0, 200), streamId,
       inT: extent.start.toString(), outT: extent.end.toString(), tags: [], speed: 1, audio: true, imported: true, number, createdAt: now, updatedAt: now,
     } as never);
+    this.opts.libraryChanged?.(job.groupId, ['clips']);
     return id;
   }
 

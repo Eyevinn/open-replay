@@ -660,6 +660,29 @@ describe('a command in flight when the connection drops', () => {
   });
 });
 
+describe('the library change notice (#276)', () => {
+  it('reaches every client of the replay set, without a seq and without breaking the changes\' count', async () => {
+    const f = await fixture();
+    const a = await connect(f);
+    const b = await connect(f);
+    await first(a);
+    await first(b);
+    const res = await f.app.inject({ method: 'POST', url: '/api/v1/marks', payload: { groupId: 'g1', t: '5' } });
+    expect(res.statusCode).toBe(201);
+    for (const c of [a, b]) {
+      expect(await c.waitFor((m) => m.type === 'library', 0, 1000)).toEqual({ type: 'library', groupId: 'g1', lists: ['marks'] });
+    }
+    // A write under the PRV group's id goes to the same replay set; another replay's does not.
+    await f.app.inject({ method: 'POST', url: '/api/v1/marks', payload: { groupId: 'other', t: '5' } });
+    await f.app.inject({ method: 'POST', url: '/api/v1/groups/g1-prv/tags', payload: { name: 'Card' } });
+    await a.waitFor((m) => m.type === 'library' && m.lists[0] === 'tags');
+    expect(a.messages.filter((m) => m.type === 'library')).toHaveLength(2);
+    await f.app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 1 } });
+    await until(() => a.state?.screens.pgm.input === 1);
+    expect(a.gaps).toBe(0);
+  });
+});
+
 describe('ReplayHub', () => {
   it('follows a replay while someone listens and lets go of Strom with the last', async () => {
     const mock = new MockStrom();

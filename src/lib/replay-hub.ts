@@ -3,7 +3,7 @@ import type { Db } from '../db/index.js';
 import { camerasOf, cameraCount, flowOf, hasSwitcher, listFlows, type StromFlow } from '../routes/playback.js';
 import type { Services } from '../services.js';
 import { baseGroupOf, SIDES, type Screen, type Side } from './replay-flow.js';
-import { applyEvent, BEHIND_EVERY_MS, diff, emptyRaw, modeOf, NO_MODE, throttleMode, view, type PlaylistView, type Raw, type ReplayView, type ServerMessage } from './replay-state.js';
+import { applyEvent, BEHIND_EVERY_MS, diff, emptyRaw, modeOf, NO_MODE, throttleMode, view, type LibraryList, type PlaylistView, type Raw, type ReplayView, type ServerMessage } from './replay-state.js';
 import { readOnAir } from './roles.js';
 import { runnersOf } from './runner-registry.js';
 import { isActive } from './playlist-runner.js';
@@ -157,6 +157,11 @@ class Feed {
   }
 
   // ---- what is sent ----
+
+  /** Say which library lists changed. Not part of the state: no `seq` is taken. */
+  libraryChanged(lists: LibraryList[]): void {
+    this.broadcast({ type: 'library', groupId: this.base, lists });
+  }
 
   private broadcast(message: ServerMessage): void {
     for (const l of [...this.listeners]) l(message);
@@ -377,6 +382,11 @@ export class ReplayHub {
   setSetSpeed(base: string, side: Side, speed: number): void {
     setSpeedsOf(this.services).set(base, side, speed, this.feeds.has(base));
     this.feeds.get(base)?.commit();
+  }
+
+  /** Tell the clients of the replay set that saved lists of its library changed. `groupId` is the library's (the replay set's id). */
+  libraryChanged(groupId: string, lists: LibraryList[]): void {
+    this.feeds.get(baseGroupOf(groupId))?.libraryChanged(lists);
   }
 
   /**

@@ -44,6 +44,7 @@ vi.mock('../lib/replayV3/useReplayV3', () => {
 })
 vi.mock('../state/store', () => ({
   actions: { setCameras: () => {} },
+  loadLibrary: vi.fn(),
   useData: () => ({ settings: {}, marks: [], clips: [], playlists: [], library: { status: 'loading' }, sets: [{ id: 'g1', name: 'Semi-final', gateway: 'tams.test', selector: { kind: 'tags', tags: ['a=b'] }, cameras: {}, ...(saved.uri ? { outputUri: saved.uri } : {}), createdAt: '' }], setsState: { status: 'ok', error: '' }, outputs: [{ id: 'o1', name: 'Slot 1', uri: 'srt://127.0.0.1:5031?mode=caller' }] }),
 }))
 

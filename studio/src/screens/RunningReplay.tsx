@@ -14,7 +14,7 @@ import { beginOwnTake, endOwnTake, ownTakeActive } from '../lib/ownTake'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
 import type { ReplayView } from '../lib/replayV3/types'
 import { useProgramMeters } from '../lib/meters/useProgramMeters'
-import { actions, useData } from '../state/store'
+import { actions, loadLibrary, useData } from '../state/store'
 import { toast } from '../replayPage/overlays'
 import { usePlaylistCtl } from '../replayPage/usePlaylistCtl'
 import { useCardClip, type CardCtl } from '../replayPage/useCardClip'
@@ -168,6 +168,15 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   // #10: the open playlist, its Next pointer, the backend's run of it (isPlaying) and the hooks about them (onPlaylistJoin,
   // onPlaylistLeave, afterPlaylistDelete).
   const tagStore = useMemo(() => createTagStore(groupId), [groupId])
+  // A change another client saved (or this one, or the server): read the named list again. The timed reload stays as the backup.
+  useEffect(
+    () =>
+      socket.onLibrary((lists) => {
+        if (lists.some((l) => l !== 'tags')) void loadLibrary()
+        if (lists.includes('tags')) void tagStore.refresh().catch((e) => console.warn('could not read the tags', e))
+      }),
+    [socket, tagStore],
+  )
   // Seconds after (#11): a playlist run is started with it, counted in frames at the group's frame rate.
   const after = useOutputSettings(view.grid.outputFrameNs)
   // The selected screen is held here for the page. A playlist runs on a clip player of the selected screen's own flow and is cut to that flow's

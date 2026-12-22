@@ -7,6 +7,7 @@ import { ImportRefused, MediaImports } from '../lib/media-import.js';
 import { PART_BODY_LIMIT, UploadRefused, type LocalUploads } from '../lib/local-upload.js';
 import { exchangeServiceToken, SERVICE_ID } from '../lib/osc-token.js';
 import type { StorageConnections } from '../lib/storage-connections.js';
+import type { LibraryNotify } from '../lib/replay-state.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { Services } from '../services.js';
 
@@ -39,14 +40,14 @@ const startBody = z.object({
  * Importing a file from an S3 connection as a clip (#238): a job that has Strom download the object, plays it into the group's store and makes one
  * clip that covers it (see `lib/media-import.ts`). One import runs at a time; the others wait. Jobs live in memory; the clip is kept.
  */
-export async function mediaImportRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections; storage: StorageConnections; uploads: LocalUploads }) {
+export async function mediaImportRoutes(app: FastifyInstance, opts: { db: Db; services: Services; connections: Connections; storage: StorageConnections; uploads: LocalUploads; libraryChanged: LibraryNotify }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<Record<string, unknown>>;
   const { strom, stromEvents } = opts.services;
   const error = z.object({ error: z.string() });
   const imports = strom && stromEvents
     ? new MediaImports(strom, {
-      events: stromEvents, storage: opts.storage, docs, tamsFor: (g) => opts.connections.clientForGroup(g),
+      events: stromEvents, storage: opts.storage, docs, libraryChanged: opts.libraryChanged, tamsFor: (g) => opts.connections.clientForGroup(g),
       encoderPreference: opts.services.encoderPreference, oscAccessToken: opts.services.oscAccessToken,
       uploads: opts.uploads, publicUrl: () => opts.services.publicUrl,
       serviceToken: opts.services.serviceToken ?? (opts.services.oscAccessToken ? async () => (await exchangeServiceToken(opts.services.oscAccessToken!, SERVICE_ID)).token : async () => undefined),

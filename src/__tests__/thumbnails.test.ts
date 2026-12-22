@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { replayGroupOf } from '../lib/replay-flow.js';
+import { ReplayHub } from '../lib/replay-hub.js';
 import { StromClient } from '../lib/strom.js';
 import type { ThumbTiming } from '../lib/thumbnails.js';
 import { buildServer } from '../server.js';
@@ -36,6 +37,19 @@ async function setup(timing: Partial<ThumbTiming> = {}, opts: { flow?: boolean }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('clip thumbnails: making them', () => {
+  it('tells the replay set when it has saved the image on the clip (#276)', async () => {
+    const told = vi.spyOn(ReplayHub.prototype, 'libraryChanged');
+    try {
+      const { db, post, name } = await setup();
+      const clip = await post();
+      await vi.waitFor(() => expect(db.attachmentOf(clip.id, name(CAM))).toBeDefined());
+      // One for the create, one for the server's own write.
+      await vi.waitFor(() => expect(told.mock.calls).toEqual([['g1', ['clips']], ['g1', ['clips']]]));
+    } finally {
+      told.mockRestore();
+    }
+  });
+
   it('a created clip gets a JPEG from Strom at its In, kept as an attachment with a marker (bytes untouched)', async () => {
     const { strom, db, post, name } = await setup();
     const clip = await post();

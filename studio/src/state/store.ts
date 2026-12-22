@@ -160,12 +160,25 @@ async function createClipOnServer(clip: Clip): Promise<Clip> {
   return saved
 }
 
-/** Read the library from the API. Skipped while a change is still on its way, so it cannot undo it. */
+/** Reads are numbered, so that one that answers late does not put an older list over a newer one. */
+let reads = 0
+let applied = 0
+
+/** Read the library from the API. While a change is still on its way it is read once that is sent, so it cannot undo it. */
 export async function loadLibrary() {
-  if (pending > 0) return
+  if (pending > 0) {
+    needsReload = true
+    return
+  }
+  const read = ++reads
   try {
     const lib = await libraryApi.load()
-    if (pending > 0) return
+    if (pending > 0) {
+      needsReload = true
+      return
+    }
+    if (read < applied) return
+    applied = read
     data = { ...data, ...lib }
     library = { status: 'ok', error: writeError }
   } catch (err) {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ReplayHub } from '../lib/replay-hub.js';
 import { IMPORTED_TAG, IMPORTED_TAG_VALUE, isImported } from '../lib/imported.js';
 import { IMPORT_DIR, IMPORT_JOB_TAG, MediaImports } from '../lib/media-import.js';
 import { exportVideoEncProperties } from '../lib/playlist-export.js';
@@ -246,6 +247,20 @@ describe('an import that works', () => {
     await settled(jobId);
     expect(await jobOf(jobId)).toMatchObject({ state: 'finished', streamId: 'imp-mp4' });
     expect(await clipsOf()).toMatchObject([{ streamId: 'imp-mp4', inT: sec(99), outT: sec(160) }]);
+  });
+
+  it('tells the replay set about the clip it made (#276)', async () => {
+    const told = vi.spyOn(ReplayHub.prototype, 'libraryChanged');
+    try {
+      const id = await connection();
+      const jobId = (await importOf('imports/match.mp4', id)).json().jobId as string;
+      expect(told).not.toHaveBeenCalled();
+      await finishRun('imp-1');
+      await settled(jobId);
+      expect(told.mock.calls[0]).toEqual(['g1', ['clips']]);
+    } finally {
+      told.mockRestore();
+    }
   });
 
   it('does not let a request mark a clip as imported', async () => {

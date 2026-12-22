@@ -25,6 +25,7 @@ import { replayRoutes } from './routes/replays.js';
 import { replaySetRoutes } from './routes/replay-sets.js';
 import { replayStateRoutes } from './routes/replay-state.js';
 import { ReplayHub, type HubTiming } from './lib/replay-hub.js';
+import type { LibraryNotify } from './lib/replay-state.js';
 import { metricsRoutes, usageRoutes } from './routes/usage.js';
 import { streamRoutes } from './routes/streams.js';
 import { storageConnectionRoutes } from './routes/storage-connections.js';
@@ -112,15 +113,16 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     const runs = runnersOf(services);
     const connections = new Connections(db, services);
     // Clip thumbnails (ADR-0024): a queue that asks Strom's still route one at a time and keeps the image on the clip's document.
-    const thumbnails = new Thumbnails(db.docs as never, services.strom, { ...defaultThumbTiming, ...services.thumbnailTiming }, (m) => app.log.warn(m));
+    // The shared state of each running replay, pushed over one WebSocket per replay set (ADR-0025). Made first: whatever writes the library tells it.
+    const hub = new ReplayHub({ services, db, log: (m) => app.log.warn(m) }, config.hubTiming);
+    const libraryChanged: LibraryNotify = (groupId, lists) => hub.libraryChanged(groupId, lists);
+    const thumbnails = new Thumbnails(db.docs as never, services.strom, { ...defaultThumbTiming, ...services.thumbnailTiming }, (m) => app.log.warn(m), libraryChanged);
     app.addHook('onClose', async () => thumbnails.stop());
-    await v1.register(libraryRoutes, { db, runs, connections, thumbnails });
+    await v1.register(libraryRoutes, { db, runs, connections, thumbnails, libraryChanged });
     await v1.register(tamsConnectionRoutes, { connections });
     const storage = new StorageConnections(db, config.storageConnectionKey, config.trustedStorageHosts ?? []);
     await v1.register(storageConnectionRoutes, { storage });
     await v1.register(streamRoutes, { services, connections });
-    // The shared state of each running replay, pushed over one WebSocket per replay set (ADR-0025).
-    const hub = new ReplayHub({ services, db, log: (m) => app.log.warn(m) }, config.hubTiming);
     await v1.register(replaySetRoutes, { db, services, connections, hub });
     await v1.register(replayStateRoutes, { services, db, hub, authorised: (req) => !config.apiKey || hasKey(req.headers, config.apiKey) });
     await v1.register(playbackRoutes, { services, db });
@@ -128,7 +130,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     await v1.register(usageRoutes, { db, gpu, meter: services.gpuMeter });
     await v1.register(playlistPlayRoutes, { db, services, connections, runs, ...(config.liveEdgeWaitMs !== undefined ? { liveEdgeWaitMs: config.liveEdgeWaitMs } : {}), ...(config.liveEdgePollMs !== undefined ? { liveEdgePollMs: config.liveEdgePollMs } : {}) });
     await v1.register(playlistExportRoutes, { db, services, connections, storage });
-    await v1.register(mediaImportRoutes, { db, services, connections, storage, uploads });
+    await v1.register(mediaImportRoutes, { db, services, connections, storage, uploads, libraryChanged });
     // Strom for the browser: the operator screen's WebSocket and WHEP video go through here, so the key stays on this side.
     if (services.strom) {
       await v1.register(httpProxy, {

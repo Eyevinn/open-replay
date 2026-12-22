@@ -168,7 +168,7 @@ describe('the cameras\' audio tracks on the program output (#268)', () => {
   it('sends each track through an AAC encoder of its own to the SRT track of the same number, and not the mix', () => {
     const encoders = flow.blocks.filter((b) => b['block_definition_id'] === 'builtin.audioenc' && (b['properties'] as Record<string, unknown>)['codec'] === 'aac');
     expect(encoders.map((b) => b['id'])).toEqual(['aenc_air_0', 'aenc_air_1', 'aenc_air_2']);
-    expect(links(flow).filter((l) => l.includes('aenc_air'))).toEqual([0, 1, 2].flatMap((k) => [`sw:audio_pgm_out_${k}>aenc_air_${k}:audio_in`, `aenc_air_${k}:encoded_out>srt_air:audio_in_${k}`]));
+    expect(links(flow).filter((l) => l.includes('aenc_air'))).toEqual([0, 1, 2].flatMap((k) => [`meter_pgm_${k}:audio_out>aenc_air_${k}:audio_in`, `aenc_air_${k}:encoded_out>srt_air:audio_in_${k}`]));
     const targets = flow.links.map((l) => l.to);
     expect(new Set(targets).size).toBe(targets.length);
   });
@@ -178,6 +178,17 @@ describe('the cameras\' audio tracks on the program output (#268)', () => {
       'sw:audio_prv_out>meter_prv:audio_in', 'meter_prv:audio_out>aenc_prv:audio_in', 'aenc_prv:encoded_out>whep_prv:audio_in',
     ]));
     for (const id of ['whep_pgm', 'whep_prv']) expect(props(flow, id)['num_audio_tracks']).toBe(1);
+  });
+  it('puts one meter on each track pad of both buses, and ends those nothing else takes (#271)', () => {
+    const meters = (f: Flow) => f.blocks.filter((b) => b['block_definition_id'] === 'builtin.meter').map((b) => b['id'] as string).sort();
+    expect(meters(flow)).toEqual(['meter_pgm', 'meter_pgm_0', 'meter_pgm_1', 'meter_pgm_2', 'meter_prv', 'meter_prv_0', 'meter_prv_1', 'meter_prv_2']);
+    expect(links(flow)).toEqual(expect.arrayContaining([0, 1, 2].flatMap((k) => [
+      `sw:audio_pgm_out_${k}>meter_pgm_${k}:audio_in`, `sw:audio_prv_out_${k}>meter_prv_${k}:audio_in`, `meter_prv_${k}:audio_out>end_meter_prv_${k}:sink`,
+    ])));
+    // Without an SRT output nothing takes the program's tracks on either.
+    const bare = buildReplayFlow({ ...req, srtUri: undefined, audioTracks: 2 }, osc('tams.test'));
+    expect(links(bare)).toEqual(expect.arrayContaining(['meter_pgm_0:audio_out>end_meter_pgm_0:sink', 'meter_pgm_1:audio_out>end_meter_pgm_1:sink']));
+    expect(bare.elements.map((e) => e['id'])).toEqual(['end_meter_pgm_0', 'end_meter_pgm_1', 'end_meter_prv_0', 'end_meter_prv_1']);
   });
   it('is the flow of one mix when there are no tracks to carry', () => {
     const without = buildReplayFlow(req, osc('tams.test'));
@@ -214,6 +225,7 @@ describe('the cameras\' audio tracks on the program output (#268)', () => {
     expect(tracksOf(f)).toEqual({ player: undefined, sw: undefined, srt: 1 });
     expect(links(f)).toEqual(expect.arrayContaining(['meter_pgm:audio_out>aenc_air:audio_in', 'aenc_air:encoded_out>srt_air:audio_in_0']));
     expect(JSON.stringify(f)).not.toContain('audio_out_tracks');
+    expect(f.blocks.filter((b) => b['block_definition_id'] === 'builtin.meter').map((b) => b['id'])).toEqual(['meter_pgm', 'meter_prv']);
   };
 
   it('takes the highest channel count among the cameras', async () => {
@@ -221,7 +233,9 @@ describe('the cameras\' audio tracks on the program output (#268)', () => {
     expect(tracksOf((await start([2, 5])).created)).toEqual({ player: 5, sw: 5, srt: 5 });
   });
   it('carries at most 8 tracks', async () => {
-    expect(tracksOf((await start([12, 2])).created)).toEqual({ player: 8, sw: 8, srt: 8 });
+    const { created } = await start([12, 2]);
+    expect(tracksOf(created)).toEqual({ player: 8, sw: 8, srt: 8 });
+    expect(created.blocks.filter((b) => /^meter_(pgm|prv)_\d$/.test(b['id'] as string))).toHaveLength(16);
   });
   it('builds the one mix on a Strom without the feature, or whose switcher cannot carry tracks', async () => {
     oneMix((await start([4, 3], { features: ['source_switch', 'cue_next', 'audio_tracks'] })).created);

@@ -72,6 +72,8 @@ export const METER_PGM = 'meter_pgm';
 export const METER_PRV = 'meter_prv';
 export const meterOf = (screen: Screen) => (screen === 'pgm' ? METER_PGM : METER_PRV);
 export const METER_INTERVAL_MS = 50;
+/** In track mode (#271): the meter on track `k` (0-based) of a screen's bus. */
+export const trackMeterOf = (screen: Screen, k: number) => `${meterOf(screen)}_${k}`;
 
 /** The strip's tile size, and how many tiles go in a row: one row up to 4 cameras, then two rows of 4, then two of 5 (the block takes 1 or 2 rows). */
 export const TILE_WIDTH = 480;
@@ -90,7 +92,8 @@ export const endpointOf = (groupId: string, kind: EndpointKind) => `or-${baseGro
  * set 0 shows the cameras of group a, set 1 those of group b, and the backend moves `strip_set` to follow the screen the Studio views.
  * Audio hangs off `audio_pgm_out` and `audio_prv_out` (ADR-0018). `encoderPreference` is passed to every encoder.
  * With `audioTracks` N (#268) each player also feeds its N track pads to the switcher, and the SRT output carries `audio_pgm_out_<k>` as its
- * audio track k, in place of the mix. The browser outputs and the meters stay on the summed pads.
+ * audio track k, in place of the mix. The browser outputs and the summed meters stay on the summed pads. Each track pad of both buses has a
+ * meter of its own as well (#271), inline: the SRT encoder of a track takes it from that meter.
  */
 export type EncoderPreference = 'auto' | 'hardware' | 'software';
 
@@ -168,7 +171,7 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
     // The program's sound on its way out: the mix through the meter, or one encoder per track straight from the switcher's track pads.
     const air = tracks.length === 0
       ? [{ id: 'aenc_air', name: 'Audio enc air', from: `${METER_PGM}:audio_out`, y: 480 }]
-      : tracks.map((k) => ({ id: `aenc_air_${k}`, name: `Audio enc air ${k + 1}`, from: `${SW}:audio_pgm_out_${k}`, y: 360 - k * 60 }));
+      : tracks.map((k) => ({ id: `aenc_air_${k}`, name: `Audio enc air ${k + 1}`, from: `${trackMeterOf('pgm', k)}:audio_out`, y: 360 - k * 60 }));
     blocks.push(
       ...air.map((a) => ({ id: a.id, block_definition_id: 'builtin.audioenc', name: a.name, properties: { codec: 'aac' }, position: { x: 1300, y: a.y } })),
       { id: 'enc_air', block_definition_id: 'builtin.videoenc', name: 'Enc air', properties: { bitrate: 10000, encoder_preference: encoderPreference, keyframe_interval: 50, quality_preset: 'medium', rate_control: 'cbr' }, position: { x: 1300, y: 420 } },
@@ -199,7 +202,20 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
     { from: `${METER_PRV}:audio_out`, to: 'aenc_prv:audio_in' },
     { from: 'aenc_prv:encoded_out', to: 'whep_prv:audio_in' },
   );
-  const elements = !req.srtUri ? [] : [{ id: 'q_air', element_type: 'queue', properties: { leaky: 'downstream', 'max-size-buffers': 0, 'max-size-bytes': 0, 'max-size-time': 1_000_000_000 }, position: [1150, 420] }];
+  const elements: Record<string, unknown>[] = !req.srtUri ? [] : [{ id: 'q_air', element_type: 'queue', properties: { leaky: 'downstream', 'max-size-buffers': 0, 'max-size-bytes': 0, 'max-size-time': 1_000_000_000 }, position: [1150, 420] }];
+  // One meter per track pad of each bus (#271). Only the program's tracks go on to an encoder, and only with an SRT output: every other
+  // meter ends in a fakesink, as a meter's output left open would fail the flow.
+  (['pgm', 'prv'] as const).forEach((screen, s) => {
+    tracks.forEach((k) => {
+      const id = trackMeterOf(screen, k);
+      const position = { x: 700, y: 560 + s * 800 + k * 60 };
+      blocks.push({ id, block_definition_id: 'builtin.meter', name: `${screen === 'pgm' ? 'Program' : 'Preview'} meter ${k + 1}`, properties: { interval: METER_INTERVAL_MS }, position });
+      links.push({ from: `${SW}:audio_${screen}_out_${k}`, to: `${id}:audio_in` });
+      if (screen === 'pgm' && req.srtUri) return;
+      elements.push({ id: `end_${id}`, element_type: 'fakesink', properties: { sync: false, async: false }, position: [position.x + 200, position.y] });
+      links.push({ from: `${id}:audio_out`, to: `end_${id}:sink` });
+    });
+  });
   return {
     id: randomUUID(),
     name: `Open Replay: ${req.name}`,

@@ -14,6 +14,8 @@ export interface LevelMeterProps {
   /** The audio is not playing (not 1x forward): dimmed. */
   muted?: boolean
   className?: string
+  /** Shown on hover. */
+  title?: string
 }
 
 /** The hold line of each channel: the highest peak lately, falling slowly once the bar has dropped. */
@@ -34,7 +36,7 @@ function useHold(peak: readonly number[] | null | undefined): number[] {
  * A level meter in Open Live's look: -60 to 0 dB, green to -18, amber to -6 and red above, the bar easing over 80 ms, a hold line
  * on the highest recent peak and, when asked, the loudest peak as a number. It is a `meter` for assistive technology.
  */
-export function LevelMeter({ label, peak, orientation = 'vertical', readout = false, muted = false, className }: LevelMeterProps) {
+export function LevelMeter({ label, peak, orientation = 'vertical', readout = false, muted = false, className, title }: LevelMeterProps) {
   const hold = useHold(peak)
   const channels = peak && peak.length > 0 ? peak : null
   const top = loudest(channels)
@@ -45,6 +47,7 @@ export function LevelMeter({ label, peak, orientation = 'vertical', readout = fa
     <div
       className={`lvl ${horizontal ? 'h' : 'v'}${muted ? ' muted' : ''}${className ? ` ${className}` : ''}`}
       role="meter"
+      title={title}
       aria-label={label}
       aria-valuemin={DB_MIN}
       aria-valuemax={DB_MAX}

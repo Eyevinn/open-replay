@@ -4,8 +4,20 @@ export interface Level {
   rms: number[]
 }
 
-/** The latest level of each screen's program, as the API's meter feed sends it. A screen is missing until its flow has reported. */
-export type MeterFrame = Partial<Record<'pgm' | 'prv', Level>>
+type MeterScreen = 'pgm' | 'prv'
+
+/**
+ * The latest level of each screen's program, as the API's meter feed sends it. A screen is missing until its flow has reported.
+ * `tracks` is there when the flow carries audio tracks apart (#271): one entry per track, track `k` at index `k`, null without a level.
+ */
+export type MeterFrame = Partial<Record<MeterScreen, Level>> & { tracks?: Partial<Record<MeterScreen, (Level | null)[]>> }
+
+/** The frame without any level, keeping the number of tracks, so that a quiet feed empties the bars and does not change how many there are. */
+export function silentFrame({ tracks }: MeterFrame): MeterFrame {
+  if (!tracks) return {}
+  const empty = (l?: (Level | null)[]) => l?.map(() => null)
+  return { tracks: { ...(tracks.pgm ? { pgm: empty(tracks.pgm) } : {}), ...(tracks.prv ? { prv: empty(tracks.prv) } : {}) } }
+}
 
 /** The scale, in dB: the same as Open Live's meters. Silence and anything below the scale is the bottom. */
 export const DB_MIN = -60
@@ -53,7 +65,13 @@ export function parseMeterFrame(text: string): MeterFrame {
   const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const pgm = levelOf(o['pgm'])
   const prv = levelOf(o['prv'])
-  return { ...(pgm ? { pgm } : {}), ...(prv ? { prv } : {}) }
+  const t = o['tracks'] && typeof o['tracks'] === 'object' ? (o['tracks'] as Record<string, unknown>) : {}
+  const tracks: NonNullable<MeterFrame['tracks']> = {}
+  for (const screen of ['pgm', 'prv'] as const) {
+    const list = t[screen]
+    if (Array.isArray(list) && list.length > 0) tracks[screen] = list.map(levelOf)
+  }
+  return { ...(pgm ? { pgm } : {}), ...(prv ? { prv } : {}), ...(tracks.pgm || tracks.prv ? { tracks } : {}) }
 }
 
 /** The levels of Strom's replay state (`audio_levels`, keyed by player block id), keeping what is a level. Missing means none. */

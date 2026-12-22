@@ -279,6 +279,15 @@ describe('Playlist row', () => {
     expect(A.removeClipFromPlaylist).toHaveBeenCalledWith('p2', 'c1')
     await vi.waitFor(() => expect(stop).toHaveBeenCalledWith(expect.objectContaining({ id: 'p2' })))
   })
+  it('turning a playlist off takes out every row of the clip, also when it is there twice (#300)', async () => {
+    show(fakeTags([]).store)
+    act(() => {
+      h.playlists = playlists().map((p) => (p.id === 'p2' ? { ...p, items: [{ clipId: 'c1' }, { clipId: 'c2' }, { clipId: 'c1' }] } : p))
+      emit()
+    })
+    fireEvent.click(screen.getByText('✓ Replays'))
+    expect(playlists().find((p) => p.id === 'p2')!.items).toEqual([{ clipId: 'c2' }])
+  })
   it('a refused playlist change shows the error and no Saved flash, for add and for remove', async () => {
     const f = fakeTags([])
     show(f.store)

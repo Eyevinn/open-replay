@@ -135,6 +135,18 @@ describe('exporting a playlist as an MP4', () => {
     expect(file.body).toBe('MP4-BYTES');
   });
 
+  it('has the clip once for each row that is on, also two in a row (#300)', async () => {
+    const { a, b } = await library();
+    const pl = (await post('/playlists', { groupId: 'g1', name: 'Bumpers', autoPlay: true, items: [{ clipId: a }, { clipId: a }, { clipId: a, enabled: false }, { clipId: b }, { clipId: a }] })).json().id;
+    const job = (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(pl)}/export`) })).json();
+    expect(job.totalMs).toBe(18_000); // three rows of 4 s and one of 6 s
+    await finished(job.jobId);
+    expect((await jobState(job.jobId)).state).toBe('finished');
+    const cues = mock.commands.filter((c) => c['cmd'] === 'cue' || c['cmd'] === 'cue_next');
+    const flow = (cam: string) => `tams+https://gw.test/flows/${cam}`;
+    expect(cues.map((c) => c['source'])).toEqual([flow('cam-1'), flow('cam-1'), flow('cam-2'), flow('cam-1')]);
+  });
+
   it('plays each entry\'s channels, as a playback does (ADR-0022)', async () => {
     const { a, b } = await library();
     const pl = (await post('/playlists', { groupId: 'g1', name: 'Channels', autoPlay: true, items: [{ clipId: a, audioChannels: [0, 2] }, { clipId: b, audioChannels: [] }, { clipId: b, audioChannels: [3] }] })).json().id;

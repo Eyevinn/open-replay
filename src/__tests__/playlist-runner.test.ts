@@ -82,6 +82,19 @@ describe('playlist runner against the mock Strom', () => {
     expect(runner.status()).toMatchObject({ state: 'finished', total: 3, index: 2 });
   });
 
+  it('plays the same clip on two rows in a row, in order, naming each row\'s entryId in turn (#300)', async () => {
+    const rows: RunnerItem[] = [items[0]!, { ...items[0]!, entryId: 'e-a2' }, { ...items[0]!, entryId: 'e-a3', enabled: false }, { ...items[1]!, entryId: 'e-b' }];
+    const named: string[] = [];
+    const runner = new PlaylistRunner(link(), rows, { pollMs: 0, onChange: (s) => { if (s.entryId && named.at(-1) !== s.entryId) named.push(s.entryId); } });
+    await runner.start();
+    await until(() => runner.status().state === 'finished');
+    expect(named).toEqual(['e-a', 'e-a2', 'e-b']);
+    const cued = mock.commands.filter((c) => c['cmd'] === 'cue' || c['cmd'] === 'cue_next');
+    expect(cued.map((c) => c['source'])).toEqual([items[0]!.source, items[0]!.source, items[1]!.source]);
+    expect(new Set(cued.map((c) => c['client_ref'])).size).toBe(3);
+    expect(mock.happened).toEqual(cued.flatMap((c) => [`item_started:${String(c['client_ref'])}`, `ended:${String(c['client_ref'])}`]));
+  });
+
   it('is stopped, not failed, when the operator takes the player live', async () => {
     const runner = new PlaylistRunner(link(), items, { pollMs: 0 });
     await runner.start();

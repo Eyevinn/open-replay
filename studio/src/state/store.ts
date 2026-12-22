@@ -600,6 +600,21 @@ export const actions = {
       return next
     })
   },
+  /**
+   * A copy of the entry at `index` (#300): same clip, camera, channels and on/off, and the same speed when it has one of its own (else it follows its clip,
+   * ADR-0015). It has no `entryId`, so the server gives it its own (ADR-0016). It goes right below that entry, or at the end with `atEnd` (while the playlist plays).
+   */
+  duplicateItem(playlistId: string, index: number, atEnd = false): Promise<void> {
+    return editItems(playlistId, (items) => {
+      const src = items[index]
+      if (!src) return items
+      const { entryId: _id, audio: _old, audioChannels, ...rest } = src
+      const list = audioChannels ? [...audioChannels] : playsNone(src) ? [] : undefined
+      const next = [...items]
+      next.splice(atEnd ? next.length : index + 1, 0, { ...rest, ...(list ? { audioChannels: list } : {}) })
+      return next
+    })
+  },
   /** Take every entry of a clip out of a playlist (#8 Playlist row). */
   removeClipFromPlaylist(playlistId: string, clipId: string): Promise<void> {
     return editItems(playlistId, (items) => (items.some((i) => i.clipId === clipId) ? items.filter((i) => i.clipId !== clipId) : items))

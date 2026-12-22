@@ -188,6 +188,15 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
       (e: unknown) => toast(`Could not add the angle: ${why(e)}`),
     )
   }
+  // Duplicate (#300): right below this row, or at the end while the playlist plays (ADR-0016). The copy is selected and scrolled into view, and Next goes with it.
+  const duplicate = (r: Row) => {
+    const atEnd = now !== null
+    const at = atEnd ? items.length : r.index + 1
+    ctl.duplicateEntry(r.index, atEnd)
+    if (open && !atEnd && editedIdx !== null && editedIdx > r.index) setEditedAt({ pl: open.id, index: editedIdx + 1 })
+    select(at)
+    setReveal(at)
+  }
   // The selection follows its entry through a move or a take-out, like Next.
   const moveAbove = (from: number, target: number) => {
     if (!items[from] || target === from || target === from + 1) return
@@ -313,6 +322,9 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
                 <span className="sp" />
                 <span className="mono">{mmss(entryMs(r.item, clips))}</span>
                 <SkipBox on={isOn(r.item)} onChange={(on) => open && actions.setItemEnabled(open.id, r.index, on)} label={`Play ${r.clip.name}`} />
+                <button type="button" className="dup" data-a="dup" title="Duplicate" aria-label={`Duplicate ${r.clip.name}`} onClick={(e) => (e.stopPropagation(), duplicate(r))}>
+                  <RpIcon name="copy" />
+                </button>
                 <button type="button" className={`bin${armed === `${open?.id}:${r.index}` ? ' armed' : ''}`} data-a="del" disabled={playing} title={playing ? 'Playing now' : 'Remove from playlist'} aria-label={armed === `${open?.id}:${r.index}` ? `Remove ${r.clip.name}` : `Remove ${r.clip.name} from the playlist`} onClick={(e) => (e.stopPropagation(), press(`${open?.id}:${r.index}`, () => remove(r)))}>
                   <RpIcon name="bin" />
                   {armed === `${open?.id}:${r.index}` && <span>Delete</span>}

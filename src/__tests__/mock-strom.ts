@@ -452,6 +452,9 @@ export class MockStrom {
       for await (const chunk of req) text += chunk;
       const dir = (JSON.parse(text) as { path: string }).path.replace(/\/$/, '');
       if (this.mediaDirExists(dir)) return send(409, { error: 'Directory already exists' });
+      // Like Strom: it makes one level only, and a path whose parent is missing is invalid.
+      const parent = dir.split('/').slice(0, -1).join('/');
+      if (parent !== '' && !this.mediaDirExists(parent)) return send(400, { error: 'Invalid path' });
       this.mediaDirs.add(dir);
       return send(200, { success: true });
     }

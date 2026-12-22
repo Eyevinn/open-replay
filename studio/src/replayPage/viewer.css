@@ -22,6 +22,21 @@
 .rp .rp-ljud .ic,.rp .rp-vol .ic{width:20px;height:20px;flex:0 0 auto}
 .rp .rp-vol input{width:160px;min-width:0;padding:0;accent-color:#fff;background:none;border:none}
 
+/* the headphone button and its mixer (#272) */
+.rp .rp-hp{position:relative;display:flex}
+.rp .rp-hp-btn{display:flex;align-items:center;gap:4px;padding:5px 8px;border-radius:7px;border:1px solid #444;background:#1c1d1f;color:#ddd;cursor:pointer}
+.rp .rp-hp-btn[aria-expanded="true"]{background:#eee;border-color:#eee;color:#111}
+.rp .rp-hp-btn .ic+.ic{width:12px;height:12px}
+.rp .rp-hp-mix{position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%);z-index:20;display:flex;gap:10px;padding:10px 12px;border-radius:10px;border:1px solid #3a3b3e;background:#1a1b1e;box-shadow:0 10px 30px #000a}
+.rp .rp-hp-strip{display:flex;flex-direction:column;align-items:center;gap:6px}
+.rp .rp-hp-body{display:flex;align-items:flex-end;gap:4px;height:160px}
+.rp .rp-hp-name{writing-mode:vertical-rl;transform:rotate(180deg);font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:100%}
+.rp .rp-hp-strip.off .rp-hp-name{opacity:.45}
+.rp .rp-hp-body .lvl{width:8px;height:100%}
+.rp .rp-hp-m{width:24px;padding:1px 0;font-size:11px;font-weight:700;border-radius:4px;border:1px solid #444;background:#2a2b2e;color:#bbb;cursor:pointer}
+.rp .rp-hp-m[aria-pressed="true"]{background:var(--red);border-color:var(--red);color:#fff}
+.rp .lvl.off .lvl-bars{opacity:.12}
+
 /* the picture: 16:9, its width is set by the fit (layout.ts), which also centres the meters-and-picture pair */
 .rp .rp-vid{cursor:pointer}
 .rp .rp-vid.act{outline:3px solid var(--teal);outline-offset:3px}

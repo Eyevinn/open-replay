@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { dbToVolume, loadSoundPrefs, loadViewMode, saveSound, saveViewMode, saveVolumeDb } from './viewerPrefs'
+import { dbToVolume, loadMutedTracks, saveMutedTracks, trackGains, loadSoundPrefs, loadViewMode, saveSound, saveViewMode, saveVolumeDb } from './viewerPrefs'
 
 beforeEach(() => localStorage.clear())
 
@@ -40,5 +40,24 @@ describe('the remembered view', () => {
   it('falls back to PRV only on a value it does not know', () => {
     localStorage.setItem('open-replay.replay.view', 'quad')
     expect(loadViewMode()).toBe('prv')
+  })
+})
+
+describe('the headphone mutes (#272)', () => {
+  it('mute nothing at first, and are kept in this browser', () => {
+    expect(loadMutedTracks()).toEqual([])
+    saveMutedTracks([2])
+    expect(loadMutedTracks()).toEqual([2])
+    expect(localStorage.getItem('open-replay.replay.mutedTracks')).toBe('[2]')
+  })
+  it('ignore a stored value that is not a list of tracks', () => {
+    localStorage.setItem('open-replay.replay.mutedTracks', 'no')
+    expect(loadMutedTracks()).toEqual([])
+    localStorage.setItem('open-replay.replay.mutedTracks', '[1,-1,"2",1.5]')
+    expect(loadMutedTracks()).toEqual([1])
+  })
+  it('give a muted track no gain, unless the screen sounds as it goes out', () => {
+    expect(trackGains(4, [2, 7], false)).toEqual([1, 1, 0, 1])
+    expect(trackGains(4, [2], true)).toEqual([1, 1, 1, 1])
   })
 })

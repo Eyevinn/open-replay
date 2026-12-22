@@ -172,23 +172,24 @@ describe('the cameras\' audio tracks on the program output (#268)', () => {
     const targets = flow.links.map((l) => l.to);
     expect(new Set(targets).size).toBe(targets.length);
   });
-  it('keeps the meters and the browser outputs on the summed pads', () => {
-    expect(links(flow)).toEqual(expect.arrayContaining([
-      'sw:audio_pgm_out>meter_pgm:audio_in', 'meter_pgm:audio_out>aenc_pgm:audio_in', 'aenc_pgm:encoded_out>whep_pgm:audio_in',
-      'sw:audio_prv_out>meter_prv:audio_in', 'meter_prv:audio_out>aenc_prv:audio_in', 'aenc_prv:encoded_out>whep_prv:audio_in',
-    ]));
-    for (const id of ['whep_pgm', 'whep_prv']) expect(props(flow, id)['num_audio_tracks']).toBe(1);
+  it('gives both browser outputs each track apart, an Opus encoder per track, from its meter, and not the mix (#272)', () => {
+    for (const screen of ['pgm', 'prv']) {
+      expect(props(flow, `whep_${screen}`)['num_audio_tracks']).toBe(3);
+      expect(links(flow).filter((l) => l.includes(`>whep_${screen}:audio`))).toEqual(['audio_in', 'audio_in_1', 'audio_in_2'].map((pad, k) => `aenc_${screen}_${k}:encoded_out>whep_${screen}:${pad}`));
+      for (const k of [0, 1, 2]) {
+        expect(links(flow)).toContain(`meter_${screen}_${k}:audio_out>aenc_${screen}_${k}:audio_in`);
+        expect(props(flow, `aenc_${screen}_${k}`)).toEqual({ codec: 'opus' });
+      }
+      // The mix is still metered, and its meter's output is not left open.
+      expect(links(flow)).toEqual(expect.arrayContaining([`sw:audio_${screen}_out>meter_${screen}:audio_in`, `meter_${screen}:audio_out>end_meter_${screen}:sink`]));
+    }
   });
-  it('puts one meter on each track pad of both buses, and ends those nothing else takes (#271)', () => {
+  it('puts one meter on each track pad of both buses (#271), and ends only the two mix meters', () => {
     const meters = (f: Flow) => f.blocks.filter((b) => b['block_definition_id'] === 'builtin.meter').map((b) => b['id'] as string).sort();
     expect(meters(flow)).toEqual(['meter_pgm', 'meter_pgm_0', 'meter_pgm_1', 'meter_pgm_2', 'meter_prv', 'meter_prv_0', 'meter_prv_1', 'meter_prv_2']);
-    expect(links(flow)).toEqual(expect.arrayContaining([0, 1, 2].flatMap((k) => [
-      `sw:audio_pgm_out_${k}>meter_pgm_${k}:audio_in`, `sw:audio_prv_out_${k}>meter_prv_${k}:audio_in`, `meter_prv_${k}:audio_out>end_meter_prv_${k}:sink`,
-    ])));
-    // Without an SRT output nothing takes the program's tracks on either.
+    expect(links(flow)).toEqual(expect.arrayContaining([0, 1, 2].flatMap((k) => [`sw:audio_pgm_out_${k}>meter_pgm_${k}:audio_in`, `sw:audio_prv_out_${k}>meter_prv_${k}:audio_in`])));
     const bare = buildReplayFlow({ ...req, srtUri: undefined, audioTracks: 2 }, osc('tams.test'));
-    expect(links(bare)).toEqual(expect.arrayContaining(['meter_pgm_0:audio_out>end_meter_pgm_0:sink', 'meter_pgm_1:audio_out>end_meter_pgm_1:sink']));
-    expect(bare.elements.map((e) => e['id'])).toEqual(['end_meter_pgm_0', 'end_meter_pgm_1', 'end_meter_prv_0', 'end_meter_prv_1']);
+    expect(bare.elements.map((e) => e['id'])).toEqual(['end_meter_pgm', 'end_meter_prv']);
   });
   it('is the flow of one mix when there are no tracks to carry', () => {
     const without = buildReplayFlow(req, osc('tams.test'));
@@ -349,6 +350,12 @@ describe('the strip and the program video in the status', () => {
       globalThis.fetch = real;
     }
   };
+  it('says how many audio tracks a screen\'s video carries apart, 0 for one mix (#272)', async () => {
+    expect((await status(current)).body.audioTracks).toBe(0);
+    const apart = [...current, blk('aenc_pgm_0', 'builtin.audioenc'), blk('aenc_pgm_1', 'builtin.audioenc'), blk('aenc_prv_0', 'builtin.audioenc'), blk('aenc_prv_1', 'builtin.audioenc')];
+    expect((await status(apart)).body.audioTracks).toBe(2);
+    expect((await status(apart, 'g-1-prv')).body.audioTracks).toBe(2);
+  });
   it('returns the one strip video, where each camera is in it, and the program video, through the Strom proxy', async () => {
     const { body } = await status(current);
     expect(body.programPath).toBe(`/api/v1/strom/whep/${endpointOf('g-1', 'pgm')}`);

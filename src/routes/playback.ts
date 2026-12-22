@@ -4,7 +4,7 @@ import type { DocumentScope } from 'nano';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import type { ReplaySetDoc } from '../db/replay-set-types.js';
-import { baseGroupOf, buildReplayFlow, CLIP_PLAYERS, clipBlockOf, endpointOf, groupIdOfSide, isCameraBlock, isPrvGroup, prvGroupOf, replayGroupOf, SIDES, sideOfCameraBlock, STRIP_ENC, STRIP_WHEP, type ClipPlayer, type Screen, type Side } from '../lib/replay-flow.js';
+import { baseGroupOf, buildReplayFlow, CLIP_PLAYERS, clipBlockOf, endpointOf, groupIdOfSide, isCameraBlock, isPrvGroup, prvGroupOf, replayGroupOf, SIDES, sideOfCameraBlock, STRIP_ENC, STRIP_WHEP, type ClipPlayer, type Screen, type Side, trackEncoderOf } from '../lib/replay-flow.js';
 import { setSpeedsOf } from '../lib/set-speeds.js';
 import { runnersOf } from '../lib/runner-registry.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
@@ -58,6 +58,8 @@ const playbackSchema = z.discriminatedUnion('running', [
     stromPath: z.string(),
     /** The screen's picture as WHEP video: PGM's is the switcher's program output (the same picture as the SRT output), PRV's its preview output. They do not change on a Take. */
     programPath: z.string(),
+    /** How many audio tracks that video carries apart (#272), track k as its k-th audio track. 0: one stereo mix (no track mode, or a replay started before). */
+    audioTracks: z.number().int(),
     /** The ONE strip of the flow, as one WHEP video: the cameras of the group the Studio views side by side, 1 or 2 rows (which group is moved with `PUT /replay-sets/:id/strip`). The same path for both screens. `tiles` are the rectangles of the cameras in it, in pixels of the strip, to turn a click into a camera. Null when the flow has none (it is of an older layout). */
     strip: stripSchema.nullable(),
     /** The group on air (ADR-0019): PGM is this one, PRV the other. */
@@ -271,6 +273,8 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, roles: 
   const strip = current ? await stripOf(strom, flow, base) : null;
   const sources = players.map((b, i) => ({ index: i, label: b.name ?? `Source ${i + 1}` }));
   const hasProgram = blocks.some((b) => b.id === 'whep_pgm');
+  let audioTracks = 0;
+  while (blocks.some((b) => b.id === trackEncoderOf(screen, audioTracks))) audioTracks++;
   const srt = blocks.find((b) => b.block_definition_id === 'builtin.mpegtssrt_output')?.properties?.['srt_uri'];
   return {
     running: true,
@@ -279,6 +283,7 @@ async function describe(strom: StromClient, flow: StromFlow | undefined, roles: 
     group: replayGroupOf(roles.groupId),
     stromPath: STROM_PROXY_PREFIX,
     programPath: `${STROM_PROXY_PREFIX}/whep/${endpointOf(base, screen)}`,
+    audioTracks,
     strip,
     onAir: roles.onAir,
     side,

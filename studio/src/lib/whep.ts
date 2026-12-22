@@ -13,7 +13,10 @@ export const WHEP_DISCONNECT_GRACE_MS = 5000
 //
 // `onLost` is called once when a connection that was set up is lost: the browser says it failed, or it stayed disconnected for
 // WHEP_DISCONNECT_GRACE_MS. It is not called for a connection that was closed on purpose, or for one that never got set up (that throws).
-export async function connectWhep(url: string, onStream: (stream: MediaStream) => void, onLost?: () => void): Promise<() => void> {
+//
+// With `audioTracks` N above 0 (#272) N audio tracks are asked for, and `onStream` is called once, after the answer, with a stream of all the
+// received tracks and the audio tracks in the order they were asked for (track k of the output at index k).
+export async function connectWhep(url: string, onStream: (stream: MediaStream, audio?: MediaStreamTrack[]) => void, onLost?: () => void, audioTracks = 0): Promise<() => void> {
   // A Strom behind NAT, such as the deployed one, is reached only through the TURN server it lists for browsers.
   const base = url.split('/whep/')[0] ?? ''
   const pc = new RTCPeerConnection(await iceConfig(base))
@@ -33,10 +36,12 @@ export async function connectWhep(url: string, onStream: (stream: MediaStream) =
       lost = setTimeout(giveUp, WHEP_DISCONNECT_GRACE_MS)
     } else clearTimeout(lost)
   }
-  pc.addTransceiver('video', { direction: 'recvonly' })
-  pc.addTransceiver('audio', { direction: 'recvonly' })
-  pc.ontrack = (e) => {
-    if (e.streams[0]) onStream(e.streams[0])
+  const video = pc.addTransceiver('video', { direction: 'recvonly' })
+  const audio = Array.from({ length: Math.max(1, audioTracks) }, () => pc.addTransceiver('audio', { direction: 'recvonly' }))
+  if (audioTracks === 0) {
+    pc.ontrack = (e) => {
+      if (e.streams[0]) onStream(e.streams[0])
+    }
   }
   const offer = await pc.createOffer()
   await pc.setLocalDescription(offer)
@@ -65,6 +70,10 @@ export async function connectWhep(url: string, onStream: (stream: MediaStream) =
   const header = res.headers.get('Location')
   const location = header && header.startsWith('/') && !header.startsWith(new URL(base, window.location.href).pathname + '/') ? `${base}${header}` : header
   await pc.setRemoteDescription({ type: 'answer', sdp: await res.text() })
+  if (audioTracks > 0) {
+    const tracks = audio.map((t) => t.receiver.track)
+    onStream(new MediaStream([video.receiver.track, ...tracks]), tracks)
+  }
   return () => {
     closed = true
     clearTimeout(lost)

@@ -27,7 +27,7 @@ vi.mock('../state/store', async () => {
   }
 })
 vi.mock('../lib/libraryApi', () => ({ libraryApi: { listTags: vi.fn(async () => []) } }))
-vi.mock('../components/WhepVideo', () => ({ WhepVideo: () => <div /> }))
+vi.mock('../components/WhepVideo', () => ({ WhepVideo: (p: { label?: string; gains?: number[] }) => <div data-testid={`whep-${p.label}`} data-gains={p.gains?.join()} /> }))
 
 import * as replayApi from '../lib/replayApi'
 import { ReplayPage } from './ReplayPage'
@@ -110,6 +110,7 @@ function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView
         prv={{ groupId: 'g1', flowGroupId: 'g1-prv', streamId: () => 'cam-3', angle: 'Camera 3' }}
         output={o.playlistNow !== undefined || going ? { playlist: { open: null, playing: going ? { id: 'pl1', items: [] } : null, isPlaying: () => true, now: o.playlistNow ?? null, runNow: o.playlistNow ?? null } as unknown as PlaylistCtl, tab: 'clips' } : undefined}
         prvPlayerId="a"
+        audioTracks={{ pgm: 3, prv: 3 }}
         pgmPlayerId="a"
       />
     )
@@ -123,6 +124,31 @@ function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView
   const setRun = (on: boolean) => act(() => { going = on; out.rerender(<Host />) })
   return { row, bar, out, activate, a, b, cam, setRun }
 }
+
+describe('the headphone mutes while a clip is on PGM (#272)', () => {
+  const gains = (screenName: string) => screen.getByTestId(`whep-${screenName}`).dataset.gains
+  beforeEach(() => localStorage.setItem('open-replay.replay.mutedTracks', '[2]'))
+
+  it('do not apply to PGM while a clip is on its player, apply to PRV, and apply to PGM again after it', async () => {
+    const m = setup({ pgmView: playerView(1, 202, 200, 203) })
+    await act(async () => {})
+    expect(gains('Program')).toBe('1,1,1')
+    expect(gains('Preview')).toBe('1,1,0')
+    m.a!.set(viewOf(1, 1800))
+    await act(async () => {})
+    expect(gains('Program')).toBe('1,1,0')
+  })
+
+  it('do not apply to PGM while a playlist runs on it', async () => {
+    const m = setup({ mode: 'pgm' })
+    await act(async () => {})
+    expect(gains('Program')).toBe('1,1,0')
+    m.setRun(true)
+    expect(gains('Program')).toBe('1,1,1')
+    m.setRun(false)
+    expect(gains('Program')).toBe('1,1,0')
+  })
+})
 
 describe('a playing clip (#60)', () => {
   it('after a refresh with PRV rolling clip 1 at 50 %: red outline on it only, Total counts the speed', async () => {

@@ -68,6 +68,8 @@ export interface FlowStatus {
   onAir: Side
   /** WHEP address of this screen's picture: the program bus for PGM, the preview bus for PRV. */
   programUrl: string | null
+  /** How many audio tracks that video carries apart, for the headphone mixer (#272); 0 or absent: one stereo mix. */
+  audioTracks?: number
   /** The cameras' strip video and tiles; null for a flow started before the strip, which has to be started again. */
   strip: Strip | null
   sources: ReplaySource[]
@@ -82,7 +84,7 @@ export interface FlowStatus {
 /** The running replay is PGM's flow, with PRV's under `prv` (null when the replay has none: it was started before they were two flows, and must be started again). */
 export type ReplayStatus = { running: false } | ({ running: true } & FlowStatus & { prv: FlowStatus | null })
 
-type PlaybackFlow = { flowId: string; state: string; group: string; side?: Side; onAir?: Side; stromPath: string; programPath?: string; strip?: { path: string; width: number; height: number; tiles: StripTile[] } | null; sources: { index: number; label: string }[]; cameras?: RunningCamera[]; clipPlayers?: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
+type PlaybackFlow = { flowId: string; state: string; group: string; side?: Side; onAir?: Side; stromPath: string; programPath?: string; audioTracks?: number; strip?: { path: string; width: number; height: number; tiles: StripTile[] } | null; sources: { index: number; label: string }[]; cameras?: RunningCamera[]; clipPlayers?: ClipPlayerInput[]; mixer: Mixer; liveMarginMs: number; srtUri: string | null; outdated: boolean }
 type Playback = { running: false } | ({ running: true } & PlaybackFlow)
 
 /** The group id that addresses a replay's PRV flow in the API: the replay's own id with `-prv` (ADR-0013). */
@@ -110,6 +112,7 @@ const flowOf = (p: PlaybackFlow): FlowStatus => ({
   onAir: p.onAir ?? 'a',
   stromUrl: onApi(p.stromPath),
   programUrl: p.programPath ? onApi(p.programPath) : null, // absent on a backend from before the program video
+  audioTracks: p.audioTracks ?? 0,
   strip: p.strip ? { url: onApi(p.strip.path), width: p.strip.width, height: p.strip.height, tiles: p.strip.tiles } : null,
   sources: withoutSharedProduction(p.sources),
   cameras: withoutSharedProduction(p.cameras ?? []),

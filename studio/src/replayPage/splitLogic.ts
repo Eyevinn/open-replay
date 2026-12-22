@@ -1,5 +1,6 @@
-// The split between the left and the right side of the replay page (#151): what the operator drags, and the rules
-// that keep it inside what each side needs. Pure: no DOM, so it is tested without a layout.
+// The splits of the replay page: between the left and the right side (#151), and on each side between the upper and the
+// lower part (#257). What the operator drags, and the rules that keep it inside what each part needs. Pure: no DOM, so it
+// is tested without a layout.
 import { read, write } from './viewerPrefs'
 
 /** The space between two columns of `main`, and so the handle's width. */
@@ -13,17 +14,35 @@ export const KEY_STEP = 20
 /** The default split, left 1.58 : right 1 (as `gridFor` has always had it), as the left side's share of the room. */
 export const DEFAULT_SHARE = 1.58 / 2.58
 
-const KEY = 'open-replay.replay.split'
+/** The least a row of camera tiles is shown at (design px) when the Cameras strip is scaled to its panel (#257). */
+export const MIN_TILE_ROW = 80
+/** A tile row at its own size (angles.css: 184 px wide, 16:10). */
+export const TILE_ROW = 115
+/** The least of a list (clips, playlist, marks) left showing in the Library: about one row's worth of its top. */
+export const MIN_LIST = 56
 
-/** The saved left share, or null (the default) when none is saved or it is not a fraction between 0 and 1. */
-export function loadSplit(): number | null {
-  const v = read(KEY)
-  if (v === null || v.trim() === '') return null
+/** The keys of the three splits: left | right (#151), and upper | lower on the left and on the right side (#257). */
+export const SPLIT_KEYS = {
+  columns: 'open-replay.replay.split',
+  left: 'open-replay.replay.split.left',
+  right: 'open-replay.replay.split.right',
+} as const
+
+/** Marks a value the page wrote to hold a side where it was, not one the operator dragged to (see `isHeld`). */
+const HELD = '~'
+
+/** The saved share of the first part, or null (the default) when none is saved or it is not a fraction between 0 and 1. */
+export function loadSplit(key: string = SPLIT_KEYS.columns): number | null {
+  const v = read(key)?.replace(HELD, '')
+  if (v === undefined || v.trim() === '') return null
   const n = Number(v)
   return Number.isFinite(n) && n > 0 && n < 1 ? n : null
 }
-/** Saves the left share; null forgets it (back to the default). */
-export const saveSplit = (share: number | null) => write(KEY, share === null ? '' : String(share))
+/** Saves a share; null forgets it (back to the default). */
+export const saveSplit = (share: number | null, key: string = SPLIT_KEYS.columns, held = false) =>
+  write(key, share === null ? '' : `${held ? HELD : ''}${share}`)
+/** Whether the saved share is only held in place (the right side while the left one was dragged), not dragged to. */
+export const isHeld = (key: string): boolean => read(key)?.startsWith(HELD) ?? false
 
 /**
  * The room the split divides: the width of `main` inside its padding, less the gap between the two columns and, when
@@ -91,3 +110,24 @@ export function splitColumns(share: number): [string, string] {
 /** Whether the handle shows: both sides have a panel, and this is neither a popped-out window nor a phone-width page. */
 export const handleShows = (shown: { library: boolean; output: boolean }, popped: boolean, phone: boolean): boolean =>
   !popped && !phone && (shown.library || shown.output)
+
+/**
+ * Whether a side's upper / lower handle shows (#257): both parts of that side are there (left: the upper part is always
+ * there, so Cameras; right: Library and Output), and this is neither a popped-out window nor a phone-width page.
+ */
+export const rowHandleShows = (side: 'left' | 'right', shown: { cameras: boolean; library: boolean; output: boolean }, popped: boolean, phone: boolean): boolean =>
+  !popped && !phone && (side === 'left' ? shown.cameras : shown.library && shown.output)
+
+/** The least height of the upper part: as it is now, less what the program picture can still give up (0 in Both, where the width sets it). */
+export const minUpper = (upper: number, picture: number, minPicture: number): number => Math.ceil(upper - Math.max(0, picture - minPicture))
+
+/**
+ * The least height of the content of the Cameras panel: one row of tiles. `strip`: the height of the strip video and of one
+ * tile on it (the strip is scaled to the panel, so each of its rows may shrink to `MIN_TILE_ROW`); else `tile`, the height
+ * of a tile of its own.
+ */
+export function minCameraRow(strip: { height: number; tile: number } | null, tile: number): number {
+  if (!strip) return tile > 0 ? tile : TILE_ROW
+  const rows = strip.tile > 0 ? Math.max(1, Math.round(strip.height / strip.tile)) : 1
+  return rows * MIN_TILE_ROW
+}

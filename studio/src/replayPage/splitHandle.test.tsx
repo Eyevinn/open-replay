@@ -213,3 +213,178 @@ describe('the handle: dragging', () => {
     expect(saved()).toBeNull()
   })
 })
+
+// The upper / lower handles (#257). `main` is 812 high, so the room is 800; the Cameras panel starts at 612 (the upper part
+// is 600) and Output at 512 (the Library is 500). The viewer, the upper part's content, is `v.upper` high.
+describe('the upper / lower handles', () => {
+  const LEFT = 'open-replay.replay.split.left'
+  const RIGHT = 'open-replay.replay.split.right'
+  const v = { upper: 500, picture: 300, height: 812, phead: 30 }
+  beforeEach(() => {
+    Object.assign(v, { upper: 500, picture: 300, height: 812, phead: 30 })
+    stub('clientHeight', (el) => (el.tagName === 'MAIN' ? v.height : 0))
+    stub('offsetTop', (el) => (el.classList.contains('a-ang') ? 612 : el.classList.contains('a-ut') ? 512 : 0))
+    stub('offsetHeight', (el) => (el.id === 'viewer' ? v.upper : el.id === 'vid' || el.id === 'vid2' ? v.picture : el.classList.contains('phead') && el.closest('.a-ut') ? v.phead : 0))
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+  })
+  const left = (c: HTMLElement) => c.querySelector<HTMLElement>('[aria-label="Resize the upper and lower part"]')
+  const right = (c: HTMLElement) => c.querySelector<HTMLElement>('[aria-label="Resize the Library and Output"]')
+  const main = (c: HTMLElement) => c.querySelector('main')!
+  const rows = (c: HTMLElement) => main(c).style.getPropertyValue('--rp-rows')
+  const num = (key: string) => Number(localStorage.getItem(key)?.replace('~', ''))
+  const drag = (h: HTMLElement, dy: number) => {
+    fireEvent.pointerDown(h, { clientY: 400, button: 0, pointerId: 1 })
+    fireEvent.pointerMove(h, { clientY: 400 + dy, pointerId: 1 })
+  }
+
+  it('both are focusable horizontal separators, and the default grid is left as it is', () => {
+    const { container } = page()
+    for (const h of [left(container)!, right(container)!]) {
+      expect(h.getAttribute('aria-orientation')).toBe('horizontal')
+      expect(h.tabIndex).toBe(0)
+      expect(h.classList.contains('across')).toBe(true)
+    }
+    expect(left(container)!.style.top).toBe('600px')
+    expect(right(container)!.style.top).toBe('500px')
+    expect(rows(container)).toBe('auto auto 1fr')
+    expect(main(container).hasAttribute('data-rows')).toBe(false)
+  })
+
+  it('Arrow Down and Up move the left one 20 px, save it, and hold the right side where it was', () => {
+    const { container } = page()
+    fireEvent.keyDown(left(container)!, { key: 'ArrowDown' })
+    expect(num(LEFT)).toBeCloseTo(620 / 800, 6)
+    expect(localStorage.getItem(RIGHT)).toBe(`~${500 / 800}`)
+    expect(main(container).style.getPropertyValue('--rp-left')).toBe(String(620 / 800))
+    expect(main(container).style.getPropertyValue('--rp-right')).toBe(String(500 / 800))
+    expect(main(container).dataset.upper).toBe(String(620 / 800))
+    expect(rows(container)).toBe('1fr')
+    fireEvent.keyDown(left(container)!, { key: 'ArrowUp' })
+    expect(num(LEFT)).toBeCloseTo(580 / 800, 6)
+  })
+
+  it('the right one moves on its own and leaves the left side as it was', () => {
+    const { container } = page()
+    fireEvent.keyDown(right(container)!, { key: 'ArrowDown' })
+    expect(num(RIGHT)).toBeCloseTo(520 / 800, 6)
+    expect(localStorage.getItem(LEFT)).toBeNull()
+    expect(main(container).hasAttribute('data-upper')).toBe(false)
+    fireEvent.keyDown(right(container)!, { key: 'ArrowUp' })
+    expect(num(RIGHT)).toBeCloseTo(480 / 800, 6)
+  })
+
+  it('drag moves it, divided by the page zoom, with a label while dragging', () => {
+    const { container } = page()
+    container.querySelector<HTMLElement>('.rp')!.style.zoom = '0.5'
+    const h = left(container)!
+    drag(h, 20)
+    expect(num(LEFT)).toBeCloseTo(640 / 800, 6)
+    expect(h.textContent).toMatch(/^\d+ \/ \d+$/)
+    fireEvent.pointerUp(h, { pointerId: 1 })
+    expect(h.textContent).toBe('')
+  })
+
+  it('stops at one row of camera tiles below, and at the header of Output', () => {
+    const { container } = page()
+    drag(left(container)!, 5000)
+    expect(num(LEFT) * 800).toBeCloseTo(800 - 115, 4) // no tiles to measure: a tile's own height
+    expect(left(container)!.classList.contains('stop')).toBe(true)
+    drag(right(container)!, 5000)
+    expect(num(RIGHT) * 800).toBeCloseTo(800 - 30, 4)
+  })
+
+  it('upward: with one screen the picture can give up height, in Both it cannot', () => {
+    const { container } = page()
+    container.querySelector<HTMLElement>('#viewer')!.style.display = ''
+    const both = container.querySelector<HTMLElement>('#vid2')!
+    both.style.display = ''
+    container.querySelector<HTMLElement>('#vid')!.style.display = ''
+    drag(left(container)!, -5000)
+    expect(num(LEFT) * 800).toBeCloseTo(512, 4) // the upper part: its content, and the gap over the Clip panel
+    both.style.display = 'none'
+    stub('clientWidth', (el) => (el.tagName === 'MAIN' ? 1396 : el.id === 'viewer' ? 700 : 0))
+    drag(left(container)!, -5000)
+    expect(num(LEFT) * 800).toBeCloseTo(Math.ceil(512 - (300 - (460 * 9) / 16)), 4)
+  })
+
+  it('the Library stops at its rows that do not scroll plus a little of the list', () => {
+    const { container } = page()
+    drag(right(container)!, -5000)
+    expect(num(RIGHT) * 800).toBeCloseTo(56, 4) // no tabs rendered without a library: only the list's minimum
+  })
+
+  it('Home and double-click go back to the default grid, dropping the position only held on the right', () => {
+    const { container } = page()
+    for (const reset of [() => fireEvent.keyDown(left(container)!, { key: 'Home' }), () => fireEvent.doubleClick(left(container)!)]) {
+      fireEvent.keyDown(left(container)!, { key: 'ArrowDown' })
+      reset()
+      expect(localStorage.getItem(LEFT) ?? '').toBe('')
+      expect(localStorage.getItem(RIGHT) ?? '').toBe('')
+      expect(rows(container)).toBe('auto auto 1fr')
+      expect(main(container).hasAttribute('data-rows')).toBe(false)
+    }
+  })
+
+  it('a right position the operator set stays when the left one is reset, and the other way round', () => {
+    const { container } = page()
+    fireEvent.keyDown(right(container)!, { key: 'ArrowDown' })
+    fireEvent.keyDown(left(container)!, { key: 'ArrowDown' })
+    fireEvent.keyDown(left(container)!, { key: 'Home' })
+    expect(num(RIGHT)).toBeCloseTo(520 / 800, 6)
+    fireEvent.keyDown(left(container)!, { key: 'ArrowDown' })
+    fireEvent.doubleClick(right(container)!)
+    expect(localStorage.getItem(RIGHT) ?? '').toBe('')
+    expect(main(container).style.getPropertyValue('--rp-right')).toBe(main(container).style.getPropertyValue('--rp-left'))
+  })
+
+  it('after a reload the saved positions are used', () => {
+    localStorage.setItem(LEFT, '0.8')
+    localStorage.setItem(RIGHT, '0.4')
+    const { container } = page()
+    expect(main(container).style.getPropertyValue('--rp-left')).toBe('0.8')
+    expect(main(container).style.getPropertyValue('--rp-right')).toBe('0.4')
+    expect(rows(container)).toBe('1fr')
+  })
+
+  it('a small window clamps what is shown and keeps what is saved', () => {
+    v.height = 712 // room 700; the content of the upper part is 500 and a tile row 115
+    localStorage.setItem(LEFT, '0.95')
+    const { container } = page()
+    expect(Number(main(container).style.getPropertyValue('--rp-left')) * 700).toBeCloseTo(700 - 115, 4)
+    expect(localStorage.getItem(LEFT)).toBe('0.95')
+  })
+
+  it('a window too low for both minimums keeps the default layout', () => {
+    v.height = 312
+    localStorage.setItem(LEFT, '0.5')
+    const { container } = page()
+    expect(rows(container)).toBe('auto auto 1fr')
+    expect(localStorage.getItem(LEFT)).toBe('0.5')
+  })
+
+  it.each([
+    ['phone width', 600, undefined],
+    ['a popped-out window', 1440, 'library' as const],
+  ])('%s: no handle, the default layout, and the saved positions are kept', (_n, width, panel) => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+    localStorage.setItem(LEFT, '0.8')
+    localStorage.setItem(RIGHT, '0.4')
+    const { container } = page(panel)
+    expect(left(container)).toBeNull()
+    expect(right(container)).toBeNull()
+    expect(main(container).hasAttribute('data-rows')).toBe(false)
+    expect(localStorage.getItem(LEFT)).toBe('0.8')
+    expect(localStorage.getItem(RIGHT)).toBe('0.4')
+  })
+
+  it.each([
+    ['Cameras hidden', ['cameras'], false, true],
+    ['Library hidden', ['library'], true, false],
+    ['Output hidden', ['output'], true, false],
+  ])('%s: only the side with both parts has a handle', (_n, hidden, l, r) => {
+    localStorage.setItem(HIDDEN, JSON.stringify(hidden))
+    const { container } = page()
+    expect(left(container) !== null).toBe(l)
+    expect(right(container) !== null).toBe(r)
+  })
+})

@@ -152,3 +152,20 @@ describe('gridFor with a split (#151)', () => {
     }
   })
 })
+
+describe('gridFor with an upper / lower split (#257)', () => {
+  it('neither side set is exactly the default grid, for every set of panels', () => {
+    for (let mask = 0; mask < 64; mask++) {
+      const s = without(...PANELS.filter((_, i) => mask & (1 << i)))
+      expect(gridFor(s, speedColumnFor(s), 0.6, { left: null, right: null })).toEqual(gridFor(s, speedColumnFor(s), 0.6))
+    }
+  })
+  it.each([[{ left: 0.7, right: null }], [{ left: null, right: 0.4 }], [{ left: 0.7, right: 0.4 }]])('%j: one row, a column per side', (h) => {
+    expect(gridFor(allShown(), false, null, h)).toEqual({ columns: '1.58fr 1fr', rows: '1fr', areas: ['cl cr'] })
+  })
+  it('keeps the Speed column, the left / right split and a page with one side', () => {
+    const s = without('screens')
+    expect(gridFor(s, true, 0.62, { left: 0.7, right: null })).toEqual({ columns: '60px 62fr 38fr', rows: '1fr', areas: ['spd cl cr'] })
+    expect(gridFor(without('library', 'output'), false, null, { left: 0.7, right: null })).toEqual({ columns: '1fr', rows: '1fr', areas: ['cl'] })
+  })
+})

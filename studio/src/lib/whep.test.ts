@@ -74,3 +74,22 @@ describe('connectWhep reports a lost connection', () => {
     expect(pc.closed).toBe(true)
   })
 })
+
+describe('connectWhep with the audio tracks apart (#272)', () => {
+  it('asks for one receive-only audio transceiver per track and hands the tracks over in that order, after the answer', async () => {
+    const asked: string[] = []
+    vi.spyOn(FakePc.prototype, 'addTransceiver').mockImplementation(((kind: string) => {
+      asked.push(kind)
+      return { receiver: { track: `${kind}${asked.length - 1}` } }
+    }) as never)
+    vi.stubGlobal('MediaStream', class {
+      constructor(public tracks: unknown[]) {}
+    })
+    const onStream = vi.fn()
+    await connectWhep('http://strom.test/whep/a', onStream, undefined, 3)
+    expect(asked).toEqual(['video', 'audio', 'audio', 'audio'])
+    expect(onStream).toHaveBeenCalledTimes(1)
+    expect(onStream.mock.calls[0]![1]).toEqual(['audio1', 'audio2', 'audio3'])
+    expect(onStream.mock.calls[0]![0].tracks).toEqual(['video0', 'audio1', 'audio2', 'audio3'])
+  })
+})

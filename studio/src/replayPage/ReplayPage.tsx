@@ -61,6 +61,7 @@ export function ReplayPage({
   client,
   programUrl = null,
   previewUrl = null,
+  audioTracks,
   angle = null,
   angles,
   prvAngles,
@@ -88,6 +89,8 @@ export function ReplayPage({
   client: ReplayV3Client
   /** WHEP address of the program video (`programUrl` of the replay status), and the name of the camera on air. */
   programUrl?: string | null
+  /** How many audio tracks each screen's video carries apart (#272), from the replay status. */
+  audioTracks?: ViewerProps['audioTracks']
   /** WHEP address of PRV's video: the program of the PRV flow. */
   previewUrl?: string | null
   angle?: string | null
@@ -464,9 +467,17 @@ export function ReplayPage({
   const pgmChannels = channelsOf(quick?.streamId())
   const trackChannels = { pgm: pgmChannels, prv: prv ? channelsOf(prv.streamId()) : pgmChannels }
 
+  // A playlist run is on the screen that was selected when it started (the entry that starts it is on that screen from its first render, before
+  // the effect has noted it), and it stays on that group: after a Take it is on air only if that group is the program group now.
+  const started = runStart ?? { screen: screenSel, onAir: onAirNow }
+  const runGroup = started.screen === 'pgm' ? started.onAir : started.onAir === 'a' ? 'b' : 'a'
+  const runIsOnAir = runGroup === onAirNow
+  // While a clip or playlist entry plays on PGM, PGM's headphones sound as it goes out (#272).
+  const clipOnPgm = pgmRun !== null || (playlistGoing && runIsOnAir) || (programPlayer !== null && players.pgm.view.motion.cue !== null)
+
   const progPanel = (
     <section className="rp-panel" id="prog">
-              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} take={take ? { run: take.run, busy: take.busy } : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} channels={trackChannels} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: driveClipping, clipSpeed: spaceSpeed, strip: drive.strip, spaceTo: spaceRollOn && spaceRoll ? { client: players.pgm.client, speed: spaceRoll.speed, setSpeed: players.pgm.setSpeed, done: () => setSpaceRoll(null) } : undefined }} />
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} take={take ? { run: take.run, busy: take.busy } : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} channels={trackChannels} audioTracks={audioTracks} clipOnPgm={clipOnPgm} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: driveClipping, clipSpeed: spaceSpeed, strip: drive.strip, spaceTo: spaceRollOn && spaceRoll ? { client: players.pgm.client, speed: spaceRoll.speed, setSpeed: players.pgm.setSpeed, done: () => setSpaceRoll(null) } : undefined }} />
     </section>
   )
   const clipPanel = (
@@ -523,11 +534,6 @@ export function ReplayPage({
       {stripAngles && <Angles key="strip" {...stripAngles} sticky={sticky} screen={drive.screen} fill={stripAngles.fill || leftSplit.share !== null} />}
     </section>
   )
-  // A playlist run is on the screen that was selected when it started (the entry that starts it is on that screen from its first render, before
-  // the effect has noted it), and it stays on that group: after a Take it is on air only if that group is the program group now.
-  const started = runStart ?? { screen: screenSel, onAir: onAirNow }
-  const runGroup = started.screen === 'pgm' ? started.onAir : started.onAir === 'a' ? 'b' : 'a'
-  const runIsOnAir = runGroup === onAirNow
   // The Output panel reports the roles: PGM's clip is the one its player holds; without clip players it is the cameras' open clip.
   const pgmOpen = pgmPlayerId || programPlayer !== null ? (pgmRun ? (allClips.find((c) => c.id === pgmRun.clipId) ?? null) : null) : (viewer.clipping?.open ?? null)
   const libraryPanel = (

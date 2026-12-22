@@ -7,8 +7,8 @@ import type { ReplayView } from '../lib/replayV3/types'
 import { fakeReplayClient, makeView } from './testView'
 
 vi.mock('../components/WhepVideo', () => ({
-  WhepVideo: (p: { url: string | null; muted?: boolean; volume?: number }) => (
-    <div data-testid="whep" data-url={p.url ?? ''} data-muted={String(p.muted)} data-volume={String(p.volume)} />
+  WhepVideo: (p: { url: string | null; muted?: boolean; volume?: number; audioTracks?: number; gains?: number[] }) => (
+    <div data-testid="whep" data-url={p.url ?? ''} data-muted={String(p.muted)} data-volume={String(p.volume)} data-tracks={p.audioTracks} data-gains={p.gains?.join()} />
   ),
 }))
 
@@ -269,5 +269,53 @@ describe('the panel', () => {
   it('uses the shared switch style', () => {
     setup()
     expect(screen.getByTitle('Sound on/off').className).toContain('sw')
+  })
+})
+
+describe('the headphone mixer (#272)', () => {
+  const level = { peak: [-12, -12], rms: [-18, -18] }
+  const meters = { frame: { tracks: { pgm: [level, level, level], prv: [level, level, level] } }, muted: { pgm: false, prv: false } }
+  const track = { mode: 'both' as const, audioTracks: { pgm: 3, prv: 3 }, meters, channels: { pgm: [{ index: 2, label: 'Commentator' }] } }
+  const gains = () => screen.getAllByTestId('whep').map((v) => v.dataset.gains) // PRV, PGM
+  const button = () => screen.getByRole('button', { name: 'Headphone tracks' })
+  const mute = (name: string) => screen.getByRole('button', { name: `Mute ${name} in the headphones` })
+
+  it('is only there when the video carries its tracks apart', () => {
+    setup({ mode: 'both' })
+    expect(screen.queryByRole('button', { name: 'Headphone tracks' })).toBeNull()
+  })
+  it('opens and closes on the button, and closes on a press outside', () => {
+    setup(track)
+    fireEvent.click(button())
+    expect(screen.getByRole('group', { name: 'Headphone mixer' })).toBeTruthy()
+    expect(button().getAttribute('aria-expanded')).toBe('true')
+    expect(mute('A3 Commentator')).toBeTruthy()
+    fireEvent.pointerDown(mute('A1'))
+    expect(screen.queryByRole('group', { name: 'Headphone mixer' })).toBeTruthy()
+    fireEvent.click(button())
+    expect(screen.queryByRole('group', { name: 'Headphone mixer' })).toBeNull()
+    fireEvent.click(button())
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByRole('group', { name: 'Headphone mixer' })).toBeNull()
+  })
+  it('mutes a track on both screens, dims its bars, sends nothing and keeps the choice', () => {
+    const { send } = setup(track)
+    fireEvent.click(button())
+    fireEvent.click(mute('A3 Commentator'))
+    expect(gains()).toEqual(['1,1,0', '1,1,0'])
+    expect(mute('A3 Commentator').getAttribute('aria-pressed')).toBe('true')
+    for (const name of ['Headphones A3 Commentator level', 'PGM A3: Commentator level', 'PRV A3 level']) expect(screen.getByRole('meter', { name }).className).toContain('off')
+    expect(screen.getByRole('meter', { name: 'PRV A3 level' }).getAttribute('aria-valuenow')).toBe('-12')
+    expect(send).not.toHaveBeenCalled()
+    cleanup()
+    setup(track)
+    expect(gains()).toEqual(['1,1,0', '1,1,0'])
+  })
+  it('leaves PGM as it goes out while a clip plays on it, and keeps PRV muted', () => {
+    localStorage.setItem('open-replay.replay.mutedTracks', '[2]')
+    setup({ ...track, clipOnPgm: true })
+    expect(gains()).toEqual(['1,1,0', '1,1,1'])
+    expect(screen.getByRole('meter', { name: 'PGM A3: Commentator level' }).className).not.toContain('off')
+    expect(screen.getByRole('meter', { name: 'PRV A3 level' }).className).toContain('off')
   })
 })

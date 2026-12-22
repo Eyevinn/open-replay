@@ -92,9 +92,13 @@ export const endpointOf = (groupId: string, kind: EndpointKind) => `or-${baseGro
  * set 0 shows the cameras of group a, set 1 those of group b, and the backend moves `strip_set` to follow the screen the Studio views.
  * Audio hangs off `audio_pgm_out` and `audio_prv_out` (ADR-0018). `encoderPreference` is passed to every encoder.
  * With `audioTracks` N (#268) each player also feeds its N track pads to the switcher, and the SRT output carries `audio_pgm_out_<k>` as its
- * audio track k, in place of the mix. The browser outputs and the summed meters stay on the summed pads. Each track pad of both buses has a
- * meter of its own as well (#271), inline: the SRT encoder of a track takes it from that meter.
+ * audio track k, in place of the mix. Each track pad of both buses has a meter of its own as well (#271), inline: the SRT encoder of a track
+ * takes it from that meter, and so does the browser output (#272), which carries the N tracks apart, one Opus encoder each, instead of the mix.
+ * The summed meters stay on the summed pads.
  */
+/** The id of the encoder of track `k` for a screen's browser output (#272). */
+export const trackEncoderOf = (screen: 'pgm' | 'prv', k: number) => `aenc_${screen}_${k}`;
+
 export type EncoderPreference = 'auto' | 'hardware' | 'software';
 
 export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: string): string; authMode: 'osc' | 'static' }, encoderPreference: EncoderPreference = 'auto') {
@@ -160,12 +164,10 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
     // Audio is on the buses only (ADR-0018): Opus for the browser, AAC for SRT. The strip is video only.
     // The level meters (Strom's `builtin.meter`, inline). Their MeterData events carry the block id as `element_id`.
     { id: METER_PGM, block_definition_id: 'builtin.meter', name: 'Program meter', properties: { interval: METER_INTERVAL_MS }, position: { x: 1150, y: 560 } },
-    { id: 'aenc_pgm', block_definition_id: 'builtin.audioenc', name: 'Audio enc program', properties: { codec: 'opus' }, position: { x: 1300, y: 560 } },
-    { id: 'whep_pgm', block_definition_id: 'builtin.whep_output', name: 'Program WHEP', properties: { num_audio_tracks: 1, endpoint_id: endpointOf(base, 'pgm') }, position: { x: 1550, y: 500 } },
+    { id: 'whep_pgm', block_definition_id: 'builtin.whep_output', name: 'Program WHEP', properties: { num_audio_tracks: Math.max(1, tracks.length), endpoint_id: endpointOf(base, 'pgm') }, position: { x: 1550, y: 500 } },
     { id: 'enc_prv', block_definition_id: 'builtin.videoenc', name: 'Enc preview', properties: { encoder_preference: encoderPreference, bitrate: 3000 }, position: { x: 1300, y: 1300 } },
     { id: METER_PRV, block_definition_id: 'builtin.meter', name: 'Preview meter', properties: { interval: METER_INTERVAL_MS }, position: { x: 1150, y: 1360 } },
-    { id: 'aenc_prv', block_definition_id: 'builtin.audioenc', name: 'Audio enc preview', properties: { codec: 'opus' }, position: { x: 1300, y: 1360 } },
-    { id: 'whep_prv', block_definition_id: 'builtin.whep_output', name: 'Preview WHEP', properties: { num_audio_tracks: 1, endpoint_id: endpointOf(base, 'prv') }, position: { x: 1550, y: 1300 } },
+    { id: 'whep_prv', block_definition_id: 'builtin.whep_output', name: 'Preview WHEP', properties: { num_audio_tracks: Math.max(1, tracks.length), endpoint_id: endpointOf(base, 'prv') }, position: { x: 1550, y: 1300 } },
   );
   if (req.srtUri) {
     // The program's sound on its way out: the mix through the meter, or one encoder per track straight from the switcher's track pads.
@@ -193,27 +195,36 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
     { from: 'enc_pgm:encoded_out', to: 'whep_pgm:video_in' },
     // The program's audio goes through the level meter on its way to both encoders: the block is inline (audio_in to audio_out) and fans out like pgm_out.
     { from: `${SW}:audio_pgm_out`, to: `${METER_PGM}:audio_in` },
-    { from: `${METER_PGM}:audio_out`, to: 'aenc_pgm:audio_in' },
-    { from: 'aenc_pgm:encoded_out', to: 'whep_pgm:audio_in' },
     // The preview bus: its own encoders, WHEP and meter.
     { from: `${SW}:prv_out`, to: 'enc_prv:video_in' },
     { from: 'enc_prv:encoded_out', to: 'whep_prv:video_in' },
     { from: `${SW}:audio_prv_out`, to: `${METER_PRV}:audio_in` },
-    { from: `${METER_PRV}:audio_out`, to: 'aenc_prv:audio_in' },
-    { from: 'aenc_prv:encoded_out', to: 'whep_prv:audio_in' },
   );
   const elements: Record<string, unknown>[] = !req.srtUri ? [] : [{ id: 'q_air', element_type: 'queue', properties: { leaky: 'downstream', 'max-size-buffers': 0, 'max-size-bytes': 0, 'max-size-time': 1_000_000_000 }, position: [1150, 420] }];
-  // One meter per track pad of each bus (#271). Only the program's tracks go on to an encoder, and only with an SRT output: every other
-  // meter ends in a fakesink, as a meter's output left open would fail the flow.
+  // A meter's output left open would fail the flow: one that nothing takes further ends in a fakesink.
+  const endInSink = (id: string, position: [number, number]) => {
+    elements.push({ id: `end_${id}`, element_type: 'fakesink', properties: { sync: false, async: false }, position });
+    links.push({ from: `${id}:audio_out`, to: `end_${id}:sink` });
+  };
+  // One meter per track pad of each bus (#271), and the browser output's sound: the mix through the summed meter, or in track mode (#272) each
+  // track through its meter and an Opus encoder of its own, so the operator's headphones can leave a track out.
   (['pgm', 'prv'] as const).forEach((screen, s) => {
+    const whep = `whep_${screen}`;
+    const meter = screen === 'pgm' ? METER_PGM : METER_PRV;
+    const name = screen === 'pgm' ? 'program' : 'preview';
+    const y = 560 + s * 800;
+    const browser = (id: string, label: string, from: string, pad: string, at: number) => {
+      blocks.push({ id, block_definition_id: 'builtin.audioenc', name: label, properties: { codec: 'opus' }, position: { x: 1300, y: at } });
+      links.push({ from, to: `${id}:audio_in` }, { from: `${id}:encoded_out`, to: `${whep}:${pad}` });
+    };
+    if (tracks.length === 0) browser(`aenc_${screen}`, `Audio enc ${name}`, `${meter}:audio_out`, 'audio_in', y);
+    else endInSink(meter, [1350, y]);
     tracks.forEach((k) => {
       const id = trackMeterOf(screen, k);
-      const position = { x: 700, y: 560 + s * 800 + k * 60 };
+      const position = { x: 700, y: y + k * 60 };
       blocks.push({ id, block_definition_id: 'builtin.meter', name: `${screen === 'pgm' ? 'Program' : 'Preview'} meter ${k + 1}`, properties: { interval: METER_INTERVAL_MS }, position });
       links.push({ from: `${SW}:audio_${screen}_out_${k}`, to: `${id}:audio_in` });
-      if (screen === 'pgm' && req.srtUri) return;
-      elements.push({ id: `end_${id}`, element_type: 'fakesink', properties: { sync: false, async: false }, position: [position.x + 200, position.y] });
-      links.push({ from: `${id}:audio_out`, to: `end_${id}:sink` });
+      browser(trackEncoderOf(screen, k), `Audio enc ${name} ${k + 1}`, `${id}:audio_out`, k === 0 ? 'audio_in' : `audio_in_${k}`, y + k * 60);
     });
   });
   return {

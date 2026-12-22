@@ -236,6 +236,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       prvCanLoad={prv.runPlayer !== null}
       programUrl={status.programUrl}
       previewUrl={prvStatus.programUrl}
+      audioTracks={{ pgm: status.audioTracks, prv: prvStatus.audioTracks }}
       quick={{ groupId, streamId, card, clipping, tagStore, hooks, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || undefined }}
       side={{ groupId, cameras: cameraChoices, card, tagStore, hooks, playlist, onTab: setTab, cameraName: (id) => cameras.find((c) => c.flowId === id)?.label || undefined }}
       angle={programLabel(status, mixers.pgm)}

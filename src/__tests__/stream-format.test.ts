@@ -55,4 +55,9 @@ describe('videoParameters', () => {
     const found = await videoParameters(multi('cam'), async (id) => (id === 'cam-v' ? video('cam', { frame_rate: rate }) : undefined));
     expect(found.frameRate).toEqual(rate);
   });
+
+  it('does not ask for the member when the flow has both values', async () => {
+    const found = await videoParameters({ ...multi('cam'), frame_height: 720, frame_rate: { numerator: 25 } }, () => { throw new Error('asked'); });
+    expect(found).toEqual({ frameHeight: 720, frameRate: { numerator: 25 } });
+  });
 });

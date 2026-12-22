@@ -4,6 +4,7 @@ import { exportRefusalMessage, findGapNs, findRangeRefusal, utcClock } from './r
 import { StromReplayLink } from './replay-link.js';
 import type { EncoderPreference } from './replay-flow.js';
 import { S3_PART_SIZE, describeS3Failure, putObjectMultipart, type S3Target } from './s3.js';
+import { videoParameters, type Flow, type Rational } from './streams.js';
 import type { TamsClient } from './tams.js';
 import { StromClient, mediaPlayerHasClips, recorderHasCompactMp4 } from './strom.js';
 import type { StromEvents } from './strom-events.js';
@@ -122,6 +123,8 @@ interface Internal {
   /** What to run, kept while the job waits its turn. */
   req: ExportRequest;
   enabled: RunnerItem[];
+  /** The first enabled entry's recorded frame rate, which the file is made at. Absent when the store does not tell it. */
+  frameRate?: Rational;
   /** The setup (flow built, playing) in progress, so a cancel can wait for it. */
   setup?: Promise<void>;
   /** The operator cancelled it: nothing of it may change its state any more. */
@@ -170,21 +173,50 @@ export interface ExportsOptions {
 
 const requestMs = 10_000;
 
-/** One frame of the export's output (the flow renders at 25/1): a hole in the recording longer than this is a gap. */
-const OUTPUT_FRAME_NS = 40_000_000n;
+/** The gap tolerance for a clip whose recorded frame rate is not known: one frame at 25 fps. */
+const UNKNOWN_FRAME_NS = 40_000_000n;
+
+/** One frame at `rate` in ns, rounded up: a hole in the recording longer than one of the clip's frames is a gap. */
+const frameNs = (rate: Rational | undefined): bigint => {
+  if (!rate) return UNKNOWN_FRAME_NS;
+  const num = BigInt(rate.numerator);
+  return (1_000_000_000n * BigInt(rate.denominator ?? 1) + num - 1n) / num;
+};
+
+/** The frame rate a stream was recorded at, as the store's exact fraction. `undefined` when the store does not tell it or cannot be read. */
+async function recordedFrameRate(store: ExportRequest['store'], streamId: string | undefined): Promise<Rational | undefined> {
+  if (!store || !streamId) return undefined;
+  const read = (id: string) => store.get<Flow>(`/flows/${id}`);
+  try {
+    // A member that cannot be read leaves what the flow says itself.
+    const rate = (await videoParameters(await read(streamId), (id) => read(id).catch(() => undefined))).frameRate;
+    const whole = (n: number) => Number.isInteger(n) && n > 0;
+    return rate && whole(rate.numerator) && whole(rate.denominator ?? 1) ? rate : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Strom's end-of-stream event for a flow, as `{ type: 'PipelineEos', data: { flow_id } }`. */
 const isFlowEvent = (ev: { type: string; data?: Record<string, unknown> }, type: string, flowId: string | undefined) => ev.type === type && flowId !== undefined && ev.data?.['flow_id'] === flowId;
 
-/** The properties of the export's `builtin.videoenc`: the encoder choice and the bitrate. The file import (#238) encodes with the same. */
-export const exportVideoEncProperties = (encoderPreference: EncoderPreference = 'auto') => ({ encoder_preference: encoderPreference, bitrate: 8000, keyframe_interval: 50, quality_preset: 'medium' });
+/** The encoder's bitrate in kbit/s for a frame rate (#269): 8000 up to 30 fps and when the rate is not known, 12000 up to 60 fps, 20000 above. */
+const bitrateFor = (rate: Rational | undefined): number => {
+  const fps = rate ? rate.numerator / (rate.denominator ?? 1) : 0;
+  return fps > 60 ? 20_000 : fps > 30 ? 12_000 : 8000;
+};
+
+/** The properties of the export's `builtin.videoenc`: the encoder choice and the bitrate. The file import (#238) encodes with the same, giving no rate. */
+export const exportVideoEncProperties = (encoderPreference: EncoderPreference = 'auto', frameRate?: Rational) => ({ encoder_preference: encoderPreference, bitrate: bitrateFor(frameRate), keyframe_interval: 50, quality_preset: 'medium' });
 
 /** The Strom flow of one export. */
-export function buildExportFlow(jobId: string, name: string, firstSource: string, tams: { authMode: 'osc' | 'static' }, encoderPreference: EncoderPreference = 'auto', offlineClips?: string, compactMp4 = false) {
+export function buildExportFlow(jobId: string, name: string, firstSource: string, tams: { authMode: 'osc' | 'static' }, encoderPreference: EncoderPreference = 'auto', offlineClips?: string, compactMp4 = false, frameRate?: Rational) {
+  // Without `output_framerate` a timeline player runs at its source's own rate.
+  const output = frameRate ? { output_framerate: `${frameRate.numerator}/${frameRate.denominator ?? 1}` } : {};
   // One offline player renders the whole list faster than real time (#182): its own group is empty (Strom refuses a shared one), and no layout or live-follow settings apply.
   const player = offlineClips !== undefined
-    ? { mode: 'timeline', pacing: 'offline', source: firstSource, clips: offlineClips, auth_mode: tams.authMode, output_framerate: '25/1', audio: true }
-    : { mode: 'timeline', group: exportGroupOf(jobId), source: firstSource, auth_mode: tams.authMode, output_framerate: '25/1', audio: true, layout_changes: true, follow_live: false };
+    ? { mode: 'timeline', pacing: 'offline', source: firstSource, clips: offlineClips, auth_mode: tams.authMode, ...output, audio: true }
+    : { mode: 'timeline', group: exportGroupOf(jobId), source: firstSource, auth_mode: tams.authMode, ...output, audio: true, layout_changes: true, follow_live: false };
   return {
     id: randomUUID(),
     name: `Open Replay export: ${name}`.slice(0, 100),
@@ -196,7 +228,7 @@ export function buildExportFlow(jobId: string, name: string, firstSource: string
         properties: player,
         position: { x: 100, y: 100 },
       },
-      { id: 'enc_x', block_definition_id: 'builtin.videoenc', name: 'Enc export', properties: exportVideoEncProperties(encoderPreference), position: { x: 400, y: 100 } },
+      { id: 'enc_x', block_definition_id: 'builtin.videoenc', name: 'Enc export', properties: exportVideoEncProperties(encoderPreference, frameRate), position: { x: 400, y: 100 } },
       { id: 'aenc_x', block_definition_id: 'builtin.audioenc', name: 'Audio enc export', properties: { codec: 'aac' }, position: { x: 400, y: 220 } },
       // No splitting (the size and time limits are 0), so the playlist is one file.
       // `compact_mp4` (#247) drops the reserved `moov` padding, but the file is only playable after an end of stream: the offline path alone.
@@ -339,6 +371,8 @@ export class PlaylistExports {
     if (e.cancelled) return;
     await this.checkRanges(e, req, enabled);
     if (e.cancelled) return;
+    e.frameRate = await recordedFrameRate(req.store, enabled[0]!.streamId);
+    if (e.cancelled) return;
     // A Strom that renders a clip list offline: one offline player for the whole list, whatever its cameras (#224). Otherwise the real-time export below.
     // An unreadable definition throws here, which fails the job.
     const offline = this.opts.events !== undefined && await mediaPlayerHasClips(strom, requestMs);
@@ -362,7 +396,7 @@ export class PlaylistExports {
 
   /**
    * Strom says only that "a general stream error" happened (the reason is in a debug field it does not send). The recording is read for the
-   * cause instead: the first hole of more than one output frame in an entry's segments gives the clip's name and the UTC time the media is
+   * cause instead: the first hole of more than one recorded frame in an entry's segments gives the clip's name and the UTC time the media is
    * missing from. `undefined` when none is found or the store cannot be read; the caller then keeps Strom's text.
    */
   private async gapReason(e: Internal): Promise<string | undefined> {
@@ -371,7 +405,7 @@ export class PlaylistExports {
     try {
       for (const it of e.enabled) {
         if (!it.streamId) continue;
-        const at = await findGapNs(store, it.streamId, it.inT, it.outT, OUTPUT_FRAME_NS);
+        const at = await findGapNs(store, it.streamId, it.inT, it.outT, frameNs(await recordedFrameRate(store, it.streamId)));
         if (at !== null) return `Clip "${it.name}": media missing at ${utcClock(at)}, the recording has a gap.`;
       }
     } catch {
@@ -387,7 +421,7 @@ export class PlaylistExports {
     e.job.path = offline ? 'offline' : 'realtime';
     // Listen before the flow exists, so the connection is up long before its end of stream.
     if (offline) e.unsubscribe = this.opts.events!.subscribe((ev) => this.onEvent(e, ev));
-    const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference, offline ? offlineClips(enabled) : undefined, compactMp4);
+    const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference, offline ? offlineClips(enabled) : undefined, compactMp4, e.frameRate);
     const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: requestMs });
     const flowId = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
     if (!flowId) throw new Error(`Strom would not create the export flow: ${JSON.stringify(created.body).slice(0, 200)}`);

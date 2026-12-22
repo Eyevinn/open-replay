@@ -173,6 +173,8 @@ export class MockStrom {
   readonly eventAuth: string[] = [];
   /** The flows `/api/flows` lists with a `meter_pgm` block, as a replay flow built since ADR-0018 has. */
   readonly meterFlows = new Set<string>();
+  /** How many track meters per screen those flows have, as a flow in track mode does (#271). */
+  meterTracks = 0;
 
   /** Every `GET /api/flows/{id}/replay-still/{source}` it got, in order. */
   readonly stillRequests: { flow: string; source: string; t: string }[] = [];
@@ -415,7 +417,8 @@ export class MockStrom {
           for (const id of ['whep_pgm', 'whep_prv', 'whep_strip']) f.blocks.push({ id, block_definition_id: 'builtin.whep_output', properties: {} });
         }
         if (this.meterFlows.has(g.flowId) && !f.blocks.some((b) => (b as { id: string }).id === 'meter_pgm')) {
-          for (const id of ['meter_pgm', 'meter_prv']) f.blocks.push({ id, block_definition_id: 'builtin.meter', properties: { interval: 50 } });
+          const tracks = Array.from({ length: this.meterTracks }, (_, k) => [`meter_pgm_${k}`, `meter_prv_${k}`]).flat();
+          for (const id of ['meter_pgm', 'meter_prv', ...tracks]) f.blocks.push({ id, block_definition_id: 'builtin.meter', properties: { interval: 50 } });
         }
         flows.set(g.flowId, f);
       }

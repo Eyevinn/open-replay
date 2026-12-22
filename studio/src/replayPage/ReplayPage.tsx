@@ -137,7 +137,7 @@ export function ReplayPage({
   /** The set speeds the replay shares (ADR-0025). A popped-out window does not use them; left out, the page keeps its own. */
   speeds?: SharedSpeeds
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>> & { meterFrame?: MeterFrame }) {
-  const { tally, clips: allClips, settings } = useData()
+  const { tally, clips: allClips, settings, store } = useData()
   const endAction = settings.clipEndAction === 'live' || settings.clipEndAction === 'loop' ? settings.clipEndAction : undefined // what a single clip does at its end (the Output panel's setting); holding the last frame is the default
   const app = useRef<HTMLDivElement>(null)
   // Which panels show (#46): kept in this browser; the header's strip changes it.
@@ -459,9 +459,14 @@ export function ReplayPage({
     </section>
   )
 
+  // The labels of each screen's track meters (#271) are those of the camera its sound comes from, which for a clip is the clip's camera.
+  const channelsOf = (streamId: string | null | undefined) => store?.streams.find((s) => s.id === streamId)?.channels // `store` is always there; some tests stand in a partial snapshot
+  const pgmChannels = channelsOf(quick?.streamId())
+  const trackChannels = { pgm: pgmChannels, prv: prv ? channelsOf(prv.streamId()) : pgmChannels }
+
   const progPanel = (
     <section className="rp-panel" id="prog">
-              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} take={take ? { run: take.run, busy: take.busy } : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: driveClipping, clipSpeed: spaceSpeed, strip: drive.strip, spaceTo: spaceRollOn && spaceRoll ? { client: players.pgm.client, speed: spaceRoll.speed, setSpeed: players.pgm.setSpeed, done: () => setSpaceRoll(null) } : undefined }} />
+              <Viewer hideScreens={!shown.screens} client={players.pgm.client} view={view} prv={prv ? { view: players.prv.view, angle: prv.angle, resumeSpeed: players.prv.speed, onClip: !players.prv.inert && !(prvCamera && prvClipId === null), clip: prvClipping.open ? { name: prvClipping.open.name, lengthMs: diffMs(prvClipping.open.outT, prvClipping.open.inT) } : null, onClose: () => prvClipping.closeClip('x') } : undefined} programUrl={programUrl} previewUrl={previewUrl} take={take ? { run: take.run, busy: take.busy } : undefined} mode={screens.mode} active={screens.active} onActivate={screens.activate} angle={angle} onAir={tally} resumeSpeed={speed} setResumeSpeed={setSpeed} meters={{ frame: meterFrame ?? {}, muted: { pgm: isMuted(players.pgm.view.motion.speed), prv: isMuted(players.prv.view.motion.speed) } }} channels={trackChannels} {...viewer} driven={{ client: drive.client, view: drive.view, resumeSpeed: drive.speed, setResumeSpeed: drive.setSpeed, marks: activeMarks, clipping: driveClipping, clipSpeed: spaceSpeed, strip: drive.strip, spaceTo: spaceRollOn && spaceRoll ? { client: players.pgm.client, speed: spaceRoll.speed, setSpeed: players.pgm.setSpeed, done: () => setSpaceRoll(null) } : undefined }} />
     </section>
   )
   const clipPanel = (

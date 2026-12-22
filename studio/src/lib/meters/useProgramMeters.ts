@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { API_URL } from '../api'
-import { parseMeterFrame, type MeterFrame } from './levels'
+import { parseMeterFrame, silentFrame, type MeterFrame } from './levels'
 
 const RETRY_MS = 5000
 /** A feed that goes quiet this long reads as silence, not as the last level held for ever. */
@@ -22,7 +22,7 @@ export function useProgramMeters(groupId: string, flowKey: string, enabled = tru
     let closed = false
     const arm = () => {
       if (stale) clearTimeout(stale)
-      stale = setTimeout(() => setFrame({}), STALE_MS)
+      stale = setTimeout(() => setFrame(silentFrame), STALE_MS)
     }
     const open = () => {
       const es = new EventSource(new URL(`${API_URL}/api/v1/groups/${encodeURIComponent(groupId)}/meters`, window.location.href).href)
@@ -34,7 +34,7 @@ export function useProgramMeters(groupId: string, flowKey: string, enabled = tru
       es.onerror = () => {
         es.close()
         if (stale) clearTimeout(stale)
-        setFrame({})
+        setFrame(silentFrame)
         if (!closed) retry = setTimeout(open, RETRY_MS)
       }
     }

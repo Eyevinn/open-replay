@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { audioLevelsOf, dbToRatio, loudest, nextHold, parseMeterFrame, readoutOf, zoneOf } from './levels'
+import { audioLevelsOf, dbToRatio, loudest, nextHold, parseMeterFrame, silentFrame, readoutOf, zoneOf } from './levels'
 
 describe('the scale', () => {
   it('runs from -60 (empty) to 0 (full) and clamps', () => {
@@ -48,6 +48,15 @@ describe('reading the feed', () => {
     expect(parseMeterFrame('{"pgm":{"peak":[-1],"rms":["x"]},"prv":{"peak":[-5],"rms":[-7]}}')).toEqual({ prv: { peak: [-5], rms: [-7] } })
     expect(parseMeterFrame('nope')).toEqual({})
     expect(parseMeterFrame('null')).toEqual({})
+  })
+  it('keeps each track at its place, null without a level (#271)', () => {
+    const l = { peak: [-1, -2], rms: [-3, -4] }
+    expect(parseMeterFrame(JSON.stringify({ tracks: { pgm: [null, l, { peak: [] }], prv: 'x' } }))).toEqual({ tracks: { pgm: [null, l, null] } })
+  })
+  it('empties a quiet frame without changing the number of tracks', () => {
+    const l = { peak: [-1], rms: [-3] }
+    expect(silentFrame({ pgm: l, tracks: { pgm: [l, l], prv: [l, null] } })).toEqual({ tracks: { pgm: [null, null], prv: [null, null] } })
+    expect(silentFrame({ pgm: l })).toEqual({})
   })
   it('keeps the levels of a replay state, by block id', () => {
     expect(audioLevelsOf({ cam1: { peak: [-1, -2], rms: [-3, -4] }, bad: {} })).toEqual({ cam1: { peak: [-1, -2], rms: [-3, -4] } })

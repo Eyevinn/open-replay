@@ -74,12 +74,12 @@ describe('the picture and its tags', () => {
     const on = setup({ onAir: true })
     expect(on.container.querySelector('#vid')!.className).toContain('air')
   })
-  it('shows an empty PGM and PRV meter with the scale, both at once', () => {
+  it('shows an empty PGM and PRV meter without a scale, both at once', () => {
     const { container } = setup({ mode: 'both' })
     const meters = screen.getAllByRole('meter')
     expect(meters.map((m) => m.getAttribute('aria-label'))).toEqual(['PRV level', 'PGM level']) // PRV's is left of the pictures, PGM's right
     expect(meters.every((m) => m.getAttribute('aria-valuenow') === '-60' && m.getAttribute('aria-valuetext') === 'silent')).toBe(true)
-    expect([...container.querySelectorAll('.scale span')].map((s) => s.textContent)).toHaveLength(12) // each meter has its own scale
+    expect(container.querySelector('.scale')).toBeNull()
   })
   it('drives the two meters from the feed, whichever screen is selected', () => {
     const frame = { pgm: { peak: [-12, -20], rms: [-18, -26] }, prv: { peak: [-3, -40], rms: [-9, -46] } }
@@ -98,6 +98,38 @@ describe('the picture and its tags', () => {
     const flag = screen.getByText('muted')
     expect(flag.closest('.mtr')!.getAttribute('data-screen')).toBe('pgm')
     expect(flag.title).toContain('1x')
+  })
+})
+
+describe('the track meters (#271)', () => {
+  const at = (db: number) => ({ peak: [db, db - 3], rms: [db - 6, db - 9] })
+  const channels = [{ index: 0, label: 'Ambience' }, { index: 1, label: '' }, { index: 2, label: 'Commentator' }]
+  const bars = (screenId: string) => [...document.querySelectorAll(`[data-meter="${screenId}"] [role=meter]`)]
+  const meters = (pgm: (ReturnType<typeof at> | null)[]) => ({ frame: { pgm: at(-6), tracks: { pgm, prv: [at(-20), at(-20), at(-20), at(-20)] } }, muted: { pgm: false, prv: false } })
+
+  it('shows one bar per track on both screens, each named on hover by its track and label', () => {
+    setup({ mode: 'both', meters: meters([at(-10), at(-20), at(-30), at(-40)]), channels: { pgm: channels } })
+    expect(bars('prv')).toHaveLength(4)
+    expect(bars('pgm').map((b) => b.getAttribute('title'))).toEqual(['A1: Ambience', 'A2', 'A3: Commentator', 'A4'])
+    expect(bars('pgm').map((b) => b.getAttribute('aria-valuenow'))).toEqual(['-10', '-20', '-30', '-40'])
+    expect(document.querySelector('.scale')).toBeNull()
+    expect(document.querySelector('.lvl-read')).toBeNull()
+  })
+  it('keeps the bar of a track the camera does not have, or that is turned off, in its place and empty', () => {
+    setup({ mode: 'both', meters: meters([at(-10), at(-120), at(-30), null]), channels: { pgm: channels } })
+    const pgm = bars('pgm')
+    expect(pgm).toHaveLength(4)
+    expect(pgm.map((b) => b.getAttribute('aria-valuetext'))).toEqual(['-10.0 dB', 'silent', '-30.0 dB', 'silent'])
+    for (const empty of [pgm[1]!, pgm[3]!]) expect(empty.querySelector('.lvl-hold')).toBeNull()
+  })
+  it('does not dim a bar', () => {
+    setup({ mode: 'both', meters: { ...meters([at(-10)]), muted: { pgm: true, prv: true } } })
+    expect(document.querySelector('.lvl.muted')).toBeNull()
+  })
+  it('keeps the one stereo meter without track mode', () => {
+    setup({ mode: 'both', meters: { frame: { pgm: at(-6), prv: at(-9) }, muted: { pgm: false, prv: false } }, channels: { pgm: channels } })
+    expect(bars('pgm')).toHaveLength(1)
+    expect(bars('pgm')[0]!.querySelectorAll('.lvl-ch')).toHaveLength(2)
   })
 })
 

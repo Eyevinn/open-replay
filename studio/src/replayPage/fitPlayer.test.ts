@@ -59,8 +59,8 @@ describe('fitPlayer without the Cameras panel', () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 880 })
     const stop = startFit(q('.rp'))
-    // (168.75 + 248) * 16 / 9 = 741 is over the room (700 - 96 = 604): the picture takes all of it.
-    expect(q('#vid').style.width).toBe('604px')
+    // (168.75 + 248) * 16 / 9 = 741 is over the room (700 - 80 = 620): the picture takes all of it.
+    expect(q('#vid').style.width).toBe('620px')
     stop()
   })
 
@@ -110,14 +110,14 @@ describe('fitPlayer with an upper / lower split', () => {
 
   it('grows the one screen up to the left handle', () => {
     const { q } = fit({ upper: 0.7, tilesH: 100, utContent: 665 })
-    expect(q('#vid').style.width).toBe('604px') // the room (700 - 96)
+    expect(q('#vid').style.width).toBe('620px') // the room (700 - 80)
   })
 
   // In Both the viewer is 168.75 px high and the upper part has nothing else measured: the height above the handle is
   // (800 - 12) * upper - 300 more than that.
   it('in Both, sizes both screens to the height above the left handle, and keeps the column width', () => {
     // At 0.5 the height allows 467 px a screen: over half the viewer, so they stop there.
-    expect(fit({ upper: 0.5, both: true, tilesH: 472, utContent: 100 }).q('#vid').style.width).toBe('291px')
+    expect(fit({ upper: 0.5, both: true, tilesH: 472, utContent: 100 }).q('#vid').style.width).toBe('299px')
     const low = fit({ upper: 0.3, both: true, tilesH: 472, utContent: 100 }).q
     const narrow = ((168.75 + 788 * 0.3 - 300) * 16) / 9
     expect(parseFloat(low('#vid').style.width)).toBeCloseTo(narrow, 3)
@@ -128,16 +128,16 @@ describe('fitPlayer with an upper / lower split', () => {
 
   it('in Both without a dragged left handle, the screens are half the viewer as before', () => {
     const { q } = fit({ both: true, tilesH: 472, utContent: 100 })
-    expect(q('#vid').style.width).toBe('291px')
-    expect(q('#vid2').style.width).toBe('291px')
-    expect(parseFloat(q('#viewer').style.minHeight)).toBeCloseTo((291 * 9) / 16, 2)
+    expect(q('#vid').style.width).toBe('299px')
+    expect(q('#vid2').style.width).toBe('299px')
+    expect(parseFloat(q('#viewer').style.minHeight)).toBeCloseTo((299 * 9) / 16, 2)
   })
 
   // The column handle has been dragged (`data-split`), so nothing else rewrites the height the widening left behind.
   it('in Both with both handles dragged, drops an earlier viewer height when the screens are capped at half the viewer', () => {
     const { q } = fit({ upper: 0.7, split: true, minHeight: '400px', both: true, tilesH: 472, utContent: 100 })
-    expect(q('#vid').style.width).toBe('291px')
-    expect(parseFloat(q('#viewer').style.minHeight)).toBeCloseTo((291 * 9) / 16, 2)
+    expect(q('#vid').style.width).toBe('299px')
+    expect(parseFloat(q('#viewer').style.minHeight)).toBeCloseTo((299 * 9) / 16, 2)
   })
 
   it('with the left handle dragged, follows a switch between Both, PRV and PGM', async () => {

@@ -1,5 +1,5 @@
 import WebSocket from 'ws';
-import { meterOf, type Screen } from './replay-flow.js';
+import { meterOf, trackMeterOf, type Screen } from './replay-flow.js';
 import type { StromClient } from './strom.js';
 
 /** A frame of Strom's `/api/ws` event stream: `{ type, data }`. Only the tags this API reads are typed. */
@@ -14,8 +14,12 @@ export interface Level {
   rms: number[];
 }
 
-/** What a meter feed sends the Studio: the latest level of each screen's program. A screen is left out until its first frame. */
-export type MeterFrame = Partial<Record<Screen, Level>>;
+/**
+ * What a meter feed sends the Studio: the latest level of each screen's program. A screen is left out until its first frame.
+ * In track mode (#271) `tracks` has one entry per audio track of each screen, track `k` at index `k`, null until that track has reported;
+ * its length is the number of tracks from the first frame on. Without track mode there is no `tracks`.
+ */
+export type MeterFrame = Partial<Record<Screen, Level>> & { tracks?: Partial<Record<Screen, (Level | null)[]>> };
 
 /** The floor of the scale, in dB: what silence and anything unreadable becomes (Strom's `audio_levels` floor too). */
 export const FLOOR_DB = -120;
@@ -133,11 +137,17 @@ export function programLevel(event: StromEvent, flowId: string, meterBlock: stri
 /**
  * The meters of a replay as a feed (ADR-0019): the replay is one flow, and the program output's `meter_pgm` and the preview output's `meter_prv` report
  * as the two screens. Each `MeterData` of those blocks in the flow (and no other flow, so only the flow this API built) is kept, and `onFrame`
- * gets the latest of each about 15 times a second, only while something changed. `screens` says which meters the flow has. Returns the function that stops the feed.
+ * gets the latest of each about 15 times a second, only while something changed. `screens` says which meters the flow has, and `tracks` how many
+ * track meters each has (#271): with any, a first frame with that many empty tracks is sent at once. Returns the function that stops the feed.
  */
-export function meterFeed(events: StromEvents, flowId: string, screens: Screen[], onFrame: (frame: MeterFrame) => void, everyMs = METER_FEED_MS): () => void {
+export function meterFeed(events: StromEvents, flowId: string, screens: Screen[], onFrame: (frame: MeterFrame) => void, everyMs = METER_FEED_MS, tracks: Partial<Record<Screen, number>> = {}): () => void {
   let pending: MeterFrame | null = null;
   const latest: MeterFrame = {};
+  for (const screen of screens) {
+    const n = tracks[screen] ?? 0;
+    if (n > 0) latest.tracks = { ...latest.tracks, [screen]: Array<Level | null>(n).fill(null) };
+  }
+  if (latest.tracks) onFrame({ ...latest });
   const timer = setInterval(() => {
     if (!pending) return;
     pending = null;
@@ -150,6 +160,13 @@ export function meterFeed(events: StromEvents, flowId: string, screens: Screen[]
         latest[screen] = level;
         pending = latest;
       }
+      latest.tracks?.[screen]?.forEach((_, k, of) => {
+        const track = programLevel(event, flowId, trackMeterOf(screen, k));
+        if (track) {
+          of[k] = track;
+          pending = latest;
+        }
+      });
     }
   });
   return () => {

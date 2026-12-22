@@ -2296,6 +2296,11 @@ describe('the entry card (#211)', () => {
     expect(cks(rows()[0]!)).toHaveLength(4)
     expect(tracks(1)).toBeNull()
   })
+  it('a named track button takes the width of its name, up to a limit, over the 22px of the global .ck (#255)', () => {
+    const named = css.match(/\.rp \.a-pl \.trks \.ck\.named\{([^}]*)\}/)![1]!.split(';')
+    expect(named).toContain('width:auto')
+    expect(named).toContain('max-width:120px')
+  })
   it('the picture is the same 176 px, 16:9 card as a clip row, and the header keeps its own grid', () => {
     expect(shared).toMatch(/:is\(\.crow,\.prow\) \.thumb\{[^}]*width:176px[^}]*aspect-ratio:16\/9/)
     expect(css).toMatch(/\.thead\{display:grid[^}]*grid-template-columns:12px 20px 20px 72px/)

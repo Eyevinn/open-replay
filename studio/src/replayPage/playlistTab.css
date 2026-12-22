@@ -30,8 +30,8 @@
 .rp .a-pl .prow .mono{flex:none;font:500 15px var(--mono);text-align:right;color:var(--text)}
 .rp .a-pl .trks{max-width:100%;display:inline-flex;border:1px solid var(--line2);border-radius:6px;overflow:hidden;background:#151515}
 .rp .a-pl .trks .ck{flex:0 1 26px;min-width:0;overflow:hidden;text-overflow:ellipsis;height:26px;padding:0 2px;border:none;border-radius:0;background:none;color:var(--faint);font:600 12px var(--mono);display:grid;place-items:center}
-/* A track with a saved name reads as a word (#255): the UI font, cut with an ellipsis (which needs a block, not a grid). Beside one, the other buttons keep their width. */
-.rp .a-pl .trks .ck.named{display:block;flex:0 1 auto;max-width:120px;padding:0 8px;line-height:26px;font-family:inherit}
+/* A track with a saved name reads as a word (#255): the UI font, cut with an ellipsis (which needs a block, not a grid). width:auto undoes the 22px of the global .ck (overlays.css). Beside one, the other buttons keep their width. */
+.rp .a-pl .trks .ck.named{display:block;flex:0 1 auto;width:auto;max-width:120px;padding:0 8px;line-height:26px;font-family:inherit}
 .rp .a-pl .trks:has(>.named)>.ck:not(.named){flex-shrink:0}
 .rp .a-pl .trks .ck+.ck{border-left:1px solid var(--line2)}
 .rp .a-pl .trks .ck.on{background:var(--teal);color:var(--tealText)}

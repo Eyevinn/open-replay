@@ -25,7 +25,13 @@ export interface Stream {
   lagMs: number;
 }
 
-interface Flow {
+/** A TAMS rate, as an exact fraction: 30000/1001 stays 30000/1001. No denominator means 1. */
+export interface Rational {
+  numerator: number;
+  denominator?: number;
+}
+
+export interface Flow {
   id: string;
   label?: string;
   description?: string;
@@ -33,7 +39,8 @@ interface Flow {
   codec?: string;
   container?: string;
   frame_height?: number;
-  frame_rate?: { numerator: number; denominator?: number };
+  frame_rate?: Rational;
+  essence_parameters?: { frame_height?: number; frame_rate?: Rational };
   flow_collection?: { id: string; role?: string; container_mapping?: { audio_track?: unknown } }[];
 }
 
@@ -63,6 +70,31 @@ export async function streamChannels(tams: TamsClient, id: string): Promise<Audi
     return null;
   }
 }
+/** The id of a multi flow's video member (the first one whose role starts with `video`), if it has one. */
+export function videoMemberId(f: Pick<Flow, 'flow_collection'>): string | undefined {
+  return (f.flow_collection ?? []).find((m) => (m.role ?? '').startsWith('video'))?.id;
+}
+
+/** The picture of a camera. A value the store does not have is left out. */
+export interface VideoParameters {
+  frameHeight?: number;
+  frameRate?: Rational;
+}
+
+/**
+ * A camera's picture height and frame rate. Each value is the flow's top-level one, else its `essence_parameters`, else the
+ * `essence_parameters` of its video member (a camera recorded by Open Live, #270). `findFlow` gets the member, from a list already
+ * read or from the store; what it throws is passed on.
+ */
+export async function videoParameters(f: Flow, findFlow: (id: string) => Flow | undefined | Promise<Flow | undefined>): Promise<VideoParameters> {
+  const memberId = videoMemberId(f);
+  const member = memberId === undefined ? undefined : (await findFlow(memberId))?.essence_parameters;
+  return {
+    frameHeight: f.frame_height ?? f.essence_parameters?.frame_height ?? member?.frame_height,
+    frameRate: f.frame_rate ?? f.essence_parameters?.frame_rate ?? member?.frame_rate,
+  };
+}
+
 interface Segment {
   timerange: string;
 }
@@ -140,10 +172,10 @@ export async function streamLabel(tams: TamsClient, id: string): Promise<string 
   }
 }
 
-function formatOf(f: Flow): string {
-  if (f.frame_height) {
-    const fps = f.frame_rate ? Math.round(f.frame_rate.numerator / (f.frame_rate.denominator || 1)) : '';
-    return `${f.frame_height}p${fps}`;
+function formatOf(f: Flow, { frameHeight, frameRate }: VideoParameters): string {
+  if (frameHeight) {
+    const fps = frameRate ? Math.round(frameRate.numerator / (frameRate.denominator || 1)) : '';
+    return `${frameHeight}p${fps}`;
   }
   return f.container?.split('/').pop() ?? f.codec?.split('/').pop() ?? 'media';
 }
@@ -151,7 +183,7 @@ function formatOf(f: Flow): string {
 /** A stream counts as still being written while its newest segment ends within this much of the clock. */
 export const LIVE_WITHIN_MS = 15_000;
 
-async function toStream(tams: TamsClient, f: Flow, now: number): Promise<Stream | null> {
+async function toStream(tams: TamsClient, f: Flow, byId: ReadonlyMap<string, Flow>, now: number): Promise<Stream | null> {
   const [first, last] = await firstAndLastSegments(tams, f.id);
   const a = first[0] && parseTimerange(first[0].timerange);
   const b = last[0] && parseTimerange(last[0].timerange);
@@ -162,7 +194,7 @@ async function toStream(tams: TamsClient, f: Flow, now: number): Promise<Stream 
     id: f.id,
     label: f.label || f.description || f.id.slice(0, 8),
     tags: f.tags ?? {},
-    format: formatOf(f),
+    format: formatOf(f, await videoParameters(f, (id) => byId.get(id))),
     hasAudio: flowHasAudio(f),
     channels: flowAudioChannels(f),
     startedAt: a.start,
@@ -174,6 +206,7 @@ async function toStream(tams: TamsClient, f: Flow, now: number): Promise<Stream 
 /** Every flow of the store that has recordings, newest first. An imported stream (`isImported`) is not a camera and is left out. */
 export async function listStreams(tams: TamsClient, now = Date.now()): Promise<Stream[]> {
   const flows = await tams.get<Flow[]>('/flows');
-  const streams = await Promise.all(flows.filter((f) => !isImported(f)).map((f) => toStream(tams, f, now)));
+  const byId = new Map(flows.map((f) => [f.id, f]));
+  const streams = await Promise.all(flows.filter((f) => !isImported(f)).map((f) => toStream(tams, f, byId, now)));
   return streams.flatMap((s) => s ?? []).sort((x, y) => y.startedAt - x.startedAt || x.label.localeCompare(y.label));
 }

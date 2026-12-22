@@ -4,6 +4,8 @@
  * Strom's own replay socket (`../replayV3/`).
  */
 
+import type { EndAction } from '../../model'
+
 export type Screen = 'pgm' | 'prv'
 export type Side = 'a' | 'b'
 
@@ -40,6 +42,8 @@ export interface SharedState {
   screens: Record<Screen, SharedScreen>
   /** One per replay set, or null. */
   inPoint: SharedInPoint | null
+  /** "At clip end": one per replay set, saved with it. */
+  clipEndAction: EndAction
   playlist: { playlistId: string; state: string; entryId: string | null; index: number | null; total: number } | null
 }
 

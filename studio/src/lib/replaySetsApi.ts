@@ -1,4 +1,4 @@
-import type { CameraEdit, ReplaySet, Selector } from '../model'
+import type { CameraEdit, EndAction, ReplaySet, Selector } from '../model'
 import { api, ApiError } from './api'
 import { chosenLiveMargin } from './liveMargin'
 import { overSocket } from './replayShared/live'
@@ -95,6 +95,13 @@ export const setInPoint = (setId: string, point: SharedInPoint) =>
 
 export const clearInPoint = (setId: string) =>
   overSocket<unknown>(setId, 'clear_in_point') ?? api<unknown>(`/replay-sets/${encodeURIComponent(setId)}/in-point`, { method: 'DELETE' })
+
+/**
+ * "At clip end", one per replay set, shared by every client and saved with the set. Over the replay's socket while it is open, else over REST
+ * (`PUT /replay-sets/:id/clip-end-action`).
+ */
+export const setClipEndAction = (setId: string, endAction: EndAction) =>
+  overSocket<unknown>(setId, 'clip_end_action', { endAction }) ?? api<unknown>(`/replay-sets/${encodeURIComponent(setId)}/clip-end-action`, { method: 'PUT', json: { endAction } })
 
 /**
  * Start (or restart) the replay of a set, the program going out over SRT to `srtUri`. The backend finds the cameras again

@@ -42,6 +42,10 @@ export const cameraEdit = z.object({
 });
 export type CameraEdit = z.infer<typeof cameraEdit>;
 
+/** "At clip end" (ADR-0025): what a clip does at its end when its cue says nothing. One per replay set. */
+export const clipEndAction = z.enum(['freeze', 'loop', 'live']);
+export type ClipEndAction = z.infer<typeof clipEndAction>;
+
 export const replaySetInput = z.object({
   name,
   selector: selectorSchema,
@@ -87,6 +91,8 @@ export const replaySetSchema = z.object({
   running: runningSchema.optional(),
   /** The group on air (ADR-0019): PGM is this group, PRV the other. `a` for a set that has never had a Take. */
   onAir: z.enum(['a', 'b']),
+  /** "At clip end" (ADR-0025). `freeze` until set. */
+  clipEndAction,
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -109,6 +115,8 @@ export interface ReplaySetDoc {
   running?: z.infer<typeof runningSchema>;
   /** Absent on a set from before ADR-0019: `a`. */
   onAir?: 'a' | 'b';
+  /** Absent until set: `freeze`. */
+  clipEndAction?: ClipEndAction;
   createdAt: string;
   updatedAt: string;
 }

@@ -199,10 +199,13 @@ export const pausePlaylist = (groupId: string, p: PlayerId = 'a') => api<Playlis
 /** Plays on from where the run was held, at the entry's speed (409 when it is not paused). */
 export const resumePlaylist = (groupId: string, p: PlayerId = 'a') => api<PlaylistRun>(`${path(groupId)}/playlist/resume${player(p)}`, { method: 'POST' })
 
-/** Put a clip on a clip player: from its own camera, or another camera at the same range. It waits on its first frame unless `play`. */
-export const cueClip = (groupId: string, clipId: string, o: { streamId?: string; play?: boolean; speed?: number; player?: PlayerId; program?: boolean; keepPosition?: boolean; endAction?: 'freeze' | 'live' | 'loop'; secondsAfter?: number } = {}) => {
+/**
+ * Put a clip on a clip player: from its own camera, or another camera at the same range. It waits on its first frame unless `play`. No
+ * `endAction` is sent: the backend uses the replay set's "At clip end".
+ */
+export const cueClip = (groupId: string, clipId: string, o: { streamId?: string; play?: boolean; speed?: number; player?: PlayerId; program?: boolean; keepPosition?: boolean; secondsAfter?: number } = {}) => {
   // `program` cuts the player to the flow's program once the clip is cued.
-  const json = { clipId, ...(o.streamId ? { streamId: o.streamId } : {}), play: o.play ?? false, ...(o.speed ? { speed: o.speed } : {}), ...(o.program ? { program: true } : {}), ...(o.keepPosition ? { keepPosition: true } : {}), ...(o.endAction && o.endAction !== 'freeze' ? { endAction: o.endAction } : {}), ...(o.secondsAfter ? { secondsAfter: o.secondsAfter } : {}) }
+  const json = { clipId, ...(o.streamId ? { streamId: o.streamId } : {}), play: o.play ?? false, ...(o.speed ? { speed: o.speed } : {}), ...(o.program ? { program: true } : {}), ...(o.keepPosition ? { keepPosition: true } : {}), ...(o.secondsAfter ? { secondsAfter: o.secondsAfter } : {}) }
   type Cued = { player: PlayerId; clipId: string; streamId: string; playing: boolean }
   // Over the replay's socket while it is open (the `cue` command with a `clipId`, the clip route's own body), else over REST.
   return overSocketForGroup<Cued>(groupId, 'cue', json) ?? api<Cued>(`${path(groupId)}/clip${player(o.player ?? 'a')}`, { method: 'PUT', json })

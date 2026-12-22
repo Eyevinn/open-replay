@@ -140,8 +140,7 @@ export function ReplayPage({
   /** The set speeds the replay shares (ADR-0025). A popped-out window does not use them; left out, the page keeps its own. */
   speeds?: SharedSpeeds
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>> & { meterFrame?: MeterFrame }) {
-  const { tally, clips: allClips, settings, store } = useData()
-  const endAction = settings.clipEndAction === 'live' || settings.clipEndAction === 'loop' ? settings.clipEndAction : undefined // what a single clip does at its end (the Output panel's setting); holding the last frame is the default
+  const { tally, clips: allClips, store } = useData()
   const app = useRef<HTMLDivElement>(null)
   // Which panels show (#46): kept in this browser; the header's strip changes it.
   const stored = usePanels()
@@ -205,6 +204,7 @@ export function ReplayPage({
   const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active, onAir: take?.onAir, stripClient: client, speeds: panel === undefined ? speeds : undefined })
   const { view, speed, setSpeed } = players.pgm
   const outputSettings = useOutputSettings(view.grid.outputFrameNs)
+  const endAction = outputSettings.endAction
   const secondsAfter = Math.min(10, outputSettings.seconds) // what a single clip runs past its Out (the Output panel's setting); the API takes up to 10 s
   const drive = players.active
   // The strip follows the active screen on the backend: setting the active screen (shared by every window, ADR-0025) moves it, and so does a Take.
@@ -230,7 +230,7 @@ export function ReplayPage({
     if (!prvCanLoad) return void toast('PRV has no clip player to load a clip on.')
     try {
       // PRV's own flow (ADR-0013): the clip is cued on its clip player and cut to PRV's program, held on its first frame (or playing). PGM is not touched.
-      await cueClip(prv.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, play: o.play ?? false, speed: o.speed, program: true, endAction, secondsAfter })
+      await cueClip(prv.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, play: o.play ?? false, speed: o.speed, program: true, secondsAfter })
     } catch (e) {
       return void toast(`Could not load the clip in PRV: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -256,7 +256,7 @@ export function ReplayPage({
     }
     if (pgmPlayerId) {
       try {
-        await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: false, program: true, endAction, secondsAfter })
+        await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: false, program: true, secondsAfter })
       } catch (e) {
         return void toast(`Could not cue the clip: ${e instanceof Error ? e.message : String(e)}`)
       }
@@ -283,7 +283,7 @@ export function ReplayPage({
     if (!pgmPlayerId) return false
     const speed = savedSpeed(clip) // the clip's saved speed, not the fader's (ADR-0015)
     try {
-      await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: true, speed, program: true, endAction, secondsAfter })
+      await cueClip(clip.groupId, clip.id, { player: pgmPlayerId, play: true, speed, program: true, secondsAfter })
     } catch (e) {
       return toast(`Could not play the clip: ${e instanceof Error ? e.message : String(e)}`), true
     }
@@ -521,7 +521,7 @@ export function ReplayPage({
           releasePgm,
           prvRunning: drive.screen === 'prv' && playlistCtl !== null && playlistCtl.runNow !== null,
           releasePrv,
-          recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true, keepPosition: true, endAction, secondsAfter }),
+          recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true, keepPosition: true, secondsAfter }),
         })
       : undefined
   // ONE strip video (ADR-0019, one switcher): the same stream under whichever screen is active. The backend moves it to the cameras of the group that holds the

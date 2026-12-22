@@ -16,7 +16,7 @@ import './output.css'
  * The Output panel (#11), reporting the program (on-air) role (#106): what is cued, what plays, what happens at a clip's end and how long a clip runs past Out.
  * Worked out from Strom's state (`motion.cue`, `live`, `speed`, the cursor), the open clip and the playlist run's `index`.
  * "At clip end" is read-only here: the value in force, the open playlist's own `endAction` with the Playlist tab showing or a run going,
- * otherwise the per-browser setting for a single clip. It is changed on the Clips tab and on the Playlist tab.
+ * otherwise the replay set's setting for a single clip (ADR-0025). It is changed on the Clips tab and on the Playlist tab.
  */
 export function OutputPanel({
   client,

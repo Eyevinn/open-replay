@@ -341,6 +341,7 @@ describe('the commands: cut, Take and the active screen', () => {
     { name: 'set speed backwards on PRV, with no replay running', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/set-speed', payload: { screen: 'prv', speed: -2 } }, socket: { cmd: 'set_speed', screen: 'prv', speed: -2 }, before: reset },
     { name: 'set the In point, with no replay running', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/in-point', payload: { t: '1800000000000000000', at: 1800000000000 } }, socket: { cmd: 'set_in_point', t: '1800000000000000000', at: 1800000000000 }, before: reset },
     { name: 'clear the In point', rest: { method: 'DELETE', url: '/api/v1/replay-sets/g1/in-point' }, socket: { cmd: 'clear_in_point' } },
+    { name: 'set At clip end, with no replay running', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/clip-end-action', payload: { endAction: 'loop' } }, socket: { cmd: 'clip_end_action', endAction: 'loop' }, before: reset },
     // ---- the transport commands and cue by id (#230) ----
     ...transportRows,
   ];
@@ -658,7 +659,7 @@ describe('a command in flight when the connection drops', () => {
   });
 
   it('keeps the table open for the next commands: one entry is all a new command needs', () => {
-    expect(Object.keys(COMMANDS).sort()).toEqual(['active_screen', 'clear_in_point', 'cue', 'cut', 'jog', 'live', 'pause', 'play', 'seek', 'set_in_point', 'set_speed', 'take', 'uncue']);
+    expect(Object.keys(COMMANDS).sort()).toEqual(['active_screen', 'clear_in_point', 'clip_end_action', 'cue', 'cut', 'jog', 'live', 'pause', 'play', 'seek', 'set_in_point', 'set_speed', 'take', 'uncue']);
   });
 });
 
@@ -758,5 +759,67 @@ describe('the waiting In point (#277)', () => {
     expect(await c.command({ cmd: 'set_in_point', t: 'now', at: 1, seq: 1 })).toMatchObject({ type: 'error', code: 'invalid' });
     expect((await f.app.inject({ method: 'PUT', url: '/api/v1/replay-sets/nope/in-point', payload: { t: T1, at: 1 } })).statusCode).toBe(404);
     expect((await f.app.inject({ method: 'DELETE', url: '/api/v1/replay-sets/nope/in-point' })).statusCode).toBe(404);
+  });
+});
+
+describe('"At clip end" is shared (#278)', () => {
+  const put = (f: Fixture, endAction: string, id = 'g1') => f.app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${id}/clip-end-action`, payload: { endAction } });
+
+  it('is freeze by default, and a change from the socket or REST reaches every client and is on the set', async () => {
+    const f = await fixture();
+    const a = await connect(f);
+    const b = await connect(f);
+    expect((await first(a)).state.clipEndAction).toBe('freeze');
+    await first(b);
+    expect(await a.command({ cmd: 'clip_end_action', endAction: 'loop', seq: 1 })).toMatchObject({ type: 'ack', result: { endAction: 'loop' } });
+    await b.waitFor((m) => m.type === 'change' && m.changes.some((c: any) => c.path === 'clipEndAction' && c.value === 'loop'), 0, 1000);
+    expect((await put(f, 'live')).json()).toEqual({ endAction: 'live' });
+    await until(() => a.state?.clipEndAction === 'live' && b.state?.clipEndAction === 'live', 1000);
+    expect(await f.db.docs.get('g1')).toMatchObject({ clipEndAction: 'live' });
+    expect(a.gaps + b.gaps).toBe(0);
+  });
+
+  it('is still there in a new app on the same database', async () => {
+    const f = await fixture();
+    await put(f, 'loop');
+    const app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, f.db, f.services);
+    try {
+      await app.listen({ port: 0, host: '127.0.0.1' });
+      const c = await Client.open(`ws://127.0.0.1:${(app.server.address() as { port: number }).port}/api/v1/replay-sets/g1/ws`);
+      clients.push(c);
+      expect((await first(c)).state.clipEndAction).toBe('loop');
+    } finally {
+      for (const c of clients.splice(0)) c.close();
+      await app.close();
+    }
+  });
+
+  it('is how a clip cued over the socket with no endAction ends', async () => {
+    const f = await fixture();
+    f.mock.setRest('studio-g1', '1800000000000000000', true);
+    f.mock.setRest('studio-g1-a', '1800000000000000000', true);
+    await f.db.docs.insert({ _id: 'clip-1', type: 'clip', name: 'Goal', streamId: 'cam-1', inT: '1800000000000000000', outT: '1800000004000000000' } as never);
+    const c = await connect(f);
+    await first(c);
+    await c.command({ cmd: 'clip_end_action', endAction: 'live', seq: 1 });
+    expect(await c.command({ cmd: 'cue', screen: 'pgm', clipId: 'clip-1', seq: 2 })).toMatchObject({ type: 'ack' });
+    expect(f.mock.commands.find((m) => m['cmd'] === 'cue')).toMatchObject({ end_action: 'live' });
+  });
+
+  it('refuses a value that is not one, and a set that does not exist', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    expect(await c.command({ cmd: 'clip_end_action', endAction: 'stop', seq: 1 })).toMatchObject({ type: 'error', code: 'invalid' });
+    expect((await put(f, 'stop')).statusCode).toBe(400);
+    expect((await put(f, 'loop', 'nope')).statusCode).toBe(404);
+  });
+
+  it('keeps the other fields of the set, and survives a Take and a rename', async () => {
+    const f = await fixture();
+    await put(f, 'loop');
+    await f.app.inject({ method: 'POST', url: '/api/v1/replay-sets/g1/take' });
+    await f.app.inject({ method: 'PATCH', url: '/api/v1/replay-sets/g1', payload: { name: 'renamed' } });
+    expect(await f.db.docs.get('g1')).toMatchObject({ clipEndAction: 'loop', onAir: 'b', name: 'renamed' });
   });
 });

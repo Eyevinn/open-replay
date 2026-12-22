@@ -25,6 +25,9 @@ const until = async (check: () => Promise<boolean> | boolean, ms = 4000) => {
   }
 };
 
+/** The media player of a Strom that can end its stream at the end of a playlist. */
+const PLAYER = ['mode', 'playlist', 'eos_at_end'];
+
 let mock: MockStrom;
 let s3: FakeS3;
 let db: FakeDb;
@@ -38,7 +41,7 @@ const clipsOf = async () => (await app.inject(api('/clips?groupId=g1'))).json() 
 const importOf = (key: string, connectionId: string) => post('/groups/g1/imports', { connectionId, key });
 
 async function boot(opts: { mock?: ConstructorParameters<typeof MockStrom>[0]; keepDb?: boolean } = {}) {
-  mock = new MockStrom({ timeScale: 0.02, ...opts.mock });
+  mock = new MockStrom({ timeScale: 0.02, mediaPlayerProperties: PLAYER, ...opts.mock });
   mock.addGroup('f1', 'studio-g1');
   mock.addGroup('f1', 'studio-g1-a');
   const strom = new StromClient({ url: await mock.listen(), key: undefined });
@@ -169,6 +172,7 @@ describe('an import that works', () => {
     expect(mock.createdFlows).toHaveLength(1);
     const blocks = Object.fromEntries(mock.createdFlows[0]!['blocks'].map((b: any) => [b.block_definition_id, b.properties]));
     expect(JSON.parse(blocks['builtin.media_player'].playlist)).toEqual([`${IMPORT_DIR}/${jobId}/source.mp4`]);
+    expect(blocks['builtin.media_player']).toMatchObject({ mode: 'playlist', loop_playlist: false, eos_at_end: true });
     expect(blocks['builtin.media_player']).not.toHaveProperty('output_framerate');
     expect(blocks['builtin.videoformat']).toEqual({ resolution: '1280x720' });
     expect(blocks['builtin.videoenc']).toEqual(exportVideoEncProperties('software'));
@@ -212,6 +216,22 @@ describe('an import that works', () => {
     expect((await jobOf(jobId)).state).toBe('finished');
     // Only the job's own folder is removed afterwards.
     expect([...mock.mediaDirs]).toEqual([IMPORT_DIR]);
+  });
+
+  it('reads the length from the member flows when the multi flow has no segments, over the whole file', async () => {
+    const id = await connection();
+    const jobId = (await importOf('imports/match.mp4', id)).json().jobId as string;
+    await until(() => mock.requests.some((r) => /\/start$/.test(r)));
+    tams.write('imp-mp4', mock.createdFlows.at(-1)!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output').properties.tags);
+    // The sound starts a second before the picture and ends a second before it: the clip covers both.
+    tams.segments.set('imp-mp4-v', ['[100:0_105:0)', '[155:0_160:0)']);
+    tams.segments.set('imp-mp4-a', ['[99:0_105:0)', '[155:0_159:0)']);
+    expect(tams.segments.has('imp-mp4')).toBe(false);
+    await until(() => mock.eventSockets.size > 0);
+    mock.sendPipelineEos('flow-1');
+    await settled(jobId);
+    expect(await jobOf(jobId)).toMatchObject({ state: 'finished', streamId: 'imp-mp4' });
+    expect(await clipsOf()).toMatchObject([{ streamId: 'imp-mp4', inT: sec(99), outT: sec(160) }]);
   });
 
   it('does not let a request mark a clip as imported', async () => {
@@ -332,7 +352,8 @@ describe('an import that fails', () => {
     await until(() => mock.requests.some((r) => /\/start$/.test(r)));
     const out = mock.createdFlows.at(-1)!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output');
     tams.write('imp-empty', out.properties.tags);
-    tams.segments.delete('imp-empty');
+    tams.segments.delete('imp-empty-v');
+    tams.segments.delete('imp-empty-a');
     await until(() => mock.eventSockets.size > 0);
     mock.sendPipelineEos('flow-1');
     await settled(jobId);
@@ -341,11 +362,45 @@ describe('an import that fails', () => {
     await noTrace(jobId);
   });
 
+  it('a file that gives sound but no picture ends failed and makes no clip', async () => {
+    const id = await connection();
+    const jobId = (await importOf('imports/match.mp4', id)).json().jobId as string;
+    await until(() => mock.requests.some((r) => /\/start$/.test(r)));
+    tams.write('imp-sound', mock.createdFlows.at(-1)!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output').properties.tags);
+    tams.segments.delete('imp-sound-v');
+    await until(() => mock.eventSockets.size > 0);
+    mock.sendPipelineEos('flow-1');
+    await settled(jobId);
+    expect((await jobOf(jobId)).error).toContain('The file gave no video to import');
+    expect(tams.flows.has('imp-sound')).toBe(false);
+    await noTrace(jobId);
+  });
+
+  it.each<[string, ConstructorParameters<typeof MockStrom>[0], RegExp]>([
+    ['has no eos_at_end property', { mediaPlayerProperties: ['mode', 'playlist'] }, /no eos_at_end property\. Update Strom/],
+    ['has no media player definition', { mediaPlayerProperties: undefined }, /no eos_at_end property\. Update Strom/],
+    ['cannot give the definition', { mediaPlayerStatus: 500 }, /media player definition answered 500/],
+  ])('a Strom that %s fails the job before any download is asked for', async (_name, options, error) => {
+    await app.close();
+    await mock.close();
+    await boot({ mock: options });
+    const id = await connection();
+    const jobId = (await importOf('imports/match.mp4', id)).json().jobId as string;
+    await settled(jobId);
+    const job = await jobOf(jobId);
+    expect(job.state).toBe('failed');
+    expect(job.error).toMatch(error);
+    expect(mock.requests).not.toContain('POST /api/media/download');
+    expect(mock.downloadRequests).toHaveLength(0);
+    expect(mock.createdFlows).toHaveLength(0);
+    await noTrace(jobId);
+  });
+
   it('a flow that never ends is failed after the run limit', async () => {
     // runMs is 4 s in boot; this case needs a shorter one.
     await app.close();
     await mock.close();
-    mock = new MockStrom({ timeScale: 0.02 });
+    mock = new MockStrom({ timeScale: 0.02, mediaPlayerProperties: PLAYER });
     const strom = new StromClient({ url: await mock.listen(), key: undefined });
     app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent', trustedStorageHosts: ['127.0.0.1'] }, db, { strom, stromEvents: new StromEvents(strom, 50), tams: tams as unknown as TamsClient, importTiming: { pollMs: 10, runMs: 150 } });
     const id = await connection();
@@ -487,7 +542,7 @@ describe('what the imported clip does afterwards', () => {
   it('plays and exports in a playlist between two camera clips, with the imported stream as that entry\'s source', async () => {
     await app.close();
     await mock.close();
-    await boot({ mock: { mediaPlayerProperties: ['mode', 'source', 'clips'] } });
+    await boot({ mock: { mediaPlayerProperties: [...PLAYER, 'source', 'clips'] } });
     const importedClip = await importOne();
     const cam = async (name: string, streamId: string, from: number) => (await post('/clips', { groupId: 'g1', name, streamId, inT: sec(T0 + from), outT: sec(T0 + from + 4) })).json().id as string;
     const a = await cam('Goal', 'cam-1', 0);

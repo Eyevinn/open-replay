@@ -92,17 +92,38 @@ export function parseTimerangeNs(tr: string): { start: bigint; end: bigint } | n
   return { start, end: m[3] !== undefined ? ns(m[3], m[4]!) : start };
 }
 
+/** What a flow's own segments span, in ns. `null` when it has none. */
+async function segmentExtentNs(tams: TamsClient, id: string): Promise<{ start: bigint; end: bigint } | null> {
+  const [first, last] = await firstAndLastSegments(tams, id);
+  const a = first[0] && parseTimerangeNs(first[0].timerange);
+  const b = last[0] && parseTimerangeNs(last[0].timerange);
+  return a && b ? { start: a.start, end: b.end } : null;
+}
+
 /**
- * What a stream holds, in ns: from its first segment's start to its last segment's end. `null` when it has no
- * segments or does not exist (the store answers 404). Any other failure throws, so a caller can tell
- * "gone" from "cannot be read".
+ * What the members of a multi flow span together, in ns: from the earliest start to the latest end. This is the shape of an MP4
+ * recording (an imported stream, #273): the segments are on the video and audio flows and the multi flow has none. `null` when it
+ * has no members, none holds segments, or its video member holds none.
+ */
+async function memberExtentNs(tams: TamsClient, id: string): Promise<{ start: bigint; end: bigint } | null> {
+  const members = (await tams.get<Flow>(`/flows/${id}`)).flow_collection ?? [];
+  const held = await Promise.all(members.map(async (m) => ({ video: (m.role ?? '').startsWith('video'), extent: await segmentExtentNs(tams, m.id) })));
+  // Sound without picture is not something to replay.
+  if (held.some((m) => m.video && !m.extent)) return null;
+  return held.flatMap((m) => m.extent ?? []).reduce<{ start: bigint; end: bigint } | null>(
+    (all, e) => (all ? { start: e.start < all.start ? e.start : all.start, end: e.end > all.end ? e.end : all.end } : e),
+    null,
+  );
+}
+
+/**
+ * What a stream holds, in ns: from its first segment's start to its last segment's end. A flow with no segments of its own is read
+ * from its members. `null` when there are no segments or the flow does not exist (the store answers 404). Any other failure
+ * throws, so a caller can tell "gone" from "cannot be read".
  */
 export async function streamExtentNs(tams: TamsClient, id: string): Promise<{ start: bigint; end: bigint } | null> {
   try {
-    const [first, last] = await firstAndLastSegments(tams, id);
-    const a = first[0] && parseTimerangeNs(first[0].timerange);
-    const b = last[0] && parseTimerangeNs(last[0].timerange);
-    return a && b ? { start: a.start, end: b.end } : null;
+    return (await segmentExtentNs(tams, id)) ?? (await memberExtentNs(tams, id));
   } catch (err) {
     if (err instanceof TamsHttpError && err.status === 404) return null;
     throw err;

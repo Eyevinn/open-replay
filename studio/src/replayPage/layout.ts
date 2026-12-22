@@ -29,6 +29,13 @@ export const PANEL_GAP = 12
  */
 export const bothScreenWidth = (viewerWidth: number): number => Math.max(0, (viewerWidth - BOTH_MARGIN) / 2)
 
+/**
+ * The width of each screen in Both with the left handle dragged (#280): the widest 16:9 picture that fits the height above
+ * the handle, up to `bothScreenWidth`.
+ */
+export const bothWidthFromHandle = (viewerWidth: number, heightAboveHandle: number): number =>
+  Math.min(bothScreenWidth(viewerWidth), (Math.max(0, heightAboveHandle) * 16) / 9)
+
 /** A screen (`#vid` PGM, `#vid2` PRV) if it shows. One that does not stays in the page, hidden, to keep its video: it is not counted. */
 export function shownScreen(app: ParentNode, selector: '#vid' | '#vid2'): HTMLElement | null {
   const el = app.querySelector<HTMLElement>(selector)
@@ -169,7 +176,7 @@ export function startFit(app: HTMLElement): () => void {
       const end = R(main).bottom - padB - 16 // the room under the left column's last panel counts: that panel stretches to the bottom of the page, but the fit measures its content (the tiles), not the panel
       return Math.min(end - R(low.content).bottom, end - utEnd) // the left column's last panel must fit its content, and the Output panel
     }
-    // What the one screen may grow by: with the left handle set, up to the handle.
+    // What the screen(s) may grow by: with the left handle set, up to the handle.
     const pictureSlack = () => (upper === null ? slackNow() : (contentHeight() - PANEL_GAP) * upper - upperHeight(app))
     // In Both the screens are as wide as the left column allows, so room left under the panels is used by widening the
     // left column (the screens grow, and so do the boxes around them) instead of leaving it empty. The right column keeps a minimum.
@@ -205,6 +212,18 @@ export function startFit(app: HTMLElement): () => void {
     for (let i = 0; i < 4; i++) {
       const slack = pictureSlack()
       const h = R(sized).height
+      if (both && upper !== null) {
+        // The handle sizes both screens together; the column keeps its width and what they leave of it stays empty (#280).
+        const target = bothWidthFromHandle(viewer.clientWidth, h + slack)
+        const done = Math.abs(target - bothW) < 1
+        bothW = target
+        pgm.style.width = `${bothW}px`
+        prv.style.width = `${bothW}px`
+        // Written before stopping: with `data-split` nothing else rewrites a height the widening left behind.
+        viewer.style.minHeight = `${(bothW * 9) / 16}px`
+        if (done) break
+        continue
+      }
       const w = Math.max(Math.min(460, maxW), Math.min(maxW, ((h + slack) * 16) / 9)) // never narrower than 460: shrink the page instead
       if (both) {
         const target = (bothW * 9) / 16

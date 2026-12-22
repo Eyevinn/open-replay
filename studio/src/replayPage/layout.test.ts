@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { appHeightFor, bothScreenWidth, SCREEN_GAP, shownScreen, soloPictureWidth, startSoloFit, zoomFor } from './layout'
+import { appHeightFor, bothScreenWidth, bothWidthFromHandle, SCREEN_GAP, shownScreen, soloPictureWidth, startSoloFit, zoomFor } from './layout'
 
 describe('zoomFor', () => {
   it('is 1 at the design size', () => expect(zoomFor(1440, 880)).toBe(1))
@@ -21,6 +21,15 @@ describe('appHeightFor', () => {
     expect(appHeightFor(800, 1280 / 1440)).toBeCloseTo(900, 5)
     expect(appHeightFor(800, 1280 / 1440) * (1280 / 1440)).toBeCloseTo(800, 5)
   })
+})
+
+describe('bothWidthFromHandle', () => {
+  it('is capped at bothScreenWidth, however far down the handle is', () => expect(bothWidthFromHandle(700, 900)).toBe(bothScreenWidth(700)))
+  it('is 16:9 of the height above the handle when that is narrower, so it shrinks with it', () => {
+    expect(bothWidthFromHandle(700, 135)).toBe(240)
+    expect(bothWidthFromHandle(700, 90)).toBe(160)
+  })
+  it('is never negative', () => expect(bothWidthFromHandle(700, -40)).toBe(0))
 })
 
 describe('bothScreenWidth', () => {

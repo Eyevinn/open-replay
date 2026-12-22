@@ -235,7 +235,7 @@ describe('the upper / lower handles', () => {
     Object.assign(v, { upper: 500, picture: 300, height: 812, phead: 30 })
     stub('clientHeight', (el) => (el.tagName === 'MAIN' ? v.height : 0))
     stub('offsetTop', (el) => (el.classList.contains('a-ang') ? 612 : el.classList.contains('a-ut') ? 512 : 0))
-    stub('offsetHeight', (el) => (el.id === 'viewer' ? v.upper : el.id === 'vid' || el.id === 'vid2' ? v.picture : el.classList.contains('phead') && el.closest('.a-ut') ? v.phead : 0))
+    stub('offsetHeight', (el) => (el.id === 'viewer' ? v.upper : el.id === 'vid' || el.id === 'vid2' ? v.picture : el.classList.contains('rp-mtr') ? (el.style.alignSelf === 'flex-start' ? 140 : v.picture) : el.classList.contains('phead') && el.closest('.a-ut') ? v.phead : 0))
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
   })
   const left = (c: HTMLElement) => c.querySelector<HTMLElement>('[aria-label="Resize the upper and lower part"]')
@@ -304,14 +304,15 @@ describe('the upper / lower handles', () => {
     expect(num(RIGHT) * 800).toBeCloseTo(800 - 30, 4)
   })
 
-  it('upward: with one screen the picture can give up height, in Both it cannot', () => {
+  it('upward: the screens can give up height, in Both down to what the meters need', () => {
     const { container } = page()
     container.querySelector<HTMLElement>('#viewer')!.style.display = ''
     const both = container.querySelector<HTMLElement>('#vid2')!
     both.style.display = ''
     container.querySelector<HTMLElement>('#vid')!.style.display = ''
     drag(left(container)!, -5000)
-    expect(num(LEFT) * 800).toBeCloseTo(512, 4) // the upper part: its content, and the gap over the Clip panel
+    expect(num(LEFT) * 800).toBeCloseTo(512 - (300 - 140), 4) // the upper part (content and gap) less what the screens give up
+    container.querySelectorAll<HTMLElement>('.rp-mtr').forEach((m) => expect(m.style.alignSelf).toBe(''))
     both.style.display = 'none'
     stub('clientWidth', (el) => (el.tagName === 'MAIN' ? 1396 : el.id === 'viewer' ? 700 : 0))
     drag(left(container)!, -5000)

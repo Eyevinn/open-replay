@@ -64,6 +64,23 @@ function camerasMin(panel: HTMLElement): number {
   return Math.ceil(chrome(panel) + minCameraRow(strip ? { height: strip.offsetHeight, tile } : null, tile))
 }
 
+/**
+ * The height the meters beside the screens need for their own content. Stretched, they are as tall as the screens, so they
+ * are let go of the stretch for the measure.
+ */
+function metersMin(viewer: HTMLElement): number {
+  return Math.max(
+    0,
+    ...Array.from(viewer.querySelectorAll<HTMLElement>('.rp-mtr'), (m) => {
+      const before = m.style.alignSelf
+      m.style.alignSelf = 'flex-start'
+      const h = m.offsetHeight
+      m.style.alignSelf = before
+      return h
+    }),
+  )
+}
+
 /** Reads the live layout for an upper / lower split. Null when there is nothing to measure. */
 function measureRows(app: HTMLElement, side: 'left' | 'right'): Measure | null {
   const main = app.querySelector<HTMLElement>('main')
@@ -83,10 +100,11 @@ function measureRows(app: HTMLElement, side: 'left' | 'right'): Measure | null {
   const prv = shownScreen(app, '#vid2')
   const picture = pgm ?? prv
   const both = pgm !== null && prv !== null
-  // With one screen it can shrink to what the fit allows (layout.ts: 460 wide, or the viewer less the meter box).
-  const smallest = viewer ? (Math.max(0, Math.min(460, viewer.clientWidth - 96)) * 9) / 16 : 0
+  // With one screen it can shrink to what the fit allows (layout.ts: 460 wide, or the viewer less the meter box). In Both
+  // the two shrink until the meters beside them would set the height: smaller screens would free no more of it (#280).
+  const smallest = !viewer ? 0 : both ? metersMin(viewer) : (Math.max(0, Math.min(460, viewer.clientWidth - 96)) * 9) / 16
   const height = upperHeight(app)
-  return { ...at, minFirst: minUpper(height, !both && picture ? picture.offsetHeight : 0, smallest), minSecond: camerasMin(lower) }
+  return { ...at, minFirst: minUpper(height, picture ? picture.offsetHeight : 0, smallest), minSecond: camerasMin(lower) }
 }
 
 /** Reads the live layout: the room to divide, the left column and what the transport row needs. Null when there is nothing to measure. */

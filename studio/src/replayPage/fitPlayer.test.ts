@@ -78,13 +78,13 @@ describe('fitPlayer without the Cameras panel', () => {
 describe('fitPlayer with an upper / lower split', () => {
   const tall = (el: HTMLElement, p: 'offsetHeight' | 'offsetTop' | 'clientHeight', v: number) => Object.defineProperty(el, p, { configurable: true, value: v })
 
-  function fit(o: { upper?: number; both?: boolean; tilesH: number; utContent: number; utGrows?: boolean }) {
+  function fit(o: { upper?: number; both?: boolean; tilesH: number; utContent: number; utGrows?: boolean; split?: boolean; minHeight?: string; running?: boolean }) {
     vi.useFakeTimers()
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
     vi.stubGlobal('requestAnimationFrame', (f: () => void) => f())
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 880 })
-    document.body.innerHTML = `<style>main{grid-template-columns:700px 600px}</style><div class="rp"><main data-rows ${o.upper === undefined ? '' : `data-upper="${o.upper}"`}>
+    document.body.innerHTML = `<style>main{grid-template-columns:700px 600px}</style><div class="rp"><main data-rows ${o.split ? 'data-split' : ''} ${o.upper === undefined ? '' : `data-upper="${o.upper}"`}>
       <div class="a-top"><section id="prog"><div id="viewer"><div id="vid"></div>${o.both ? '<div id="vid2"></div>' : ''}</div></section></div>
       <section class="a-ang"><div id="angles"></div></section>
       <section class="a-ut"><div ${o.utGrows ? 'style="flex-grow:1"' : ''}></div></section></main></div>`
@@ -102,8 +102,10 @@ describe('fitPlayer with an upper / lower split', () => {
     rect(q('.a-ut > div'), { bottom: 200 + o.utContent })
     rect(q('#viewer'), { bottom: 250, height: 168.75 })
     rect(q('#vid'), { bottom: 250, width: 300, height: 168.75 })
-    startFit(q('.rp'))()
-    return { q }
+    if (o.minHeight) q('#viewer').style.minHeight = o.minHeight
+    const stop = startFit(q('.rp'))
+    if (!o.running) stop()
+    return { q, stop }
   }
 
   it('grows the one screen up to the left handle', () => {
@@ -111,11 +113,53 @@ describe('fitPlayer with an upper / lower split', () => {
     expect(q('#vid').style.width).toBe('604px') // the room (700 - 96)
   })
 
-  it('leaves the screen and column widths in Both as they were when the left handle is dragged', () => {
-    const { q } = fit({ upper: 0.7, both: true, tilesH: 472, utContent: 100 })
-    expect(q('main').style.gridTemplateColumns).toBe('')
+  // In Both the viewer is 168.75 px high and the upper part has nothing else measured: the height above the handle is
+  // (800 - 12) * upper - 300 more than that.
+  it('in Both, sizes both screens to the height above the left handle, and keeps the column width', () => {
+    // At 0.5 the height allows 467 px a screen: over half the viewer, so they stop there.
+    expect(fit({ upper: 0.5, both: true, tilesH: 472, utContent: 100 }).q('#vid').style.width).toBe('291px')
+    const low = fit({ upper: 0.3, both: true, tilesH: 472, utContent: 100 }).q
+    const narrow = ((168.75 + 788 * 0.3 - 300) * 16) / 9
+    expect(parseFloat(low('#vid').style.width)).toBeCloseTo(narrow, 3)
+    expect(low('#vid2').style.width).toBe(low('#vid').style.width)
+    expect(parseFloat(low('#viewer').style.minHeight)).toBeCloseTo((narrow * 9) / 16, 3)
+    expect(low('main').style.gridTemplateColumns).toBe('')
+  })
+
+  it('in Both without a dragged left handle, the screens are half the viewer as before', () => {
+    const { q } = fit({ both: true, tilesH: 472, utContent: 100 })
     expect(q('#vid').style.width).toBe('291px')
     expect(q('#vid2').style.width).toBe('291px')
+    expect(parseFloat(q('#viewer').style.minHeight)).toBeCloseTo((291 * 9) / 16, 2)
+  })
+
+  // The column handle has been dragged (`data-split`), so nothing else rewrites the height the widening left behind.
+  it('in Both with both handles dragged, drops an earlier viewer height when the screens are capped at half the viewer', () => {
+    const { q } = fit({ upper: 0.7, split: true, minHeight: '400px', both: true, tilesH: 472, utContent: 100 })
+    expect(q('#vid').style.width).toBe('291px')
+    expect(parseFloat(q('#viewer').style.minHeight)).toBeCloseTo((291 * 9) / 16, 2)
+  })
+
+  it('with the left handle dragged, follows a switch between Both, PRV and PGM', async () => {
+    const { q, stop } = fit({ upper: 0.3, both: true, tilesH: 472, utContent: 100, running: true })
+    rect(q('#vid2'), { bottom: 250, width: 300, height: 168.75 })
+    const narrow = ((168.75 + 788 * 0.3 - 300) * 16) / 9
+    const show = async (view: 'both' | 'prv' | 'pgm') => {
+      q('#vid').style.display = view === 'prv' ? 'none' : ''
+      q('#vid2').style.display = view === 'pgm' ? 'none' : ''
+      q('#viewer').dataset.view = view
+      await Promise.resolve() // the MutationObserver reports in a microtask
+    }
+    await show('prv')
+    expect(q('#vid2').style.width).toBe('460px') // alone: never narrower than 460
+    expect(q('#viewer').style.minHeight).toBe('')
+    await show('pgm')
+    expect(q('#vid').style.width).toBe('460px')
+    await show('both')
+    expect(parseFloat(q('#vid').style.width)).toBeCloseTo(narrow, 3)
+    expect(q('#vid2').style.width).toBe(q('#vid').style.width)
+    expect(parseFloat(q('#viewer').style.minHeight)).toBeCloseTo((narrow * 9) / 16, 3)
+    stop()
   })
 
   it('leaves the left side as it was when only the right handle is dragged', () => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useTabHidden } from '../lib/tabHidden'
 import { connectWhep, WHEP_CONNECT_DELAY_MS } from '../lib/whep'
 
 /** As in Open Live: this many tries in a row, a few seconds apart, then one try every half minute, and at once when the network is back. */
@@ -12,6 +13,7 @@ type Phase = { kind: 'connecting' } | { kind: 'retrying'; attempt: number; secon
 /**
  * One video over its own WebRTC connection. Reconnects when `url` changes; an empty `url` shows nothing. A loader shows until the first
  * picture is there, and a failed or dropped connection is tried again (WHEP_MAX_TRIES, then in the background) with the state shown on it.
+ * A silent video is closed while the tab has been hidden for a while, and connected again when it is shown (see tabHidden.ts).
  */
 export function WhepVideo({
   url,
@@ -40,6 +42,8 @@ export function WhepVideo({
   want.current = { muted, volume }
   const retrySound = useRef<(() => void) | null>(null)
   const onFrame = useRef<() => void>(() => {})
+  // `muted` is what is wanted, not `v.muted`: the element is also muted while the browser refuses to autoplay the sound.
+  const away = useTabHidden() && muted
 
   const clearRetry = () => {
     retrySound.current?.()
@@ -91,7 +95,7 @@ export function WhepVideo({
       setPhase(p)
     }
     show({ kind: 'connecting' })
-    if (!url) {
+    if (!url || away) {
       if (ref.current) ref.current.srcObject = null
       return
     }
@@ -180,7 +184,7 @@ export function WhepVideo({
       clearRetry()
       drop()
     }
-  }, [url])
+  }, [url, away])
 
   // `muted` is also set as a property: React only writes the attribute, which does not follow later changes.
   useEffect(() => {

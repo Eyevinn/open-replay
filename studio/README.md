@@ -20,6 +20,7 @@ The old Library, Playlists and Desk screens are gone: clips and playlists are on
 
 - The data layer is `src/state/`: outputs and settings, and the chosen store, are kept in the browser (`localStorage`); replay sets (`src/lib/replaySetsApi.ts`), marks, clips and playlists are kept by the API (`src/lib/libraryApi.ts`) and shown at once, sent in order, and put back to what the API holds if a change is refused. `src/state/tams.ts` reads the chosen store every 5 s.
 - The Studio holds no keys. It calls the Open Replay API (the repository root), which reads the stores, starts and stops each replay on Strom, and proxies the replay page's WebSocket and video. The OSC token and the Strom key are set on that API.
+- When the tab has been hidden for 60 s, the replay page closes the video it cannot be heard from (the strip, PGM and PRV; the heard screen stays while Sound is on) and connects again when the tab is shown. A page that is visible but not focused is left as it is.
 - There is no router library: `src/app/router.ts` is a small hash router.
 
 ## Configuration and deployment

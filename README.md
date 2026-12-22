@@ -170,8 +170,8 @@ The state:
   "activeScreen": "prv",
   "stripSet": 0,
   "screens": {
-    "pgm": { "side": "a", "input": 0, "mode": { "state": "live", "speed": 1, "behindLiveMs": 1500 } },
-    "prv": { "side": "b", "input": 0, "mode": { "state": "paused", "speed": 0, "behindLiveMs": 8200 } }
+    "pgm": { "side": "a", "input": 0, "mode": { "state": "live", "speed": 1, "behindLiveMs": 1500 }, "setSpeed": 1 },
+    "prv": { "side": "b", "input": 0, "mode": { "state": "paused", "speed": 0, "behindLiveMs": 8200 }, "setSpeed": 0.5 }
   },
   "playlist": { "playlistId": "…", "state": "running", "entryId": "…", "index": 0, "total": 3 }
 }
@@ -180,6 +180,7 @@ The state:
 - `input` is the camera on the screen's bus, group-local (the same number as `mixer.program` of `GET /groups/:id/playback`; the group's clip player is the number after the last camera); `side` is the group that holds the screen's role now (a Take moves it). `onAir` is PGM's group.
 - `mode.state` is `live`, `playing` or `paused` (null while the group has no media or the link to Strom is down), from the group's replay socket on Strom. A change of `state` or `speed` is pushed at once; `behindLiveMs` changes at most once a second. The playhead, ranges and audio levels are not here: they stay on Strom's replay socket (`/api/v1/strom/api/replay/...`).
 - `activeScreen` (`pgm` or `prv`) is one per replay set, last writer wins, kept in memory (`prv` after a restart of this service). Set it with the `active_screen` command or `PUT /api/v1/replay-sets/:id/active-screen` (body `{"screen":"pgm"|"prv"}`, same answer and errors as `PUT .../strip`, which it also does: it moves the strip to the group that holds the screen's role, and is not set when that fails).
+- `screens.*.setSpeed` is the speed the dial of that screen is set to, a factor (`1` by default, negative backwards). It is not `mode.speed`, which is how fast the player runs now. One value per group of a replay set, so a Take moves it to the other screen with its group; last writer wins, kept in memory. Set it with the `set_speed` command or `PUT /api/v1/replay-sets/:id/set-speed` (body `{"screen":"pgm"|"prv","speed":0.5}`, any finite number; answers `{screen, side, speed}`, `404` for an unknown set). It is only stored: nothing is sent to the player, and the replay need not be running. It goes back to `1` when the group's cameras go from playing or paused to live, and when the replay is stopped or started through this API. The service sees a player reach live only while some client is on the replay's socket. With none connected, a visit to live and away again goes unnoticed and the value stays; a group found live by the next client, last seen playing or paused, goes back to `1`, unless the value was set in between.
 - `playlist` is the active playlist run on one of the replay's clip players, or null.
 - `running` is false when there is no replay flow, or while the service has lost its link to Strom (it reads Strom again with a backoff of 1 s doubling to 30 s, and sends a new `snapshot` when it is back; a Strom restart wipes flows, so the snapshot may say the replay is gone).
 
@@ -193,6 +194,7 @@ The state:
 | `cut` | `screen` (`pgm`/`prv`), `source` (group-local input, from 0) | `PUT /api/v1/groups/:id/playback/program` (`<id>` for PGM, `<id>-prv` for PRV) |
 | `take` | none | `POST /api/v1/replay-sets/:id/take` |
 | `active_screen` | `screen` | `PUT /api/v1/replay-sets/:id/active-screen` |
+| `set_speed` | `screen`, `speed` (a finite number) | `PUT /api/v1/replay-sets/:id/set-speed` |
 | `play`, `pause`, `live`, `seek`, `jog`, `uncue` | `screen`, and Strom's fields for the command (`speed`, `to`, `frames`, ...) | `POST /api/v1/groups/:id/playback/command` with `{cmd, ...}` |
 | `cue` | `screen`, and `in` and `out` (raw), or `clipId` (and `streamId`, `speed`, `play`, `program`, `secondsAfter`, `endAction`, `keepPosition`) | `POST .../playback/command`, or `PUT /api/v1/groups/:id/playback/clip` |
 

@@ -52,9 +52,6 @@ export function saveLength(s: number): void {
   }
 }
 
-/** Replay's speed: 50 % when the fader is at 100 %, otherwise the fader's speed (0 % included). */
-export const replaySpeed = (fader: number): number => (fader === 1 ? 0.5 : fader)
-
 /** The clip's range for a length: ending at the live edge. */
 export function rangeFromLive(liveEdge: Ns, lengthS: number): { inT: Ns; outT: Ns } {
   return { inT: addMs(liveEdge, -lengthS * 1000), outT: liveEdge }

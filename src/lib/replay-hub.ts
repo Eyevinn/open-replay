@@ -7,6 +7,7 @@ import { applyEvent, BEHIND_EVERY_MS, diff, emptyRaw, modeOf, NO_MODE, throttleM
 import { readOnAir } from './roles.js';
 import { runnersOf } from './runner-registry.js';
 import { isActive } from './playlist-runner.js';
+import { setSpeedsOf } from './set-speeds.js';
 import { StromEvents, type StromEvent } from './strom-events.js';
 import { limits, onAirOfProgram, readSwitcher } from './switcher.js';
 
@@ -127,7 +128,7 @@ class Feed {
   private off: (() => void) | null = null;
 
   constructor(private readonly hub: ReplayHub, readonly base: string) {
-    this.current = view(this.raw, hub.activeScreenOf(base), null);
+    this.current = view(this.raw, hub.activeScreenOf(base), null, setSpeedsOf(hub.services).get(base));
     this.ready = this.start();
   }
 
@@ -164,7 +165,7 @@ class Feed {
   /** Send what changed since the last message as a `change`, or the whole state as a `snapshot`. Nothing when nothing changed. */
   commit(snapshot = false): void {
     if (this.closed) return;
-    const next = view(this.raw, this.hub.activeScreenOf(this.base), playlistOf(this.hub.services, this.base));
+    const next = view(this.raw, this.hub.activeScreenOf(this.base), playlistOf(this.hub.services, this.base), setSpeedsOf(this.hub.services).get(this.base));
     if (snapshot) {
       this.current = next;
       this.broadcast({ type: 'snapshot', seq: ++this.seq, state: next });
@@ -320,6 +321,7 @@ class Feed {
   private setMode(side: Side, mode: Raw['modes'][Side], reset: boolean): void {
     if (reset) this.modeAt[side] = 0;
     this.raw = { ...this.raw, modes: { ...this.raw.modes, [side]: mode } };
+    setSpeedsOf(this.hub.services).note(this.base, side, mode.state);
     // A mode that changed goes at once.
     this.commit();
   }
@@ -327,7 +329,7 @@ class Feed {
 
 /**
  * The shared state of the replays (ADR-0025): one `Feed` per replay set that has a client, built from Strom's event stream and each group's replay
- * socket, and the active screen of each replay set (in memory, `prv` until set). A client `subscribe`s and gets a `snapshot`, then `change`s.
+ * socket, the active screen of each replay set (in memory, `prv` until set) and the set speeds (`set-speeds.ts`). A client `subscribe`s and gets a `snapshot`, then `change`s.
  */
 export class ReplayHub {
   readonly timing: HubTiming;
@@ -368,6 +370,12 @@ export class ReplayHub {
   /** Make `screen` the replay set's active one and tell its clients. */
   setActiveScreen(base: string, screen: Screen): void {
     this.active.set(base, screen);
+    this.feeds.get(base)?.commit();
+  }
+
+  /** Keep the set speed of a group of the replay set and tell its clients. Nothing is sent to Strom. */
+  setSetSpeed(base: string, side: Side, speed: number): void {
+    setSpeedsOf(this.services).set(base, side, speed, this.feeds.has(base));
     this.feeds.get(base)?.commit();
   }
 

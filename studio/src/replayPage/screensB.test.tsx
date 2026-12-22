@@ -288,13 +288,13 @@ describe('Mark In and Mark Out, per screen', () => {
 })
 
 describe('Replay and Clip', () => {
-  it('with PRV active (clip on PRV) Replay seeks on B and moves PRV\'s fader, PGM gets nothing', () => {
+  it('with PRV active (clip on PRV) Replay seeks on B at PRV\'s set speed, PGM gets nothing', () => {
     const m = setup({ quick: true })
     m.prv()
     fireEvent.click(m.container.querySelector('#qReplay')!)
-    expect(m.b.send).toHaveBeenCalledWith({ cmd: 'seek', to: { from_live_ms: 10_000 }, speed: 0.5 })
+    expect(m.b.send).toHaveBeenCalledWith({ cmd: 'seek', to: { from_live_ms: 10_000 }, speed: 1 })
     none(m.pgm)
-    expect(m.text('vid2', '.rp-angtxt')).toBe('Angle: Camera 3 – 0.50x') // PRV's set speed moved
+    expect(m.text('vid2', '.rp-angtxt')).toBe('Angle: Camera 3 – 1.0x') // PRV's set speed, as it was
     expect(m.text('vid', '.rp-angtxt')).toBe('Angle: Camera 1 – 1.0x')
   })
   it('with PRV active on a camera Replay sends nothing', () => {
@@ -313,7 +313,7 @@ describe('Replay and Clip', () => {
   it('with PGM active Replay seeks on PGM only, and Clip saves the PGM camera', async () => {
     const m = setup({ quick: true })
     fireEvent.click(m.container.querySelector('#qReplay')!)
-    expect(m.pgm.send).toHaveBeenCalledWith({ cmd: 'seek', to: { from_live_ms: 10_000 }, speed: 0.5 })
+    expect(m.pgm.send).toHaveBeenCalledWith({ cmd: 'seek', to: { from_live_ms: 10_000 }, speed: 1 })
     none(m.b)
     await act(async () => void fireEvent.click(m.container.querySelector('#qClip')!))
     expect(saveClip.mock.calls[0]![0]).toMatchObject({ streamId: 'cam-1' })

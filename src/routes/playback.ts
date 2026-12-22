@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import type { ReplaySetDoc } from '../db/replay-set-types.js';
 import { baseGroupOf, buildReplayFlow, CLIP_PLAYERS, clipBlockOf, endpointOf, groupIdOfSide, isCameraBlock, isPrvGroup, prvGroupOf, replayGroupOf, SIDES, sideOfCameraBlock, STRIP_ENC, STRIP_WHEP, type ClipPlayer, type Screen, type Side } from '../lib/replay-flow.js';
+import { setSpeedsOf } from '../lib/set-speeds.js';
 import { runnersOf } from '../lib/runner-registry.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
 import { readOnAir, resolveScreen, screenIdOfSide, writeOnAir, type Resolved } from '../lib/roles.js';
@@ -314,6 +315,7 @@ export async function stopReplay(services: Services, strom: StromClient, groupId
     const flows = await listFlows(strom);
     const ids = new Set([base, prvGroupOf(base)].flatMap((id) => { const f = flowOf(flows, id); return f ? [f.id] : []; }));
     for (const id of ids) await removeFlow(strom, id);
+    setSpeedsOf(services).reset(base);
     // The final partial hour is settled at the moment of the stop. Not awaited: the meter's queue keeps the order and never throws, and a slow store must not slow or fail a stop.
     void meter?.stopped(base, stoppedAt);
     await runnersOf(services).clearReplay(base);
@@ -489,6 +491,7 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
         const replacedAt = meter?.now();
         for (const oldId of old) { await removeFlow(strom, oldId); throwIfStopped(signal); }
         if (old.size > 0) void meter?.stopped(base, replacedAt);
+        setSpeedsOf(services).reset(base);
         // A runner of the old flow is dead: it must not go on saying `running`.
         await runnersOf(services).clearReplay(base);
         const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: limits.requestMs });

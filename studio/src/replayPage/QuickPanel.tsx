@@ -8,7 +8,7 @@ import { actions, useData } from '../state/store'
 import { createTagStore, type TagStore } from './chipMenus'
 import { CardRows, useChipOrder, type CardRowHooks } from './CardRows'
 import { RpIcon, toast } from './overlays'
-import { LENGTHS, loadLength, startLength, mmss, rangeFromLive, replaySpeed, saveLength } from './quickLogic'
+import { LENGTHS, loadLength, startLength, mmss, rangeFromLive, saveLength } from './quickLogic'
 import { useKeyHint, useKeyTitle, useShortcuts } from './useShortcuts'
 import { saveClip, type ClippingCtl } from './useClipping'
 import type { CardCtl } from './useCardClip'
@@ -37,7 +37,7 @@ const NO_HOOKS: CardRowHooks = {}
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The panel under the program viewer (#8): Replay, Clip and the length toggle, then the Last clip card. */
-export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, cameraName, card, clipping, tagStore, hooks = NO_HOOKS, drive }: QuickProps & { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; speed: number; setSpeed: (f: number) => void }) {
+export function QuickPanel({ client, view, speed, groupId, streamId, cameraName, card, clipping, tagStore, hooks = NO_HOOKS, drive }: QuickProps & { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; speed: number }) {
   const tags = useMemo(() => tagStore ?? createTagStore(groupId), [tagStore, groupId])
   const { settings } = useData()
   const fixedTags = useChipOrder(tags, settings?.markTags ?? [])
@@ -73,9 +73,7 @@ export function QuickPanel({ client, view, speed, setSpeed, groupId, streamId, c
   const replay = () => {
     if (drive?.inert) return // PRV on a camera has no time to go back in
     if (drive?.screen !== 'prv') clipping.leave() // closes PGM's open clip (and its cue); PRV's clip is not this panel's
-    const to = replaySpeed(speed)
-    if (to !== speed) setSpeed(to)
-    void send({ cmd: 'seek', to: { from_live_ms: length * 1000 }, speed: to })
+    void send({ cmd: 'seek', to: { from_live_ms: length * 1000 }, speed })
   }
 
   const clip = () => {

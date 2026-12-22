@@ -36,6 +36,8 @@ export interface ScreenView {
   /** The camera on the screen's bus, group-local (0..N-1, N is the group's clip player); the same number as `mixer.program` of `GET /groups/:id/playback`. Null when Strom does not say or it is not in the group. */
   input: number | null;
   mode: Mode;
+  /** The speed the dial is set to for the screen's group (`set-speeds.ts`): a factor, 1 by default, negative backwards. `mode.speed` is how fast the player runs. */
+  setSpeed: number;
 }
 
 /** The state a client holds: the whole of it in a `snapshot`, the leaves that changed in a `change`. */
@@ -72,11 +74,11 @@ export interface Raw {
 export const emptyRaw = (onAir: Side = 'a'): Raw => ({ running: false, flowId: null, cameras: 0, program: null, preview: null, stripSet: null, onAir, modes: { a: NO_MODE, b: NO_MODE } });
 
 /** The state clients see: the screens are the roles, so a Take moves each group's side and mode from one screen to the other. */
-export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | null): ReplayView {
+export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | null, setSpeeds: Record<Side, number> = { a: 1, b: 1 }): ReplayView {
   const screen = (s: Screen): ScreenView => {
     const side = sideOfScreen(s, raw.onAir);
     const bus = s === 'pgm' ? raw.program : raw.preview;
-    return { side, input: bus === null ? null : localInput(side, bus, raw.cameras), mode: raw.modes[side] };
+    return { side, input: bus === null ? null : localInput(side, bus, raw.cameras), mode: raw.modes[side], setSpeed: setSpeeds[side] };
   };
   return { running: raw.running, flowId: raw.flowId, onAir: raw.onAir, activeScreen, stripSet: raw.stripSet, screens: { pgm: screen('pgm'), prv: screen('prv') }, playlist };
 }

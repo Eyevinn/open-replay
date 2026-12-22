@@ -30,7 +30,7 @@ vi.mock('../lib/replayApi', () => ({ setPreview: vi.fn(), take: vi.fn(), playlis
 
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { QuickPanel } from './QuickPanel'
-import { loadLength, replaySpeed } from './quickLogic'
+import { loadLength } from './quickLogic'
 import { fakeReplayClient, makeView } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
@@ -52,18 +52,17 @@ function viewWith(motion: Partial<ReplayView['motion']> = {}): ReplayView {
 
 function setup(v: ReplayView = viewWith(), speed = 1, d?: { screen: 'prv' | 'pgm'; inert: boolean }) {
   const { client, send } = fakeReplayClient(v)
-  const setSpeed = vi.fn()
   let ctl: ReturnType<typeof useClipping>
   const Host = () => {
     const clipping = useClipping('g1', client, () => 'cam-1', { view: v, onSaved: (c) => cardRef.current?.saved(c) })
     ctl = clipping
     const card = useCardClip(clipping.clips, clipping.open?.id ?? null)
     cardRef.current = card
-    return <QuickPanel client={client} view={v} speed={speed} setSpeed={setSpeed} groupId="g1" streamId={() => 'cam-1'} cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id === 'cam-2' ? 'Camera 2' : undefined)} card={card} clipping={clipping} drive={d} />
+    return <QuickPanel client={client} view={v} speed={speed} groupId="g1" streamId={() => 'cam-1'} cameraName={(id) => (id === 'cam-1' ? 'Camera 1' : id === 'cam-2' ? 'Camera 2' : undefined)} card={card} clipping={clipping} drive={d} />
   }
   const cardRef: { current: ReturnType<typeof useCardClip> | null } = { current: null }
   const r = render(<Host />)
-  return { send, setSpeed, r, ctl: () => ctl! }
+  return { send, r, ctl: () => ctl! }
 }
 
 beforeEach(() => {
@@ -81,22 +80,11 @@ afterEach(() => {
 })
 
 describe('Replay', () => {
-  it('speed rule: 50 % at 100 %, otherwise the fader (0 included)', () => {
-    expect(replaySpeed(1)).toBe(0.5)
-    expect(replaySpeed(0.25)).toBe(0.25)
-    expect(replaySpeed(0)).toBe(0)
-  })
-  it('sends one seek from live with 50 % and moves the fader', () => {
-    const { send, setSpeed } = setup()
+  it.each([1, 0.5, 0])('sends one seek from live at the set speed %s', (speed) => {
+    const { send } = setup(viewWith(), speed)
     fireEvent.click(screen.getByRole('button', { name: /Replay 10 s/ }))
-    expect(send).toHaveBeenCalledWith({ cmd: 'seek', to: { from_live_ms: 10000 }, speed: 0.5 })
-    expect(setSpeed).toHaveBeenCalledWith(0.5)
-  })
-  it('keeps another fader speed, 0 included', () => {
-    const { send, setSpeed } = setup(viewWith(), 0)
-    fireEvent.click(screen.getByRole('button', { name: /Replay/ }))
-    expect(send).toHaveBeenCalledWith({ cmd: 'seek', to: { from_live_ms: 10000 }, speed: 0 })
-    expect(setSpeed).not.toHaveBeenCalled()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith({ cmd: 'seek', to: { from_live_ms: 10000 }, speed })
   })
 })
 
@@ -310,17 +298,15 @@ describe('rename', () => {
 })
 
 describe('PRV active (#41 part B)', () => {
-  it('Replay with a clip on PRV seeks from live on the PRV client and moves the PRV fader', () => {
-    const { send, setSpeed } = setup(viewWith(), 1, { screen: 'prv', inert: false })
+  it('Replay with a clip on PRV seeks from live on the PRV client at the set speed', () => {
+    const { send } = setup(viewWith(), 1, { screen: 'prv', inert: false })
     fireEvent.click(document.querySelector('#qReplay')!)
-    expect(send).toHaveBeenCalledWith({ cmd: 'seek', to: { from_live_ms: 10_000 }, speed: 0.5 })
-    expect(setSpeed).toHaveBeenCalledWith(0.5)
+    expect(send).toHaveBeenCalledWith({ cmd: 'seek', to: { from_live_ms: 10_000 }, speed: 1 })
   })
-  it('Replay on PRV on a camera sends nothing and leaves the fader', () => {
-    const { send, setSpeed } = setup(viewWith(), 1, { screen: 'prv', inert: true })
+  it('Replay on PRV on a camera sends nothing', () => {
+    const { send } = setup(viewWith(), 1, { screen: 'prv', inert: true })
     fireEvent.click(document.querySelector('#qReplay')!)
     expect(send).not.toHaveBeenCalled()
-    expect(setSpeed).not.toHaveBeenCalled()
   })
   it('Clip saves the active screen\'s camera (the streamId it is given)', async () => {
     saveClipAction.mockResolvedValue({ id: 'clip:9', number: 9, name: 'Clip 9' })

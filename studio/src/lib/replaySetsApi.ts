@@ -79,6 +79,13 @@ export const setActiveScreen = (setId: string, screen: 'pgm' | 'prv') =>
   overSocket<unknown>(setId, 'active_screen', { screen }) ?? api<unknown>(`/replay-sets/${encodeURIComponent(setId)}/active-screen`, { method: 'PUT', json: { screen } })
 
 /**
+ * The speed a screen's dial is set to, shared like the active screen (last writer wins); it is only stored, the player is not touched. Over the
+ * replay's socket while it is open, else over REST (`PUT /replay-sets/:id/set-speed`).
+ */
+export const setSetSpeed = (setId: string, screen: 'pgm' | 'prv', speed: number) =>
+  overSocket<unknown>(setId, 'set_speed', { screen, speed }) ?? api<unknown>(`/replay-sets/${encodeURIComponent(setId)}/set-speed`, { method: 'PUT', json: { screen, speed } })
+
+/**
  * Start (or restart) the replay of a set, the program going out over SRT to `srtUri`. The backend finds the cameras again
  * and checks them first; when one fails nothing starts and this throws a `StartRefused` with the report.
  */

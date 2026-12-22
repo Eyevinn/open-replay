@@ -8,7 +8,7 @@ import { useReplayShared, useSharedView } from '../lib/replayShared/useReplaySha
 import { transportRoute } from '../lib/replayShared/live'
 import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import { prvGroupOf, replayStatus, type FlowStatus, type Mixer, type ReplayStatus, type Side } from '../lib/replayApi'
-import { setActiveScreen, takeReplay } from '../lib/replaySetsApi'
+import { setActiveScreen, setSetSpeed, takeReplay } from '../lib/replaySetsApi'
 import { guardedTake } from '../lib/takeGuard'
 import { beginOwnTake, endOwnTake, ownTakeActive } from '../lib/ownTake'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
@@ -174,6 +174,14 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   // program (ADR-0013): select PGM to put it on air, PRV to try it. The other screen is not touched.
   // The active screen is the replay's, shared with the other windows; a popped-out window keeps its own (#47) and neither reads nor writes it.
   const screens = useViewScreens(panel ? {} : { shared: { screen: sharedState?.activeScreen ?? null, set: (s) => setActiveScreen(groupId, s) } })
+  // The set speeds are shared the same way, by group; a popped-out window keeps its own. The backend maps the screen written back to its group.
+  const speedOf = (side: Side) => [sharedState?.screens.pgm, sharedState?.screens.prv].find((s) => s?.side === side)?.setSpeed ?? 1
+  const speeds = panel
+    ? undefined
+    : {
+        values: sharedState ? { a: speedOf('a'), b: speedOf('b') } : null,
+        set: (side: Side, speed: number) => setSetSpeed(groupId, (sharedState ? sharedState.screens.pgm.side : status.onAir) === side ? 'pgm' : 'prv', speed),
+      }
   // With both on view that is the selected screen; with PRV alone on view it still goes on PGM, with a notice.
   const onPrv = screens.mode === 'both' && screens.active === 'prv'
   const ctl = usePlaylistCtl(groupId, { secondsAfter: after.seconds, player: onPrv ? prv.runPlayer : pgm.runPlayer, runGroup: onPrv ? prvGroupId : groupId, takes: true })
@@ -209,6 +217,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       prvPlayerId={prv.runPlayer ?? 'a'}
       pgmPlayerId={pgm.runPlayer}
       screens={screens}
+      speeds={speeds}
       programClient={programClient}
       prvClient={prv.programClient}
       prvCamera={prv.feeder === 'cameras'}

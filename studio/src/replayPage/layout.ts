@@ -13,8 +13,10 @@ export function zoomFor(width: number, height: number): number {
 /** The page's height in its own (zoomed) pixels, so that it still fills the window. */
 export const appHeightFor = (windowHeight: number, zoom: number): number => windowHeight / zoom
 
-/** Both screens: the two meters (48 each) and the 6 px between the screens are counted so that 16 px stay free at the sides. */
-export const BOTH_MARGIN = 118
+/** The width of one screen's level meter box (viewer.css). */
+export const METER_BOX = 40
+/** Both screens: the two meters and the 6 px between the screens are counted so that 16 px stay free at the sides. */
+export const BOTH_MARGIN = 2 * METER_BOX + 22
 /** The space between the two screens: room for the active screen's 3 px frame, 3 px outside the picture. */
 export const SCREEN_GAP = 6
 /** The right column (Library, Output) is never made narrower than this when the screens grow into the room under the panels. */
@@ -119,7 +121,7 @@ export function startFit(app: HTMLElement): () => void {
       main.style.gridTemplateColumns = ''
       return
     }
-    const maxW = viewer.clientWidth - 96 // room for the meter(s) (#3) and space either side of the picture
+    const maxW = viewer.clientWidth - 2 * METER_BOX // room for the meter(s) (#3) and space either side of the picture
     const padB = parseFloat(getComputedStyle(main).paddingBottom) || 0
     // In Both the viewer is only as tall as the two screens and the meter box gets the same height; the room that
     // frees goes to the panels below. Alone, the picture sets the height itself.
@@ -275,7 +277,7 @@ export function startFit(app: HTMLElement): () => void {
  * the viewer minus the meter box) and what the height left for the pictures allows (16:9), whichever is smaller.
  */
 export function soloPictureWidth(viewerWidth: number, availableHeight: number, both: boolean): number {
-  const byWidth = both ? bothScreenWidth(viewerWidth) : viewerWidth - 96
+  const byWidth = both ? bothScreenWidth(viewerWidth) : viewerWidth - 2 * METER_BOX
   return Math.max(0, Math.floor(Math.min(byWidth, (Math.max(0, availableHeight) * 16) / 9)))
 }
 

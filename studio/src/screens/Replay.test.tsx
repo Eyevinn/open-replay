@@ -403,8 +403,9 @@ describe('Take (ADR-0019)', () => {
     vi.mocked(replayStatus).mockResolvedValue(running)
     let done: () => void = () => {}
     vi.mocked(takeReplay).mockReturnValue(new Promise((r) => (done = () => r({ onAir: 'b', roles: { pgm: 'b', prv: 'a' } }))))
-    render(<Replay groupId="g1" />)
-    expect(await screen.findByText('Connected')).toBeTruthy()
+    // The key is heard from an effect, which can still be pending when 'Connected' is first in the DOM: render in act, which runs it.
+    await act(async () => void render(<Replay groupId="g1" />))
+    expect(screen.getByText('Connected')).toBeTruthy()
     fireEvent.keyDown(window, { key: 't' })
     await waitFor(() => expect(takeReplay).toHaveBeenCalledTimes(1))
     fireEvent.keyDown(window, { key: 't' })

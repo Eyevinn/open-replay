@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
 import { LevelMeter } from '../components/LevelMeter'
 import { WhepVideo } from '../components/WhepVideo'
-import type { MeterFrame } from '../lib/meters/levels'
+import { DB_MIN, loudest, type Level, type MeterFrame } from '../lib/meters/levels'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { diffMs, timecodeOf } from '../lib/replayV3/ns'
 import type { Command, ReplayView } from '../lib/replayV3/types'
+import type { AudioChannel } from '../model'
 import { RpIcon, toast } from './overlays'
 import { useOutputSettings } from './useOutputSettings'
 import { positionOf } from './position'
@@ -23,6 +24,12 @@ import './viewer.css'
 export const DEFAULT_RESUME_SPEED = 1
 
 const noop = () => {}
+
+/** A track's bar: its loudest channel, or nothing (an empty bar, without a hold line) when it is silent. */
+const trackPeak = (level: Level | null) => {
+  const top = loudest(level?.peak)
+  return top === null || top < DB_MIN ? null : [top]
+}
 
 /** What PRV's picture shows (#41): its own view, camera name and set speed. Without it, PRV shows what PGM does. */
 export interface PrvShow {
@@ -74,12 +81,14 @@ export interface ViewerProps {
   take?: { run: () => unknown; busy: boolean }
   /** The program level meters (ADR-0018): the latest level of PGM and PRV from the API's feed, and whether each is silent by design (not at 1x forward, where audio plays only). Left out: empty meters. */
   meters?: { frame: MeterFrame; muted: Record<ScreenId, boolean> }
+  /** The audio channels of the camera on each screen (ADR-0022): their labels name the track bars (#271). */
+  channels?: Partial<Record<ScreenId, AudioChannel[]>>
   /** What the timeline and transport follow: the active screen's player (#41). Without it they follow `client` and `view`. */
   driven?: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; resumeSpeed: number; setResumeSpeed: (factor: number) => void; marks?: MarksCtl; clipping?: ClippingCtl; clipSpeed?: number; spaceTo?: TransportProps['spaceTo']; strip?: TransportProps['strip'] }
 }
 
 /** The "Live / program" panel body: the two screens with their tags and level meters, full screen, and under them the sound controls. */
-export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false, meters, take }: ViewerProps) {
+export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false, meters, channels, take }: ViewerProps) {
   const keyTitle = useKeyTitle()
   const vid = useRef<HTMLDivElement>(null)
   const active = activeIn(mode, activeProp)
@@ -204,30 +213,32 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
     )
   }
 
-  // One screen's level meter, beside its picture: PRV's on the left of the row, PGM's on the right. Its dB scale sits on the side facing the picture.
+  // One screen's level meter, beside its picture: PRV's on the left of the row, PGM's on the right. In track mode (#271) it is one bar per
+  // audio track, track k always in place k; otherwise one stereo meter.
   const meter = (id: ScreenId) => {
     const name = id === 'pgm' ? 'PGM' : 'PRV'
     const muted = meters?.muted[id] === true
-    const bars = (
-      <div className="mtr" data-screen={id}>
-        <span className="mtr-name">{name}</span>
-        <span className="mtr-muted" title={muted ? 'Audio plays only at 1x forward, so this meter is quiet by design' : undefined}>
-          {muted ? 'muted' : ''}
-        </span>
-        <LevelMeter label={`${name} level`} peak={meters?.frame[id]?.peak} readout muted={muted} />
-      </div>
-    )
-    const scale = (
-      <div className="scale">
-        {[0, -12, -24, -36, -48, -60].map((n) => (
-          <span key={n}>{n}</span>
-        ))}
-      </div>
-    )
+    const tracks = meters?.frame.tracks?.[id]
     return (
       <div className={`rp-mtr rp-mtr-${id}`} data-meter={id}>
-        {id === 'prv' ? bars : scale}
-        {id === 'prv' ? scale : bars}
+        <div className="mtr" data-screen={id}>
+          <span className="mtr-name">{name}</span>
+          <span className="mtr-muted" title={muted ? 'Audio plays only at 1x forward, so this meter is quiet by design' : undefined}>
+            {muted ? 'muted' : ''}
+          </span>
+          {tracks ? (
+            <div className="mtr-tracks">
+              {tracks.map((level, k) => {
+                const track = `A${k + 1}`
+                const label = channels?.[id]?.find((c) => c.index === k)?.label
+                const title = label ? `${track}: ${label}` : track
+                return <LevelMeter key={k} label={`${name} ${title} level`} title={title} peak={trackPeak(level)} />
+              })}
+            </div>
+          ) : (
+            <LevelMeter label={`${name} level`} peak={meters?.frame[id]?.peak} readout muted={muted} />
+          )}
+        </div>
       </div>
     )
   }

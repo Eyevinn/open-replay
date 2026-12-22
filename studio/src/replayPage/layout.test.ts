@@ -33,28 +33,28 @@ describe('bothWidthFromHandle', () => {
 })
 
 describe('bothScreenWidth', () => {
-  it('is (viewer - 118) / 2 at the design size: about 294 in a 705.6 px viewer', () => {
-    expect(bothScreenWidth(705.6)).toBeCloseTo(293.8, 5)
-    expect(Math.round(bothScreenWidth(705.6))).toBe(294)
+  it('is (viewer - 102) / 2 at the design size: about 302 in a 705.6 px viewer', () => {
+    expect(bothScreenWidth(705.6)).toBeCloseTo(301.8, 5)
+    expect(Math.round(bothScreenWidth(705.6))).toBe(302)
   })
   it('leaves 16 px at the sides: meter box, two screens and the gap fill the rest', () => {
     const w = bothScreenWidth(800)
-    expect(96 + 2 * w + SCREEN_GAP).toBe(800 - 16)
+    expect(80 + 2 * w + SCREEN_GAP).toBe(800 - 16)
   })
   it('is never negative on a tiny viewer', () => expect(bothScreenWidth(0)).toBe(0))
-  it('grows with a wider viewer', () => expect(bothScreenWidth(1000)).toBe(441))
+  it('grows with a wider viewer', () => expect(bothScreenWidth(1000)).toBe(449))
 })
 
 describe('soloPictureWidth (#47)', () => {
-  it('Both at 960 x 600: the width allows (960-40-2-118)/2 = 400 but the height allows less', () => {
-    // viewer 876 wide, 330 px left for the pictures: 330 * 16/9 = 586 > 379, so the width rules
+  it('Both at 960 x 600: the width allows (960-40-2-102)/2 = 408 but the height allows less', () => {
+    // viewer 876 wide, 330 px left for the pictures: 330 * 16/9 = 586 > 387, so the width rules
     expect(soloPictureWidth(876, 330, true)).toBe(Math.floor(bothScreenWidth(876)))
   })
   it('is held down by the height when the window is wide and short', () => {
     expect(soloPictureWidth(1800, 200, true)).toBe(355) // 200 * 16 / 9
   })
   it('one screen leaves room for the meter box', () => {
-    expect(soloPictureWidth(700, 1000, false)).toBe(604)
+    expect(soloPictureWidth(700, 1000, false)).toBe(620)
   })
   it('never goes negative', () => {
     expect(soloPictureWidth(50, 100, true)).toBe(0)
@@ -74,9 +74,9 @@ describe('startSoloFit (#47)', () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
     vi.stubGlobal('requestAnimationFrame', (f: () => void) => (f(), 0))
     const stop = startSoloFit(q('.rp'))
-    // 420 - 120 = 300 px for the pictures: 300 * 16/9 = 533 wide at most; the width allows (900-118)/2 = 391
-    expect(q('#vid').style.width).toBe('391px')
-    expect(q('#vid2').style.width).toBe('391px')
+    // 420 - 120 = 300 px for the pictures: 300 * 16/9 = 533 wide at most; the width allows (900-102)/2 = 399
+    expect(q('#vid').style.width).toBe('399px')
+    expect(q('#vid2').style.width).toBe('399px')
     def(q('#prog'), 'clientHeight', 240) // a shorter window: 120 px left, 213 wide
     window.dispatchEvent(new Event('resize'))
     expect(q('#vid').style.width).toBe('213px')

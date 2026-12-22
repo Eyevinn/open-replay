@@ -22,6 +22,11 @@ export interface PlaybackRequest {
   onAir?: Side;
   /** The live margin in ms. The clip players carry it too, so a group that goes live through its clip player keeps the cameras' margin (else Strom computes its own, about 600 ms less than 1500). */
   liveMarginMs?: number;
+  /**
+   * How many audio tracks the program output carries, each camera track on its own (#268). It needs a Strom with `audio_out_tracks` on the
+   * media player and the strip switcher (Eyevinn/strom#1664). 0 or left out: one stereo mix, and a flow without any track pads.
+   */
+  audioTracks?: number;
 }
 
 /** The replay group of a studio group's media players. Unique per group, so two replays never share a timeline. */
@@ -67,6 +72,8 @@ export const METER_PGM = 'meter_pgm';
 export const METER_PRV = 'meter_prv';
 export const meterOf = (screen: Screen) => (screen === 'pgm' ? METER_PGM : METER_PRV);
 export const METER_INTERVAL_MS = 50;
+/** In track mode (#271): the meter on track `k` (0-based) of a screen's bus. */
+export const trackMeterOf = (screen: Screen, k: number) => `${meterOf(screen)}_${k}`;
 
 /** The strip's tile size, and how many tiles go in a row: one row up to 4 cameras, then two rows of 4, then two of 5 (the block takes 1 or 2 rows). */
 export const TILE_WIDTH = 480;
@@ -84,6 +91,9 @@ export const endpointOf = (groupId: string, kind: EndpointKind) => `or-${baseGro
  * program encoder, WHEP and SRT) and `prv_out` (preview, to its encoder and WHEP), and ONE strip (`strip_out`) of N tiles, with `strip_sets: 2`:
  * set 0 shows the cameras of group a, set 1 those of group b, and the backend moves `strip_set` to follow the screen the Studio views.
  * Audio hangs off `audio_pgm_out` and `audio_prv_out` (ADR-0018). `encoderPreference` is passed to every encoder.
+ * With `audioTracks` N (#268) each player also feeds its N track pads to the switcher, and the SRT output carries `audio_pgm_out_<k>` as its
+ * audio track k, in place of the mix. The browser outputs and the summed meters stay on the summed pads. Each track pad of both buses has a
+ * meter of its own as well (#271), inline: the SRT encoder of a track takes it from that meter.
  */
 export type EncoderPreference = 'auto' | 'hardware' | 'software';
 
@@ -94,6 +104,13 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
   const links: { from: string; to: string }[] = [];
   const n = req.members.length;
   const first = req.members[0]!;
+  const tracks = Array.from({ length: req.audioTracks ?? 0 }, (_, k) => k);
+  const trackMode = tracks.length > 0 ? { audio_out_tracks: tracks.length } : {};
+  /** A player's sound into its switcher input: the summed pad, then each track on its own. */
+  const audioLinks = (id: string, input: number) => [
+    { from: `${id}:audio_out`, to: `${SW}:audio_in_${input}` },
+    ...tracks.map((k) => ({ from: `${id}:audio_out_${k}`, to: `${SW}:audio_in_${input}_${k}` })),
+  ];
   SIDES.forEach((side, s) => {
     const groupId = groupIdOfSide(base, side);
     const group = replayGroupOf(groupId);
@@ -107,10 +124,10 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
         name: m.label,
         // layout_changes: a camera may change picture size over time (Open Live no longer scales every input to one size), and the Media Player then sends new caps instead of refusing the segment. Needs Strom's feat/replay-strip-block (the property is new there).
         // 25 fps is what the switcher runs at. A 50 or 60 fps source would otherwise push frames it discards into every consumer.
-        properties: { mode: 'timeline', group, source: tams.sourceOf(m.streamId), auth_mode: tams.authMode, output_framerate: '25/1', audio: true, layout_changes: true },
+        properties: { mode: 'timeline', group, source: tams.sourceOf(m.streamId), auth_mode: tams.authMode, output_framerate: '25/1', audio: true, layout_changes: true, ...trackMode },
         position: { x: 100, y: y0 + 80 + i * 160 },
       });
-      links.push({ from: `${id}:video_out`, to: `${SW}:video_in_${input}` }, { from: `${id}:audio_out`, to: `${SW}:audio_in_${input}` });
+      links.push({ from: `${id}:video_out`, to: `${SW}:video_in_${input}` }, ...audioLinks(id, input));
     });
     // The clip player. A new group starts paused, and a clip is cued onto it later, so the source here is only a place to start: the first camera.
     CLIP_PLAYERS.forEach((p) => {
@@ -122,10 +139,10 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
         name: 'Clip',
         properties: { mode: 'timeline', group: clipGroupOf(groupId, p), source: tams.sourceOf(first.streamId), auth_mode: tams.authMode, output_framerate: '25/1', audio: true, layout_changes: true,
           // A clip player is not live: with the default (true), forward play after an uncue or a seek out of the cue could pull its group to live. It starts paused.
-          follow_live: false, ...(req.liveMarginMs !== undefined ? { live_margin_ms: req.liveMarginMs } : {}) },
+          follow_live: false, ...(req.liveMarginMs !== undefined ? { live_margin_ms: req.liveMarginMs } : {}), ...trackMode },
         position: { x: 100, y: y0 + 80 + n * 160 },
       });
-      links.push({ from: `${id}:video_out`, to: `${SW}:video_in_${input}` }, { from: `${id}:audio_out`, to: `${SW}:audio_in_${input}` });
+      links.push({ from: `${id}:video_out`, to: `${SW}:video_in_${input}` }, ...audioLinks(id, input));
     });
   });
   const other = onAir === 'a' ? 'b' : 'a';
@@ -134,7 +151,7 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
     { id: SW, block_definition_id: 'builtin.strip_switcher', name: 'Switcher',
       properties: { num_inputs: 2 * n + 2, strip_inputs: n, strip_sets: 2, buses: 2, columns: stripColumns(n), tile_width: TILE_WIDTH, tile_height: TILE_HEIGHT,
         program: switcherInput(onAir, 0, n), preview: switcherInput(other, 0, n), strip_set: onAir === 'a' ? 0 : 1,
-        pgm_framerate: '25/1', pgm_resolution: '1280x720', strip_framerate: '25/1', audio: true },
+        pgm_framerate: '25/1', pgm_resolution: '1280x720', strip_framerate: '25/1', audio: true, ...trackMode },
       position: { x: 400, y: 700 } },
     // One encode of the strip for the operator's browser: not one per camera.
     { id: STRIP_ENC, block_definition_id: 'builtin.videoenc', name: 'Enc strip', properties: { encoder_preference: encoderPreference, bitrate: 6000 }, position: { x: 700, y: 120 } },
@@ -151,17 +168,20 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
     { id: 'whep_prv', block_definition_id: 'builtin.whep_output', name: 'Preview WHEP', properties: { num_audio_tracks: 1, endpoint_id: endpointOf(base, 'prv') }, position: { x: 1550, y: 1300 } },
   );
   if (req.srtUri) {
+    // The program's sound on its way out: the mix through the meter, or one encoder per track straight from the switcher's track pads.
+    const air = tracks.length === 0
+      ? [{ id: 'aenc_air', name: 'Audio enc air', from: `${METER_PGM}:audio_out`, y: 480 }]
+      : tracks.map((k) => ({ id: `aenc_air_${k}`, name: `Audio enc air ${k + 1}`, from: `${trackMeterOf('pgm', k)}:audio_out`, y: 360 - k * 60 }));
     blocks.push(
-      { id: 'aenc_air', block_definition_id: 'builtin.audioenc', name: 'Audio enc air', properties: { codec: 'aac' }, position: { x: 1300, y: 480 } },
+      ...air.map((a) => ({ id: a.id, block_definition_id: 'builtin.audioenc', name: a.name, properties: { codec: 'aac' }, position: { x: 1300, y: a.y } })),
       { id: 'enc_air', block_definition_id: 'builtin.videoenc', name: 'Enc air', properties: { bitrate: 10000, encoder_preference: encoderPreference, keyframe_interval: 50, quality_preset: 'medium', rate_control: 'cbr' }, position: { x: 1300, y: 420 } },
-      { id: 'srt_air', block_definition_id: 'builtin.mpegtssrt_output', name: 'SRT out', properties: { latency: 200, num_audio_tracks: 1, num_video_tracks: 1, srt_uri: req.srtUri }, position: { x: 1550, y: 420 } },
+      { id: 'srt_air', block_definition_id: 'builtin.mpegtssrt_output', name: 'SRT out', properties: { latency: 200, num_audio_tracks: air.length, num_video_tracks: 1, srt_uri: req.srtUri }, position: { x: 1550, y: 420 } },
     );
     links.push(
       { from: `${SW}:pgm_out`, to: 'q_air:sink' },
       { from: 'q_air:src', to: 'enc_air:video_in' },
       { from: 'enc_air:encoded_out', to: 'srt_air:video_in' },
-      { from: `${METER_PGM}:audio_out`, to: 'aenc_air:audio_in' },
-      { from: 'aenc_air:encoded_out', to: 'srt_air:audio_in_0' },
+      ...air.flatMap((a, k) => [{ from: a.from, to: `${a.id}:audio_in` }, { from: `${a.id}:encoded_out`, to: `srt_air:audio_in_${k}` }]),
     );
   }
   links.push(
@@ -182,7 +202,20 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
     { from: `${METER_PRV}:audio_out`, to: 'aenc_prv:audio_in' },
     { from: 'aenc_prv:encoded_out', to: 'whep_prv:audio_in' },
   );
-  const elements = !req.srtUri ? [] : [{ id: 'q_air', element_type: 'queue', properties: { leaky: 'downstream', 'max-size-buffers': 0, 'max-size-bytes': 0, 'max-size-time': 1_000_000_000 }, position: [1150, 420] }];
+  const elements: Record<string, unknown>[] = !req.srtUri ? [] : [{ id: 'q_air', element_type: 'queue', properties: { leaky: 'downstream', 'max-size-buffers': 0, 'max-size-bytes': 0, 'max-size-time': 1_000_000_000 }, position: [1150, 420] }];
+  // One meter per track pad of each bus (#271). Only the program's tracks go on to an encoder, and only with an SRT output: every other
+  // meter ends in a fakesink, as a meter's output left open would fail the flow.
+  (['pgm', 'prv'] as const).forEach((screen, s) => {
+    tracks.forEach((k) => {
+      const id = trackMeterOf(screen, k);
+      const position = { x: 700, y: 560 + s * 800 + k * 60 };
+      blocks.push({ id, block_definition_id: 'builtin.meter', name: `${screen === 'pgm' ? 'Program' : 'Preview'} meter ${k + 1}`, properties: { interval: METER_INTERVAL_MS }, position });
+      links.push({ from: `${SW}:audio_${screen}_out_${k}`, to: `${id}:audio_in` });
+      if (screen === 'pgm' && req.srtUri) return;
+      elements.push({ id: `end_${id}`, element_type: 'fakesink', properties: { sync: false, async: false }, position: [position.x + 200, position.y] });
+      links.push({ from: `${id}:audio_out`, to: `end_${id}:sink` });
+    });
+  });
   return {
     id: randomUUID(),
     name: `Open Replay: ${req.name}`,

@@ -236,6 +236,12 @@ export async function readQueueFeatures(strom: StromClient): Promise<{ sourceSwi
   return { sourceSwitch: features.includes('source_switch'), cueNext: features.includes('cue_next') };
 }
 
+/** Whether this Strom's replay player can send each audio track on a pad of its own (`audio_out_tracks`): the replay API's `features`. */
+export async function readAudioTracksFeature(strom: StromClient, timeoutMs: number): Promise<boolean> {
+  const r = await strom.request('/api/replay', { timeoutMs });
+  return Array.isArray(r.body['features']) && r.body['features'].includes('audio_out_tracks');
+}
+
 /** One WebSocket message as an event the runner understands, `'lagged'` when events were dropped, or null when it is not an event. */
 export function readEvent(text: string): LinkEvent | 'lagged' | null {
   let m: Record<string, unknown>;

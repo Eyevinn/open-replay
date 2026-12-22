@@ -36,23 +36,13 @@ describe('the viewer row', () => {
     expect(screen.getByLabelText('PGM level')).toBeTruthy()
     expect(screen.queryByLabelText('PRV level')).toBeNull()
   })
-  it('shows one meter per screen in Both, each with its label and dB scale', () => {
+  it('shows one meter per screen in Both, each with its label and no dB scale', () => {
     const { container } = viewer()
     expect(container.querySelectorAll('.mtr')).toHaveLength(2)
     for (const id of ['prv', 'pgm']) {
-      const box = container.querySelector(`[data-meter="${id}"]`)!
-      expect(box.querySelector('.mtr-name')!.textContent).toBe(id.toUpperCase())
-      expect([...box.querySelectorAll('.scale span')].map((e) => e.textContent)).toEqual(['0', '-12', '-24', '-36', '-48', '-60'])
+      expect(container.querySelector(`[data-meter="${id}"] .mtr-name`)!.textContent).toBe(id.toUpperCase())
     }
-  })
-  it('puts each meter on its own side of the screens, its scale facing the picture', () => {
-    const { container } = viewer()
-    const prvBox = container.querySelector('[data-meter="prv"]')!
-    const pgmBox = container.querySelector('[data-meter="pgm"]')!
-    expect(prvBox.firstElementChild!.className).toBe('mtr')
-    expect(prvBox.lastElementChild!.className).toBe('scale')
-    expect(pgmBox.firstElementChild!.className).toBe('scale')
-    expect(pgmBox.lastElementChild!.className).toBe('mtr')
+    expect(container.querySelector('.scale')).toBeNull()
   })
   it('flags the muted meter on its own side only', () => {
     const { container } = viewer()

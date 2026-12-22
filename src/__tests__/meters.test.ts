@@ -115,6 +115,20 @@ describe('meterFeed', () => {
     expect(events.connected).toBe(false);
   });
 
+  it('in track mode sends the number of tracks at once, then each track\'s level at its own place (#271)', async () => {
+    await setup();
+    const frames: MeterFrame[] = [];
+    const stop = meterFeed(events, 'f1', ['pgm', 'prv'], (f) => frames.push(JSON.parse(JSON.stringify(f)) as MeterFrame), 20, { pgm: 3, prv: 3 });
+    expect(frames).toEqual([{ tracks: { pgm: [null, null, null], prv: [null, null, null] } }]);
+    await until(() => mock.eventSockets.size === 1);
+    mock.sendEvent(meter('f-other', [-1], 'meter_pgm_0'));
+    mock.sendEvent(meter('f1', [-7], 'meter_pgm_3')); // no such track
+    mock.sendEvent(meter('f1', [-9], 'meter_pgm_2'));
+    await until(() => frames.length >= 2);
+    expect(frames[1]).toEqual({ tracks: { pgm: [null, null, { peak: [-9], rms: [-15] }], prv: [null, null, null] } });
+    stop();
+  });
+
   it('sends no screen that the flow has no meter for', async () => {
     await setup();
     const frames: MeterFrame[] = [];
@@ -167,6 +181,20 @@ describe('GET /groups/:groupId/meters', () => {
     const data = text.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
     const last = data[data.length - 1];
     expect(last).toEqual({ pgm: { peak: [-12, -13], rms: [-18, -19] }, prv: { peak: [-40, -41], rms: [-46, -47] } });
+    ctl.abort();
+    await until(() => events.listenerCount === 0);
+    await app.close();
+  });
+
+  it('says how many tracks a flow in track mode has (#271)', async () => {
+    const { app, url } = await serve(true);
+    mock.meterTracks = 2;
+    const ctl = new AbortController();
+    const res = await fetch(`${url}/api/v1/groups/g1/meters`, { signal: ctl.signal });
+    const reader = res.body!.getReader();
+    let text = '';
+    while (!text.includes('data: ')) text += new TextDecoder().decode((await reader.read()).value);
+    expect(JSON.parse(/^data: (.*)$/m.exec(text)![1]!)).toEqual({ tracks: { pgm: [null, null], prv: [null, null] } });
     ctl.abort();
     await until(() => events.listenerCount === 0);
     await app.close();

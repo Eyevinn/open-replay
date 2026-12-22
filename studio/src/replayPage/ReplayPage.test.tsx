@@ -3,13 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { ReplayView } from '../lib/replayV3/types'
 import { ReplayPage } from './ReplayPage'
-import { actions } from '../state/store'
+import { actions, refreshStreams } from '../state/store'
 import { makeView } from './testView'
 import { cancelLayer } from './overlays/overlayStore'
 
 const { startReplay, stopReplay } = vi.hoisted(() => ({ startReplay: vi.fn(), stopReplay: vi.fn() }))
 vi.mock('../lib/replayApi', async (orig) => ({ ...(await orig<typeof import('../lib/replayApi')>()), stopReplay }))
 vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay }))
+
+vi.mock('../state/tams', async (orig) => ({
+  ...(await orig<typeof import('../state/tams')>()),
+  fetchStreams: async () => [{ id: 'cam-2', label: 'Skate 2', channels: [{ index: 0, label: 'Ambience' }, { index: 1, label: 'Commentator' }] }],
+}))
 
 class FakeResizeObserver {
   observe() {}
@@ -68,6 +73,16 @@ describe('the replay page header', () => {
     const { container } = render(<ReplayPage title="G" client={fakeClient(true)} />)
     expect(container.querySelector('#viewer #vid')).toBeTruthy()
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Output')
+  })
+})
+
+describe('the track meters (#271)', () => {
+  it('names a screen\'s bars with the labels of the camera on that screen', async () => {
+    await act(() => refreshStreams())
+    const silent = { pgm: [null, null, null], prv: [null, null, null] }
+    const { container } = render(<ReplayPage title="G" client={fakeClient(true)} prv={{ groupId: 'g1', streamId: () => 'cam-2', angle: null }} meterFrame={{ tracks: silent }} />)
+    const titles = [...container.querySelectorAll('[data-meter="prv"] [role=meter]')].map((m) => m.getAttribute('title'))
+    expect(titles).toEqual(['A1: Ambience', 'A2: Commentator', 'A3'])
   })
 })
 

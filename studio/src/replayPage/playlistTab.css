@@ -73,8 +73,17 @@
 .rp .a-pl .prow .skipbox{width:20px;height:20px;padding:0;box-sizing:border-box;border:1.5px solid var(--line2);border-radius:5px;background:none;color:var(--teal);display:grid;place-items:center;cursor:pointer}
 .rp .a-pl .prow .skipbox.on{border-color:var(--teal)}
 .rp .a-pl .prow .skipbox:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
-.rp .a-pl .prow.skipped :is(.tw,.n,.c,.spm,.mono,.pv){opacity:.4}
+.rp .a-pl .prow.skipped :is(.tw,.n,.c,.spm,.mono,.pv,.ctracks){opacity:.4}
 .rp .a-pl .prow.skipped .n{text-decoration:line-through}
+
+/* Compact entries (#281): one line per entry, about 50 px high, with the picture of a compact clip row. */
+.rp .a-pl .prow.compact{grid-template-columns:16px 72px minmax(0,1fr);align-items:center;padding:4px 8px}
+.rp .a-pl .prow.compact .tw{align-self:center;height:40px}
+.rp .a-pl .prow.compact .thumb{width:72px;height:40px;min-height:0;aspect-ratio:auto}
+.rp .a-pl .prow.compact .num{top:2px;left:2px;min-width:18px;height:18px;padding:0 3px;font-size:11px}
+.rp .a-pl .prow.compact .num .ic{width:12px;height:12px}
+.rp .a-pl .prow.compact .num .pp{width:18px;height:18px}
+.rp .a-pl .prow.compact .ctracks{display:flex;flex:0 1 auto;min-width:0}
 
 /* Editing while it plays (#90, ADR-0016). The playing entry is framed by its screen (clipsTab.css); its thin progress bar runs along the bottom of its picture. */
 .rp .a-pl .prow .tag{flex:none;padding:1px 6px;border-radius:4px;font:700 10px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase}

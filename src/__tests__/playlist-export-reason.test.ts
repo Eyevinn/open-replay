@@ -111,6 +111,30 @@ describe('why an export failed', () => {
     expect(out.error).toBe(`Strom reported an error while rendering the export: ${STROM_TEXT}`);
   });
 
+  /** `store` with a flow for each camera, carrying its frame rate. */
+  const rated = (rates: Record<string, { numerator: number; denominator?: number }>, segments: Record<string, string[]>) => {
+    const base = store(segments) as unknown as { get: (path: string) => Promise<unknown> };
+    return { get: async (path: string) => (path.includes('/segments') ? base.get(path) : { id: path.slice(7), frame_rate: rates[path.slice(7)] }) } as never;
+  };
+  /** Segments of `cam` with a hole of `ms` at T0 + 14 s. */
+  const hole = (ms: number) => [`[${T0}:0_${T0 + 14}:0)`, `[${T0 + 14}:${ms * 1_000_000}_${T0 + 30}:0)`];
+  const gapText = 'media missing at 08:00:14 UTC, the recording has a gap.';
+
+  it('reports a hole of more than one frame of the clip\'s own rate', async () => {
+    // 30 ms: less than a 25 fps frame, more than a 50 fps one.
+    const job = start(x, [item()], rated({ 'cam-1': { numerator: 50 } }, { 'cam-1': hole(30) }));
+    await renderAndError(x);
+    expect((await failed(x, job.jobId)).error).toBe(`Clip "Clip 16": ${gapText}`);
+  });
+
+  it('judges each clip of a 25/50 fps mix by its own frame length: no false gap', async () => {
+    // The 25 fps clip has 30 ms between segments (under its frame), the 50 fps one 15 ms.
+    const items = [item({ name: 'Slow' }), item({ name: 'Fast', streamId: 'cam-2', source: 'tams+https://gw.test/flows/cam-2' })];
+    const job = start(x, items, rated({ 'cam-1': { numerator: 25 }, 'cam-2': { numerator: 50 } }, { 'cam-1': hole(30), 'cam-2': hole(15) }));
+    await renderAndError(x);
+    expect((await failed(x, job.jobId)).error).toBe(`Strom reported an error while rendering the export: ${STROM_TEXT}`);
+  });
+
   it('keeps Strom\'s text when the segments cannot be read', async () => {
     let n = 0;
     // The range check reads the extent (first, last); the diagnosis then fails.

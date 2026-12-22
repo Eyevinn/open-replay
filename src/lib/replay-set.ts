@@ -1,7 +1,7 @@
 import type { CameraEdit, CameraReport, Selector, SetReport } from '../db/replay-set-types.js';
 import { isImported } from './imported.js';
 import { MAX_CAMERAS } from './replay-flow.js';
-import { parseTimerange } from './streams.js';
+import { parseTimerange, videoMemberId } from './streams.js';
 
 /** What the resolver needs of a TAMS store: GET a path, throw on a non-2xx answer (as `TamsClient` does). */
 export interface StoreReader {
@@ -169,8 +169,8 @@ async function probe(store: StoreReader, flowId: string): Promise<Probe> {
   if (isVideo(flow)) {
     video = flow;
   } else if (isMulti(flow)) {
-    const member = (flow.flow_collection ?? []).find((m) => (m.role ?? '').startsWith('video'));
-    if (member) video = await store.get<TamsFlow>(`/flows/${enc(member.id)}`);
+    const memberId = videoMemberId(flow);
+    if (memberId !== undefined) video = await store.get<TamsFlow>(`/flows/${enc(memberId)}`);
   }
   if (!video) return { hasVideo: false, end: null };
   const [start, end] = await Promise.all([oldestStart(store, flowId), newestEnd(store, flowId)]);

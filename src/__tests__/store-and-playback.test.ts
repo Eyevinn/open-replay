@@ -7,6 +7,8 @@ import { goLiveWhenReady } from '../lib/replay-live.js';
 import { buildServer } from '../server.js';
 
 import { TamsClient } from '../lib/tams.js';
+import { startReplayFlow } from '../routes/playback.js';
+import { CURRENT_SWITCHER_PROPERTIES, MockStrom } from './mock-strom.js';
 const osc = (host: string) => ({ authMode: 'osc' as const, sourceOf: (id: string) => `tams+https://${host}/flows/${id}` });
 const db = { server: { db: { get: async () => ({}) } }, docs: { config: { db: 'test' } } } as unknown as Db;
 const base = { apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' };
@@ -141,6 +143,98 @@ describe('buildReplayFlow (ADR-0019: one flow, two groups, ONE switcher)', () =>
     expect(isPrvGroup('rs-1')).toBe(false);
     expect(baseGroupOf('rs-1-prv')).toBe('rs-1');
     expect(baseGroupOf('rs-1')).toBe('rs-1');
+  });
+});
+
+describe('the cameras\' audio tracks on the program output (#268)', () => {
+  const req = { groupId: 'g-1', name: 'R', srtUri: 'srt://127.0.0.1:5031?mode=caller', members: [{ streamId: 'abc', label: 'A' }, { streamId: 'def', label: 'B' }] };
+  type Flow = ReturnType<typeof buildReplayFlow>;
+  const flow = buildReplayFlow({ ...req, audioTracks: 3 }, osc('tams.test'));
+  const links = (f: Flow) => f.links.map((l) => `${l.from}>${l.to}`);
+  const props = (f: Flow, id: string) => f.blocks.find((b) => b['id'] === id)!['properties'] as Record<string, unknown>;
+
+  it('asks every player, the switcher and the SRT output for that many tracks', () => {
+    for (const id of ['cama1', 'cama2', 'camb1', 'camb2', 'clipa', 'clipb', 'sw']) expect(props(flow, id)['audio_out_tracks']).toBe(3);
+    expect(props(flow, 'srt_air')['num_audio_tracks']).toBe(3);
+  });
+  it('links each player\'s summed pad and then its tracks, in order, into its switcher input', () => {
+    for (const [id, input] of [['cama1', 0], ['cama2', 1], ['camb1', 2], ['camb2', 3], ['clipa', 4], ['clipb', 5]] as const) {
+      expect(links(flow).filter((l) => l.startsWith(`${id}:audio_out`))).toEqual([
+        `${id}:audio_out>sw:audio_in_${input}`,
+        ...[0, 1, 2].map((k) => `${id}:audio_out_${k}>sw:audio_in_${input}_${k}`),
+      ]);
+    }
+  });
+  it('sends each track through an AAC encoder of its own to the SRT track of the same number, and not the mix', () => {
+    const encoders = flow.blocks.filter((b) => b['block_definition_id'] === 'builtin.audioenc' && (b['properties'] as Record<string, unknown>)['codec'] === 'aac');
+    expect(encoders.map((b) => b['id'])).toEqual(['aenc_air_0', 'aenc_air_1', 'aenc_air_2']);
+    expect(links(flow).filter((l) => l.includes('aenc_air'))).toEqual([0, 1, 2].flatMap((k) => [`sw:audio_pgm_out_${k}>aenc_air_${k}:audio_in`, `aenc_air_${k}:encoded_out>srt_air:audio_in_${k}`]));
+    const targets = flow.links.map((l) => l.to);
+    expect(new Set(targets).size).toBe(targets.length);
+  });
+  it('keeps the meters and the browser outputs on the summed pads', () => {
+    expect(links(flow)).toEqual(expect.arrayContaining([
+      'sw:audio_pgm_out>meter_pgm:audio_in', 'meter_pgm:audio_out>aenc_pgm:audio_in', 'aenc_pgm:encoded_out>whep_pgm:audio_in',
+      'sw:audio_prv_out>meter_prv:audio_in', 'meter_prv:audio_out>aenc_prv:audio_in', 'aenc_prv:encoded_out>whep_prv:audio_in',
+    ]));
+    for (const id of ['whep_pgm', 'whep_prv']) expect(props(flow, id)['num_audio_tracks']).toBe(1);
+  });
+  it('is the flow of one mix when there are no tracks to carry', () => {
+    const without = buildReplayFlow(req, osc('tams.test'));
+    const none = buildReplayFlow({ ...req, audioTracks: 0 }, osc('tams.test'));
+    expect({ ...none, id: '' }).toEqual({ ...without, id: '' });
+    expect(JSON.stringify(none)).not.toContain('audio_out_tracks');
+  });
+
+  /** A store whose camera `cam-<n>` has `counts[n]` audio channels; a camera with no count cannot be read. */
+  const store = (counts: number[]) => ({
+    isOsc: false, authMode: 'static', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}`,
+    get: async (path: string) => {
+      const n = counts[Number(/cam-(\d+)/.exec(path)![1])];
+      if (n === undefined) throw new Error('gone');
+      return { flow_collection: [{ id: 'v', role: 'video' }, ...Array.from({ length: n }, (_, k) => ({ id: `a${k}`, role: `audio-${k}`, container_mapping: { audio_track: k } }))] };
+    },
+  }) as unknown as TamsClient;
+  const switcher = [...CURRENT_SWITCHER_PROPERTIES, 'audio_out_tracks'];
+  const start = async (counts: number[], strom: { features?: string[]; switcherProperties?: string[] } = {}, cameras = counts.length) => {
+    const mock = new MockStrom({ features: ['audio_out_tracks'], switcherProperties: switcher, ...strom });
+    const url = await mock.listen();
+    const logs: string[] = [];
+    try {
+      const services = { strom: new StromClient({ url, key: undefined }), tams: store(counts) } as never;
+      const members = Array.from({ length: cameras }, (_, i) => ({ streamId: `cam-${i}`, label: `C${i + 1}` }));
+      await startReplayFlow(services, { groupId: 's1', name: 'Cup', srtUri: req.srtUri, members, timing: { timeoutMs: 2000, pollMs: 5 } }, (m) => logs.push(m));
+      return { created: mock.createdFlows[0] as Flow, logs };
+    } finally {
+      await mock.close();
+    }
+  };
+  const tracksOf = (f: Flow) => ({ player: props(f, 'cama1')['audio_out_tracks'], sw: props(f, 'sw')['audio_out_tracks'], srt: props(f, 'srt_air')['num_audio_tracks'] });
+  const oneMix = (f: Flow) => {
+    expect(tracksOf(f)).toEqual({ player: undefined, sw: undefined, srt: 1 });
+    expect(links(f)).toEqual(expect.arrayContaining(['meter_pgm:audio_out>aenc_air:audio_in', 'aenc_air:encoded_out>srt_air:audio_in_0']));
+    expect(JSON.stringify(f)).not.toContain('audio_out_tracks');
+  };
+
+  it('takes the highest channel count among the cameras', async () => {
+    expect(tracksOf((await start([4, 3, 4])).created)).toEqual({ player: 4, sw: 4, srt: 4 });
+    expect(tracksOf((await start([2, 5])).created)).toEqual({ player: 5, sw: 5, srt: 5 });
+  });
+  it('carries at most 8 tracks', async () => {
+    expect(tracksOf((await start([12, 2])).created)).toEqual({ player: 8, sw: 8, srt: 8 });
+  });
+  it('builds the one mix on a Strom without the feature, or whose switcher cannot carry tracks', async () => {
+    oneMix((await start([4, 3], { features: ['source_switch', 'cue_next', 'audio_tracks'] })).created);
+    oneMix((await start([4, 3], { switcherProperties: CURRENT_SWITCHER_PROPERTIES })).created);
+  });
+  it('builds the one mix when no camera has audio', async () => {
+    oneMix((await start([0, 0])).created);
+  });
+  it('counts the cameras it can read, and says which it could not', async () => {
+    const some = await start([2], {}, 2);
+    expect(tracksOf(some.created)).toEqual({ player: 2, sw: 2, srt: 2 });
+    expect(some.logs.join()).toContain('cam-1');
+    oneMix((await start([], {}, 2)).created);
   });
 });
 

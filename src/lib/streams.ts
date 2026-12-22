@@ -1,5 +1,6 @@
 import { isImported } from './imported.js';
 import { TamsHttpError, type TamsClient } from './tams.js';
+import { withTimeout } from './take.js';
 
 /** One audio channel of a camera: its 0-based index among the multi flow's audio members, and its label (the member's role; may be empty). */
 export interface AudioChannel {
@@ -69,6 +70,20 @@ export async function streamChannels(tams: TamsClient, id: string): Promise<Audi
   } catch {
     return null;
   }
+}
+/** The most audio tracks the program output carries: Strom's cap on a replay player's tracks. */
+export const MAX_AUDIO_TRACKS = 8;
+
+/**
+ * The highest channel count among these cameras, at most `MAX_AUDIO_TRACKS`: how many tracks the program output carries (#268).
+ * A camera whose flow cannot be read in `timeoutMs` does not count, and is named in `unread`.
+ */
+export async function highestChannelCount(tams: TamsClient, ids: string[], timeoutMs: number): Promise<{ count: number; unread: string[] }> {
+  const channels = await Promise.all(ids.map((id) => withTimeout(streamChannels(tams, id), timeoutMs, `Reading flow ${id}`).catch(() => null)));
+  return {
+    count: Math.min(MAX_AUDIO_TRACKS, Math.max(0, ...channels.map((c) => c?.length ?? 0))),
+    unread: ids.filter((_, i) => channels[i] === null),
+  };
 }
 /** The id of a multi flow's video member (the first one whose role starts with `video`), if it has one. */
 export function videoMemberId(f: Pick<Flow, 'flow_collection'>): string | undefined {

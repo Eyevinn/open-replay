@@ -5,10 +5,12 @@ import type { ShortcutPrefs } from './replayPage/shortcuts'
 
 export type StreamId = string
 
-/** One audio channel of a camera (ADR-0022): its 0-based index and its label (empty when it has none). */
+/** One audio channel of a camera (ADR-0022): its 0-based index, its label (empty when it has none) and its saved name. */
 export interface AudioChannel {
   index: number
   label: string
+  /** The operator's name for the track, set in Settings > Sound. Absent when it has none. */
+  name?: string
 }
 
 /** A recorded stream found in the store (a TAMS flow with its source's label). Never stored by Open Replay. */

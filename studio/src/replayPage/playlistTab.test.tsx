@@ -1189,10 +1189,10 @@ describe('rows', () => {
     await loaded()
     await vi.waitFor(() => expect(cks(rows()[0]!)).toHaveLength(4))
     expect(cks(rows()[0]!).map((b) => [b.textContent, b.getAttribute('role'), b.getAttribute('aria-label'), b.getAttribute('aria-checked'), b.title, b.disabled])).toEqual([
-      ['Main', 'checkbox', 'Channel Main', 'true', 'Audio channel Main', false],
-      ['Commentary', 'checkbox', 'Channel Commentary', 'true', 'Audio channel Commentary', false],
-      ['3', 'checkbox', 'Channel 3', 'true', 'Audio channel 3', false], // no label: the number
-      ['Crowd', 'checkbox', 'Channel Crowd', 'true', 'Audio channel Crowd', false],
+      ['Main', 'checkbox', 'Channel Main (A1)', 'true', 'A1: Main', false],
+      ['Commentary', 'checkbox', 'Channel Commentary (A2)', 'true', 'A2: Commentary', false],
+      ['A3', 'checkbox', 'Channel A3', 'true', 'A3', false], // no label: the number
+      ['Crowd', 'checkbox', 'Channel Crowd (A4)', 'true', 'A4: Crowd', false],
     ])
     expect(cks(rows()[2]!)).toHaveLength(0) // clip 3 is from cam-2, which has one channel
   })

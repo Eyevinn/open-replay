@@ -389,6 +389,17 @@ describe('clip rows', () => {
     })
   })
   describe('the channel selector of a clip row (ADR-0022, #201)', () => {
+    it('keeps track buttons readable and in the strip (#255, CSS)', () => {
+      const flat = (f: string) => readFileSync(resolve(__dirname, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+      const buttons = flat('playlistTab.css')
+      expect(buttons).toMatch(/\.trks \.ck\{[^}]*min-width:22px/)
+      expect(buttons).toMatch(/\.ck\.named\{[^}]*width:auto;min-width:36px;max-width:120px;display:block/)
+      expect(buttons).toMatch(/\.pv \.trks\{flex-wrap:wrap\}/)
+      const rows = flat('clipsTab.css')
+      expect(rows).toMatch(/\.tline \.c\{flex-shrink:1000\}/)
+      expect(rows).toMatch(/@container \(max-width:500px\)\{[^@]*:has\(\.ctracks\) \.ctracks\{order:1;flex:0 0 100%\}/)
+      expect(rows).toMatch(/@container \(max-width:720px\)\{[^@]*\.named[^@]*nth-child\(5\)[^@]*flex:0 0 100%/)
+    })
     const four = { id: 'cam-1', channels: [{ index: 0, label: 'Main' }, { index: 1, label: 'Commentary' }, { index: 2, label: '' }, { index: 3, label: 'Crowd' }] }
     const cks = (n: string) => [...row(n).querySelectorAll<HTMLElement>('.pv[data-line="tracks"] .ck')]
     const states = (n: string) => cks(n).map((b) => b.getAttribute('aria-checked'))
@@ -400,7 +411,7 @@ describe('clip rows', () => {
       stored = [mk(1, 0, 5), mk(2, 10, 15, { audio: false }), mk(3, 20, 25, { audioChannels: [1, 3] }), mk(4, 30, 35, { audioChannels: [], audio: true }), mk(5, 40, 45, { streamId: 'cam-2' })]
       setup()
       openClips()
-      expect(cks('Clip 1').map((b) => [b.textContent, b.getAttribute('role'), b.getAttribute('aria-label')])).toEqual([['Main', 'checkbox', 'Channel Main'], ['Commentary', 'checkbox', 'Channel Commentary'], ['3', 'checkbox', 'Channel 3'], ['Crowd', 'checkbox', 'Channel Crowd']])
+      expect(cks('Clip 1').map((b) => [b.textContent, b.getAttribute('role'), b.getAttribute('aria-label')])).toEqual([['Main', 'checkbox', 'Channel Main (A1)'], ['Commentary', 'checkbox', 'Channel Commentary (A2)'], ['A3', 'checkbox', 'Channel A3'], ['Crowd', 'checkbox', 'Channel Crowd (A4)']])
       expect(states('Clip 1')).toEqual(['true', 'true', 'true', 'true'])
       expect(states('Clip 2')).toEqual(['false', 'false', 'false', 'false'])
       expect(states('Clip 3')).toEqual(['false', 'true', 'false', 'true'])

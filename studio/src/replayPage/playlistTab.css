@@ -29,7 +29,11 @@
 .rp .a-pl .prow .pv>.pvl{flex:0 0 52px;font-size:11px;color:var(--dim)}
 .rp .a-pl .prow .mono{flex:none;font:500 15px var(--mono);text-align:right;color:var(--text)}
 .rp .a-pl .trks{max-width:100%;display:inline-flex;border:1px solid var(--line2);border-radius:6px;overflow:hidden;background:#151515}
-.rp .a-pl .trks .ck{flex:0 1 26px;min-width:0;overflow:hidden;text-overflow:ellipsis;height:26px;padding:0 2px;border:none;border-radius:0;background:none;color:var(--faint);font:600 12px var(--mono);display:grid;place-items:center}
+.rp .a-pl .trks .ck{flex:0 1 26px;min-width:22px;overflow:hidden;text-overflow:ellipsis;height:26px;padding:0 2px;border:none;border-radius:0;background:none;color:var(--faint);font:600 12px var(--mono);display:grid;place-items:center}
+/* A named track (#255). `width:auto` undoes the 22 px of the global `.ck` (overlays.css); `block` lets the ellipsis work. */
+.rp .a-pl .trks .ck.named{flex:0 1 auto;width:auto;min-width:36px;max-width:120px;display:block;padding:0 4px;line-height:26px;white-space:nowrap;font-family:inherit}
+/* On a Tracks line the buttons go to a second row rather than out of the strip. */
+.rp .a-pl .pv .trks{flex-wrap:wrap}
 .rp .a-pl .trks .ck+.ck{border-left:1px solid var(--line2)}
 .rp .a-pl .trks .ck.on{background:var(--teal);color:var(--tealText)}
 .rp .a-pl .trks .ck:hover:not(.on):not(:disabled){color:var(--text)}

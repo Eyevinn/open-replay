@@ -3,6 +3,7 @@ import { Icon } from '../app/icons'
 import { href } from '../app/router'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { clippingFor, marksFor, useScreenPlayers } from './screens'
+import type { SharedSpeeds } from './speedState'
 import { useClipping } from './useClipping'
 import { useMarks } from './useMarks'
 import type { Clip } from '../model'
@@ -80,6 +81,7 @@ export function ReplayPage({
   panel,
   meterFrame,
   take,
+  speeds,
   ...viewer
 }: {
   title: string
@@ -132,6 +134,8 @@ export function ReplayPage({
    * Without it there is no Take button and no T key (the replay has no PRV).
    */
   take?: { run: () => unknown; busy: boolean; onAir: 'a' | 'b' }
+  /** The set speeds the replay shares (ADR-0025). A popped-out window does not use them; left out, the page keeps its own. */
+  speeds?: SharedSpeeds
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>> & { meterFrame?: MeterFrame }) {
   const { tally, clips: allClips, settings } = useData()
   const endAction = settings.clipEndAction === 'live' || settings.clipEndAction === 'loop' ? settings.clipEndAction : undefined // what a single clip does at its end (the Output panel's setting); holding the last frame is the default
@@ -195,7 +199,7 @@ export function ReplayPage({
     swapNotes.current()
   }, [take?.onAir]) // eslint-disable-line react-hooks/exhaustive-deps
   const prvPlayer = prvClipId !== null ? clientB : prvClient !== undefined ? prvClient : prvClip ? clientB : null
-  const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active, onAir: take?.onAir, stripClient: client })
+  const players = useScreenPlayers({ client: programClient ?? client, prvClient: prvPlayer, active: screens.active, onAir: take?.onAir, stripClient: client, speeds: panel === undefined ? speeds : undefined })
   const { view, speed, setSpeed } = players.pgm
   const outputSettings = useOutputSettings(view.grid.outputFrameNs)
   const secondsAfter = Math.min(10, outputSettings.seconds) // what a single clip runs past its Out (the Output panel's setting); the API takes up to 10 s
@@ -462,7 +466,7 @@ export function ReplayPage({
   )
   const clipPanel = (
     <section className="rp-panel a-snab">
-      {quick && <QuickPanel {...quick} client={drive.client} view={drive.view} speed={drive.speed} setSpeed={drive.setSpeed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
+      {quick && <QuickPanel {...quick} client={drive.client} view={drive.view} speed={drive.speed} drive={drive} streamId={onPrv && prv ? prv.streamId : quick.streamId} clipping={quick.clipping} />}
     </section>
   )
   // What a camera tile or key also changes (#57): the playlist entry playing on PGM, or the clip loaded on the active screen.

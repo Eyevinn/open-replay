@@ -6,7 +6,7 @@ import { numberMarks, stepTarget } from './marksLogic'
 import { toast } from './overlays'
 import type { ClippingCtl } from './useClipping'
 import { type MarksCtl, playheadT } from './useMarks'
-import { type SetSpeed, useSetSpeeds } from './speedState'
+import { type SetSpeed, type SharedSpeeds, useSetSpeeds } from './speedState'
 import type { ScreenId } from './viewScreens'
 
 /** What a control needs of a replay client: it only sends. */
@@ -49,14 +49,14 @@ export interface ScreenPlayers {
  * The two screens' own players (#41, ADR-0007). `client` is the player that feeds PGM now (the cameras' replay group, or a clip
  * player while a playlist or a Take has put one on program). `prvClient` is the player that feeds PRV when that is another
  * group; null when PRV shows the same group as PGM, where it can only mirror PGM's view and sends nothing.
- * Each screen has its own set speed (it follows its group on a Take), which goes back to 100 % when that screen's own player reaches live.
+ * Each screen has its own set speed (it follows its group on a Take), which goes back to 100 % when that screen's own player reaches live (with `speeds`, the replay's shared values, the backend does that).
  */
-export function useScreenPlayers({ client, prvClient, active, onAir, stripClient }: { client: ReplayV3Client; prvClient: ReplayV3Client | null; active: ScreenId; onAir?: 'a' | 'b'; stripClient?: ReplayV3Client }): ScreenPlayers {
+export function useScreenPlayers({ client, prvClient, active, onAir, stripClient, speeds }: { client: ReplayV3Client; prvClient: ReplayV3Client | null; active: ScreenId; onAir?: 'a' | 'b'; stripClient?: ReplayV3Client; speeds?: SharedSpeeds }): ScreenPlayers {
   const pgmView = useReplayView(client)
   const bView = useViewOf(prvClient, pgmView)
   const prvOwn = prvClient !== null
   // Each speed belongs to its group: after a Take (`onAir`) it goes with the group to the other screen.
-  const { pgm: pgmSpeed, prv: prvSpeed } = useSetSpeeds({ pgm: pgmView.motion.live, prv: prvOwn ? bView.motion.live : null }, onAir)
+  const { pgm: pgmSpeed, prv: prvSpeed } = useSetSpeeds({ pgm: pgmView.motion.live, prv: prvOwn ? bView.motion.live : null }, onAir, speeds)
   const pgm: Driven = { screen: 'pgm', client, view: pgmView, inert: false, ...(stripClient && stripClient !== client ? { strip: stripClient } : {}), ...pgmSpeed }
   const prv: Driven = prvOwn
     ? { screen: 'prv', client: prvClient, view: bView, inert: false, ...prvSpeed }

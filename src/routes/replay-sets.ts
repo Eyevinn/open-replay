@@ -229,6 +229,20 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
     if (!out.ok) return reply.code(out.status).send({ error: out.error });
     return out.value;
   });
+
+  r.put('/replay-sets/:id/set-speed', {
+    schema: {
+      tags: ['replay-sets'],
+      description: 'Set the speed the dial of a screen is set to (ADR-0025): a factor, 1 is real time, negative is backwards. It is only stored and shared (`screens.*.setSpeed` on the state socket); nothing is sent to the player. It belongs to the group on the screen, so a Take moves it. Last writer wins; in memory only. 1 again when the group\'s player reaches live and after a stop and start.',
+      params: idParams,
+      body: z.object({ screen: z.enum(['pgm', 'prv']), speed: z.number().finite() }),
+      response: { 200: z.object({ screen: z.enum(['pgm', 'prv']), side: z.enum(['a', 'b']), speed: z.number() }), 404: error },
+    },
+  }, async (req, reply) => {
+    const out = await setScreenSpeed(opts, req.params.id, req.body.screen, req.body.speed);
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return out.value;
+  });
 }
 
 type SetDeps = { db: Db; services: Services };
@@ -331,4 +345,16 @@ export async function setActiveScreen(deps: SetDeps & { hub: ReplayHub }, id: st
   const out = await moveStripTo(deps, id, screen);
   if (out.ok) deps.hub.setActiveScreen(id, screen);
   return out;
+}
+
+/**
+ * The body of `PUT /replay-sets/:id/set-speed` (ADR-0025), which the live socket calls as well: keep the set speed of the group that holds the
+ * screen's role, which the hub pushes to every client. Only stored: nothing goes to Strom, so the replay need not be running.
+ */
+export async function setScreenSpeed(deps: SetDeps & { hub: ReplayHub }, id: string, screen: Screen, speed: number): Promise<Outcome<{ screen: Screen; side: Side; speed: number }, 404>> {
+  const set = await loadSet(deps.db, id);
+  if (!set) return fail(404, 'not found');
+  const side = sideOfScreen(screen, set.onAir === 'b' ? 'b' : 'a');
+  deps.hub.setSetSpeed(id, side, speed);
+  return { ok: true, value: { screen, side, speed } };
 }

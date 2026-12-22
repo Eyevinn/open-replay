@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { Connection, COMMANDS, type CommandContext, type CommandDef, type Outgoing } from '../lib/live-commands.js';
 import { ReplayHub } from '../lib/replay-hub.js';
+import { startReplayFlow } from '../routes/playback.js';
 import { applyChanges, type ReplayView, type ServerMessage } from '../lib/replay-state.js';
 import { runnersOf } from '../lib/runner-registry.js';
 import { StromEvents } from '../lib/strom-events.js';
@@ -336,6 +337,8 @@ describe('the commands: cut, Take and the active screen', () => {
     { name: 'active screen PGM', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/active-screen', payload: { screen: 'pgm' } }, socket: { cmd: 'active_screen', screen: 'pgm' } },
     { name: 'active screen PRV', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/active-screen', payload: { screen: 'prv' } }, socket: { cmd: 'active_screen', screen: 'prv' } },
     { name: 'active screen with no replay running (409)', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/active-screen', payload: { screen: 'pgm' } }, socket: { cmd: 'active_screen', screen: 'pgm' }, before: reset },
+    { name: 'set speed on PGM', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/set-speed', payload: { screen: 'pgm', speed: 0.5 } }, socket: { cmd: 'set_speed', screen: 'pgm', speed: 0.5 } },
+    { name: 'set speed backwards on PRV, with no replay running', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/set-speed', payload: { screen: 'prv', speed: -2 } }, socket: { cmd: 'set_speed', screen: 'prv', speed: -2 }, before: reset },
     // ---- the transport commands and cue by id (#230) ----
     ...transportRows,
   ];
@@ -474,6 +477,94 @@ describe('the active screen is shared', () => {
   });
 });
 
+describe('the set speed is shared', () => {
+  const put = (f: Fixture, screen: 'pgm' | 'prv', speed: number) => f.app.inject({ method: 'PUT', url: '/api/v1/replay-sets/g1/set-speed', payload: { screen, speed } });
+  const speeds = (c: Client) => [c.state?.screens.pgm.setSpeed, c.state?.screens.prv.setSpeed];
+
+  it('is 1 by default, reaches every client from the socket and from REST, sends nothing to Strom, and moves with its group on a Take', async () => {
+    const f = await fixture();
+    const a = await connect(f);
+    const b = await connect(f);
+    expect((await first(a)).state.screens.pgm.setSpeed).toBe(1);
+    await first(b);
+    const patches = f.mock.swPatches.length;
+    expect(await a.command({ cmd: 'set_speed', screen: 'pgm', speed: 0.5, seq: 1 })).toMatchObject({ type: 'ack', result: { screen: 'pgm', side: 'a', speed: 0.5 } });
+    await until(() => b.state?.screens.pgm.setSpeed === 0.5);
+    expect((await put(f, 'prv', -1)).json()).toEqual({ screen: 'prv', side: 'b', speed: -1 });
+    await until(() => String(speeds(a)) === '0.5,-1' && String(speeds(b)) === '0.5,-1');
+    expect(f.mock.commands).toEqual([]);
+    expect(f.mock.swPatches).toHaveLength(patches);
+    await f.app.inject({ method: 'POST', url: '/api/v1/replay-sets/g1/take' });
+    await until(() => String(speeds(b)) === '-1,0.5');
+    expect((await first(await connect(f))).state.screens.prv.setSpeed).toBe(0.5);
+    // PGM is group b's now.
+    expect((await put(f, 'pgm', 2)).json()).toMatchObject({ side: 'b', speed: 2 });
+  });
+
+  it('refuses a speed that is not a finite number, and a set that does not exist', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    expect(await c.command({ cmd: 'set_speed', screen: 'pgm', speed: 'fast', seq: 1 })).toMatchObject({ type: 'error', code: 'invalid' });
+    expect((await f.app.inject({ method: 'PUT', url: '/api/v1/replay-sets/nope/set-speed', payload: { screen: 'pgm', speed: 1 } })).statusCode).toBe(404);
+  });
+
+  it('goes back to 1 when its group reaches live, not while it stays live, and the other group keeps its own', async () => {
+    const f = await fixture();
+    f.mock.setRest('studio-g1', '1800000000000000000', true);
+    const c = await connect(f);
+    await first(c);
+    await put(f, 'pgm', 0.5);
+    await put(f, 'prv', 0.25);
+    await until(() => String(speeds(c)) === '0.5,0.25');
+    await sleep(150); // live all along: the value stays
+    expect(speeds(c)).toEqual([0.5, 0.25]);
+    f.mock.setRest('studio-g1', '1799999990000000000', false);
+    f.mock.pushState('studio-g1');
+    await until(() => c.state?.screens.pgm.mode.state === 'paused');
+    expect(speeds(c)).toEqual([0.5, 0.25]);
+    f.mock.setRest('studio-g1', '1800000000000000000', true);
+    f.mock.pushState('studio-g1');
+    await until(() => c.state?.screens.pgm.setSpeed === 1);
+    expect(c.state?.screens.prv.setSpeed).toBe(0.25);
+  });
+
+  it('a value set while nobody follows is not undone by what was last seen of the player', async () => {
+    const f = await fixture();
+    f.mock.setRest('studio-g1', '1800000000000000000', false);
+    const a = await connect(f);
+    await first(a);
+    await until(() => a.state?.screens.pgm.mode.state === 'paused');
+    a.close();
+    await sleep(50);
+    f.mock.setRest('studio-g1', '1800000000000000000', true);
+    await put(f, 'pgm', 0.5);
+    const b = await connect(f);
+    await first(b);
+    await until(() => b.state?.screens.pgm.mode.state === 'live');
+    expect(b.state?.screens.pgm.setSpeed).toBe(0.5);
+  });
+
+  it('is 1 again after a stop', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    await put(f, 'pgm', 0.5);
+    await until(() => c.state?.screens.pgm.setSpeed === 0.5);
+    expect((await f.app.inject({ method: 'DELETE', url: '/api/v1/groups/g1/playback' })).statusCode).toBe(200);
+    await until(() => c.state?.screens.pgm.setSpeed === 1);
+  });
+
+  it('is 1 again after a start', async () => {
+    const f = await fixture();
+    await put(f, 'pgm', 0.5);
+    await put(f, 'prv', -1);
+    await startReplayFlow(f.services, { groupId: 'g1', name: 'G', members: [{ streamId: 'cam-1', label: 'Camera 1' }], onAir: 'a', tams: { ...f.services.tams!, isOsc: false } as TamsClient, timing: { timeoutMs: 2000, pollMs: 5 } as never });
+    const c = await connect(f);
+    expect((await first(c)).state.screens).toMatchObject({ pgm: { setSpeed: 1 }, prv: { setSpeed: 1 } });
+  });
+});
+
 describe('who may connect', () => {
   it('needs the shared key like the rest of /api/v1, and a replay set that exists', async () => {
     const f = await fixture({ apiKey: 'secret' });
@@ -565,7 +656,7 @@ describe('a command in flight when the connection drops', () => {
   });
 
   it('keeps the table open for the next commands: one entry is all a new command needs', () => {
-    expect(Object.keys(COMMANDS).sort()).toEqual(['active_screen', 'cue', 'cut', 'jog', 'live', 'pause', 'play', 'seek', 'take', 'uncue']);
+    expect(Object.keys(COMMANDS).sort()).toEqual(['active_screen', 'cue', 'cut', 'jog', 'live', 'pause', 'play', 'seek', 'set_speed', 'take', 'uncue']);
   });
 });
 

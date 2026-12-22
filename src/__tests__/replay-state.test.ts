@@ -19,7 +19,7 @@ describe('view: the raw state as the two screens', () => {
     const live: Mode = { state: 'live', speed: 1, behindLiveMs: 1500 };
     const raw = running({ program: 1, preview: 0, onAir: 'b', modes: { a: NO_MODE, b: live } });
     const v = view(raw, 'pgm', null);
-    expect(v.screens.pgm).toEqual({ side: 'b', input: 0, mode: live });
+    expect(v.screens.pgm).toEqual({ side: 'b', input: 0, mode: live, setSpeed: 1 });
     expect(v.screens.prv).toMatchObject({ side: 'a', input: 0, mode: NO_MODE });
   });
   it('names the clip player as the input past the cameras, and has no input for one that is not in the screen\'s group', () => {

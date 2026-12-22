@@ -52,8 +52,8 @@ export const sharedState = (over: { pgm?: number | null; prv?: number | null; ac
   activeScreen: over.active ?? 'prv',
   stripSet: 0,
   screens: {
-    pgm: { side: 'a', input: over.pgm === undefined ? 0 : over.pgm, mode: { state: 'live', speed: 1, behindLiveMs: null } },
-    prv: { side: 'b', input: over.prv === undefined ? 0 : over.prv, mode: { state: 'paused', speed: 0, behindLiveMs: null } },
+    pgm: { side: 'a', input: over.pgm === undefined ? 0 : over.pgm, mode: { state: 'live', speed: 1, behindLiveMs: null }, setSpeed: 1 },
+    prv: { side: 'b', input: over.prv === undefined ? 0 : over.prv, mode: { state: 'paused', speed: 0, behindLiveMs: null }, setSpeed: 1 },
   },
   playlist: null,
 })

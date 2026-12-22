@@ -19,6 +19,8 @@ export interface SharedScreen {
   /** The camera on the screen's bus, group-local (the same number as `mixer.program`), or null when it is not known. */
   input: number | null
   mode: SharedMode
+  /** The speed the dial is set to for the screen's group: a factor, 1 by default, negative backwards. */
+  setSpeed: number
 }
 
 export interface SharedState {

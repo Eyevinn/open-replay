@@ -7,6 +7,7 @@ import { applyChanges, type ReplayView, type ServerMessage } from '../lib/replay
 import { runnersOf } from '../lib/runner-registry.js';
 import { StromEvents } from '../lib/strom-events.js';
 import { StromClient } from '../lib/strom.js';
+import { CUE_WAIT } from '../lib/replay-link.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
 import { buildServer } from '../server.js';
@@ -923,6 +924,40 @@ describe('the clip on a screen (#279)', () => {
     await until(() => a.state?.screens.pgm.clip?.id === 'clip-1' && b.state?.screens.pgm.clip?.id === 'clip-1', 1000);
     await f.app.inject({ method: 'DELETE', url: '/api/v1/groups/g1/playback/playlist' });
     await until(() => a.state?.screens.pgm.clip?.id === null && b.state?.screens.pgm.clip?.id === null, 1000);
+  });
+
+  it('a clipId on a command other than a cue is not sent to Strom either', async () => {
+    const f = await onClipPlayer();
+    await post(f, { cmd: 'cue', clipId: 'clip-1', ...cue });
+    for (const cmd of ['play', 'pause', 'uncue', 'live']) expect((await post(f, { cmd, clipId: 'clip-1' })).statusCode).toBe(200);
+    expect(f.mock.commands).toEqual([{ cmd: 'cue', ...cue }, { cmd: 'play' }, { cmd: 'pause' }, { cmd: 'uncue' }, { cmd: 'live' }]);
+  });
+
+  it('a playlist run moves the id on to the next entry, with no moment without a clip', async () => {
+    const f = await onClipPlayer();
+    const [a, b] = await two(f);
+    // Another In than clip-1: the player's readings then tell the two cues apart.
+    const later = String(BigInt(IN) + 1_000_000_000n);
+    await f.db.docs.insert({ ...clipDoc('clip-3'), inT: later } as never);
+    await f.db.docs.insert({ _id: 'p2', type: 'playlist', groupId: 'g1', name: 'L', autoPlay: false, items: [{ entryId: 'e1', clipId: 'clip-1', speed: 1 }, { entryId: 'e2', clipId: 'clip-3', speed: 1 }] } as never);
+    const playlist = '/api/v1/groups/g1/playback/playlist';
+    expect((await f.app.inject({ method: 'PUT', url: playlist, payload: { playlistId: 'p2' } })).statusCode).toBe(200);
+    await until(() => a.state?.screens.pgm.clip?.id === 'clip-1' && b.state?.screens.pgm.clip?.id === 'clip-1', 1000);
+    await until(() => runnersOf(f.services).get('g1/a')?.runner.status().state === 'held');
+    const seen: (string | null | undefined)[] = [];
+    a.ws.on('message', () => seen.push(a.state?.screens.pgm.clip?.id));
+
+    // The first frame of the next entry is slow to come, so the player reports the new cue well before the run has moved on.
+    const wait = CUE_WAIT.timeoutMs;
+    CUE_WAIT.timeoutMs = 500;
+    f.mock.onAirNever = true;
+    try {
+      expect((await f.app.inject({ method: 'POST', url: `${playlist}/next` })).statusCode).toBe(200);
+    } finally {
+      CUE_WAIT.timeoutMs = wait;
+    }
+    await until(() => a.state?.screens.pgm.clip?.id === 'clip-3' && b.state?.screens.pgm.clip?.id === 'clip-3', 1000);
+    expect(seen.filter((id) => id !== 'clip-1' && id !== 'clip-3')).toEqual([]);
   });
 
   it('a Take moves the clip and the mode with their group', async () => {

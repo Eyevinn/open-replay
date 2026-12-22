@@ -1,5 +1,7 @@
 import WebSocket from 'ws';
 import type { Db } from '../db/index.js';
+import type { ClipEndAction } from '../db/replay-set-types.js';
+import { readClipEndAction } from './clip-end-action.js';
 import { camerasOf, cameraCount, flowOf, hasSwitcher, listFlows, type StromFlow } from '../routes/playback.js';
 import type { Services } from '../services.js';
 import { baseGroupOf, SIDES, type Screen, type Side } from './replay-flow.js';
@@ -128,7 +130,7 @@ class Feed {
   private off: (() => void) | null = null;
 
   constructor(private readonly hub: ReplayHub, readonly base: string) {
-    this.current = view(this.raw, hub.activeScreenOf(base), null, setSpeedsOf(hub.services).get(base), hub.inPointOf(base));
+    this.current = view(this.raw, hub.activeScreenOf(base), null, setSpeedsOf(hub.services).get(base), hub.inPointOf(base), hub.clipEndActionOf(base));
     this.ready = this.start();
   }
 
@@ -170,7 +172,7 @@ class Feed {
   /** Send what changed since the last message as a `change`, or the whole state as a `snapshot`. Nothing when nothing changed. */
   commit(snapshot = false): void {
     if (this.closed) return;
-    const next = view(this.raw, this.hub.activeScreenOf(this.base), playlistOf(this.hub.services, this.base), setSpeedsOf(this.hub.services).get(this.base), this.hub.inPointOf(this.base));
+    const next = view(this.raw, this.hub.activeScreenOf(this.base), playlistOf(this.hub.services, this.base), setSpeedsOf(this.hub.services).get(this.base), this.hub.inPointOf(this.base), this.hub.clipEndActionOf(this.base));
     if (snapshot) {
       this.current = next;
       this.broadcast({ type: 'snapshot', seq: ++this.seq, state: next });
@@ -233,6 +235,7 @@ class Feed {
   private async read(snapshot: boolean): Promise<void> {
     const { strom } = this.hub.services;
     if (this.closed) return;
+    await this.hub.loadClipEndAction(this.base);
     if (!strom) return this.commit(snapshot);
     try {
       let flow: StromFlow | undefined;
@@ -334,7 +337,7 @@ class Feed {
 
 /**
  * The shared state of the replays (ADR-0025): one `Feed` per replay set that has a client, built from Strom's event stream and each group's replay
- * socket, the active screen of each replay set (in memory, `prv` until set), its waiting In point (in memory) and the set speeds (`set-speeds.ts`). A client `subscribe`s and gets a `snapshot`, then `change`s.
+ * socket, the active screen of each replay set (in memory, `prv` until set), its waiting In point (in memory), its "At clip end" (saved with the set) and the set speeds (`set-speeds.ts`). A client `subscribe`s and gets a `snapshot`, then `change`s.
  */
 export class ReplayHub {
   readonly timing: HubTiming;
@@ -343,6 +346,8 @@ export class ReplayHub {
   private readonly feeds = new Map<string, Feed>();
   private readonly active = new Map<string, Screen>();
   private readonly inPoints = new Map<string, InPoint>();
+  /** "At clip end" as saved with each replay set, once read or set. */
+  private readonly clipEndActions = new Map<string, ClipEndAction>();
 
   constructor(readonly deps: { services: Services; db: Db; log?: (message: string) => void }, timing: Partial<HubTiming> = {}) {
     this.timing = { ...HUB_TIMING, ...timing };
@@ -393,6 +398,27 @@ export class ReplayHub {
   /** A clip with In `inT` was saved for the replay set: when that is the waiting In, it is used up. */
   clipSaved(base: string, inT: string): void {
     if (this.inPoints.get(base)?.t === inT) this.setInPoint(base, null);
+  }
+
+  clipEndActionOf(base: string): ClipEndAction {
+    return this.clipEndActions.get(base) ?? 'freeze';
+  }
+
+  /** Read "At clip end" from the replay set, once. A value set meanwhile wins; a failed read is logged and tried again with the next read. */
+  async loadClipEndAction(base: string): Promise<void> {
+    if (this.clipEndActions.has(base)) return;
+    try {
+      const saved = await readClipEndAction(this.db, base);
+      if (!this.clipEndActions.has(base)) this.clipEndActions.set(base, saved);
+    } catch (err) {
+      this.log(`replay ${base}: could not read "At clip end": ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** "At clip end" was saved with the replay set: tell its clients. */
+  setClipEndAction(base: string, endAction: ClipEndAction): void {
+    this.clipEndActions.set(base, endAction);
+    this.feeds.get(base)?.commit();
   }
 
   /** Keep the set speed of a group of the replay set and tell its clients. Nothing is sent to Strom. */

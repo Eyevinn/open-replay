@@ -4,7 +4,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { DocumentScope } from 'nano';
 import { z } from 'zod';
 import { isConflict, isNotFound, type Db } from '../db/index.js';
-import { readSelector, replaySetInput, replaySetPatch, replaySetSchema, selectorSchema, setReport, type ReplaySetDoc } from '../db/replay-set-types.js';
+import { clipEndAction, readSelector, replaySetInput, replaySetPatch, replaySetSchema, selectorSchema, setReport, type ClipEndAction, type ReplaySetDoc } from '../db/replay-set-types.js';
 import { checkSet } from '../lib/replay-set.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { Services } from '../services.js';
@@ -26,7 +26,7 @@ const notReady = 'Set TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is
 
 function toApi(doc: ReplaySetDoc) {
   const { _id, _rev, type: _type, ...rest } = doc;
-  return { ...rest, selector: readSelector(rest.selector), saved: rest.saved !== false, onAir: rest.onAir === 'b' ? ('b' as const) : ('a' as const), id: _id, rev: _rev ?? '' };
+  return { ...rest, selector: readSelector(rest.selector), saved: rest.saved !== false, onAir: rest.onAir === 'b' ? ('b' as const) : ('a' as const), clipEndAction: rest.clipEndAction ?? ('freeze' as const), id: _id, rev: _rev ?? '' };
 }
 
 /**
@@ -248,6 +248,20 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
     return out.value;
   });
 
+  r.put('/replay-sets/:id/clip-end-action', {
+    schema: {
+      tags: ['replay-sets'],
+      description: 'Set "At clip end" of the replay set (ADR-0025): `freeze` (the default), `loop` or `live`. One per replay set, last writer wins, saved with the set, so it survives a restart. It is shared (`clipEndAction` on the state socket). A clip cued with no `endAction` uses it; a clip already cued is not changed.',
+      params: idParams,
+      body: z.object({ endAction: clipEndAction }),
+      response: { 200: z.object({ endAction: clipEndAction }), 404: error },
+    },
+  }, async (req, reply) => {
+    const out = await setClipEndAction(opts, req.params.id, req.body.endAction);
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return out.value;
+  });
+
   const inPointReply = z.object({ inPoint: inPointShape.nullable() });
 
   r.put('/replay-sets/:id/in-point', {
@@ -390,6 +404,23 @@ export async function setScreenSpeed(deps: SetDeps & { hub: ReplayHub }, id: str
   const side = sideOfScreen(screen, set.onAir === 'b' ? 'b' : 'a');
   deps.hub.setSetSpeed(id, side, speed);
   return { ok: true, value: { screen, side, speed } };
+}
+
+/** The body of `PUT /replay-sets/:id/clip-end-action`, which the live socket calls as well: save it with the set, then tell its clients. */
+export async function setClipEndAction(deps: SetDeps & { hub: ReplayHub }, id: string, endAction: ClipEndAction): Promise<Outcome<{ endAction: ClipEndAction }, 404>> {
+  const docs = deps.db.docs as unknown as DocumentScope<ReplaySetDoc>;
+  for (let attempt = 0; ; attempt++) {
+    const set = await loadSet(deps.db, id);
+    if (!set) return fail(404, 'not found');
+    try {
+      await docs.insert({ ...set, clipEndAction: endAction });
+      break;
+    } catch (err) {
+      if (!isConflict(err) || attempt >= 2) throw err;
+    }
+  }
+  deps.hub.setClipEndAction(id, endAction);
+  return { ok: true, value: { endAction } };
 }
 
 /** The body of `PUT /replay-sets/:id/in-point`, which the live socket calls as well. Only stored: the replay need not be running. */

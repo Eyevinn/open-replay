@@ -634,6 +634,23 @@ describe('cue a clip with program: the player goes on air held on the first fram
     expect(mock.commands.find((c) => c['cmd'] === 'cue')).toMatchObject({ end_action: 'loop' });
   });
 
+  it('ends a clip cued with no endAction as the replay set\'s "At clip end" says, on either screen; one that is sent wins (#278)', async () => {
+    await (db.docs as any).insert({ _id: 'g1', type: 'replay-set', onAir: 'a' });
+    const { a: clipId } = await library();
+    await app.inject({ method: 'PUT', url: '/api/v1/replay-sets/g1/clip-end-action', payload: { endAction: 'loop' } });
+    const cued = async (groupId: string, extra: Record<string, unknown> = {}) => {
+      mock.commands.length = 0;
+      expect((await app.inject({ method: 'PUT', url: `/api/v1/groups/${groupId}/playback/clip?player=a`, payload: { clipId, ...extra } })).statusCode).toBe(200);
+      return mock.commands.find((c) => c['cmd'] === 'cue')!['end_action'];
+    };
+    mock.addGroup('f1', 'studio-g1-prv');
+    mock.addGroup('f1', 'studio-g1-prv-a');
+    expect(await cued('g1')).toBe('loop');
+    expect(await cued('g1-prv')).toBe('loop');
+    expect(await cued('g1', { endAction: 'freeze' })).toBe('freeze');
+    expect(await cued('g1', { endAction: 'live' })).toBe('live');
+  });
+
   it('runs a clip past its Out by the seconds after it is given', async () => {
     const { a: clipId } = await library();
     const put = (payload: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip?player=a', payload });

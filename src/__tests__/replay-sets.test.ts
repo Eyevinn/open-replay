@@ -355,6 +355,15 @@ describe('replay set routes', () => {
     expect((await app.inject({ method: 'POST', url: '/api/v1/replay-sets/resolve', payload: { selector: { kind: 'tags', tags: ['a=b'] } } })).statusCode).toBe(503);
   });
 
+  it('answers clipEndAction: freeze until it is set, then what was set (#278)', async () => {
+    const app = await buildServer(base, fakeDb(), services(twoCameras()));
+    const set = (await create(app)).json();
+    expect(set.clipEndAction).toBe('freeze');
+    await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/clip-end-action`, payload: { endAction: 'loop' } });
+    expect((await app.inject(`/api/v1/replay-sets/${set.id}`)).json().clipEndAction).toBe('loop');
+    expect((await app.inject('/api/v1/replay-sets')).json()[0].clipEndAction).toBe('loop');
+  });
+
   it('stores a set under an rs- id with the gateway, and edits, lists and deletes it', async () => {
     const app = await buildServer(base, fakeDb(), services(twoCameras()));
     const res = await create(app);

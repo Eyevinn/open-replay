@@ -146,7 +146,7 @@ Either way, create the first instance with: a CouchDB (OSC has one as a service)
   - `DELETE` stops from any active state (`running`, `paused`, `held`) with `clear_queue`, `uncue`, `pause`.
   - `GET` returns `state`: `running`, `paused`, `held`, `finished`, `stopped` or `failed`. `running` is true in `running`, `paused` and `held` and false after the others. It also returns `autoPlay` and `playhead`: `{entryElapsedMs, entryRemainingMs, playlistRemainingMs}` in whole, non-negative milliseconds at the entry's own speed, or `null` when Strom's state has no cursor yet (or the run is stopped or failed). It is read from Strom's state at the time of the `GET` (`motion.cursor.at.t`, `motion.cue.in.t`, `motion.cue.out.t`), never from timers. While `held` the entry's remaining time is 0. `playlistRemainingMs` is the entry's remaining time plus `(out - in) / speed` of each later entry; `secondsAfter` is already in the last entry's out, so it is counted once.
   - Not yet verified on a real Strom: that `cue` then `play` on a player held at its Out starts the next entry at once (`next` relies on it). The mock covers it.
-- `PUT|DELETE /api/v1/groups/:groupId/playback/clip` (`?player=a|b`, default b; body `{clipId, streamId?, speed?, secondsAfter?, play?, preview?}`) cues one clip: `speed` is the fader's (default 1) and `secondsAfter` (0 to 10 s, default 0) is added to the clip's out.
+- `PUT|DELETE /api/v1/groups/:groupId/playback/clip` (`?player=a|b`, default b; body `{clipId, streamId?, speed?, secondsAfter?, endAction?, play?, preview?}`) cues one clip: `speed` is the fader's (default 1), `secondsAfter` (0 to 10 s, default 0) is added to the clip's out, and `endAction` (`freeze`, `loop` or `live`) is what the clip does at its end; left out, the replay set's "At clip end" is used.
 
 A replay is an in/out range on one angle, as TAI nanoseconds (decimal strings), plus a speed.
 The database and a `type`/`createdAt` index are created on startup.
@@ -175,6 +175,7 @@ The state:
     "prv": { "side": "b", "input": 0, "mode": { "state": "paused", "speed": 0, "behindLiveMs": 8200 }, "setSpeed": 0.5 }
   },
   "inPoint": { "t": "1800000000000000000", "at": 1800000000000 },
+  "clipEndAction": "freeze",
   "playlist": { "playlistId": "…", "state": "running", "entryId": "…", "index": 0, "total": 3 }
 }
 ```
@@ -184,6 +185,7 @@ The state:
 - `activeScreen` (`pgm` or `prv`) is one per replay set, last writer wins, kept in memory (`prv` after a restart of this service). Set it with the `active_screen` command or `PUT /api/v1/replay-sets/:id/active-screen` (body `{"screen":"pgm"|"prv"}`, same answer and errors as `PUT .../strip`, which it also does: it moves the strip to the group that holds the screen's role, and is not set when that fails).
 - `screens.*.setSpeed` is the speed the dial of that screen is set to, a factor (`1` by default, negative backwards). It is not `mode.speed`, which is how fast the player runs now. One value per group of a replay set, so a Take moves it to the other screen with its group; last writer wins, kept in memory. Set it with the `set_speed` command or `PUT /api/v1/replay-sets/:id/set-speed` (body `{"screen":"pgm"|"prv","speed":0.5}`, any finite number; answers `{screen, side, speed}`, `404` for an unknown set). It is only stored: nothing is sent to the player, and the replay need not be running. It goes back to `1` when the group's cameras go from playing or paused to live, and when the replay is stopped or started through this API. The service sees a player reach live only while some client is on the replay's socket. With none connected, a visit to live and away again goes unnoticed and the value stays; a group found live by the next client, last seen playing or paused, goes back to `1`, unless the value was set in between.
 - `inPoint` is the In point waiting for its Out, or null: one per replay set (not per screen), a second one replaces it. `t` is in ns on the replay's time axis (as a clip's `inT`), `at` is the wall-clock time in epoch ms. Set it with the `set_in_point` command or `PUT /api/v1/replay-sets/:id/in-point` (body `{"t":"…","at":…}`), clear it with `clear_in_point` or `DELETE` on the same path (both answer `{inPoint}`, `404` for an unknown set). It is also cleared when a clip of the replay set is created (`POST /api/v1/clips`) with `inT` equal to it; a clip with another In leaves it. An Out set without an In is not shared. Kept in memory, so it is gone after a restart of this service.
+- `clipEndAction` is "At clip end": `freeze` (default, hold the last frame), `loop` or `live`. One per replay set, last writer wins, saved with the set (`clipEndAction` on `GET /api/v1/replay-sets/:id` too), so it survives a restart. Set it with the `clip_end_action` command or `PUT /api/v1/replay-sets/:id/clip-end-action` (body `{"endAction":"loop"}`; answers `{endAction}`, `404` for an unknown set). A clip cued with no `endAction` uses it; a clip already cued or playing is not changed by setting it. A playlist's own `endAction` is separate.
 - `playlist` is the active playlist run on one of the replay's clip players, or null.
 - `running` is false when there is no replay flow, or while the service has lost its link to Strom (it reads Strom again with a backoff of 1 s doubling to 30 s, and sends a new `snapshot` when it is back; a Strom restart wipes flows, so the snapshot may say the replay is gone).
 
@@ -198,6 +200,7 @@ The state:
 | `take` | none | `POST /api/v1/replay-sets/:id/take` |
 | `active_screen` | `screen` | `PUT /api/v1/replay-sets/:id/active-screen` |
 | `set_speed` | `screen`, `speed` (a finite number) | `PUT /api/v1/replay-sets/:id/set-speed` |
+| `clip_end_action` | `endAction` (`freeze`/`loop`/`live`) | `PUT /api/v1/replay-sets/:id/clip-end-action` |
 | `set_in_point` | `t` (ns, a string), `at` (epoch ms) | `PUT /api/v1/replay-sets/:id/in-point` |
 | `clear_in_point` | none | `DELETE /api/v1/replay-sets/:id/in-point` |
 | `play`, `pause`, `live`, `seek`, `jog`, `uncue` | `screen`, and Strom's fields for the command (`speed`, `to`, `frames`, ...) | `POST /api/v1/groups/:id/playback/command` with `{cmd, ...}` |

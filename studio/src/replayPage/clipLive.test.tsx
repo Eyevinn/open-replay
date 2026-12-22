@@ -19,7 +19,7 @@ vi.mock('../state/store', async () => {
       playlists: [],
       tally: false,
       library: { status: 'loading' },
-      settings: { markTags: [], clipEndAction: 'live' },
+      settings: { markTags: [] },
     }),
   }
 })
@@ -29,6 +29,7 @@ vi.mock('./overlays', async (orig) => ({ ...(await orig<typeof import('./overlay
 
 import * as replayApi from '../lib/replayApi'
 import { ReplayPage } from './ReplayPage'
+import { clipEndSeen } from './clipEndStore'
 import { toast } from './overlays'
 import { resetOverlays } from './overlays/overlayStore'
 import { fakeReplayClient, makeView } from './testView'
@@ -74,6 +75,7 @@ let cue: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   localStorage.clear()
+  clipEndSeen('live')
   stored = [mk(1, 100, 110)]
   setClipCamera.mockClear()
   vi.mocked(toast).mockClear()

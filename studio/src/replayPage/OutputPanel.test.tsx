@@ -40,6 +40,7 @@ import { fakeReplayClient, makeView } from './testView'
 import type { PlaylistCtl } from './usePlaylistCtl'
 import { usePlaylistCtl } from './usePlaylistCtl'
 import { useOutputSettings } from './useOutputSettings'
+import { bindClipEnd, clipEndSeen } from './clipEndStore'
 import { useClipping } from './useClipping'
 
 const NS = (s: number) => (1_000_000_000_000n + BigInt(Math.round(s * 1000)) * 1_000_000n).toString()
@@ -79,7 +80,8 @@ beforeEach(() => {
   srv.clips = []
   srv.playlists = []
   resetOverlays()
-  actions.updateSettings({ clipEndAction: undefined, framesAfter: undefined })
+  actions.updateSettings({ framesAfter: undefined })
+  bindClipEnd('g1')
 })
 afterEach(cleanup)
 
@@ -122,8 +124,8 @@ describe('the Output panel', () => {
     expect(cell('uP').textContent).toBe('Kickflip') // the clip name only: no speed readout
   })
 
-  it('shows the single-clip setting kept in the browser, and re-sends play with a new Seconds after while a clip plays', () => {
-    actions.updateSettings({ clipEndAction: 'live' })
+  it('shows the replay\'s single-clip setting, and re-sends play with a new Seconds after while a clip plays', () => {
+    clipEndSeen('live')
     const { send } = setup(playing(0.5))
     expect(endText()).toBe('Back to live')
     fireEvent.change(field(), { target: { value: '0.4' } })
@@ -156,21 +158,21 @@ describe('the Output panel', () => {
     expect(kept().framesAfter).toBe(33)
   })
 
-  it('keeps both settings across a reload', async () => {
+  it('keeps Seconds after across a reload, and not the end action', async () => {
     setup(cued())
-    actions.updateSettings({ clipEndAction: 'loop' })
     fireEvent.change(field(), { target: { value: '2.5' } })
     vi.resetModules()
     const again = await import('../state/store')
     const { result } = renderHook(() => again.useData().settings)
-    expect(result.current.clipEndAction).toBe('loop')
+    expect(result.current).not.toHaveProperty('clipEndAction')
     expect(result.current.framesAfter).toBe(63)
   })
 
   it('cues a clip with Out plus Seconds after and the stored end action', async () => {
     srv.clips = [{ id: 'clip:1', groupId: 'g1', number: 1, name: 'Kickflip', streamId: 'cam-1', inT: NS(10), outT: NS(14), utcMs: 0, tags: [], rev: 'r' }]
     await loadLibrary()
-    actions.updateSettings({ clipEndAction: 'loop', framesAfter: 38 }) // 1.52 s at 25 fps
+    clipEndSeen('loop')
+    actions.updateSettings({ framesAfter: 38 }) // 1.52 s at 25 fps
     const v = cued()
     const { client, send } = fakeReplayClient(v)
     const { result } = renderHook(() => useClipping('g1', client, () => 'cam-1', { view: v }))
@@ -188,11 +190,10 @@ describe('a playlist', () => {
     a.unmount()
     setup(playing(), { playlist: ctlOf(plDoc({ id: 'p2', endAction: 'loop' })), tab: 'playlist' })
     expect(endText()).toBe('Loop')
-    expect(kept().clipEndAction).toBeUndefined()
   })
 
   it('shows the single-clip setting on the Clips tab even with a playlist open', () => {
-    actions.updateSettings({ clipEndAction: 'live' })
+    clipEndSeen('live')
     setup(viewOf({}), { playlist: ctlOf(plDoc({ endAction: 'loop' })), tab: 'clips' })
     expect(endText()).toBe('Back to live')
   })

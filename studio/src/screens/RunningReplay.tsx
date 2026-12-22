@@ -23,6 +23,7 @@ import { useMarks } from '../replayPage/useMarks'
 import type { PanelId } from '../replayPage/panelsLogic'
 import { ReplayPage } from '../replayPage/ReplayPage'
 import { useOutputSettings } from '../replayPage/useOutputSettings'
+import { bindClipEnd, clipEndSeen } from '../replayPage/clipEndStore'
 import { loadTab, type SideTab } from '../replayPage/clipsTabLogic'
 
 type Running = Extract<ReplayStatus, { running: true }>
@@ -79,6 +80,12 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   const socket = useReplayShared(groupId)
   const shared = useSharedView(socket)
   const sharedState = shared.connected && shared.state?.running ? shared.state : null
+  // "At clip end" is the replay set's (ADR-0025): the page holds what the socket says, also while the replay itself is not running.
+  useEffect(() => bindClipEnd(groupId), [groupId])
+  const sharedEnd = shared.connected ? shared.state?.clipEndAction : undefined
+  useEffect(() => {
+    if (sharedEnd) clipEndSeen(sharedEnd)
+  }, [sharedEnd])
   const [mixers, setMixers] = useMixerPoll(groupId, status, { shared: sharedState })
   // Take (ADR-0019): the API swaps program and preview of the one switcher and the roles; the status is read again, so each screen shows the group that holds its role now.
   // The program and preview videos are the switcher's two outputs and the strip is one stream: they keep their connections. Only the controllers and the strip's cameras follow the new groups.

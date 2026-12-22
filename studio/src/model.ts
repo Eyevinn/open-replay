@@ -158,8 +158,6 @@ export interface Settings {
   markTags: string[]
   /** The Replay and Clip length buttons, in seconds, ascending (#189). Absent: 5, 10, 15 and 30. */
   replayLengths?: number[]
-  /** What a single clip does when it ends (#11); kept in this browser. Hold the last frame when absent. */
-  clipEndAction?: EndAction
   /** Seconds after Out (#11), kept in whole frames at the group's frame rate. Absent until set: one second then. */
   framesAfter?: number
   /** How far behind the live edge a replay started from this browser plays, in ms. Absent: the backend's default. */

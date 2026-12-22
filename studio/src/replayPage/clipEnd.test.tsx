@@ -1,4 +1,4 @@
-// "At clip end" on the Clips tab (#214): the per-browser setting for a single clip, and a change reaching a clip that plays.
+// "At clip end" on the Clips tab (#214): the replay's setting for a single clip, and a change reaching a clip that plays.
 // Real store against a small fake of the API; nothing here needs a live service.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,6 +12,7 @@ vi.mock('../lib/api', () => {
 import type { Clip } from '../model'
 import type { ReplayView } from '../lib/replayV3/types'
 import { actions } from '../state/store'
+import { bindClipEnd, clipEndSeen } from './clipEndStore'
 import { SidePanel } from './ClipsTab'
 import { fakeReplayClient, makeView } from './testView'
 import { useCardClip } from './useCardClip'
@@ -40,7 +41,8 @@ const kept = () => JSON.parse(localStorage.getItem('open-replay-studio.v2') ?? '
 
 beforeEach(() => {
   localStorage.clear()
-  actions.updateSettings({ clipEndAction: undefined, framesAfter: undefined })
+  actions.updateSettings({ framesAfter: undefined })
+  bindClipEnd('g1')
 })
 afterEach(cleanup)
 
@@ -53,10 +55,10 @@ describe('At clip end on the Clips tab (#214)', () => {
     expect(bar.querySelector('.pltabs')!.compareDocumentPosition(select()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('changes the per-browser clip setting and sends nothing while the clip is only cued', () => {
+  it('changes the clip setting and sends nothing while the clip is only cued', () => {
     const { send } = setup({ view: cued(), open: clip })
     fireEvent.change(select(), { target: { value: 'loop' } })
-    expect(kept().clipEndAction).toBe('loop')
+    expect(kept().clipEndAction).toBeUndefined() // not kept in the browser
     expect(select().value).toBe('loop')
     expect(send).not.toHaveBeenCalled()
   })
@@ -71,6 +73,6 @@ describe('At clip end on the Clips tab (#214)', () => {
     const { send } = setup({ view: playing(), open: null })
     fireEvent.change(select(), { target: { value: 'live' } })
     expect(send).not.toHaveBeenCalled()
-    expect(kept().clipEndAction).toBe('live')
+    expect(select().value).toBe('live')
   })
 })

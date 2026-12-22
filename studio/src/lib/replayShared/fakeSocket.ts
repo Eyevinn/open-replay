@@ -45,7 +45,7 @@ export const installFakeSocket = () => {
 }
 
 /** Tests only: the state a running replay has, with `over` laid on top of the screens' inputs and the active screen. */
-export const sharedState = (over: { pgm?: number | null; prv?: number | null; active?: 'pgm' | 'prv'; onAir?: 'a' | 'b'; running?: boolean; inPoint?: { t: string; at: number } | null } = {}) => ({
+export const sharedState = (over: { pgm?: number | null; prv?: number | null; active?: 'pgm' | 'prv'; onAir?: 'a' | 'b'; running?: boolean; inPoint?: { t: string; at: number } | null; clipEndAction?: 'freeze' | 'loop' | 'live' } = {}) => ({
   running: over.running ?? true,
   flowId: 'f1',
   onAir: over.onAir ?? 'a',
@@ -56,5 +56,6 @@ export const sharedState = (over: { pgm?: number | null; prv?: number | null; ac
     prv: { side: 'b', input: over.prv === undefined ? 0 : over.prv, mode: { state: 'paused', speed: 0, behindLiveMs: null }, setSpeed: 1 },
   },
   inPoint: over.inPoint ?? null,
+  clipEndAction: over.clipEndAction ?? 'freeze',
   playlist: null,
 })

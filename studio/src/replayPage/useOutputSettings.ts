@@ -4,10 +4,11 @@ import type { Clip, EndAction } from '../model'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import type { ReplayView } from '../lib/replayV3/types'
 import { toast } from './overlays'
+import { chooseClipEnd, useClipEndAction } from './clipEndStore'
 import { defaultFrames, frameNsOf, framesFromSeconds, framesNs, framesSeconds, outAfter, secondsShown } from './outputLogic'
 
 export interface OutputSettings {
-  /** What a single clip does at its end (kept in this browser). */
+  /** What a single clip does at its end: the replay set's, shared by every client (ADR-0025). */
   endAction: EndAction
   /** Seconds after Out, in frames at the group's frame rate. */
   frames: number
@@ -22,9 +23,10 @@ export interface OutputSettings {
   setSeconds: (s: number) => number | null
 }
 
-/** The two per-browser settings of the Output panel (#11) with the group's frame rate (`view.grid.outputFrameNs`). */
+/** The two settings of the Output panel (#11), "At clip end" (the replay's) and Seconds after (this browser's), with the group's frame rate (`view.grid.outputFrameNs`). */
 export function useOutputSettings(outputFrameNs: number | null | undefined): OutputSettings {
   const { settings } = useData()
+  const endAction = useClipEndAction()
   const frameNs = frameNsOf(outputFrameNs)
   const frames = settings.framesAfter ?? defaultFrames(frameNs)
   const setSeconds = useCallback(
@@ -35,8 +37,7 @@ export function useOutputSettings(outputFrameNs: number | null | undefined): Out
     },
     [frameNs],
   )
-  const setEndAction = useCallback((a: EndAction) => actions.updateSettings({ clipEndAction: a }), [])
-  return { endAction: settings.clipEndAction ?? 'freeze', frames, frameNs, shown: secondsShown(frames, frameNs), ns: framesNs(frames, frameNs), seconds: framesSeconds(frames, frameNs), setEndAction, setSeconds }
+  return { endAction, frames, frameNs, shown: secondsShown(frames, frameNs), ns: framesNs(frames, frameNs), seconds: framesSeconds(frames, frameNs), setEndAction: chooseClipEnd, setSeconds }
 }
 
 /**

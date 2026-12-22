@@ -1,3 +1,4 @@
+import type { ClipEndAction } from '../db/replay-set-types.js';
 import type { Screen, Side } from './replay-flow.js';
 import { sideOfScreen } from './roles.js';
 import { localInput, onAirOfProgram, SW } from './switcher.js';
@@ -60,6 +61,8 @@ export interface ReplayView {
   screens: Record<Screen, ScreenView>;
   /** The waiting In point: one per replay set (not per screen), a second one replaces it; null when none. In memory. */
   inPoint: InPoint | null;
+  /** "At clip end": one per replay set, saved with it; `freeze` until set. A clip cued with no `endAction` uses it. */
+  clipEndAction: ClipEndAction;
   /** The playlist run that owns a clip player of this replay, or null. */
   playlist: PlaylistView | null;
 }
@@ -82,13 +85,13 @@ export interface Raw {
 export const emptyRaw = (onAir: Side = 'a'): Raw => ({ running: false, flowId: null, cameras: 0, program: null, preview: null, stripSet: null, onAir, modes: { a: NO_MODE, b: NO_MODE } });
 
 /** The state clients see: the screens are the roles, so a Take moves each group's side and mode from one screen to the other. */
-export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | null, setSpeeds: Record<Side, number> = { a: 1, b: 1 }, inPoint: InPoint | null = null): ReplayView {
+export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | null, setSpeeds: Record<Side, number> = { a: 1, b: 1 }, inPoint: InPoint | null = null, clipEndAction: ClipEndAction = 'freeze'): ReplayView {
   const screen = (s: Screen): ScreenView => {
     const side = sideOfScreen(s, raw.onAir);
     const bus = s === 'pgm' ? raw.program : raw.preview;
     return { side, input: bus === null ? null : localInput(side, bus, raw.cameras), mode: raw.modes[side], setSpeed: setSpeeds[side] };
   };
-  return { running: raw.running, flowId: raw.flowId, onAir: raw.onAir, activeScreen, stripSet: raw.stripSet, screens: { pgm: screen('pgm'), prv: screen('prv') }, inPoint, playlist };
+  return { running: raw.running, flowId: raw.flowId, onAir: raw.onAir, activeScreen, stripSet: raw.stripSet, screens: { pgm: screen('pgm'), prv: screen('prv') }, inPoint, clipEndAction, playlist };
 }
 
 /**

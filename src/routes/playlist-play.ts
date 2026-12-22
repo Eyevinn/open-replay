@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { fail, type Outcome } from '../lib/outcome.js';
 import { setClipCue } from '../lib/clip-cue.js';
 import { isNotFound, type Db } from '../db/index.js';
+import { clipEndAction } from '../db/replay-set-types.js';
+import { readClipEndAction } from '../lib/clip-end-action.js';
 import { isActive, later, PlaylistRunner, RunnerStateError, type EndAction, type Playhead, type RunnerItem, type RunnerStatus } from '../lib/playlist-runner.js';
 import { runnersOf } from '../lib/runner-registry.js';
 import type { RunningPlaylists, Run } from '../lib/running-playlists.js';
@@ -281,8 +283,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         program: z.boolean().default(false),
         /** Seconds added after the clip's out point. */
         secondsAfter,
-        /** What the clip does at its end: hold its last frame, go back to live, or play again from its In. */
-        endAction: z.enum(['freeze', 'live', 'loop']).default('freeze'),
+        /** What the clip does at its end: hold its last frame, go back to live, or play again from its In. Left out: the replay set's "At clip end" (ADR-0025). */
+        endAction: clipEndAction.optional(),
         /** The player already holds this clip: change the angle where it is, at the same instant and still playing or paused as it was. */
         keepPosition: z.boolean().default(false),
       });
@@ -348,7 +350,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         }
         play = (before.speed ?? 0) > 0;
       } else {
-        const cued = { source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), body.secondsAfter), speed, end_action: body.endAction, client_ref: `clip-${body.clipId}` };
+        const cued = { source: sourceOf(tams, streamId), in: String(clip['inT']), out: later(String(clip['outT']), body.secondsAfter), speed, end_action: body.endAction ?? (await readClipEndAction(opts.db, roles.base)), client_ref: `clip-${body.clipId}` };
         await link.cue(cued);
         // The player shows its old picture until it has the clip's first frame: cut to it and play only then, so the clip starts on that frame.
         clipReady = await link.awaitCue(cued);

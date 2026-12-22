@@ -195,6 +195,25 @@ describe('an import that works', () => {
     expect(isImported(tams.flows.get('imp-1')!)).toBe(true);
   });
 
+  it.each([
+    ['is missing, as on a fresh Strom', false],
+    ['is already there', true],
+  ])('reaches the download and finishes when the parent folder of the imports %s', async (_, exists) => {
+    if (exists) mock.mediaDirs.add(IMPORT_DIR);
+    expect(mock.mediaDirs.has(IMPORT_DIR)).toBe(exists);
+    const id = await connection();
+    const jobId = (await importOf('imports/match.mp4', id)).json().jobId as string;
+    // A job that fails never starts a flow, so wait for either before playing Strom's side.
+    await until(async () => mock.createdFlows.length > 0 || (await jobOf(jobId)).state === 'failed');
+    expect((await jobOf(jobId)).error).toBeUndefined();
+    expect(mock.downloadRequests[0]!['path']).toBe(`${IMPORT_DIR}/${jobId}`);
+    await finishRun('imp-1');
+    await settled(jobId);
+    expect((await jobOf(jobId)).state).toBe('finished');
+    // Only the job's own folder is removed afterwards.
+    expect([...mock.mediaDirs]).toEqual([IMPORT_DIR]);
+  });
+
   it('does not let a request mark a clip as imported', async () => {
     const res = await post('/clips', { groupId: 'g1', name: 'Fake', streamId: 'cam-1', inT: sec(T0), outT: sec(T0 + 4), imported: true });
     expect(res.statusCode).toBe(201);

@@ -359,8 +359,9 @@ export class MediaImports {
 
     // 1. Strom downloads the file from a short-lived signed URL.
     const dir = `${IMPORT_DIR}/${job.jobId}`;
-    const made = await strom.request('/api/media/directory', { method: 'POST', json: { path: dir }, timeoutMs: requestMs });
-    if (!made.ok && made.status !== 409) throw new Error(`Strom would not make a folder for the file (${made.status}).`);
+    // Strom makes one level at a time: a folder whose parent is missing is refused with 400.
+    await this.ensureDir(IMPORT_DIR);
+    await this.ensureDir(dir);
     const ext = /\.[A-Za-z0-9]{1,8}$/.exec(job.key)?.[0]?.toLowerCase() ?? '';
     const filename = `source${ext}`;
     const source: { url: string; bearer?: string | undefined } = dest ? { url: presignGetUrl(dest.target, job.key, { expiresSec: IMPORT_URL_SECONDS }) } : await this.localSource(e);
@@ -412,6 +413,12 @@ export class MediaImports {
     if (e.cancelled) throw new Cancelled();
     job.streamId = streamId;
     job.clipId = await this.makeClip(job, streamId, extent);
+  }
+
+  /** Makes a folder in Strom's media folder, whose parent must exist. A folder that is already there (409) is fine. */
+  private async ensureDir(path: string): Promise<void> {
+    const made = await this.strom.request('/api/media/directory', { method: 'POST', json: { path }, timeoutMs: requestMs });
+    if (!made.ok && made.status !== 409) throw new Error(`Strom would not make a folder for the file (${made.status}).`);
   }
 
   /**

@@ -118,7 +118,7 @@ export const handleShows = (shown: { library: boolean; output: boolean }, popped
 export const rowHandleShows = (side: 'left' | 'right', shown: { cameras: boolean; library: boolean; output: boolean }, popped: boolean, phone: boolean): boolean =>
   !popped && !phone && (side === 'left' ? shown.cameras : shown.library && shown.output)
 
-/** The least height of the upper part: as it is now, less what the program picture can still give up (0 in Both, where the width sets it). */
+/** The least height of the upper part: as it is now, less what the picture(s) can still give up. */
 export const minUpper = (upper: number, picture: number, minPicture: number): number => Math.ceil(upper - Math.max(0, picture - minPicture))
 
 /**

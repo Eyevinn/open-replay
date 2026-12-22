@@ -23,6 +23,24 @@ export function saveTab(t: SideTab): void {
   }
 }
 
+const COMPACT_KEY = 'open-replay.replay.clipsCompact'
+
+/** Whether the Clips tab shows one line per clip (#256); the expanded rows when nothing is kept or storage cannot be read. */
+export function loadCompact(): boolean {
+  try {
+    return localStorage.getItem(COMPACT_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+export function saveCompact(on: boolean): void {
+  try {
+    localStorage.setItem(COMPACT_KEY, on ? '1' : '0')
+  } catch {
+    // private mode or full storage: the choice is just not kept
+  }
+}
+
 const createdMs = (c: Clip): number => {
   const t = c.createdAt ? Date.parse(c.createdAt) : NaN
   return Number.isNaN(t) ? Number.MAX_SAFE_INTEGER : t

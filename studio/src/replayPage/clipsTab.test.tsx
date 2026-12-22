@@ -42,7 +42,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { SidePanel, type ClipScreens } from './ClipsTab'
 import type { ClipRun } from './clipsTabLogic'
-import { loadTab, savedSpeed, sortClips } from './clipsTabLogic'
+import { loadCompact, loadTab, savedSpeed, sortClips } from './clipsTabLogic'
 import { fakeReplayClient, makeView } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
@@ -205,12 +205,12 @@ describe('clip rows', () => {
       expect(document.querySelector('.cmore')).toBeNull()
       expect([...row('Clip 1').querySelectorAll('.pv .pvl')].map((l) => l.textContent)).toEqual(['Playlist', 'Tags'])
     })
-    it('the picture box is 176 px wide, 16:9, covers its box, and the old 72x40 is gone', () => {
+    it('the picture box is 176 px wide, 16:9, covers its box, and 72x40 is for compact rows only', () => {
       const rule = (sel: string) => css.replace(/\/\*[\s\S]*?\*\//g, '').split('}').find((r) => r.split('{')[0]!.trim().endsWith(sel))!
       expect(rule(' .thumb')).toMatch(/width:176px/)
       expect(rule(' .thumb')).toMatch(/aspect-ratio:16\/9/)
       expect(rule(' .thumb img')).toMatch(/object-fit:cover/)
-      expect(css).not.toMatch(/72px/)
+      expect(css.replace(/\/\*[\s\S]*?\*\//g, '').split('}').filter((r) => r.includes('72px') && !r.split('{')[0]!.includes('.compact'))).toEqual([])
       stored = [mk(1, 0, 5)]
       setup()
       openClips()
@@ -274,6 +274,80 @@ describe('clip rows', () => {
       expect(flat).not.toMatch(/\.crow\.playing[^{]*\{[^}]*border-color/)
       expect(flat).toMatch(/\.more\.go\.pgm\{[^}]*var\(--rp-pgm\)/)
       expect(flat).toMatch(/\.more\.go\.prv\{[^}]*var\(--rp-prv\)/)
+    })
+  })
+  describe('the compact view (#256)', () => {
+    const chip = () => document.querySelector<HTMLButtonElement>('#compactClips')!
+    const rows = () => [...document.querySelectorAll('.crow')]
+    const four = { id: 'cam-1', channels: [{ index: 0, label: 'Main' }, { index: 1, label: 'Commentary' }] }
+    beforeEach(() => {
+      streams = [four]
+      stored = [mk(1, 0, 5, { tags: ['goal'] }), mk(2, 10, 15)]
+    })
+    afterEach(() => {
+      streams = []
+    })
+    it('is expanded by default, with the Compact chip outside the tag row', () => {
+      setup()
+      openClips()
+      expect(chip().textContent).toBe('Compact')
+      expect(chip().title).toBe('Compact: one line per clip, without Playlist and Tags')
+      expect(chip().getAttribute('aria-pressed')).toBe('false')
+      expect(chip().className).toBe('pt')
+      expect(chip().closest('.pltabs')).toBeNull()
+      expect(rows().some((r) => r.classList.contains('compact'))).toBe(false)
+      expect(row('Clip 1').querySelector('.lines')).toBeTruthy()
+      expect(row('Clip 1').querySelector('.ctracks')).toBeNull()
+    })
+    it('the chip switches every row to compact and back, with aria-pressed', () => {
+      setup()
+      openClips()
+      fireEvent.click(chip())
+      expect(rows().map((r) => r.classList.contains('compact'))).toEqual([true, true])
+      expect(chip().getAttribute('aria-pressed')).toBe('true')
+      expect(chip().className).toBe('pt on')
+      expect(chip().textContent).toBe('Expand')
+      expect(chip().title).toBe('Expand: show Playlist and Tags on every clip')
+      fireEvent.click(chip())
+      expect(rows().some((r) => r.classList.contains('compact'))).toBe(false)
+      expect(chip().getAttribute('aria-pressed')).toBe('false')
+      expect(row('Clip 1').querySelector('.lines')).toBeTruthy()
+    })
+    it('a compact row has no Playlist or Tags lines, and its controls are on the title line and work', () => {
+      setup()
+      openClips()
+      fireEvent.click(chip())
+      expect(document.querySelector('.crow .lines, .crow .pv, .crow .pvl')).toBeNull()
+      const line = row('Clip 1').querySelector('.tline')!
+      expect([...line.children].map((c) => (c.className.match(/\b(n|c|spm|ctracks|sp|mono|btns)\b/) ?? [''])[0])).toEqual(['n', 'c', 'spm', 'ctracks', 'sp', 'mono', 'btns'])
+      const tracks = line.querySelectorAll<HTMLElement>('.ctracks .ck')
+      expect(tracks).toHaveLength(2)
+      fireEvent.click(tracks[1]!)
+      expect(toggleClipChannel).toHaveBeenLastCalledWith('clip:1', 1, [0, 1])
+      fireEvent.click(line.querySelector('.ctracks .trks')!)
+      expect(row('Clip 1').className).not.toContain('sel')
+      expect([...line.querySelectorAll('.btns button')].map((b) => b.getAttribute('data-a'))).toEqual(['play', 'del'])
+    })
+    it('keeps the choice across a reload, and reads it from storage on mount', () => {
+      setup()
+      openClips()
+      fireEvent.click(chip())
+      cleanup()
+      expect(loadCompact()).toBe(true)
+      setup()
+      openClips()
+      expect(chip().getAttribute('aria-pressed')).toBe('true')
+      expect(rows().every((r) => r.classList.contains('compact'))).toBe(true)
+      fireEvent.click(chip())
+      expect(loadCompact()).toBe(false)
+    })
+    it('is expanded when storage cannot be read', () => {
+      localStorage.setItem('open-replay.replay.clipsCompact', '1')
+      const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('denied')
+      })
+      expect(loadCompact()).toBe(false)
+      spy.mockRestore()
     })
   })
   describe('the speed dropdown (#87)', () => {

@@ -111,11 +111,24 @@ describe('fitPlayer with an upper / lower split', () => {
     expect(q('#vid').style.width).toBe('604px') // the room (700 - 96)
   })
 
-  it('leaves the screen and column widths in Both as they were when the left handle is dragged', () => {
-    const { q } = fit({ upper: 0.7, both: true, tilesH: 472, utContent: 100 })
-    expect(q('main').style.gridTemplateColumns).toBe('')
+  // In Both the viewer is 168.75 px high and the upper part has nothing else measured: the height above the handle is
+  // (800 - 12) * upper - 300 more than that.
+  it('in Both, sizes both screens to the height above the left handle, and keeps the column width', () => {
+    // At 0.5 the height allows 467 px a screen: over half the viewer, so they stop there.
+    expect(fit({ upper: 0.5, both: true, tilesH: 472, utContent: 100 }).q('#vid').style.width).toBe('291px')
+    const low = fit({ upper: 0.3, both: true, tilesH: 472, utContent: 100 }).q
+    const narrow = ((168.75 + 788 * 0.3 - 300) * 16) / 9
+    expect(parseFloat(low('#vid').style.width)).toBeCloseTo(narrow, 3)
+    expect(low('#vid2').style.width).toBe(low('#vid').style.width)
+    expect(parseFloat(low('#viewer').style.minHeight)).toBeCloseTo((narrow * 9) / 16, 3)
+    expect(low('main').style.gridTemplateColumns).toBe('')
+  })
+
+  it('in Both without a dragged left handle, the screens are half the viewer as before', () => {
+    const { q } = fit({ both: true, tilesH: 472, utContent: 100 })
     expect(q('#vid').style.width).toBe('291px')
     expect(q('#vid2').style.width).toBe('291px')
+    expect(parseFloat(q('#viewer').style.minHeight)).toBeCloseTo((291 * 9) / 16, 2)
   })
 
   it('leaves the left side as it was when only the right handle is dragged', () => {

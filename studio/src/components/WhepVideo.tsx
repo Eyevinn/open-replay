@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useTabHidden } from '../lib/tabHidden'
+import { canMix, createTrackMix, type TrackMix } from '../lib/trackMix'
 import { connectWhep, WHEP_CONNECT_DELAY_MS } from '../lib/whep'
 
 /** As in Open Live: this many tries in a row, a few seconds apart, then one try every half minute, and at once when the network is back. */
@@ -23,6 +24,8 @@ export function WhepVideo({
   muted = true,
   volume = 1,
   shown = true,
+  audioTracks = 0,
+  gains,
 }: {
   url: string | null
   label?: string
@@ -34,12 +37,26 @@ export function WhepVideo({
   volume?: number
   /** False while the screen is hidden (`display: none`); a screen that becomes shown is played again if it is paused. */
   shown?: boolean
+  /** How many audio tracks the video carries apart (#272). Above 0 the sound goes through Web Audio, one gain per track, then `volume`. */
+  audioTracks?: number
+  /** The gain of each track, track k at index k; a track without one is heard. */
+  gains?: readonly number[]
 }) {
   const own = useRef<HTMLVideoElement>(null)
   const ref = videoRef ?? own
   const [phase, setPhase] = useState<Phase>({ kind: 'connecting' })
-  const want = useRef({ muted, volume })
-  want.current = { muted, volume }
+  const tracks = canMix() ? audioTracks : 0
+  // With the tracks mixed in Web Audio the element itself is always silent.
+  const silent = muted || tracks > 0
+  const want = useRef({ muted: silent, volume })
+  want.current = { muted: silent, volume }
+  const mix = useRef<TrackMix | null>(null)
+  const level = useRef({ gains, master: 0 })
+  level.current = { gains, master: muted ? 0 : Math.min(1, Math.max(0, volume)) }
+  const closeMix = () => {
+    mix.current?.close()
+    mix.current = null
+  }
   const retrySound = useRef<(() => void) | null>(null)
   const onFrame = useRef<() => void>(() => {})
   // `muted` is what is wanted, not `v.muted`: the element is also muted while the browser refuses to autoplay the sound.
@@ -111,6 +128,7 @@ export function WhepVideo({
       ticker = undefined
     }
     const drop = () => {
+      closeMix()
       stop?.()
       stop = undefined
     }
@@ -146,15 +164,21 @@ export function WhepVideo({
       else show({ kind: 'retrying', attempt: tries + 1, seconds: 0 })
       connectWhep(
         url,
-        (stream) => {
+        (stream, audio) => {
           if (!cancelled && generation === mine && ref.current && ref.current.srcObject !== stream) {
             ref.current.srcObject = stream
             start(ref.current)
+            if (audio) {
+              closeMix()
+              mix.current = createTrackMix(audio)
+              mix.current.set(level.current.gains, level.current.master)
+            }
           }
         },
         () => {
           if (generation === mine) failed('the connection was lost')
         },
+        tracks,
       )
         .then((s) => {
           if (cancelled || generation !== mine) s()
@@ -184,16 +208,20 @@ export function WhepVideo({
       clearRetry()
       drop()
     }
-  }, [url, away])
+  }, [url, away, tracks])
 
   // `muted` is also set as a property: React only writes the attribute, which does not follow later changes.
   useEffect(() => {
     const v = ref.current
     if (!v) return
-    v.muted = muted
+    v.muted = silent
     v.volume = Math.min(1, Math.max(0, volume))
     if (v.srcObject && v.paused && shown) start(v)
-  }, [muted, volume])
+  }, [silent, volume])
+
+  useEffect(() => {
+    mix.current?.set(level.current.gains, level.current.master)
+  }, [muted, volume, gains?.join()])
 
   useEffect(() => {
     const v = ref.current
@@ -202,7 +230,7 @@ export function WhepVideo({
 
   return (
     <div className={`mv-frame ${className ?? ''}`}>
-      <video ref={ref as RefObject<HTMLVideoElement>} autoPlay playsInline muted={muted} className="mv-video" aria-label={label} onPlaying={() => onFrame.current()} />
+      <video ref={ref as RefObject<HTMLVideoElement>} autoPlay playsInline muted={silent} className="mv-video" aria-label={label} onPlaying={() => onFrame.current()} />
       {url && phase.kind !== 'live' && (
         <div className={`mv-loader ${phase.kind === 'lost' ? 'mv-loader-lost' : ''}`} role="status" aria-live="polite">
           {phase.kind !== 'lost' && <span className="mv-spinner" aria-hidden="true" />}

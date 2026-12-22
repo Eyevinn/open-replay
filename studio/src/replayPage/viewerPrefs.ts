@@ -3,6 +3,7 @@
 const SOUND_KEY = 'open-replay.replay.sound'
 const VOLUME_KEY = 'open-replay.replay.volumeDb'
 const VIEW_KEY = 'open-replay.replay.view'
+const MUTED_TRACKS_KEY = 'open-replay.replay.mutedTracks'
 
 export const DEFAULT_VOLUME_DB = -6
 export const MIN_VOLUME_DB = -40
@@ -42,6 +43,20 @@ export const saveVolumeDb = (db: number) => write(VOLUME_KEY, String(db))
 
 /** dB to the linear 0 to 1 the video element wants; the bottom of the slider is silence. */
 export const dbToVolume = (db: number): number => (db <= MIN_VOLUME_DB ? 0 : Math.min(1, 10 ** (db / 20)))
+
+/** The tracks muted in the headphones (#272), 0-based: one choice for PRV and PGM. */
+export function loadMutedTracks(): number[] {
+  try {
+    const v: unknown = JSON.parse(read(MUTED_TRACKS_KEY) ?? '[]')
+    return Array.isArray(v) ? v.filter((k): k is number => Number.isInteger(k) && (k as number) >= 0) : []
+  } catch {
+    return []
+  }
+}
+export const saveMutedTracks = (tracks: readonly number[]) => write(MUTED_TRACKS_KEY, JSON.stringify(tracks))
+
+/** The headphone gain of each of a screen's `n` tracks. `asSent`: the screen sounds as it goes out (a clip on PGM), so no mute applies. */
+export const trackGains = (n: number, muted: readonly number[], asSent: boolean): number[] => Array.from({ length: n }, (_, k) => (!asSent && muted.includes(k) ? 0 : 1))
 
 /** Which screens the viewer shows: both, the preview only or the program only. */
 export type ViewMode = 'both' | 'prv' | 'pgm'

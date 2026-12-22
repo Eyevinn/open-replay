@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { HeadphoneMixer } from './HeadphoneMixer'
 import { LevelMeter } from '../components/LevelMeter'
 import { WhepVideo } from '../components/WhepVideo'
 import { DB_MIN, loudest, type Level, type MeterFrame } from '../lib/meters/levels'
@@ -16,7 +17,7 @@ import { Transport, type TransportProps } from './Transport'
 import type { MarksCtl } from './useMarks'
 import type { ClippingCtl } from './useClipping'
 import { angleText, clipTagText, liveTagText, type ClipInfo, type PlaylistInfo } from './viewerText'
-import { dbToVolume, type ViewMode, loadSoundPrefs, MAX_VOLUME_DB, MIN_VOLUME_DB, saveSound, saveVolumeDb } from './viewerPrefs'
+import { dbToVolume, type ViewMode, loadMutedTracks, loadSoundPrefs, saveMutedTracks, trackGains, MAX_VOLUME_DB, MIN_VOLUME_DB, saveSound, saveVolumeDb } from './viewerPrefs'
 import { activeIn, type ScreenId } from './viewScreens'
 import './viewer.css'
 
@@ -83,16 +84,31 @@ export interface ViewerProps {
   meters?: { frame: MeterFrame; muted: Record<ScreenId, boolean> }
   /** The audio channels of the camera on each screen (ADR-0022): their labels name the track bars (#271). */
   channels?: Partial<Record<ScreenId, AudioChannel[]>>
+  /** How many audio tracks each screen's video carries apart (#272); 0 or left out: one mix, and no headphone mixer. */
+  audioTracks?: Partial<Record<ScreenId, number>>
+  /** A clip or playlist entry plays on PGM (#272): PGM then sounds as it goes out, without the headphone mutes. */
+  clipOnPgm?: boolean
   /** What the timeline and transport follow: the active screen's player (#41). Without it they follow `client` and `view`. */
   driven?: { client: Pick<ReplayV3Client, 'send'>; view: ReplayView; resumeSpeed: number; setResumeSpeed: (factor: number) => void; marks?: MarksCtl; clipping?: ClippingCtl; clipSpeed?: number; spaceTo?: TransportProps['spaceTo']; strip?: TransportProps['strip'] }
 }
 
 /** The "Live / program" panel body: the two screens with their tags and level meters, full screen, and under them the sound controls. */
-export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false, meters, channels, take }: ViewerProps) {
+export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pgm', active: activeProp = 'pgm', onActivate = noop, angle, prv, clip: clipProp = null, playlist = null, cued = false, onAir = false, resumeSpeed = DEFAULT_RESUME_SPEED, setResumeSpeed = noop, marks, clipping, driven, hideScreens = false, meters, channels, take, audioTracks, clipOnPgm = false }: ViewerProps) {
   const keyTitle = useKeyTitle()
   const vid = useRef<HTMLDivElement>(null)
   const active = activeIn(mode, activeProp)
   const [prefs, setPrefs] = useState(loadSoundPrefs)
+  const [mutedTracks, setMutedTracks] = useState(loadMutedTracks)
+  const tracksOf = (id: ScreenId) => audioTracks?.[id] ?? 0
+  // The mixer is one for both screens: its bars and names are those of the screen being heard.
+  const mixerTracks = tracksOf(active)
+  const trackName = (id: ScreenId, k: number) => channels?.[id]?.find((c) => c.index === k)?.label
+  const asSent = (id: ScreenId) => id === 'pgm' && clipOnPgm
+  const toggleTrack = (k: number) => {
+    const next = mutedTracks.includes(k) ? mutedTracks.filter((t) => t !== k) : [...mutedTracks, k].sort((a, b) => a - b)
+    saveMutedTracks(next)
+    setMutedTracks(next)
+  }
 
   // A clip open in edit mode (#7) is the clip on the picture, unless the page names another.
   const open = clipping?.open ?? null
@@ -179,7 +195,7 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
           if (!(e.target as Element).closest('button')) onActivate(id)
         }}
       >
-        <WhepVideo url={pgm ? programUrl : previewUrl} label={pgm ? 'Program' : 'Preview'} muted={!prefs.on || active !== id} shown={shown} volume={dbToVolume(prefs.volumeDb)} />
+        <WhepVideo url={pgm ? programUrl : previewUrl} label={pgm ? 'Program' : 'Preview'} muted={!prefs.on || active !== id} shown={shown} volume={dbToVolume(prefs.volumeDb)} audioTracks={tracksOf(id)} gains={trackGains(tracksOf(id), mutedTracks, asSent(id))} />
         {shown && (
           <>
         <span className="rp-mon">{pgm ? 'PGM' : 'PRV'}</span>
@@ -230,9 +246,10 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
             <div className="mtr-tracks">
               {tracks.map((level, k) => {
                 const track = `A${k + 1}`
-                const label = channels?.[id]?.find((c) => c.index === k)?.label
+                const label = trackName(id, k)
                 const title = label ? `${track}: ${label}` : track
-                return <LevelMeter key={k} label={`${name} ${title} level`} title={title} peak={trackPeak(level)} />
+                const off = tracksOf(id) > 0 && !asSent(id) && mutedTracks.includes(k)
+                return <LevelMeter key={k} label={`${name} ${title} level`} title={title} peak={trackPeak(level)} off={off} />
               })}
             </div>
           ) : (
@@ -252,7 +269,17 @@ export function Viewer({ client, view, programUrl, previewUrl = null, mode = 'pg
             <button type="button" role="switch" aria-checked={prefs.on} aria-label="Sound" className={`sw${prefs.on ? ' on' : ''}`} title="Sound on/off" onClick={toggleSound} />
           </div>
           <div className="rp-vol">
-            <RpIcon name="hp" />
+            {mixerTracks > 0 ? (
+              <HeadphoneMixer
+                tracks={Array.from({ length: mixerTracks }, (_, k) => {
+                  const label = trackName(active, k)
+                  return { name: label ? `A${k + 1} ${label}` : `A${k + 1}`, peak: trackPeak(meters?.frame.tracks?.[active]?.[k] ?? null), muted: mutedTracks.includes(k) }
+                })}
+                onToggle={toggleTrack}
+              />
+            ) : (
+              <RpIcon name="hp" />
+            )}
             <input
               type="range"
               aria-label="Headphone volume"

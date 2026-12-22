@@ -326,3 +326,42 @@ describe('WhepVideo in a hidden tab', () => {
     expect(calls()).toBe(2)
   })
 })
+
+describe('WhepVideo with the audio tracks apart (#272)', () => {
+  type Node = { gain: { value: number }; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }
+  let nodes: Node[]
+  beforeEach(() => {
+    nodes = []
+    const node = () => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() })
+    vi.stubGlobal('AudioContext', class {
+      state = 'running'
+      destination = {}
+      createGain = () => (nodes.push(node()), nodes[nodes.length - 1])
+      createMediaStreamSource = node
+    })
+    vi.stubGlobal('MediaStream', class {})
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    vi.mocked(connectWhep).mockReset()
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps the element silent and sums one gain per track, then the volume', async () => {
+    const stop = vi.fn()
+    vi.mocked(connectWhep).mockImplementation(async (_u, cb) => {
+      cb({} as MediaStream, [{}, {}, {}] as MediaStreamTrack[])
+      return stop
+    })
+    const { container, rerender, unmount } = render(<WhepVideo url="http://x/whep" muted={false} volume={0.5} audioTracks={3} gains={[1, 0, 1]} />)
+    await flush()
+    expect(vi.mocked(connectWhep).mock.calls[0]![3]).toBe(3)
+    expect(container.querySelector('video')!.muted).toBe(true)
+    const [master, ...tracks] = nodes
+    expect(master!.gain.value).toBe(0.5)
+    expect(tracks.map((n) => n.gain.value)).toEqual([1, 0, 1])
+    rerender(<WhepVideo url="http://x/whep" muted volume={0.5} audioTracks={3} gains={[1, 1, 0]} />)
+    expect(master!.gain.value).toBe(0)
+    expect(tracks.map((n) => n.gain.value)).toEqual([1, 1, 0])
+    unmount()
+    expect(master!.disconnect).toHaveBeenCalled()
+  })
+})

@@ -63,6 +63,8 @@ interface Resource {
   beforePatchSave?: (cur: Doc, next: Doc) => Doc;
   /** Runs after a create or a patch is stored, with the stored document (a clip or a playlist queues its thumbnails). */
   afterStore?: (doc: Doc) => void;
+  /** Runs after a create only (not a patch), with the stored document. */
+  afterCreate?: (doc: Doc) => void;
   /** Runs on a list read, with the documents that are answered (queues the thumbnails that are missing). */
   onList?: (docs: Doc[]) => void;
   /** Runs after a patch is stored, to hand it to the runs that use it. */
@@ -71,7 +73,7 @@ interface Resource {
 
 type Entries = { entryId?: string }[];
 
-export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?: RunningPlaylists; connections?: Connections; thumbnails?: Thumbnails; libraryChanged?: LibraryNotify }) {
+export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?: RunningPlaylists; connections?: Connections; thumbnails?: Thumbnails; libraryChanged?: LibraryNotify; clipCreated?: (groupId: string, inT: string) => void }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const docs = opts.db.docs as unknown as DocumentScope<Doc>;
   const runs = opts.runs ?? new RunningPlaylists();
@@ -195,6 +197,8 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
       blockDelete: (id) => (runs.playingClip(id) ? 'The clip is playing in a playlist. Stop the playlist or wait until the clip has played.' : null),
       beforePatchSave: (cur, next) => pruneThumbs(cur, next),
       afterStore: queueClip,
+      // A clip made from the replay set's waiting In point uses it up (ADR-0025), whoever saved it.
+      afterCreate: (c) => opts.clipCreated?.(String(c['groupId']), String(c['inT'])),
       onList: (list) => list.forEach(queueClip),
       cascadeDelete: async (id, doc) => [
         ...((await dropClipFromPlaylists(id)) ? ['playlists' as const] : []),
@@ -422,6 +426,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
         const saved = await docs.insert(doc);
         noticeOf(res.kind, doc);
         res.afterStore?.(doc);
+        res.afterCreate?.(doc);
         return reply.code(201).send(toApi({ ...doc, _rev: saved.rev }));
       } catch (err) {
         if (isConflict(err)) return reply.code(409).send({ error: 'that id is taken' });

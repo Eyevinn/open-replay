@@ -2,6 +2,7 @@ import type { CameraEdit, ReplaySet, Selector } from '../model'
 import { api, ApiError } from './api'
 import { chosenLiveMargin } from './liveMargin'
 import { overSocket } from './replayShared/live'
+import type { SharedInPoint } from './replayShared/state'
 import { replayStatus, STOP_TIMEOUT_MS, type ReplayStatus } from './replayApi'
 
 // The replay sets of the Open Replay API (ADR-0006). The Studio keeps no stream ids: the backend finds a set's cameras
@@ -84,6 +85,16 @@ export const setActiveScreen = (setId: string, screen: 'pgm' | 'prv') =>
  */
 export const setSetSpeed = (setId: string, screen: 'pgm' | 'prv', speed: number) =>
   overSocket<unknown>(setId, 'set_speed', { screen, speed }) ?? api<unknown>(`/replay-sets/${encodeURIComponent(setId)}/set-speed`, { method: 'PUT', json: { screen, speed } })
+
+/**
+ * The In point waiting for its Out, one per replay set and shared by every client on it. Over the replay's socket while it is open, else over
+ * REST (`PUT` / `DELETE /replay-sets/:id/in-point`). Saving a clip from it clears it on the backend.
+ */
+export const setInPoint = (setId: string, point: SharedInPoint) =>
+  overSocket<unknown>(setId, 'set_in_point', { ...point }) ?? api<unknown>(`/replay-sets/${encodeURIComponent(setId)}/in-point`, { method: 'PUT', json: point })
+
+export const clearInPoint = (setId: string) =>
+  overSocket<unknown>(setId, 'clear_in_point') ?? api<unknown>(`/replay-sets/${encodeURIComponent(setId)}/in-point`, { method: 'DELETE' })
 
 /**
  * Start (or restart) the replay of a set, the program going out over SRT to `srtUri`. The backend finds the cameras again

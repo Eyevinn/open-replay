@@ -174,6 +174,7 @@ The state:
     "pgm": { "side": "a", "input": 0, "mode": { "state": "live", "speed": 1, "behindLiveMs": 1500 }, "setSpeed": 1 },
     "prv": { "side": "b", "input": 0, "mode": { "state": "paused", "speed": 0, "behindLiveMs": 8200 }, "setSpeed": 0.5 }
   },
+  "inPoint": { "t": "1800000000000000000", "at": 1800000000000 },
   "playlist": { "playlistId": "…", "state": "running", "entryId": "…", "index": 0, "total": 3 }
 }
 ```
@@ -182,6 +183,7 @@ The state:
 - `mode.state` is `live`, `playing` or `paused` (null while the group has no media or the link to Strom is down), from the group's replay socket on Strom. A change of `state` or `speed` is pushed at once; `behindLiveMs` changes at most once a second. The playhead, ranges and audio levels are not here: they stay on Strom's replay socket (`/api/v1/strom/api/replay/...`).
 - `activeScreen` (`pgm` or `prv`) is one per replay set, last writer wins, kept in memory (`prv` after a restart of this service). Set it with the `active_screen` command or `PUT /api/v1/replay-sets/:id/active-screen` (body `{"screen":"pgm"|"prv"}`, same answer and errors as `PUT .../strip`, which it also does: it moves the strip to the group that holds the screen's role, and is not set when that fails).
 - `screens.*.setSpeed` is the speed the dial of that screen is set to, a factor (`1` by default, negative backwards). It is not `mode.speed`, which is how fast the player runs now. One value per group of a replay set, so a Take moves it to the other screen with its group; last writer wins, kept in memory. Set it with the `set_speed` command or `PUT /api/v1/replay-sets/:id/set-speed` (body `{"screen":"pgm"|"prv","speed":0.5}`, any finite number; answers `{screen, side, speed}`, `404` for an unknown set). It is only stored: nothing is sent to the player, and the replay need not be running. It goes back to `1` when the group's cameras go from playing or paused to live, and when the replay is stopped or started through this API. The service sees a player reach live only while some client is on the replay's socket. With none connected, a visit to live and away again goes unnoticed and the value stays; a group found live by the next client, last seen playing or paused, goes back to `1`, unless the value was set in between.
+- `inPoint` is the In point waiting for its Out, or null: one per replay set (not per screen), a second one replaces it. `t` is in ns on the replay's time axis (as a clip's `inT`), `at` is the wall-clock time in epoch ms. Set it with the `set_in_point` command or `PUT /api/v1/replay-sets/:id/in-point` (body `{"t":"…","at":…}`), clear it with `clear_in_point` or `DELETE` on the same path (both answer `{inPoint}`, `404` for an unknown set). It is also cleared when a clip of the replay set is created (`POST /api/v1/clips`) with `inT` equal to it; a clip with another In leaves it. An Out set without an In is not shared. Kept in memory, so it is gone after a restart of this service.
 - `playlist` is the active playlist run on one of the replay's clip players, or null.
 - `running` is false when there is no replay flow, or while the service has lost its link to Strom (it reads Strom again with a backoff of 1 s doubling to 30 s, and sends a new `snapshot` when it is back; a Strom restart wipes flows, so the snapshot may say the replay is gone).
 
@@ -196,6 +198,8 @@ The state:
 | `take` | none | `POST /api/v1/replay-sets/:id/take` |
 | `active_screen` | `screen` | `PUT /api/v1/replay-sets/:id/active-screen` |
 | `set_speed` | `screen`, `speed` (a finite number) | `PUT /api/v1/replay-sets/:id/set-speed` |
+| `set_in_point` | `t` (ns, a string), `at` (epoch ms) | `PUT /api/v1/replay-sets/:id/in-point` |
+| `clear_in_point` | none | `DELETE /api/v1/replay-sets/:id/in-point` |
 | `play`, `pause`, `live`, `seek`, `jog`, `uncue` | `screen`, and Strom's fields for the command (`speed`, `to`, `frames`, ...) | `POST /api/v1/groups/:id/playback/command` with `{cmd, ...}` |
 | `cue` | `screen`, and `in` and `out` (raw), or `clipId` (and `streamId`, `speed`, `play`, `program`, `secondsAfter`, `endAction`, `keepPosition`) | `POST .../playback/command`, or `PUT /api/v1/groups/:id/playback/clip` |
 

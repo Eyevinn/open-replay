@@ -327,7 +327,7 @@ describe('the commands: cut, Take and the active screen', () => {
     },
   ];
   // Each row is run once over REST on one fixture and once over the socket on another; both must leave Strom the same and answer the same.
-  const rows: { name: string; rest: { method: 'PUT' | 'POST'; url: string; payload?: unknown }; socket: Record<string, unknown>; before?: (f: Fixture) => void | Promise<unknown> }[] = [
+  const rows: { name: string; rest: { method: 'PUT' | 'POST' | 'DELETE'; url: string; payload?: unknown }; socket: Record<string, unknown>; before?: (f: Fixture) => void | Promise<unknown> }[] = [
     { name: 'cut on PGM', rest: { method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 1 } }, socket: { cmd: 'cut', screen: 'pgm', source: 1 } },
     { name: 'cut on PRV', rest: { method: 'PUT', url: '/api/v1/groups/g1-prv/playback/program', payload: { source: 1 } }, socket: { cmd: 'cut', screen: 'prv', source: 1 } },
     { name: 'cut to a source that does not exist (409)', rest: { method: 'PUT', url: '/api/v1/groups/g1/playback/program', payload: { source: 7 } }, socket: { cmd: 'cut', screen: 'pgm', source: 7 } },
@@ -339,6 +339,8 @@ describe('the commands: cut, Take and the active screen', () => {
     { name: 'active screen with no replay running (409)', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/active-screen', payload: { screen: 'pgm' } }, socket: { cmd: 'active_screen', screen: 'pgm' }, before: reset },
     { name: 'set speed on PGM', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/set-speed', payload: { screen: 'pgm', speed: 0.5 } }, socket: { cmd: 'set_speed', screen: 'pgm', speed: 0.5 } },
     { name: 'set speed backwards on PRV, with no replay running', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/set-speed', payload: { screen: 'prv', speed: -2 } }, socket: { cmd: 'set_speed', screen: 'prv', speed: -2 }, before: reset },
+    { name: 'set the In point, with no replay running', rest: { method: 'PUT', url: '/api/v1/replay-sets/g1/in-point', payload: { t: '1800000000000000000', at: 1800000000000 } }, socket: { cmd: 'set_in_point', t: '1800000000000000000', at: 1800000000000 }, before: reset },
+    { name: 'clear the In point', rest: { method: 'DELETE', url: '/api/v1/replay-sets/g1/in-point' }, socket: { cmd: 'clear_in_point' } },
     // ---- the transport commands and cue by id (#230) ----
     ...transportRows,
   ];
@@ -656,7 +658,7 @@ describe('a command in flight when the connection drops', () => {
   });
 
   it('keeps the table open for the next commands: one entry is all a new command needs', () => {
-    expect(Object.keys(COMMANDS).sort()).toEqual(['active_screen', 'cue', 'cut', 'jog', 'live', 'pause', 'play', 'seek', 'set_speed', 'take', 'uncue']);
+    expect(Object.keys(COMMANDS).sort()).toEqual(['active_screen', 'clear_in_point', 'cue', 'cut', 'jog', 'live', 'pause', 'play', 'seek', 'set_in_point', 'set_speed', 'take', 'uncue']);
   });
 });
 
@@ -710,5 +712,51 @@ describe('ReplayHub', () => {
       hub.close();
       await mock.close();
     }
+  });
+});
+
+describe('the waiting In point (#277)', () => {
+  const T1 = '1800000000000000000';
+  const T2 = '1800000002000000000';
+  const clip = (inT: string, groupId = 'g1') => ({ groupId, name: 'c', streamId: 'cam-1', inT, outT: '1800000009000000000' });
+
+  it('is one per replay set, a second replaces it, every client hears it and a new one has it in its snapshot', async () => {
+    const f = await fixture();
+    const a = await connect(f);
+    const b = await connect(f);
+    expect((await first(a)).state.inPoint).toBeNull();
+    await first(b);
+    expect(await a.command({ cmd: 'set_in_point', t: T1, at: 1, seq: 1 })).toMatchObject({ type: 'ack', result: { inPoint: { t: T1, at: 1 } } });
+    await until(() => b.state?.inPoint?.t === T1);
+    await f.app.inject({ method: 'PUT', url: '/api/v1/replay-sets/g1/in-point', payload: { t: T2, at: 2 } });
+    await until(() => a.state?.inPoint?.t === T2 && b.state?.inPoint?.t === T2);
+    expect((await first(await connect(f))).state.inPoint).toEqual({ t: T2, at: 2 });
+    expect(await b.command({ cmd: 'clear_in_point', seq: 2 })).toMatchObject({ type: 'ack' });
+    await until(() => a.state?.inPoint === null && b.state?.inPoint === null);
+    expect(a.gaps + b.gaps).toBe(0);
+  });
+
+  it('is cleared when a clip is created from it, and left by a clip with another In, another group\'s clip and a changed clip', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    await c.command({ cmd: 'set_in_point', t: T1, at: 1, seq: 1 });
+    await until(() => c.state?.inPoint?.t === T1);
+    const other = (await f.app.inject({ method: 'POST', url: '/api/v1/clips', payload: clip(T2) })).json();
+    await f.app.inject({ method: 'POST', url: '/api/v1/clips', payload: clip(T1, 'g2') });
+    await f.app.inject({ method: 'PATCH', url: `/api/v1/clips/${other.id}`, payload: { inT: T1 } });
+    await sleep(100);
+    expect(c.state?.inPoint?.t).toBe(T1);
+    expect((await f.app.inject({ method: 'POST', url: '/api/v1/clips', payload: clip(T1) })).statusCode).toBe(201);
+    await until(() => c.state?.inPoint === null);
+  });
+
+  it('refuses a time that is not one, and a set that does not exist', async () => {
+    const f = await fixture();
+    const c = await connect(f);
+    await first(c);
+    expect(await c.command({ cmd: 'set_in_point', t: 'now', at: 1, seq: 1 })).toMatchObject({ type: 'error', code: 'invalid' });
+    expect((await f.app.inject({ method: 'PUT', url: '/api/v1/replay-sets/nope/in-point', payload: { t: T1, at: 1 } })).statusCode).toBe(404);
+    expect((await f.app.inject({ method: 'DELETE', url: '/api/v1/replay-sets/nope/in-point' })).statusCode).toBe(404);
   });
 });

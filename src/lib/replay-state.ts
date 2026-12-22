@@ -40,6 +40,12 @@ export interface ScreenView {
   setSpeed: number;
 }
 
+/** The In point waiting for its Out: `t` in ns on the replay's axis, `at` the wall-clock time in epoch ms. */
+export interface InPoint {
+  t: string;
+  at: number;
+}
+
 /** The state a client holds: the whole of it in a `snapshot`, the leaves that changed in a `change`. */
 export interface ReplayView {
   /** False when there is no replay flow, or the link to Strom is down (then everything else is as it was last known, and a new snapshot follows when it is back). */
@@ -52,6 +58,8 @@ export interface ReplayView {
   /** The strip's set (0 is group a's cameras, 1 group b's), or null when Strom does not say. */
   stripSet: number | null;
   screens: Record<Screen, ScreenView>;
+  /** The waiting In point: one per replay set (not per screen), a second one replaces it; null when none. In memory. */
+  inPoint: InPoint | null;
   /** The playlist run that owns a clip player of this replay, or null. */
   playlist: PlaylistView | null;
 }
@@ -74,13 +82,13 @@ export interface Raw {
 export const emptyRaw = (onAir: Side = 'a'): Raw => ({ running: false, flowId: null, cameras: 0, program: null, preview: null, stripSet: null, onAir, modes: { a: NO_MODE, b: NO_MODE } });
 
 /** The state clients see: the screens are the roles, so a Take moves each group's side and mode from one screen to the other. */
-export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | null, setSpeeds: Record<Side, number> = { a: 1, b: 1 }): ReplayView {
+export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | null, setSpeeds: Record<Side, number> = { a: 1, b: 1 }, inPoint: InPoint | null = null): ReplayView {
   const screen = (s: Screen): ScreenView => {
     const side = sideOfScreen(s, raw.onAir);
     const bus = s === 'pgm' ? raw.program : raw.preview;
     return { side, input: bus === null ? null : localInput(side, bus, raw.cameras), mode: raw.modes[side], setSpeed: setSpeeds[side] };
   };
-  return { running: raw.running, flowId: raw.flowId, onAir: raw.onAir, activeScreen, stripSet: raw.stripSet, screens: { pgm: screen('pgm'), prv: screen('prv') }, playlist };
+  return { running: raw.running, flowId: raw.flowId, onAir: raw.onAir, activeScreen, stripSet: raw.stripSet, screens: { pgm: screen('pgm'), prv: screen('prv') }, inPoint, playlist };
 }
 
 /**
@@ -138,8 +146,8 @@ export interface Change {
   value: unknown;
 }
 
-/** `playlist` is a leaf as a whole: a run replaces the one before, and null means none. */
-const LEAF_OBJECTS = new Set(['playlist']);
+/** `playlist` and `inPoint` are leaves as a whole: the next one replaces the one before, and null means none. */
+const LEAF_OBJECTS = new Set(['playlist', 'inPoint']);
 
 function leaves(value: unknown, path: string, into: Map<string, unknown>): void {
   const o = obj(value);

@@ -4,7 +4,7 @@ import { href } from '../app/router'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { clippingFor, marksFor, useScreenPlayers } from './screens'
 import type { SharedSpeeds } from './speedState'
-import { useClipping } from './useClipping'
+import { useClipping, type SharedIn } from './useClipping'
 import { useMarks } from './useMarks'
 import type { Clip } from '../model'
 import { diffMs } from '../lib/replayV3/ns'
@@ -125,7 +125,7 @@ export function ReplayPage({
    * PRV (its stream id and its name for the picture), and what happens when PRV saves a clip. Without it PRV has no Mark In / Out, no M
    * and no camera name of its own.
    */
-  prv?: { groupId: string; flowGroupId?: string; streamId: () => string | null; angle: string | null; onSaved?: (clip: Clip) => void }
+  prv?: { groupId: string; flowGroupId?: string; streamId: () => string | null; angle: string | null; onSaved?: (clip: Clip) => void; sharedIn?: SharedIn }
   /** A popped-out window (#47): only this panel, under a small header with its panel name and a PRV / PGM switch. No rail, no zoom, nothing saved. */
   panel?: PanelId
   /**
@@ -208,7 +208,7 @@ export function ReplayPage({
   const { connected } = view
   // PRV's own Mark In / Out and marks go through PRV's client: on a camera that sends nothing, so nothing moves PGM.
   const prvStream = prv?.streamId ?? (() => null)
-  const prvClipping = useClipping(prv?.groupId ?? '', players.prv.client, prvStream, { view: players.prv.view, onSaved: prv?.onSaved })
+  const prvClipping = useClipping(prv?.groupId ?? '', players.prv.client, prvStream, { view: players.prv.view, onSaved: prv?.onSaved, sharedIn: prv?.sharedIn })
   // The clip is PRV's while PRV's own edit holds it. When it ends (×, Esc, leaving, deleted) PRV is back on its camera.
   useEffect(() => {
     if (prvClipId !== null && prvClipping.open === null) setPrvClipId(null)

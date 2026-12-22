@@ -23,6 +23,12 @@ export interface SharedScreen {
   setSpeed: number
 }
 
+/** The In point waiting for its Out: `t` in ns on the replay's axis, `at` the wall-clock time in epoch ms. */
+export interface SharedInPoint {
+  t: string
+  at: number
+}
+
 export interface SharedState {
   running: boolean
   flowId: string | null
@@ -32,6 +38,8 @@ export interface SharedState {
   activeScreen: Screen
   stripSet: number | null
   screens: Record<Screen, SharedScreen>
+  /** One per replay set, or null. */
+  inPoint: SharedInPoint | null
   playlist: { playlistId: string; state: string; entryId: string | null; index: number | null; total: number } | null
 }
 

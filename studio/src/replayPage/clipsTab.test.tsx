@@ -400,7 +400,7 @@ describe('clip rows', () => {
       stored = [mk(1, 0, 5), mk(2, 10, 15, { audio: false }), mk(3, 20, 25, { audioChannels: [1, 3] }), mk(4, 30, 35, { audioChannels: [], audio: true }), mk(5, 40, 45, { streamId: 'cam-2' })]
       setup()
       openClips()
-      expect(cks('Clip 1').map((b) => [b.textContent, b.getAttribute('role'), b.getAttribute('aria-label')])).toEqual([['Main', 'checkbox', 'Channel Main'], ['Commentary', 'checkbox', 'Channel Commentary'], ['3', 'checkbox', 'Channel 3'], ['Crowd', 'checkbox', 'Channel Crowd']])
+      expect(cks('Clip 1').map((b) => [b.textContent, b.getAttribute('role'), b.getAttribute('aria-label')])).toEqual([['Main', 'checkbox', 'Channel Main (A1)'], ['Commentary', 'checkbox', 'Channel Commentary (A2)'], ['A3', 'checkbox', 'Channel A3'], ['Crowd', 'checkbox', 'Channel Crowd (A4)']])
       expect(states('Clip 1')).toEqual(['true', 'true', 'true', 'true'])
       expect(states('Clip 2')).toEqual(['false', 'false', 'false', 'false'])
       expect(states('Clip 3')).toEqual(['false', 'true', 'false', 'true'])

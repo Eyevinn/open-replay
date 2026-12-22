@@ -215,11 +215,13 @@ export function startFit(app: HTMLElement): () => void {
       if (both && upper !== null) {
         // The handle sizes both screens together; the column keeps its width and what they leave of it stays empty (#280).
         const target = bothWidthFromHandle(viewer.clientWidth, h + slack)
-        if (Math.abs(target - bothW) < 1) break
+        const done = Math.abs(target - bothW) < 1
         bothW = target
         pgm.style.width = `${bothW}px`
         prv.style.width = `${bothW}px`
+        // Written before stopping: with `data-split` nothing else rewrites a height the widening left behind.
         viewer.style.minHeight = `${(bothW * 9) / 16}px`
+        if (done) break
         continue
       }
       const w = Math.max(Math.min(460, maxW), Math.min(maxW, ((h + slack) * 16) / 9)) // never narrower than 460: shrink the page instead

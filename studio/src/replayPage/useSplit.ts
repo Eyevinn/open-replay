@@ -163,6 +163,14 @@ export function useSplit(
   const [phone, setPhone] = useState(() => window.innerWidth <= PHONE_WIDTH)
   const [drag, setDrag] = useState<{ stop: 'left' | 'right' | null } | null>(null)
   const start = useRef<{ at: number; m: Measure } | null>(null)
+  // Focused by a press, so without the highlight: the first key brings it back.
+  const quiet = useRef(false)
+  const showFocus = (el: HTMLElement) => {
+    if (!quiet.current) return
+    quiet.current = false
+    el.blur()
+    el.focus({ preventScroll: true, focusVisible: true } as FocusOptions)
+  }
   // An upper / lower split also needs a height to divide: until the page has been measured there is none.
   const [measured, setMeasured] = useState(false)
   const allowed = side === 'columns' ? handleShows(o.shown, o.popped, phone) : rowHandleShows(side, { cameras: o.shown.cameras ?? true, library: o.shown.library, output: o.shown.output }, o.popped, phone)
@@ -237,7 +245,9 @@ export function useSplit(
       if (!m || !(m.room > 0)) return
       // No text selection or native drag from the press: the browser would cancel the pointer half way. That also stops the focus, so take it here.
       e.preventDefault()
-      e.currentTarget.focus({ preventScroll: true })
+      // `focusVisible: false`: a script's focus after a prevented press would otherwise leave the handle highlighted. Keys still show it.
+      e.currentTarget.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
+      quiet.current = true
       e.currentTarget.setPointerCapture?.(e.pointerId)
       start.current = { at: point(e), m }
       setDrag({ stop: null })
@@ -261,11 +271,13 @@ export function useSplit(
       if (e.key === 'Home') {
         e.preventDefault()
         e.stopPropagation()
+        showFocus(e.currentTarget)
         return reset()
       }
       if (e.key !== less && e.key !== more) return
       e.preventDefault()
       e.stopPropagation()
+      showFocus(e.currentTarget)
       const m = measure()
       if (!m || !(m.room > 0)) return
       move(shareFromKey(m.first, e.key === less ? -KEY_STEP : KEY_STEP, m.room), m)

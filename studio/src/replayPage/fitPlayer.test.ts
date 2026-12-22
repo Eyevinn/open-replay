@@ -73,3 +73,59 @@ describe('fitPlayer without the Cameras panel', () => {
     stop()
   })
 })
+
+// The upper / lower splits (#257). `main` is 800 px high and ends at 880, the upper part takes 300 and the picture is 300 wide.
+describe('fitPlayer with an upper / lower split', () => {
+  const tall = (el: HTMLElement, p: 'offsetHeight' | 'offsetTop' | 'clientHeight', v: number) => Object.defineProperty(el, p, { configurable: true, value: v })
+
+  function fit(o: { upper?: number; both?: boolean; tilesH: number; utContent: number; utGrows?: boolean }) {
+    vi.useFakeTimers()
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    vi.stubGlobal('requestAnimationFrame', (f: () => void) => f())
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 880 })
+    document.body.innerHTML = `<style>main{grid-template-columns:700px 600px}</style><div class="rp"><main data-rows ${o.upper === undefined ? '' : `data-upper="${o.upper}"`}>
+      <div class="a-top"><section id="prog"><div id="viewer"><div id="vid"></div>${o.both ? '<div id="vid2"></div>' : ''}</div></section></div>
+      <section class="a-ang"><div id="angles"></div></section>
+      <section class="a-ut"><div ${o.utGrows ? 'style="flex-grow:1"' : ''}></div></section></main></div>`
+    const q = (s: string) => document.querySelector<HTMLElement>(s)!
+    size(q('#viewer'), 'clientWidth', 700)
+    tall(q('main'), 'clientHeight', 800)
+    tall(q('#viewer'), 'offsetHeight', 300)
+    tall(q('#viewer'), 'offsetTop', 0)
+    tall(q('#angles'), 'offsetHeight', o.tilesH)
+    rect(q('main'), { bottom: 880 })
+    rect(q('.a-ang'), { bottom: 700, height: 215 }) // top at 485
+    rect(q('#angles'), { bottom: 500 })
+    // Output as the right handle left it: its top at 200.
+    rect(q('.a-ut'), { bottom: 880, height: 680 })
+    rect(q('.a-ut > div'), { bottom: 200 + o.utContent })
+    rect(q('#viewer'), { bottom: 250, height: 168.75 })
+    rect(q('#vid'), { bottom: 250, width: 300, height: 168.75 })
+    startFit(q('.rp'))()
+    return { q }
+  }
+
+  it('grows the one screen up to the left handle', () => {
+    const { q } = fit({ upper: 0.7, tilesH: 100, utContent: 665 })
+    expect(q('#vid').style.width).toBe('604px') // the room (700 - 96)
+  })
+
+  it('leaves the screen and column widths in Both as they were when the left handle is dragged', () => {
+    const { q } = fit({ upper: 0.7, both: true, tilesH: 472, utContent: 100 })
+    expect(q('main').style.gridTemplateColumns).toBe('')
+    expect(q('#vid').style.width).toBe('291px')
+    expect(q('#vid2').style.width).toBe('291px')
+  })
+
+  it('leaves the left side as it was when only the right handle is dragged', () => {
+    // The default layout would have Output end at the 16 px margin (392 + 472 = 864): no room to grow.
+    const { q } = fit({ tilesH: 100, utContent: 472 })
+    expect(q('#vid').style.width).toBe('460px')
+  })
+
+  it('does the same with an export queue that fills the Output panel', () => {
+    const { q } = fit({ tilesH: 100, utContent: 100, utGrows: true })
+    expect(q('#vid').style.width).toBe('460px')
+  })
+})

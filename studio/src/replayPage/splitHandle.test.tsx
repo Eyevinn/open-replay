@@ -207,6 +207,17 @@ describe('the handle: dragging', () => {
     fireEvent.pointerUp(h, { pointerId: 1 })
     expect(h.classList.contains('stop')).toBe(false)
   })
+  it('takes the focus on a press without the keyboard highlight', () => {
+    const { container } = page()
+    const h = handle(container)!
+    const focus = vi.spyOn(h, 'focus')
+    fireEvent.pointerDown(h, { clientX: 400, button: 0, pointerId: 1 })
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true, focusVisible: false })
+    fireEvent.pointerUp(h, { pointerId: 1 })
+    fireEvent.keyDown(h, { key: 'ArrowRight' })
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true, focusVisible: true })
+  })
+
   it('moves nothing without a pointer press first', () => {
     const { container } = page()
     fireEvent.pointerMove(handle(container)!, { clientX: 900 })

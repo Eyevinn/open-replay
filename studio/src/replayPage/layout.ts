@@ -128,25 +128,46 @@ export function startFit(app: HTMLElement): () => void {
     const columns = main.hasAttribute('data-rows')
     const upper = main.dataset.upper === undefined ? null : Number(main.dataset.upper)
     const contentHeight = () => main.clientHeight - (parseFloat(getComputedStyle(main).paddingTop) || 0) - padB
-    // What the default layout would have left under the left column, whatever the handle: the Both screens widen by it, so
-    // the handle never widens them.
-    const naturalSlack = () => {
+    // What the default layout would have left under each column, worked out so that no handle changes it: the Both screens
+    // widen by it, and with only the right side dragged the screen follows it, so each side stays on its own.
+    const leftSlack = () => {
       const cameras = app.querySelector<HTMLElement>('.a-ang')
-      const tiles = cameras ? shownTiles(cameras) : undefined
+      // Without the Cameras panel the left column is stacked from the top in every layout: measure it.
+      if (!cameras) return R(main).bottom - padB - 16 - R(lowestLeft(app).content).bottom
+      const tiles = shownTiles(cameras)
       const strip = tiles?.querySelector<HTMLElement>('.strip')
       // The strip is scaled to the panel here: count it at the full width of the panel, as the default layout has it.
       const tilesH = !tiles ? 0 : strip && strip.offsetWidth > 0 ? (tiles.clientWidth * strip.offsetHeight) / strip.offsetWidth : tiles.offsetHeight
-      const top = cameras ? parseFloat(getComputedStyle(cameras).paddingTop) || 0 : 0
-      return contentHeight() - 16 - upperHeight(app) - (cameras ? PANEL_GAP + top + tilesH : 0)
+      const css = getComputedStyle(cameras)
+      const top = (parseFloat(css.paddingTop) || 0) + (parseFloat(css.borderTopWidth) || 0)
+      return contentHeight() - 16 - upperHeight(app) - PANEL_GAP - top - tilesH
+    }
+    // In the default layout Output starts one gap under the upper part and runs to the bottom of the page.
+    const outputSlack = () => {
+      const ut = app.querySelector('.a-ut')
+      const last = ut?.lastElementChild
+      if (!ut || !last) return Infinity
+      const bottom = R(main).bottom - padB
+      const box = R(ut)
+      const at = R(last)
+      const start = bottom - contentHeight() + upperHeight(app) + PANEL_GAP
+      const inside = box.bottom - box.height // the top of the panel as it is now
+      // A last child that takes the height left (the export queue) ends at the panel's padding, however tall that is.
+      let utEnd = start + (at.bottom - inside)
+      if (parseFloat(getComputedStyle(last).flexGrow) > 0) {
+        const css = getComputedStyle(ut)
+        const under = (parseFloat(css.paddingBottom) || 0) + (parseFloat(css.borderBottomWidth) || 0)
+        utEnd = Math.max(bottom - under, start + (at.bottom - at.height - inside))
+      }
+      return bottom - 16 - utEnd
     }
     const slackNow = () => {
-      if (upper !== null) return naturalSlack()
+      if (columns) return Math.min(leftSlack(), outputSlack())
       const ut = app.querySelector('.a-ut')
       const utEnd = ut && ut.lastElementChild ? R(ut.lastElementChild).bottom : 0
       const low = lowestLeft(app)
       const end = R(main).bottom - padB - 16 // the room under the left column's last panel counts: that panel stretches to the bottom of the page, but the fit measures its content (the tiles), not the panel
-      // With the right side split on its own, Output no longer moves with the screens.
-      return columns ? end - R(low.content).bottom : Math.min(end - R(low.content).bottom, end - utEnd) // the left column's last panel must fit its content, and the Output panel
+      return Math.min(end - R(low.content).bottom, end - utEnd) // the left column's last panel must fit its content, and the Output panel
     }
     // What the one screen may grow by: with the left handle set, up to the handle.
     const pictureSlack = () => (upper === null ? slackNow() : (contentHeight() - PANEL_GAP) * upper - upperHeight(app))

@@ -294,3 +294,13 @@ button.primary.on { box-shadow:0 0 0 2px rgba(212, 216, 222, .35); }
 .kcap { min-width:34px; padding:3px 8px; border-radius:6px; border:1px solid var(--line); background:var(--panel-2); color:var(--text); font:inherit; font-family:ui-monospace,monospace; cursor:pointer; }
 .kcap.empty { color:var(--muted); border-style:dashed; }
 .kcap.listening { border-color:var(--accent); color:var(--accent); }
+
+/* Settings > Sound: each camera's track names (#254) */
+.sound-panel { position:relative; }
+.sound-saved { position:absolute; top:14px; right:16px; color:var(--muted); animation:sound-saved 1.2s ease-in forwards; }
+@keyframes sound-saved { 0%, 60% { opacity:1 } 100% { opacity:0 } }
+.sound-cameras { display:flex; flex-wrap:wrap; gap:6px; }
+.sound-cameras button { padding:8px 18px; border-radius:8px; border:1px solid var(--line); background:var(--panel-2); color:var(--text); font:inherit; cursor:pointer; }
+.sound-cameras button.on { background:var(--accent); border-color:var(--accent); color:#15181c; }
+.sound-track { display:flex; align-items:center; gap:12px; }
+.sound-track input { flex:1; }

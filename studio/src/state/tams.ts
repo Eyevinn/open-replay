@@ -17,10 +17,6 @@ export const DEFAULT_CONNECTION = 'default'
 export const fetchStreams = (connectionId?: string): Promise<Stream[]> =>
   api<Stream[]>(connectionId && connectionId !== DEFAULT_CONNECTION ? `/streams?connection=${encodeURIComponent(connectionId)}` : '/streams')
 
-/** Names one audio track of a camera; an empty name clears it. */
-export const saveChannelName = (streamId: string, index: number, name: string) =>
-  api<void>(`/streams/${encodeURIComponent(streamId)}/channels/${index}`, { method: 'PUT', json: { name }, timeoutMs: 10_000 })
-
 export const fetchConnections = async (): Promise<Connection[]> => (await api<{ connections?: Connection[] }>('/tams-connections'))?.connections ?? []
 export const createConnection = (name: string, gatewayUrl: string) => api<Connection>('/tams-connections', { method: 'POST', json: { name, gatewayUrl } })
 export const renameConnection = (id: string, name: string) => api<Connection>(`/tams-connections/${encodeURIComponent(id)}`, { method: 'PATCH', json: { name } })

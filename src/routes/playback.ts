@@ -13,7 +13,9 @@ import { fail, type Outcome } from '../lib/outcome.js';
 import { transportBody, transportCommand } from '../lib/live-command.js';
 import { limits, busProperty, localInput, onAirOfProgram, readSwitcher, setSwitcher, SW, switcherInput } from '../lib/switcher.js';
 import { cancelStarts, registerStart, serialised, settleSwitcher, START_TIMING, throwIfStopped, waitPlaying, withTimeout, type Timing } from '../lib/take.js';
-import { requireSwitcherDefinition, type StromClient } from '../lib/strom.js';
+import { requireSwitcherDefinition, switcherHasAudioTracks, type StromClient } from '../lib/strom.js';
+import { readAudioTracksFeature } from '../lib/replay-link.js';
+import { highestChannelCount } from '../lib/streams.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
 
@@ -455,6 +457,17 @@ function stromReason(body: Record<string, unknown>): string {
 }
 
 /**
+ * How many audio tracks the program output of a replay gets (#268): the highest channel count among its cameras, at most 8. 0, which is one
+ * stereo mix, when Strom cannot carry tracks apart or no camera has a channel.
+ */
+async function programAudioTracks(strom: StromClient, tams: TamsClient, members: StartRequest['members'], log: (msg: string) => void): Promise<number> {
+  if (!(await readAudioTracksFeature(strom, limits.requestMs)) || !(await switcherHasAudioTracks(strom, limits.requestMs))) return 0;
+  const { count, unread } = await highestChannelCount(tams, members.map((m) => m.streamId), limits.requestMs);
+  if (unread.length > 0) log(`could not read the audio channels of ${unread.join(', ')}: the program output's audio is built from the other cameras alone (${count} tracks; 0 is one stereo mix)`);
+  return count;
+}
+
+/**
  * Builds and starts the replay flow of a group, replacing the one that runs (or the two of a replay from before ADR-0019): one flow with two
  * groups, both put on the live edge once ready. Waits until the flow plays, then sets the switcher (program on the group on air's first camera, preview on the other group's, the strip on the group on air)
  * in one call and reads it back. When any step fails the flow is removed: there is no half-started replay.
@@ -469,8 +482,6 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
   const timing = req.timing ?? services.startTiming ?? START_TIMING;
   const base = baseGroupOf(req.groupId);
   const meter = services.gpuMeter;
-  // The new flow is built first, so a mistake in the request costs nothing; the old one is removed only right before the new one is created.
-  const flow = buildReplayFlow({ groupId: req.groupId, name: req.name, members: req.members, onAir, ...(liveMarginMs !== undefined ? { liveMarginMs } : {}), ...(req.srtUri ? { srtUri: req.srtUri } : {}) }, tams, encoderPreference);
   // One at a time with a Take and a strip move of the same replay, and every call to Strom bounded. The work may run as long as the start may wait.
   // Registered before it waits in the queue, so a Stop reaches a start that has not begun either.
   const stop = registerStart(base);
@@ -481,6 +492,10 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
       throwIfStopped(signal);
       // Before anything is removed or created: a Strom without the two-bus switcher cannot serve PGM and PRV (a `StromTooOldError`).
       await requireSwitcherDefinition(strom, limits.requestMs);
+      throwIfStopped(signal);
+      // The new flow is built first, so a mistake in the request costs nothing; the old one is removed only right before the new one is created.
+      const audioTracks = await programAudioTracks(strom, tams, req.members, log);
+      const flow = buildReplayFlow({ groupId: req.groupId, name: req.name, members: req.members, onAir, audioTracks, ...(liveMarginMs !== undefined ? { liveMarginMs } : {}), ...(req.srtUri ? { srtUri: req.srtUri } : {}) }, tams, encoderPreference);
       throwIfStopped(signal);
       const before = await listFlows(strom);
       const old = new Set([req.groupId, prvGroupOf(req.groupId)].flatMap((gid) => { const f = flowOf(before, gid); return f ? [f.id] : []; }));
@@ -523,7 +538,7 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
     } finally {
       stop.done();
     }
-  }, timing.timeoutMs + 6 * limits.requestMs);
+  }, timing.timeoutMs + 9 * limits.requestMs);
   // A new group starts paused at the first recorded segment. Put each on the live edge without waiting for a browser.
   for (const side of SIDES) void goLiveWhenReady(strom, id, replayGroupOf(groupIdOfSide(req.groupId, side)), { marginMs: liveMarginMs, log });
   const flowNow = flowOf(await listFlows(strom), req.groupId);

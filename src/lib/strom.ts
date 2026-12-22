@@ -128,6 +128,16 @@ export async function requireSwitcherDefinition(strom: StromClient, timeoutMs: n
 }
 
 /**
+ * Whether the strip switcher carries each audio track on its own (its `audio_out_tracks` property, Eyevinn/strom#1674). The player's side
+ * ships on its own (the replay API's `features`), so a Strom can have that and not this. An error answer is false.
+ */
+export async function switcherHasAudioTracks(strom: StromClient, timeoutMs: number): Promise<boolean> {
+  const res = await strom.request('/api/blocks/builtin.strip_switcher', { timeoutMs });
+  const block = (res.body['block'] ?? res.body) as { exposed_properties?: unknown };
+  return res.ok && Array.isArray(block.exposed_properties) && block.exposed_properties.some((p) => (p as { name?: unknown } | null)?.name === 'audio_out_tracks');
+}
+
+/**
  * Whether Strom's `builtin.media_player` has a property. Reads `GET /api/blocks/builtin.media_player` the way
  * `requireSwitcherDefinition` reads the switcher. A 404 or a definition without the property is an older Strom: false. A definition
  * that cannot be read (Strom unreachable, a timeout, any other status, no property list) throws a plain error: never a silent pass.

@@ -33,7 +33,16 @@ export function createTagStore(groupId: string, api: Api = libraryApi): TagStore
     tags = next
     listeners.forEach((l) => l())
   }
-  const refresh = async () => set(await api.listTags(groupId))
+  // Reads are numbered, so that one that answers late does not put an older list over a newer one.
+  let reads = 0
+  let applied = 0
+  const refresh = async () => {
+    const read = ++reads
+    const next = await api.listTags(groupId)
+    if (read < applied) return
+    applied = read
+    set(next)
+  }
 
   /** One change at a time, in the order made. A refusal puts the server's list back and says so. */
   const send = (what: string, op: () => Promise<void>) => {

@@ -5,6 +5,10 @@ const RECONNECT_MIN_MS = 1000
 const RECONNECT_MAX_MS = 10_000
 const COMMAND_TIMEOUT_MS = 8000
 
+/** The library's lists, as a change notice names them. */
+export type LibraryList = 'marks' | 'clips' | 'playlists' | 'tags'
+const LIBRARY_LISTS: LibraryList[] = ['marks', 'clips', 'playlists', 'tags']
+
 /** The socket's address for a replay set: absolute, since the page may be served from the API's own origin. */
 export function socketUrl(replayId: string, base: string = window.location.href): string {
   return new URL(`${API_URL}/api/v1/replay-sets/${encodeURIComponent(replayId)}/ws`, base).href.replace(/^http/, 'ws')
@@ -32,6 +36,9 @@ export class ReplayStateClient {
   private closed = true
   private lastSeq: number | null = null
   private resyncing = false
+  /** True from a new connection until its first snapshot: notices sent while there was none are lost. */
+  private fresh = false
+  private libraryListeners = new Set<(lists: LibraryList[]) => void>()
   private delay = RECONNECT_MIN_MS
   private seq = 0
   private pending = new Map<number, Pending>()
@@ -47,6 +54,17 @@ export class ReplayStateClient {
   subscribe = (l: () => void) => {
     this.listeners.add(l)
     return () => this.listeners.delete(l)
+  }
+  /**
+   * Hear which library lists to read again: the ones a `library` notice names, and all of them at the first snapshot of each connection
+   * (also the first one, as a change can land between the page's read and the socket opening).
+   */
+  onLibrary = (l: (lists: LibraryList[]) => void) => {
+    this.libraryListeners.add(l)
+    return () => void this.libraryListeners.delete(l)
+  }
+  private reloadLibrary(lists: LibraryList[]) {
+    this.libraryListeners.forEach((l) => l(lists))
   }
   private set(view: SharedView) {
     this.current = view
@@ -81,6 +99,7 @@ export class ReplayStateClient {
     try {
       const ws = new WebSocket(this.opts.url ?? socketUrl(this.opts.replayId))
       this.ws = ws
+      this.fresh = true
       ws.onmessage = (m) => {
         if (this.ws === ws) this.onMessage(String(m.data))
       }
@@ -125,6 +144,16 @@ export class ReplayStateClient {
       this.resyncing = false
       this.delay = RECONNECT_MIN_MS
       this.set({ connected: true, state: msg['state'] as SharedState })
+      if (this.fresh) {
+        this.fresh = false
+        this.reloadLibrary(LIBRARY_LISTS)
+      }
+      return
+    }
+    // A notice has no `seq`: it is not part of the state, so it does not count for the gap check.
+    if (msg['type'] === 'library' && Array.isArray(msg['lists'])) {
+      const lists = LIBRARY_LISTS.filter((l) => (msg['lists'] as unknown[]).includes(l))
+      if (lists.length > 0) this.reloadLibrary(lists)
       return
     }
     if (msg['type'] === 'change' && typeof msg['seq'] === 'number' && Array.isArray(msg['changes'])) {

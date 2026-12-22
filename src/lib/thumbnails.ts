@@ -2,6 +2,7 @@ import type { DocumentScope } from 'nano';
 import { isConflict, isNotFound } from '../db/index.js';
 import { thumbName, type ThumbMarkers } from '../db/library-types.js';
 import { listFlows, flowOf } from '../routes/playback.js';
+import type { LibraryNotify } from './replay-state.js';
 import type { StromClient } from './strom.js';
 
 /**
@@ -71,6 +72,7 @@ export class Thumbnails {
     private readonly strom: StromClient | undefined,
     private readonly timing: ThumbTiming = defaultThumbTiming,
     private readonly warn: (msg: string) => void = () => undefined,
+    private readonly changed: LibraryNotify = () => undefined,
   ) {}
 
   /** Whether this queue can do anything: without Strom there is nothing to ask. */
@@ -253,6 +255,7 @@ export class Thumbnails {
       else delete attachments[thumbName(job.streamId)];
       try {
         await this.docs.insert({ ...clip, thumbs, _attachments: attachments } as Doc);
+        this.changed(String(clip['groupId']), ['clips']);
         return true;
       } catch (err) {
         if (!isConflict(err)) throw err;

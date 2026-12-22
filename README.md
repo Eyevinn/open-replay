@@ -155,10 +155,11 @@ The database and a `type`/`createdAt` index are created on startup.
 
 `GET /api/v1/replay-sets/:id/ws` (a WebSocket upgrade) is one socket per replay set. The server holds the state of the running replay and pushes it, so the Studio, a Stream Deck panel and a script agree at once. It is under `/api/v1`, so it takes `API_KEY` like the rest (`Authorization: Bearer` or `X-API-Key` on the upgrade; a browser cannot set a header on a WebSocket, which is also true of the Strom proxy socket and is open for hosted instances). An unknown replay set is `404`, a wrong key `401`, no `STROM_URL` `503`, all as the answer to the upgrade. Text frames, JSON, one message each.
 
-**From the server.** Every message has a `seq` that goes up by one with each message of the replay set.
+**From the server.** Every `snapshot` and `change` has a `seq` that goes up by one with each of these messages of the replay set.
 
 - `{"type":"snapshot","seq":12,"state":{...}}` is sent first, and again after any reconnect to Strom (and when the client sends `resync`). It is the whole state.
 - `{"type":"change","seq":13,"changes":[{"path":"screens.pgm.input","value":1}]}` carries the leaves that changed: a dotted `path` and its new `value` (a `null` is a value). A client sets each path in its copy. When a `change` has a `seq` other than the last one plus one, a message was missed: send `{"cmd":"resync"}` and carry on from the `snapshot` that comes back.
+- `{"type":"library","groupId":"…","lists":["clips","playlists"]}` says that saved lists of the replay's library changed: `lists` holds one or more of `marks`, `clips`, `playlists` and `tags`, and `groupId` is the replay set's id. It carries no lists and has **no `seq`**, so it does not count for the gap check above; read the named lists again over REST (`GET /api/v1/marks`, `/clips`, `/playlists`, `/groups/:groupId/tags`). It is sent after every write this API saves, including its own (a deleted clip leaving playlists, a tag rename or delete rewriting clips, an imported clip, a thumbnail stored on a clip), also to the client that made the change. A clip write that changes the clip's tags names `tags` too, as it changes the tag counts. A notice is not repeated: after a reconnect, read all four again.
 
 The state:
 

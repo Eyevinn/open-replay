@@ -174,7 +174,17 @@ export function applyChanges(state: ReplayView, changes: Change[]): ReplayView {
   return next as unknown as ReplayView;
 }
 
-/** What the server sends. `seq` goes up by one with every message of a replay set, so a client that sees a gap asks for a snapshot (`resync`). */
+/** The library's lists, as a change notice names them. */
+export type LibraryList = 'marks' | 'clips' | 'playlists' | 'tags';
+
+/** Tells that saved lists of a replay's library changed: (group id, lists). */
+export type LibraryNotify = (groupId: string, lists: LibraryList[]) => void;
+
+/**
+ * What the server sends. `seq` goes up by one with every `snapshot` and `change` of a replay set, so a client that sees a gap asks for a snapshot (`resync`).
+ * A `library` notice is not part of the state: it has no `seq` and carries no lists (the client reads the named ones over REST).
+ */
 export type ServerMessage =
   | { type: 'snapshot'; seq: number; state: ReplayView }
-  | { type: 'change'; seq: number; changes: Change[] };
+  | { type: 'change'; seq: number; changes: Change[] }
+  | { type: 'library'; groupId: string; lists: LibraryList[] };

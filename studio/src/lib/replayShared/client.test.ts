@@ -27,6 +27,48 @@ describe('the address', () => {
   })
 })
 
+describe('library notices (#276)', () => {
+  const all = ['marks', 'clips', 'playlists', 'tags']
+  it('hands the named lists to the listener and leaves the count of the changes alone', () => {
+    const { c, ws } = start()
+    ws.receive({ type: 'snapshot', seq: 1, state: sharedState() })
+    const heard = vi.fn()
+    c.onLibrary(heard)
+    ws.receive({ type: 'library', groupId: 'rs-1', lists: ['clips', 'playlists'] })
+    expect(heard.mock.calls).toEqual([[['clips', 'playlists']]])
+    ws.receive({ type: 'change', seq: 2, changes: [{ path: 'activeScreen', value: 'pgm' }] })
+    expect(c.getView().state?.activeScreen).toBe('pgm')
+    expect(ws.sent).toEqual([])
+  })
+  it('asks for all four at the first snapshot of each connection, not at one after a resync', () => {
+    const c = new ReplayStateClient({ replayId: 'rs-1', url: 'ws://api.test/ws' })
+    const heard = vi.fn()
+    c.onLibrary(heard)
+    c.start()
+    const ws = FakeWebSocket.last()
+    ws.open()
+    ws.receive({ type: 'snapshot', seq: 1, state: sharedState() })
+    expect(heard.mock.calls).toEqual([[all]])
+    ws.receive({ type: 'snapshot', seq: 2, state: sharedState() })
+    expect(heard).toHaveBeenCalledTimes(1)
+    ws.drop()
+    vi.advanceTimersByTime(1000)
+    const again = FakeWebSocket.last()
+    expect(again).not.toBe(ws)
+    again.open()
+    expect(heard).toHaveBeenCalledTimes(1)
+    again.receive({ type: 'snapshot', seq: 1, state: sharedState() })
+    expect(heard.mock.calls).toEqual([[all], [all]])
+    // Disposed and started again (React does this in development): a new connection too.
+    c.dispose()
+    c.start()
+    FakeWebSocket.last().open()
+    FakeWebSocket.last().receive({ type: 'snapshot', seq: 1, state: sharedState() })
+    expect(heard).toHaveBeenCalledTimes(3)
+    c.dispose()
+  })
+})
+
 describe('snapshot and change', () => {
   it('is not connected until the snapshot has come, then shows the state', () => {
     const { c, ws } = start()

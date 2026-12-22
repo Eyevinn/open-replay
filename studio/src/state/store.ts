@@ -115,6 +115,15 @@ let needsReload = false
 /** Why the last change was refused. It stays until a later change is accepted, so putting the screen back does not hide it. */
 let writeError = ''
 
+/** A change that was on its way is done. When it was the last one, a read that had to wait is made. */
+function release() {
+  pending--
+  if (pending === 0 && needsReload) {
+    needsReload = false
+    void loadLibrary()
+  }
+}
+
 /** Resolves to whether the change was accepted. The screen is put back by a reload when it was not. */
 function write(op: () => Promise<unknown>): Promise<boolean> {
   pending++
@@ -131,13 +140,7 @@ function write(op: () => Promise<unknown>): Promise<boolean> {
       publish()
       return false
     })
-  queue = done.finally(() => {
-    pending--
-    if (pending === 0 && needsReload) {
-      needsReload = false
-      void loadLibrary()
-    }
-  })
+  queue = done.finally(release)
   return done
 }
 
@@ -160,12 +163,25 @@ async function createClipOnServer(clip: Clip): Promise<Clip> {
   return saved
 }
 
-/** Read the library from the API. Skipped while a change is still on its way, so it cannot undo it. */
+/** Reads are numbered, so that one that answers late does not put an older list over a newer one. */
+let reads = 0
+let applied = 0
+
+/** Read the library from the API. While changes or a Save as are on their way it is read once the last is done, so it cannot undo them. */
 export async function loadLibrary() {
-  if (pending > 0) return
+  if (pending > 0) {
+    needsReload = true
+    return
+  }
+  const read = ++reads
   try {
     const lib = await libraryApi.load()
-    if (pending > 0) return
+    if (pending > 0) {
+      needsReload = true
+      return
+    }
+    if (read < applied) return
+    applied = read
     data = { ...data, ...lib }
     library = { status: 'ok', error: writeError }
   } catch (err) {
@@ -677,7 +693,7 @@ export const actions = {
       update((d) => ({ ...d, playlists: [...d.playlists, copy] }))
       return copy.id
     } finally {
-      pending--
+      release()
     }
   },
   /** Resolves when every edit made so far has been sent to the server (the backend runner reads the playlist from there). */

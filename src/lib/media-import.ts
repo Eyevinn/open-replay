@@ -179,7 +179,7 @@ export function buildImportFlow(o: { jobId: string; fileName: string; file: stri
       {
         id: 'imp_out', block_definition_id: 'builtin.tams_output', name: 'Store',
         properties: {
-          gateway_url: tams.url, auth_mode: tams.authMode, ...(tams.isOsc ? { osc_service_id: tams.serviceId } : {}), container: 'mp4',
+          gateway_url: tams.url, auth_mode: tams.authMode, ...(tams.isOsc ? { osc_service_id: tams.serviceId } : {}), container: 'mpegts',
           label: `Import: ${o.fileName}`.slice(0, 200), tags: `${IMPORTED_TAG_FILTER}, ${IMPORT_JOB_TAG}=${jobId}`, num_video_tracks: 1, num_audio_tracks: 1,
         },
         position: { x: 750, y: 160 },

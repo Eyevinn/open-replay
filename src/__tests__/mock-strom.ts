@@ -205,6 +205,8 @@ export class MockStrom {
   readonly downloadRequests: Record<string, any>[] = [];
   /** Refuse `POST /api/media/download` with this status and `{ error }` (a private address 403, a limit 413). */
   refuseDownload: { status: number; error: string } | undefined;
+  /** Hold the answer to `POST /api/media/download` until this resolves. The download is recorded and runs meanwhile. */
+  holdDownloadAnswer: Promise<void> | undefined;
   /** Keep every download in `downloading` for this many ms before its bytes are written (a slow download). */
   downloadDelayMs = 0;
   /** Strom's `download_max_bytes` as `GET /api/media/downloads` reports it (PR #1621; the default there is 2 GiB). */
@@ -496,6 +498,7 @@ export class MockStrom {
           if (job.state === 'downloading') { job.state = 'failed'; job.error = err instanceof Error ? err.message : String(err); }
         }
       })();
+      await this.holdDownloadAnswer;
       return send(202, job);
     }
     if (path === '/api/media/downloads' && req.method === 'GET') return send(200, { downloads: this.downloads, download_max_bytes: this.downloadMaxBytes });

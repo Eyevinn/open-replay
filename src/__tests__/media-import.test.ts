@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IMPORTED_TAG, IMPORTED_TAG_VALUE, isImported } from '../lib/imported.js';
-import { IMPORT_DIR, IMPORT_JOB_TAG } from '../lib/media-import.js';
+import { IMPORT_DIR, IMPORT_JOB_TAG, MediaImports } from '../lib/media-import.js';
 import { exportVideoEncProperties } from '../lib/playlist-export.js';
 import { MAX_PRESIGN_SECONDS, presignGetUrl } from '../lib/s3.js';
 import { StromClient } from '../lib/strom.js';
@@ -367,6 +367,29 @@ describe('an import that fails', () => {
     expect(mock.createdFlows).toHaveLength(0);
     await noTrace(jobId);
     expect((await post(`/imports/${jobId}/cancel`)).statusCode).toBe(409);
+  });
+
+  it('a cancel while Strom has not yet answered the download request still cancels Strom\'s download', async () => {
+    mock.downloadDelayMs = 2000;
+    let answer!: () => void;
+    mock.holdDownloadAnswer = new Promise<void>((r) => { answer = r; });
+    const cancel = vi.spyOn(MediaImports.prototype, 'cancel');
+    const id = await connection();
+    const jobId = (await importOf('imports/match.mp4', id)).json().jobId as string;
+    await until(() => mock.downloads.length === 1);
+    const cancelling = post(`/imports/${jobId}/cancel`);
+    // `cancel` marks the job before its first await, so once it has been called the answer can be let go.
+    await until(() => cancel.mock.calls.length === 1);
+    expect(mock.requests.some((r) => r.startsWith('DELETE /api/media/downloads/'))).toBe(false);
+    answer();
+    const res = await cancelling;
+    cancel.mockRestore();
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ state: 'failed', error: 'The import was cancelled.' });
+    expect(mock.requests).toContain(`DELETE /api/media/downloads/${mock.downloads[0]!.job_id}`);
+    expect(mock.downloads[0]!.state).toBe('cancelled');
+    expect(mock.createdFlows).toHaveLength(0);
+    await noTrace(jobId);
   });
 
   it('a cancel while importing takes the flow down and deletes the partial stream', async () => {

@@ -291,10 +291,17 @@ export class MediaImports {
       if (e.uploadId) await this.opts.uploads?.remove(e.uploadId);
       return true;
     }
-    if (e.downloadId) await this.strom.request(`/api/media/downloads/${encodeURIComponent(e.downloadId)}`, { method: 'DELETE', timeoutMs: requestMs }).catch(() => undefined);
+    // While the download request is still in flight there is no id yet: `work` cancels the download when Strom answers.
+    await this.cancelDownload(e);
     e.end?.reject(new Cancelled());
     await e.run;
     return true;
+  }
+
+  /** Asks Strom to stop the job's download, once Strom has given it an id. Never throws. */
+  private async cancelDownload(e: Internal): Promise<void> {
+    if (!e.downloadId) return;
+    await this.strom.request(`/api/media/downloads/${encodeURIComponent(e.downloadId)}`, { method: 'DELETE', timeoutMs: requestMs }).catch(() => undefined);
   }
 
   /** Drops a finished or failed job from the list. False when there is none; throws a refusal for a job that is still active. */
@@ -373,6 +380,11 @@ export class MediaImports {
     });
     if (!started.ok) throw new Error(`Strom would not download the file (${started.status}): ${detailOf(started.body)}`);
     e.downloadId = String(started.body['job_id'] ?? '');
+    // A cancel during the request found no id to cancel, so the download Strom has just started is stopped here.
+    if (e.cancelled) {
+      await this.cancelDownload(e);
+      throw new Cancelled();
+    }
     const done = await this.awaitDownload(e);
     if (e.uploadId) this.checkLocalDownload(e, done);
 

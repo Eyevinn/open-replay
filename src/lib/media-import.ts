@@ -8,7 +8,7 @@ import { exportVideoEncProperties } from './playlist-export.js';
 import type { EncoderPreference } from './replay-flow.js';
 import { checkCameras, resolveCameras } from './replay-set.js';
 import { presignGetUrl, type S3Target } from './s3.js';
-import type { StromClient } from './strom.js';
+import { mediaPlayerHasEosAtEnd, type StromClient } from './strom.js';
 import type { StromEvents } from './strom-events.js';
 import { streamExtentNs } from './streams.js';
 import type { TamsClient } from './tams.js';
@@ -171,7 +171,7 @@ export function buildImportFlow(o: { jobId: string; fileName: string; file: stri
     elements: [],
     blocks: [
       // The file plays once, in real time, at its own frame rate (no `output_framerate`, no `videorate`).
-      { id: 'imp_in', block_definition_id: 'builtin.media_player', name: 'Import player', properties: { mode: 'playlist', playlist: JSON.stringify([o.file]), loop_playlist: false, num_video_tracks: 1, num_audio_tracks: 1 }, position: { x: 100, y: 100 } },
+      { id: 'imp_in', block_definition_id: 'builtin.media_player', name: 'Import player', properties: { mode: 'playlist', playlist: JSON.stringify([o.file]), loop_playlist: false, eos_at_end: true, num_video_tracks: 1, num_audio_tracks: 1 }, position: { x: 100, y: 100 } },
       { id: 'imp_fmt', block_definition_id: 'builtin.videoformat', name: 'Size of the group', properties: { resolution: `${size.width}x${size.height}` }, position: { x: 300, y: 100 } },
       { id: 'imp_enc', block_definition_id: 'builtin.videoenc', name: 'Enc import', properties: exportVideoEncProperties(o.encoderPreference), position: { x: 500, y: 100 } },
       { id: 'imp_aenc', block_definition_id: 'builtin.audioenc', name: 'Audio enc import', properties: { codec: 'aac' }, position: { x: 500, y: 220 } },
@@ -179,7 +179,7 @@ export function buildImportFlow(o: { jobId: string; fileName: string; file: stri
       {
         id: 'imp_out', block_definition_id: 'builtin.tams_output', name: 'Store',
         properties: {
-          gateway_url: tams.url, auth_mode: tams.authMode, ...(tams.isOsc ? { osc_service_id: tams.serviceId } : {}), container: 'mp4',
+          gateway_url: tams.url, auth_mode: tams.authMode, ...(tams.isOsc ? { osc_service_id: tams.serviceId } : {}), container: 'mpegts',
           label: `Import: ${o.fileName}`.slice(0, 200), tags: `${IMPORTED_TAG_FILTER}, ${IMPORT_JOB_TAG}=${jobId}`, num_video_tracks: 1, num_audio_tracks: 1,
         },
         position: { x: 750, y: 160 },
@@ -363,6 +363,11 @@ export class MediaImports {
     const size = await firstCameraSize(this.opts.docs, tams, job.groupId);
     if ('error' in size) throw new Error(size.error);
     if (e.cancelled) throw new Cancelled();
+
+    // Checked before anything is downloaded: without the property the flow never ends (#273).
+    if (!(await mediaPlayerHasEosAtEnd(strom, requestMs))) {
+      throw new Error('This Strom cannot import a file yet: its media player has no eos_at_end property. Update Strom. Nothing was downloaded.');
+    }
 
     // 1. Strom downloads the file from a short-lived signed URL.
     const dir = `${IMPORT_DIR}/${job.jobId}`;

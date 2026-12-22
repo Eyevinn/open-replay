@@ -70,7 +70,7 @@ beforeEach(async () => {
   tams = new FakeTams();
   db = fakeDb();
   db.seed({ _id: 'g1', type: 'replay-set', name: 'Cup final', gateway: 'gw.test', selector: { kind: 'endpoints', flowIds: ['cam-1', 'cam-2'] }, cameras: {}, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
-  mock = new MockStrom({ timeScale: 0.02 });
+  mock = new MockStrom({ timeScale: 0.02, mediaPlayerProperties: ['mode', 'playlist', 'eos_at_end'] });
   mock.addGroup('f1', 'studio-g1');
   mock.addGroup('f1', 'studio-g1-a');
   const strom = new StromClient({ url: await mock.listen(), key: undefined });

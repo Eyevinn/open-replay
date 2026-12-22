@@ -128,12 +128,11 @@ export async function requireSwitcherDefinition(strom: StromClient, timeoutMs: n
 }
 
 /**
- * Whether Strom's `builtin.media_player` can render a list of clips in one offline player (its `clips` property, #182). Reads
- * `GET /api/blocks/builtin.media_player` the way `requireSwitcherDefinition` reads the switcher. A 404 or a definition without `clips`
- * is an older Strom: false (the caller keeps the real-time export). A definition that cannot be read (Strom unreachable, a timeout,
- * any other status, no property list) throws a plain error: never a silent pass.
+ * Whether Strom's `builtin.media_player` has a property. Reads `GET /api/blocks/builtin.media_player` the way
+ * `requireSwitcherDefinition` reads the switcher. A 404 or a definition without the property is an older Strom: false. A definition
+ * that cannot be read (Strom unreachable, a timeout, any other status, no property list) throws a plain error: never a silent pass.
  */
-export async function mediaPlayerHasClips(strom: StromClient, timeoutMs: number): Promise<boolean> {
+async function mediaPlayerHas(strom: StromClient, property: string, timeoutMs: number): Promise<boolean> {
   let res: StromReply;
   try {
     res = await strom.request('/api/blocks/builtin.media_player', { timeoutMs });
@@ -145,7 +144,20 @@ export async function mediaPlayerHasClips(strom: StromClient, timeoutMs: number)
   const block = (res.body['block'] ?? res.body) as { exposed_properties?: unknown };
   const listed = Array.isArray(block.exposed_properties) ? block.exposed_properties : null;
   if (!listed) throw new Error('Could not check what this Strom can do: its media player definition lists no properties. Nothing was started.');
-  return listed.some((p) => (p as { name?: unknown } | null)?.name === 'clips');
+  return listed.some((p) => (p as { name?: unknown } | null)?.name === property);
+}
+
+/** Whether the media player can render a list of clips in one offline player (its `clips` property, #182). Without it the caller keeps the real-time export. */
+export function mediaPlayerHasClips(strom: StromClient, timeoutMs: number): Promise<boolean> {
+  return mediaPlayerHas(strom, 'clips', timeoutMs);
+}
+
+/**
+ * Whether the media player can end its stream when its playlist has played (its `eos_at_end` property, #273, Eyevinn/strom#1651).
+ * Without it a playlist player never sends end of stream, and an import would not finish.
+ */
+export function mediaPlayerHasEosAtEnd(strom: StromClient, timeoutMs: number): Promise<boolean> {
+  return mediaPlayerHas(strom, 'eos_at_end', timeoutMs);
 }
 
 /**

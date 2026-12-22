@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { type CameraEdit, type Clip, type Mark, type Output, type Playlist, type ReplaySet, type Selector, type Settings, type Stream, type UserData } from '../model'
-import { createConnection, deleteConnection, fetchConnections, fetchStreams, renameConnection, testConnection, type Connection, saveChannelName } from './tams'
+import { createConnection, deleteConnection, fetchConnections, fetchStreams, renameConnection, testConnection, type Connection } from './tams'
 import { libraryApi, libraryId } from '../lib/libraryApi'
 import { setChosenLiveMargin } from '../lib/liveMargin'
 import { replaySetsApi } from '../lib/replaySetsApi'
@@ -209,25 +209,6 @@ export async function refreshStreams() {
   if (gen !== streamsGen) void refreshStreams()
 }
 
-/** Track names are sent one at a time, so an older one never lands after a newer one. */
-let nameQueue: Promise<unknown> = Promise.resolve()
-
-/** Save a track's name (empty clears it) and show it on the stream at once. Rejects when the API refused. */
-function nameChannel(streamId: string, index: number, name: string): Promise<void> {
-  const done = nameQueue.then(async () => {
-    await saveChannelName(streamId, index, name)
-    // A read of the streams already on its way may hold the old name: it is dropped and made again.
-    streamsGen++
-    const streams = store.streams.map((s) =>
-      s.id !== streamId ? s : { ...s, channels: s.channels?.map((c) => (c.index === index ? { ...c, name: name || undefined } : c)) },
-    )
-    store = { ...store, streams }
-    publish()
-  })
-  nameQueue = done.catch(() => {})
-  return done
-}
-
 /** Read the list of stores. A chosen store that is gone (deleted elsewhere) is dropped for the first one. */
 export async function loadConnections() {
   try {
@@ -349,7 +330,6 @@ function insertClip(clip: Pick<Clip, 'groupId' | 'streamId' | 'inT' | 'outT' | '
 }
 
 export const actions = {
-  nameChannel,
   /** Show another TAMS store: the Streams page and the replays made from it use it from now on. */
   selectConnection(id: string) {
     if (id === connectionId) return

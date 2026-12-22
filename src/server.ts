@@ -118,7 +118,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     await v1.register(tamsConnectionRoutes, { connections });
     const storage = new StorageConnections(db, config.storageConnectionKey, config.trustedStorageHosts ?? []);
     await v1.register(storageConnectionRoutes, { storage });
-    await v1.register(streamRoutes, { db, services, connections });
+    await v1.register(streamRoutes, { services, connections });
     // The shared state of each running replay, pushed over one WebSocket per replay set (ADR-0025).
     const hub = new ReplayHub({ services, db, log: (m) => app.log.warn(m) }, config.hubTiming);
     await v1.register(replaySetRoutes, { db, services, connections, hub });

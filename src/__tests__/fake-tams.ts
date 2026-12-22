@@ -24,13 +24,27 @@ export class FakeTams {
 
   sourceOf = (id: string) => `tams+https://gw.test/flows/${id}`;
 
-  /** What Strom's TAMS Output writes: a multi flow with a video and an audio member, all carrying the output's tags. */
+  /**
+   * What Strom's TAMS Output writes for `container: 'mpegts'`, as an import asks for: a multi flow that holds the segments, with a video
+   * and an audio member that hold none, all carrying the output's tags.
+   */
   write(id: string, tags: string, segs: [string, string] = [`[100:0_105:0)`, `[155:0_160:0)`]) {
+    this.writeFlows(id, tags, { channel_range: '0_1' });
+    this.segments.set(id, segs);
+  }
+
+  /** The `container: 'mp4'` shape: the segments are on the members and the multi flow has none. */
+  writeMp4(id: string, tags: string, segs: [string, string] = [`[100:0_105:0)`, `[155:0_160:0)`]) {
+    this.writeFlows(id, tags, {});
+    this.segments.set(`${id}-v`, segs);
+    this.segments.set(`${id}-a`, segs);
+  }
+
+  private writeFlows(id: string, tags: string, audioTrack: object) {
     const t = Object.fromEntries(tags.split(',').map((p) => p.trim().split('='))) as Record<string, string>;
-    this.flows.set(id, { id, format: 'urn:x-nmos:format:multi', label: 'Import', tags: t, flow_collection: [{ id: `${id}-v`, role: 'video' }, { id: `${id}-a`, role: 'audio', container_mapping: { audio_track: {} } }] });
+    this.flows.set(id, { id, format: 'urn:x-nmos:format:multi', label: 'Import', tags: t, flow_collection: [{ id: `${id}-v`, role: 'video' }, { id: `${id}-a`, role: 'audio', container_mapping: { audio_track: audioTrack } }] });
     this.flows.set(`${id}-v`, { id: `${id}-v`, format: 'urn:x-nmos:format:video', tags: t });
     this.flows.set(`${id}-a`, { id: `${id}-a`, format: 'urn:x-nmos:format:audio', tags: t });
-    this.segments.set(id, segs);
   }
 
   async get<T>(path: string): Promise<T> {

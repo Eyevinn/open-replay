@@ -147,6 +147,9 @@ export function ReplayPage({
   const screens = screensProp ?? ownScreens
   // The split between the left and the right side (#151); measured again when the panels or the view mode change.
   const split = useSplit(app, { popped: panel !== undefined, shown, speedColumn: speedColumnFor(shown), deps: [shownKey, screens.mode] })
+  // The upper / lower splits (#257), one on each side. Dragging the left one holds the right one where it is.
+  const rightSplit = useSplit(app, { side: 'right', popped: panel !== undefined, shown, deps: [shownKey, screens.mode, split.share] })
+  const leftSplit = useSplit(app, { side: 'left', popped: panel !== undefined, shown, deps: [shownKey, screens.mode, split.share, rightSplit.share], other: rightSplit })
   // Each screen has its own player; the transport, timeline, fader and keys follow the active one.
   // The clip on PRV (#42): put on clip player B by a double-click in the Clips tab. Clip player A and PGM are not touched.
   const [prvClipId, setPrvClipId] = useState<string | null>(null)
@@ -507,7 +510,8 @@ export function ReplayPage({
   const stripAngles = drive.screen === 'prv' && prvAngles ? prvAngles : angles
   const camerasPanel = (
     <section className="rp-panel a-ang">
-      {stripAngles && <Angles key="strip" {...stripAngles} sticky={sticky} screen={drive.screen} />}
+      {/* With the left upper / lower handle set (#257) the panel's height is given, so the strip is sized to it too. */}
+      {stripAngles && <Angles key="strip" {...stripAngles} sticky={sticky} screen={drive.screen} fill={stripAngles.fill || leftSplit.share !== null} />}
     </section>
   )
   // A playlist run is on the screen that was selected when it started (the entry that starts it is on that screen from its first render, before
@@ -592,17 +596,37 @@ export function ReplayPage({
             <Icon name="gear" size={17} />
           </a>
         </header>
-        <main style={{ ...gridVars(gridFor(shown, speedColumnFor(shown), split.share)), '--rp-phone-areas': phoneAreas(shown) } as CSSProperties} data-split={split.share !== null ? '' : undefined}>
-          <div className={`a-top${shown.screens && shown.speed ? '' : ' no-speed'}`}>
-            {progPanel}
-            {shown.screens && shown.speed && speedPanel}
+        <main
+          style={
+            {
+              ...gridVars(gridFor(shown, speedColumnFor(shown), split.share, { left: leftSplit.share, right: rightSplit.share })),
+              '--rp-phone-areas': phoneAreas(shown),
+              // A right side without a position of its own stays level with the left one, as the default layout has it.
+              '--rp-left': leftSplit.share ?? undefined,
+              '--rp-right': rightSplit.share ?? leftSplit.share ?? undefined,
+            } as CSSProperties
+          }
+          data-split={split.share !== null ? '' : undefined}
+          data-rows={leftSplit.share !== null || rightSplit.share !== null ? '' : undefined}
+          data-upper={leftSplit.share ?? undefined}
+        >
+          {/* The two sides: `display: contents` (the panels sit in main's grid) until an upper / lower split is set (#257). */}
+          <div className="rp-col rp-cl">
+            <div className={`a-top${shown.screens && shown.speed ? '' : ' no-speed'}`}>
+              {progPanel}
+              {shown.screens && shown.speed && speedPanel}
+            </div>
+            {shown.clip && clipPanel}
+            {shown.cameras && camerasPanel}
           </div>
           {speedColumnFor(shown) && speedPanel}
-          {shown.clip && clipPanel}
-          {shown.cameras && camerasPanel}
-          {shown.library && libraryPanel}
-          {shown.output && outputPanel}
+          <div className="rp-col rp-cr">
+            {shown.library && libraryPanel}
+            {shown.output && outputPanel}
+          </div>
           <SplitHandle split={split} />
+          <SplitHandle split={leftSplit} />
+          <SplitHandle split={rightSplit} />
         </main>
       </div>
       <OverlayHost />

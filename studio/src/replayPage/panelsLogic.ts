@@ -60,8 +60,14 @@ export interface PageGrid {
  * and Speed beside them), Clip and Cameras, minus what is hidden; the right column is Library and Output.
  * `speedColumn`: Speed is its own 60 px column (`spd`) on the far left instead of sitting in `top`.
  * `split` (#151): the left side's share of the room after the `spd` column; null is the default, left 1.58 : right 1.
+ * `heights` (#257): the upper part's share of each side's height; both null is the default grid.
  */
-export function gridFor(shown: Pick<Shown, 'clip' | 'cameras' | 'library' | 'output'>, speedColumn: boolean, split: number | null = null): PageGrid {
+export function gridFor(
+  shown: Pick<Shown, 'clip' | 'cameras' | 'library' | 'output'>,
+  speedColumn: boolean,
+  split: number | null = null,
+  heights: { left: number | null; right: number | null } = { left: null, right: null },
+): PageGrid {
   const left = ['top', ...(shown.clip ? ['snab'] : []), ...(shown.cameras ? ['ang'] : [])]
   const right = [...(shown.library ? ['pl'] : []), ...(shown.output ? ['ut'] : [])]
   // One panel on the left, two on the right: Library takes the height and Output sits under it at its own height.
@@ -73,6 +79,9 @@ export function gridFor(shown: Pick<Shown, 'clip' | 'cameras' | 'library' | 'out
   // Output's row is minmax(0,auto), not auto: as tall as its content while the page has room, but it may shrink below that (an auto row never does), so the Exports list scrolls inside the panel instead of running off the page (#207).
   const rows = lopsided ? '1fr minmax(0,auto)' : [...Array(n - 1).fill('auto'), '1fr'].join(' ')
   const columns = [...(speedColumn ? ['60px'] : []), ...(right.length ? (split === null ? ['1.58fr', '1fr'] : splitColumns(split)) : ['1fr'])].join(' ')
+  // An upper / lower split (#257): the two sides no longer share row lines. One row, and each side is a column of its own
+  // (`cl`, `cr`; replayPage.css) that divides its height itself.
+  if (heights.left !== null || heights.right !== null) return { columns, rows: '1fr', areas: [[...(speedColumn ? ['spd'] : []), 'cl', ...(right.length ? ['cr'] : [])].join(' ')] }
   return { columns, rows, areas }
 }
 

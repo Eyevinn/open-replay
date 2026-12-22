@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { clampSplit, DEFAULT_SHARE, handleShows, loadSplit, MIN_RIGHT_SIDE, minRight, percentLabel, saveSplit, shareFromDrag, shareFromKey, splitColumns, splitRoom, transportMinLeft } from './splitLogic'
+import { clampSplit, DEFAULT_SHARE, handleShows, loadSplit, MIN_RIGHT_SIDE, minRight, percentLabel, saveSplit, shareFromDrag, shareFromKey, splitColumns, splitRoom, transportMinLeft, isHeld, KEY_STEP, MIN_LIST, MIN_TILE_ROW, minCameraRow, minUpper, rowHandleShows, SPLIT_KEYS, TILE_ROW } from './splitLogic'
 
 afterEach(() => localStorage.clear())
 
@@ -114,5 +114,54 @@ describe('handleShows', () => {
     expect(handleShows({ library: false, output: false }, false, false)).toBe(false)
     expect(handleShows(on, true, false)).toBe(false)
     expect(handleShows(on, false, true)).toBe(false)
+  })
+})
+
+describe('the upper / lower splits (#257)', () => {
+  it('each side is saved and read back under its own key, next to the left / right one', () => {
+    expect(SPLIT_KEYS).toEqual({ columns: 'open-replay.replay.split', left: 'open-replay.replay.split.left', right: 'open-replay.replay.split.right' })
+    saveSplit(0.7, SPLIT_KEYS.left)
+    expect(loadSplit(SPLIT_KEYS.left)).toBe(0.7)
+    expect(loadSplit(SPLIT_KEYS.right)).toBeNull()
+    expect(loadSplit()).toBeNull()
+    saveSplit(null, SPLIT_KEYS.left)
+    expect(loadSplit(SPLIT_KEYS.left)).toBeNull()
+  })
+  it('a held position reads as a share and says it is held; a saved one is not', () => {
+    saveSplit(0.6, SPLIT_KEYS.right, true)
+    expect(loadSplit(SPLIT_KEYS.right)).toBe(0.6)
+    expect(isHeld(SPLIT_KEYS.right)).toBe(true)
+    saveSplit(0.6, SPLIT_KEYS.right)
+    expect(isHeld(SPLIT_KEYS.right)).toBe(false)
+  })
+  it('the upper part may shrink by what the picture can give up, and by nothing when it can give up none', () => {
+    expect(minUpper(600, 400, 258.75)).toBe(459)
+    expect(minUpper(600, 0, 258.75)).toBe(600)
+    expect(minUpper(600, 200, 258.75)).toBe(600)
+  })
+  it('the Cameras keep one row of tiles: a tile at its own size, or each row of the scaled strip', () => {
+    expect(minCameraRow(null, 115)).toBe(115)
+    expect(minCameraRow(null, 0)).toBe(TILE_ROW)
+    expect(minCameraRow({ height: 150, tile: 150 }, 150)).toBe(MIN_TILE_ROW)
+    expect(minCameraRow({ height: 300, tile: 150 }, 150)).toBe(2 * MIN_TILE_ROW)
+    expect(minCameraRow({ height: 0, tile: 0 }, 0)).toBe(MIN_TILE_ROW)
+    expect(MIN_LIST).toBeGreaterThan(0)
+  })
+  it('a small window clamps the saved position to the minimums, and the key step is the same', () => {
+    expect(clampSplit(0.9, 600, 300, 150).share).toBeCloseTo(450 / 600, 10)
+    expect(clampSplit(0.1, 600, 300, 150).share).toBeCloseTo(300 / 600, 10)
+    expect(shareFromKey(400, KEY_STEP, 800)).toBeCloseTo(420 / 800, 10)
+  })
+  it('the handle needs both parts of its side, a desktop window and no popped-out window', () => {
+    const all = { cameras: true, library: true, output: true }
+    expect(rowHandleShows('left', all, false, false)).toBe(true)
+    expect(rowHandleShows('right', all, false, false)).toBe(true)
+    expect(rowHandleShows('left', { ...all, cameras: false }, false, false)).toBe(false)
+    expect(rowHandleShows('right', { ...all, output: false }, false, false)).toBe(false)
+    expect(rowHandleShows('right', { ...all, library: false }, false, false)).toBe(false)
+    for (const side of ['left', 'right'] as const) {
+      expect(rowHandleShows(side, all, true, false)).toBe(false)
+      expect(rowHandleShows(side, all, false, true)).toBe(false)
+    }
   })
 })

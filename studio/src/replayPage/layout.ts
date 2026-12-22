@@ -19,6 +19,8 @@ export const BOTH_MARGIN = 118
 export const SCREEN_GAP = 6
 /** The right column (Library, Output) is never made narrower than this when the screens grow into the room under the panels. */
 export const MIN_RIGHT = 560
+/** The space between two panels of `main`. */
+export const PANEL_GAP = 12
 
 /**
  * The width of each screen in Both: half of what is left of the viewer. The height is 16:9 of it.
@@ -46,7 +48,7 @@ interface Box {
 export function lowestLeft(app: ParentNode): { panel: HTMLElement; content: Element } {
   const cameras = app.querySelector<HTMLElement>('.a-ang')
   // Each screen has its own tiles and the inactive one stays in the page, hidden (it keeps its video): measure the shown one.
-  const tiles = Array.from(cameras?.querySelectorAll<HTMLElement>('#angles') ?? []).find((el) => el.style.display !== 'none')
+  const tiles = cameras ? shownTiles(cameras) : undefined
   if (cameras) return { panel: cameras, content: tiles ?? cameras }
   const clip = app.querySelector<HTMLElement>('.a-snab')
   if (clip) return { panel: clip, content: clip.lastElementChild ?? clip }
@@ -54,6 +56,26 @@ export function lowestLeft(app: ParentNode): { panel: HTMLElement; content: Elem
   const prog = top.querySelector('#prog')
   return { panel: top, content: prog?.lastElementChild ?? top }
 }
+
+/** The height an element's content takes: its padding and border, and from its first child's top to its last child's bottom. */
+export function naturalHeight(el: HTMLElement): number {
+  const css = getComputedStyle(el)
+  const px = (v: string) => parseFloat(v) || 0
+  const kids = (Array.from(el.children) as HTMLElement[]).filter((c) => c.offsetHeight > 0 && !['absolute', 'fixed'].includes(getComputedStyle(c).position))
+  const inner = kids.length ? Math.max(...kids.map((c) => c.offsetTop + c.offsetHeight)) - Math.min(...kids.map((c) => c.offsetTop)) : 0
+  return inner + px(css.paddingTop) + px(css.paddingBottom) + px(css.borderTopWidth) + px(css.borderBottomWidth)
+}
+
+/** The height the upper part of the left side needs as it is now: the screens with the transport, and the Last clip panel under them. */
+export function upperHeight(app: ParentNode): number {
+  const prog = app.querySelector<HTMLElement>('#prog')
+  const clip = app.querySelector<HTMLElement>('.a-snab')
+  return (prog ? naturalHeight(prog) : 0) + (clip ? PANEL_GAP + naturalHeight(clip) : 0)
+}
+
+/** The Angles of the Cameras panel that show: each screen has its own and the inactive one stays in the page, hidden. */
+export const shownTiles = (cameras: ParentNode): HTMLElement | undefined =>
+  Array.from(cameras.querySelectorAll<HTMLElement>('#angles')).find((el) => el.style.display !== 'none')
 
 /**
  * Keeps the page exactly as tall as the window: zooms it down on a small window, then sizes the program picture
@@ -102,13 +124,53 @@ export function startFit(app: HTMLElement): () => void {
     } else {
       viewer.style.minHeight = ''
     }
+    // An upper / lower split (#257). `columns`: each side divides its own height. `upper`: where the left one was dragged to.
+    const columns = main.hasAttribute('data-rows')
+    const upper = main.dataset.upper === undefined ? null : Number(main.dataset.upper)
+    const contentHeight = () => main.clientHeight - (parseFloat(getComputedStyle(main).paddingTop) || 0) - padB
+    // What the default layout would have left under each column, worked out so that no handle changes it: the Both screens
+    // widen by it, and with only the right side dragged the screen follows it, so each side stays on its own.
+    const leftSlack = () => {
+      const cameras = app.querySelector<HTMLElement>('.a-ang')
+      // Without the Cameras panel the left column is stacked from the top in every layout: measure it.
+      if (!cameras) return R(main).bottom - padB - 16 - R(lowestLeft(app).content).bottom
+      const tiles = shownTiles(cameras)
+      const strip = tiles?.querySelector<HTMLElement>('.strip')
+      // The strip is scaled to the panel here: count it at the full width of the panel, as the default layout has it.
+      const tilesH = !tiles ? 0 : strip && strip.offsetWidth > 0 ? (tiles.clientWidth * strip.offsetHeight) / strip.offsetWidth : tiles.offsetHeight
+      const css = getComputedStyle(cameras)
+      const top = (parseFloat(css.paddingTop) || 0) + (parseFloat(css.borderTopWidth) || 0)
+      return contentHeight() - 16 - upperHeight(app) - PANEL_GAP - top - tilesH
+    }
+    // In the default layout Output starts one gap under the upper part and runs to the bottom of the page.
+    const outputSlack = () => {
+      const ut = app.querySelector('.a-ut')
+      const last = ut?.lastElementChild
+      if (!ut || !last) return Infinity
+      const bottom = R(main).bottom - padB
+      const box = R(ut)
+      const at = R(last)
+      const start = bottom - contentHeight() + upperHeight(app) + PANEL_GAP
+      const inside = box.bottom - box.height // the top of the panel as it is now
+      // A last child that takes the height left (the export queue) ends at the panel's padding, however tall that is.
+      let utEnd = start + (at.bottom - inside)
+      if (parseFloat(getComputedStyle(last).flexGrow) > 0) {
+        const css = getComputedStyle(ut)
+        const under = (parseFloat(css.paddingBottom) || 0) + (parseFloat(css.borderBottomWidth) || 0)
+        utEnd = Math.max(bottom - under, start + (at.bottom - at.height - inside))
+      }
+      return bottom - 16 - utEnd
+    }
     const slackNow = () => {
+      if (columns) return Math.min(leftSlack(), outputSlack())
       const ut = app.querySelector('.a-ut')
       const utEnd = ut && ut.lastElementChild ? R(ut.lastElementChild).bottom : 0
       const low = lowestLeft(app)
       const end = R(main).bottom - padB - 16 // the room under the left column's last panel counts: that panel stretches to the bottom of the page, but the fit measures its content (the tiles), not the panel
       return Math.min(end - R(low.content).bottom, end - utEnd) // the left column's last panel must fit its content, and the Output panel
     }
+    // What the one screen may grow by: with the left handle set, up to the handle.
+    const pictureSlack = () => (upper === null ? slackNow() : (contentHeight() - PANEL_GAP) * upper - upperHeight(app))
     // In Both the screens are as wide as the left column allows, so room left under the panels is used by widening the
     // left column (the screens grow, and so do the boxes around them) instead of leaving it empty. The right column keeps a minimum.
     main.style.gridTemplateColumns = ''
@@ -141,7 +203,7 @@ export function startFit(app: HTMLElement): () => void {
       }
     }
     for (let i = 0; i < 4; i++) {
-      const slack = slackNow()
+      const slack = pictureSlack()
       const h = R(sized).height
       const w = Math.max(Math.min(460, maxW), Math.min(maxW, ((h + slack) * 16) / 9)) // never narrower than 460: shrink the page instead
       if (both) {
@@ -170,6 +232,8 @@ export function startFit(app: HTMLElement): () => void {
   const switches = new MutationObserver(refit)
   if (viewerEl) switches.observe(viewerEl, { attributes: true, attributeFilter: ['data-view'] })
   if (main) observer.observe(main)
+  // An upper / lower handle moves inside `main`, which keeps its size: fit again when its position changes (#257).
+  if (main) switches.observe(main, { attributes: true, attributeFilter: ['data-upper', 'data-rows'] })
   const card = app.querySelector('#lastC')
   if (card) observer.observe(card) // the Last clip card (#8) grows and shrinks with its rows
   window.addEventListener('resize', refit)

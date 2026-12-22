@@ -110,7 +110,7 @@ body.rp-lock{overflow:hidden}
 
 /* The handle between the left and the right side (#151): the 12 px gap itself, over the full height of main. */
 .rp main{position:relative}
-.rp .rp-split{position:absolute;top:0;bottom:16px;width:12px;cursor:col-resize;touch-action:none;z-index:5;outline:none}
+.rp .rp-split{position:absolute;top:0;bottom:16px;width:12px;cursor:col-resize;touch-action:none;user-select:none;z-index:5;outline:none}
 .rp .rp-split::before{content:"";position:absolute;top:0;bottom:0;left:5px;width:2px;border-radius:1px;background:transparent}
 .rp .rp-split:hover::before,.rp .rp-split:focus-visible::before,.rp .rp-split.dragging::before{background:var(--line2)}
 .rp .rp-split.stop::before{background:var(--amber)}
@@ -118,5 +118,25 @@ body.rp-lock{overflow:hidden}
 .rp .rp-split:hover .grip,.rp .rp-split:focus-visible .grip,.rp .rp-split.dragging .grip{opacity:1}
 .rp .rp-split.stop .grip{border-color:var(--amber)}
 .rp .rp-split .lbl{position:absolute;top:50%;left:16px;margin-top:-12px;padding:2px 8px;border-radius:6px;background:var(--panel2);border:1px solid var(--line2);font:600 12px/18px var(--mono);white-space:nowrap;pointer-events:none}
+/* The upper / lower handles (#257): the gap under the upper part of each side; position and width come from the page. */
+.rp .rp-split.across{top:auto;bottom:auto;width:auto;height:12px;cursor:row-resize}
+.rp .rp-split.across::before{top:5px;bottom:auto;left:0;right:0;width:auto;height:2px}
+.rp .rp-split.across .grip{top:2px;left:50%;width:36px;height:8px;margin:0 0 0 -18px}
+.rp .rp-split.across .lbl{top:16px;left:50%;margin:0;transform:translateX(-50%)}
+
+/* The two sides of main (#257). Without an upper / lower split they are not boxes of their own. */
+.rp .rp-col{display:contents}
+.rp main[data-rows]{overflow:hidden}
+.rp main[data-rows] .rp-col{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0}
+.rp main[data-rows] .rp-cl{grid-area:cl}
+.rp main[data-rows] .rp-cr{grid-area:cr}
+.rp main[data-rows] .rp-col>*{flex:0 0 auto}
+.rp main[data-rows] .rp-cl>.a-ang{flex:1 1 0;min-height:0;overflow:hidden}
+.rp main[data-rows] .rp-cl>:last-child:not(.a-ang){flex:1 0 auto}
+.rp main[data-rows] .rp-cr>*{flex:1 1 0;min-height:0}
+/* the left one dragged: Cameras has the height under the handle, and the panel above takes what the screens leave */
+.rp main[data-upper] .rp-cl>.a-ang{flex:0 1 calc((100% - 12px) * (1 - var(--rp-left)))}
+.rp main[data-upper] .rp-cl>.a-snab,.rp main[data-upper] .rp-cl>.a-top:nth-last-child(2){flex:1 0 auto}
+.rp main[data-rows] .rp-cr>.a-pl:not(:only-child){flex:0 0 calc((100% - 12px) * var(--rp-right))}
 .rp.solo .rp-split{display:none}
 @media (max-width:700px){.rp .rp-split{display:none}}

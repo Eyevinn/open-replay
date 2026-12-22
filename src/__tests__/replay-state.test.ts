@@ -19,13 +19,33 @@ describe('view: the raw state as the two screens', () => {
     const live: Mode = { state: 'live', speed: 1, behindLiveMs: 1500 };
     const raw = running({ program: 1, preview: 0, onAir: 'b', modes: { a: NO_MODE, b: live } });
     const v = view(raw, 'pgm', null);
-    expect(v.screens.pgm).toEqual({ side: 'b', input: 0, mode: live, setSpeed: 1 });
+    expect(v.screens.pgm).toEqual({ side: 'b', input: 0, mode: live, clip: null, setSpeed: 1 });
     expect(v.screens.prv).toMatchObject({ side: 'a', input: 0, mode: NO_MODE });
   });
   it('names the clip player as the input past the cameras, and has no input for one that is not in the screen\'s group', () => {
     expect(view(running({ program: 2 }), 'prv', null).screens.pgm.input).toBe(1);
     expect(view(running({ program: 3 }), 'prv', null).screens.pgm.input).toBeNull(); // b's clip on a screen of group a
     expect(view(emptyRaw(), 'prv', null).screens.pgm.input).toBeNull();
+  });
+});
+
+describe('view: a screen on its clip player (#279)', () => {
+  const paused: Mode = { state: 'paused', speed: 0, behindLiveMs: null };
+  const raw = running({ program: 2, clipModes: { a: paused, b: NO_MODE }, clipCameras: { a: 0, b: null } });
+
+  it('has the clip player\'s mode and clip; a screen on a camera has the cameras\' mode and no clip', () => {
+    const v = view(raw, 'prv', null, undefined, null, 'freeze', { a: 'clip-1', b: 'clip-2' });
+    expect(v.screens.pgm).toMatchObject({ mode: paused, clip: { id: 'clip-1', camera: 0 } });
+    expect(v.screens.prv).toMatchObject({ mode: NO_MODE, clip: null });
+  });
+  it('sends the clip as one leaf, from none to one and back', () => {
+    const off = view(running(), 'prv', null);
+    const on = view(raw, 'prv', null);
+    for (const [before, after] of [[off, on], [on, off]] as const) {
+      const changes = diff(before, after);
+      expect(changes).toContainEqual({ path: 'screens.pgm.clip', value: after.screens.pgm.clip });
+      expect(applyChanges(before, changes)).toEqual(after);
+    }
   });
 });
 

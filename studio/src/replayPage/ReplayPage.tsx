@@ -31,6 +31,7 @@ import { stickyFor } from './stickyLogic'
 import { useWentLive } from './useWentLive'
 import { clearClip, cueClip, stopReplay, type ReplayStatus } from '../lib/replayApi'
 import { effectiveSpeed } from './playlistTabLogic'
+import type { SharedClip } from '../lib/replayShared/state'
 import { clipOnPlayer, clipRun, pickRun, savedSpeed, type ClipRun } from './clipsTabLogic'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
 import type { MeterFrame } from '../lib/meters/levels'
@@ -83,6 +84,7 @@ export function ReplayPage({
   meterFrame,
   take,
   speeds,
+  sharedClips,
   ...viewer
 }: {
   title: string
@@ -109,6 +111,8 @@ export function ReplayPage({
   clientB?: ReplayV3Client | null
   /** Which clip player `clientB` is: the flow's one, `a`. */
   prvPlayerId?: 'a'
+  /** The clip on each screen as the replay says (ADR-0025): null for a screen on a camera. Left out while the shared socket is down, when the page works it out. */
+  sharedClips?: Record<'pgm' | 'prv', SharedClip | null>
   /** The clip player PGM cues and plays clips on (the one on PGM's program, else A). Null on a replay without clip players: PGM then cues on the cameras. */
   pgmPlayerId?: 'a' | null
   /** The player that feeds PGM now, when that is not the cameras' (`client`): clip player A or B on PGM's program. */
@@ -314,8 +318,8 @@ export function ReplayPage({
   useEffect(() => {
     if (playlistNow !== null) setPgmClipId(null)
   }, [playlistNow])
-  // The clip that plays or is held on a screen's clip player (#60), for the Clips tab's red outline and Total / Played / Left. After a refresh the
-  // clip is found again by the cue's In. A playlist run is not a clip. The speed is the player's while above 0, else the last one above 0.
+  // The clip that plays or is held on a screen's clip player (#60), for the Clips tab's red outline and Total / Played / Left. It is the one the
+  // replay says (ADR-0025); while the shared socket is down, after a refresh the clip is found again by the cue's In. A playlist run is not a clip. The speed is the player's while above 0, else the last one above 0.
   const lastSpeeds = useRef({ pgm: 0, prv: 0 })
   for (const k of ['pgm', 'prv'] as const) {
     const sp = players[k].view.motion.speed
@@ -323,11 +327,12 @@ export function ReplayPage({
   }
   const runOn = (k: 'pgm' | 'prv', heldId: string | null, onClipPlayer: boolean): ClipRun | null => {
     if (!onClipPlayer) return null
-    const clip = clipOnPlayer(players[k].view, allClips, heldId)
+    const clip = sharedClips ? (allClips.find((c) => c.id === sharedClips[k]?.id) ?? null) : clipOnPlayer(players[k].view, allClips, heldId)
     return clip ? clipRun(players[k].view, clip, lastSpeeds.current[k] || players[k].speed, k) : null
   }
-  const pgmRun = runOn('pgm', pgmClipId, (pgmClipId !== null || programPlayer !== null) && playlistNow === null)
-  const prvRun = runOn('prv', prvClipId, prvClipId !== null || prvClip || prvClipping.open !== null)
+  const pgmRun = runOn('pgm', pgmClipId, (sharedClips ? sharedClips.pgm !== null : pgmClipId !== null || programPlayer !== null) && playlistNow === null)
+  const prvHeld = prvClipId !== null || prvClip || prvClipping.open !== null
+  const prvRun = runOn('prv', prvClipId, sharedClips ? sharedClips.prv !== null && (playlistNow === null || prvHeld === true) : prvHeld === true)
   // Stop on a playing clip holds its frame on the player the clip plays on (the run's screen), not on the selected screen.
   const stopRun = async (screenOf: 'pgm' | 'prv') => {
     try {

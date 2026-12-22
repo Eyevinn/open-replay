@@ -215,14 +215,16 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
     const i = cameras.findIndex((c) => c.flowId === id)
     return i < 0 ? null : i
   }
-  // The camera the strip outlines: the one on program, or, while the flow's clip player is on program, the camera that player shows. The page
-  // does not remember a clip after a refresh, but the player does, so this is what keeps a tile outlined on PRV after one.
-  const shownProgram = (mixer: Mixer, feeder: string | null, programView: { angles: { source?: string | null }[] }): number | null => {
+  // The camera the strip outlines: the one on program, or, while the flow's clip player is on program, the camera that player shows: as the replay
+  // says (ADR-0025), and while the shared socket is down as the player itself says (which keeps a tile outlined on PRV after a refresh).
+  const shownProgram = (screen: 'pgm' | 'prv', mixer: Mixer, feeder: string | null, programView: { angles: { source?: string | null }[] }): number | null => {
     if (feeder !== 'a') return mixer.program
+    const camera = sharedState?.screens[screen].clip?.camera
+    if (camera !== undefined && camera !== null) return camera
     const id = flowIdOfSource(programView.angles[0]?.source)
     return (id ? indexOfStream(id) : null) ?? mixer.program
   }
-  const anglesOf = (flowGroupId: string, flow: FlowStatus, levels: ReplayView['audioLevels'], mixer: Mixer, onProgram: (p: number) => void, feeder: string | null, programView: { angles: { source?: string | null }[] }) => ({ groupId: flowGroupId, sources: flow.sources, strip: flow.strip, levels, streamIdOf: (i: number) => cameras[i]?.flowId ?? null, indexOfStream, program: shownProgram(mixer, feeder, programView), onProgram })
+  const anglesOf = (screen: 'pgm' | 'prv', flowGroupId: string, flow: FlowStatus, levels: ReplayView['audioLevels'], mixer: Mixer, onProgram: (p: number) => void, feeder: string | null, programView: { angles: { source?: string | null }[] }) => ({ groupId: flowGroupId, sources: flow.sources, strip: flow.strip, levels, streamIdOf: (i: number) => cameras[i]?.flowId ?? null, indexOfStream, program: shownProgram(screen, mixer, feeder, programView), onProgram })
   return (
     <ReplayPage
       title={title}
@@ -237,6 +239,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       pgmPlayerId={pgm.runPlayer}
       screens={screens}
       speeds={speeds}
+      sharedClips={sharedState ? { pgm: sharedState.screens.pgm.clip, prv: sharedState.screens.prv.clip } : undefined}
       programClient={programClient}
       prvClient={prv.programClient}
       prvCamera={prv.feeder === 'cameras'}
@@ -257,8 +260,8 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       }}
       meterFrame={meterFrame}
       take={{ run: take, busy: taking, onAir: status.onAir }}
-      angles={anglesOf(groupId, status, view.audioLevels, mixers.pgm, (p) => setMixers({ pgm: { program: p } }), pgm.feeder, programView)}
-      prvAngles={anglesOf(prvGroupId, prvStatus, prvView.audioLevels, mixers.prv, (p) => setMixers({ prv: { program: p } }), prv.feeder, prvProgramView)}
+      angles={anglesOf('pgm', groupId, status, view.audioLevels, mixers.pgm, (p) => setMixers({ pgm: { program: p } }), pgm.feeder, programView)}
+      prvAngles={anglesOf('prv', prvGroupId, prvStatus, prvView.audioLevels, mixers.prv, (p) => setMixers({ prv: { program: p } }), prv.feeder, prvProgramView)}
     />
   )
 }

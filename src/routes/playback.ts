@@ -225,7 +225,9 @@ export function onSideQueued<T>(db: Db | undefined, strom: StromClient, base: st
   });
 }
 
-const flowIdOf = (b: StromBlock) => /\/flows\/([^/?#]+)/.exec(String(b.properties?.['source'] ?? ''))?.[1] ?? null;
+/** The TAMS flow id in a source address, or null. */
+export const flowIdInSource = (source: unknown) => /\/flows\/([^/?#]+)/.exec(String(source ?? ''))?.[1] ?? null;
+const flowIdOf = (b: StromBlock) => flowIdInSource(b.properties?.['source']);
 
 /** The camera key of each running flow id, from what the set's last start stored; empty when the replay did not start from a set or has been replaced. */
 async function runningKeys(db: Db | undefined, groupId: string, flow: StromFlow | undefined): Promise<Map<string, string>> {
@@ -425,7 +427,7 @@ export async function playbackRoutes(app: FastifyInstance, opts: { services: Ser
   r.post('/groups/:groupId/playback/command', {
     schema: {
       tags: ['playback'],
-      description: "Send a transport command (`play`, `pause`, `live`, `seek`, `jog`, `cue` with `in` and `out`, `uncue`) to the player on a screen's bus now: the clip player's Strom group when the bus holds the clip input, otherwise the cameras' group. `<id>` addresses PGM and `<id>-prv` PRV (ADR-0019). The body is Strom's replay command as it is. It runs in the replay's queue with a Take and a strip move, so it can wait behind one (10 s at most). The answer is Strom's state. To cue a clip by id use `PUT .../playback/clip`.",
+      description: "Send a transport command (`play`, `pause`, `live`, `seek`, `jog`, `cue` with `in` and `out` and optionally the `clipId` of the clip it is, which this API keeps and does not send to Strom, `uncue`) to the player on a screen's bus now: the clip player's Strom group when the bus holds the clip input, otherwise the cameras' group. `<id>` addresses PGM and `<id>-prv` PRV (ADR-0019). The body is Strom's replay command as it is. It runs in the replay's queue with a Take and a strip move, so it can wait behind one (10 s at most). The answer is Strom's state. To cue a clip by id use `PUT .../playback/clip`.",
       params, body: transportBody,
       response: { 200: z.record(z.string(), z.unknown()), 400: error, 404: error, 409: error, 502: error, 503: error },
     },

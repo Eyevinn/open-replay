@@ -15,12 +15,20 @@ export interface SharedMode {
   behindLiveMs: number | null
 }
 
+/** The clip on a screen's clip player: its id (null when the replay was not told one) and the camera it plays from, group-local. */
+export interface SharedClip {
+  id: string | null
+  camera: number | null
+}
+
 export interface SharedScreen {
   /** The group that holds the screen's role now. */
   side: Side
   /** The camera on the screen's bus, group-local (the same number as `mixer.program`), or null when it is not known. */
   input: number | null
   mode: SharedMode
+  /** Null while the screen is on a camera. */
+  clip: SharedClip | null
   /** The speed the dial is set to for the screen's group: a factor, 1 by default, negative backwards. */
   setSpeed: number
 }

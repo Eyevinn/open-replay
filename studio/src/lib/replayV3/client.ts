@@ -200,7 +200,9 @@ export class ReplayV3Client {
     if (routed) return routed
     const clientRef = `${this.session}-${++this.refCount}`
     this.own.add(clientRef)
-    const body = { ...cmd, client_ref: clientRef }
+    // Strom refuses a field it does not know.
+    const { clipId: _clipId, ...own } = cmd as Command & { clipId?: string }
+    const body = { ...own, client_ref: clientRef }
     if (this.ws?.readyState === WebSocket.OPEN) {
       const seq = ++this.seq
       return new Promise<CommandResult>((resolve, reject) => {

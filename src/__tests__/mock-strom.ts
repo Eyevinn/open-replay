@@ -131,6 +131,8 @@ export class MockStrom {
   private readonly flowBodies = new Map<string, Record<string, any>>();
   /** The `num_inputs` the flow list reports for `sw`: with one camera per group, 2*1+2. */
   swInputs = 4;
+  /** Give each group a second camera (`cam<side>2`, playing `cam-flow-2`). The switcher then has 6 inputs: set `swInputs`. */
+  secondCamera = false;
   /** Refuse the next PATCH of `sw` (a status code), once. */
   failSw: { status: number } | null = null;
   /** Never answer the next PATCH of `sw` this many times (a hung Strom), then answer again. */
@@ -411,6 +413,7 @@ export class MockStrom {
         const clip = /-a$/.test(g.name);
         const side = /-prv(-a)?$/.test(g.name) ? 'b' : 'a';
         f.blocks.push({ id: clip ? `clip${side}` : `cam${side}1`, block_definition_id: 'builtin.media_player', properties: { group: g.name, mode: 'timeline', ...(clip ? {} : { source: 'tams+https://gw.test/flows/cam-flow-1' }) } });
+        if (!clip && this.secondCamera) f.blocks.push({ id: `cam${side}2`, block_definition_id: 'builtin.media_player', properties: { group: g.name, mode: 'timeline', source: 'tams+https://gw.test/flows/cam-flow-2' } });
         if (!f.blocks.some((b) => (b as { id: string }).id === 'sw')) {
           f.blocks.push({ id: 'sw', block_definition_id: 'builtin.strip_switcher', properties: { buses: 2, strip_sets: 2, strip_inputs: 1, num_inputs: this.swInputs } });
           f.blocks.push({ id: 'enc_strip', block_definition_id: 'builtin.videoenc', properties: {} });
@@ -727,7 +730,10 @@ export class MockStrom {
         return null;
       }
       case 'source': // another source for the angle: the cue, the cursor and the play state stay
-        return typeof cmd['source'] === 'string' ? null : { status: 400, error: 'invalid', message: 'source is required' };
+        if (typeof cmd['source'] !== 'string') return { status: 400, error: 'invalid', message: 'source is required' };
+        g.lastSource = cmd['source'];
+        if (g.current) g.current = { ...g.current, source: cmd['source'] };
+        return null;
       case 'pause': // speed 0 where the cursor is: the cue, the position and the queue stay
         this.halt(g);
         return null;

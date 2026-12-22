@@ -178,7 +178,7 @@ describe('the Output panel', () => {
     const { result } = renderHook(() => useClipping('g1', client, () => 'cam-1', { view: v }))
     await vi.waitFor(() => expect(result.current.clips.length).toBe(1))
     await act(() => result.current.openClip(result.current.clips[0]!))
-    expect(send).toHaveBeenCalledWith({ cmd: 'cue', in: { t: NS(10) }, out: { t: (BigInt(NS(14)) + 1_520_000_000n).toString() }, end_action: 'loop' })
+    expect(send).toHaveBeenCalledWith({ cmd: 'cue', in: { t: NS(10) }, out: { t: (BigInt(NS(14)) + 1_520_000_000n).toString() }, end_action: 'loop', clipId: 'clip:1' })
   })
 })
 

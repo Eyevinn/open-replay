@@ -133,7 +133,7 @@ async function segmentExtentNs(tams: TamsClient, id: string): Promise<{ start: b
 
 /**
  * What the members of a multi flow span together, in ns: from the earliest start to the latest end. This is the shape of an MP4
- * recording (an imported stream, #273): the segments are on the video and audio flows and the multi flow has none. `null` when it
+ * recording (#273): the segments are on the video and audio flows and the multi flow has none. `null` when it
  * has no members, none holds segments, or its video member holds none.
  */
 async function memberExtentNs(tams: TamsClient, id: string): Promise<{ start: bigint; end: bigint } | null> {

@@ -178,7 +178,9 @@ describe('an import that works', () => {
     expect(blocks['builtin.videoenc']).toEqual(exportVideoEncProperties('software'));
     expect(blocks['builtin.audioenc']).toEqual({ codec: 'aac' });
     const out = blocks['builtin.tams_output'];
-    expect(out).toMatchObject({ gateway_url: 'https://gw.test', auth_mode: 'osc', osc_service_id: 'svc-tams' });
+    expect(out).toMatchObject({ gateway_url: 'https://gw.test', auth_mode: 'osc', osc_service_id: 'svc-tams', container: 'mpegts' });
+    expect(out).not.toHaveProperty('sync');
+    expect(out).not.toHaveProperty('offline');
     expect(out.tags).toContain(`${IMPORTED_TAG}=${IMPORTED_TAG_VALUE}`);
     expect(out.tags).toContain(`${IMPORT_JOB_TAG}=${jobId}`);
     expect(out).not.toHaveProperty('retention_s');
@@ -218,11 +220,23 @@ describe('an import that works', () => {
     expect([...mock.mediaDirs]).toEqual([IMPORT_DIR]);
   });
 
+  it('lists the audio channels of the imported stream as for a camera recording', async () => {
+    const id = await connection();
+    const jobId = (await importOf('imports/match.mp4', id)).json().jobId as string;
+    await finishRun('imp-1');
+    await settled(jobId);
+    // The segments are on the multi flow, none on its members.
+    expect([...tams.segments.keys()].filter((k) => k.startsWith('imp-1'))).toEqual(['imp-1']);
+    const saved = await post('/playlists', { groupId: 'g1', name: 'P', items: [{ clipId: (await jobOf(jobId)).clipId }] });
+    expect(saved.statusCode).toBe(201);
+    expect(saved.json().items[0].audioChannels).toEqual([0]);
+  });
+
   it('reads the length from the member flows when the multi flow has no segments, over the whole file', async () => {
     const id = await connection();
     const jobId = (await importOf('imports/match.mp4', id)).json().jobId as string;
     await until(() => mock.requests.some((r) => /\/start$/.test(r)));
-    tams.write('imp-mp4', mock.createdFlows.at(-1)!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output').properties.tags);
+    tams.writeMp4('imp-mp4', mock.createdFlows.at(-1)!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output').properties.tags);
     // The sound starts a second before the picture and ends a second before it: the clip covers both.
     tams.segments.set('imp-mp4-v', ['[100:0_105:0)', '[155:0_160:0)']);
     tams.segments.set('imp-mp4-a', ['[99:0_105:0)', '[155:0_159:0)']);
@@ -351,7 +365,7 @@ describe('an import that fails', () => {
     const jobId = (await importOf('imports/match.mp4', id)).json().jobId as string;
     await until(() => mock.requests.some((r) => /\/start$/.test(r)));
     const out = mock.createdFlows.at(-1)!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output');
-    tams.write('imp-empty', out.properties.tags);
+    tams.writeMp4('imp-empty', out.properties.tags);
     tams.segments.delete('imp-empty-v');
     tams.segments.delete('imp-empty-a');
     await until(() => mock.eventSockets.size > 0);
@@ -366,7 +380,7 @@ describe('an import that fails', () => {
     const id = await connection();
     const jobId = (await importOf('imports/match.mp4', id)).json().jobId as string;
     await until(() => mock.requests.some((r) => /\/start$/.test(r)));
-    tams.write('imp-sound', mock.createdFlows.at(-1)!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output').properties.tags);
+    tams.writeMp4('imp-sound', mock.createdFlows.at(-1)!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output').properties.tags);
     tams.segments.delete('imp-sound-v');
     await until(() => mock.eventSockets.size > 0);
     mock.sendPipelineEos('flow-1');

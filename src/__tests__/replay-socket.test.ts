@@ -7,6 +7,7 @@ import { applyChanges, type ReplayView, type ServerMessage } from '../lib/replay
 import { runnersOf } from '../lib/runner-registry.js';
 import { StromEvents } from '../lib/strom-events.js';
 import { StromClient } from '../lib/strom.js';
+import { CUE_WAIT } from '../lib/replay-link.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
 import { buildServer } from '../server.js';
@@ -395,14 +396,14 @@ describe('the commands: cut, Take and the active screen', () => {
     expect(f.mock.commands).toEqual([]);
   });
 
-  it('refuses a raw cue without in and out, and a cue with both a clipId and in/out', async () => {
+  it('refuses a raw cue without in and out, also with a clipId and only one of them', async () => {
     const f = await fixture();
     playable(f);
     const c = await connect(f);
     await first(c);
     expect((await f.app.inject({ method: 'POST', url: '/api/v1/groups/g1/playback/command', payload: { cmd: 'cue' } })).statusCode).toBe(400);
     expect(await c.command({ cmd: 'cue', screen: 'pgm', seq: 1 })).toMatchObject({ type: 'error', status: 400 });
-    expect(await c.command({ cmd: 'cue', screen: 'pgm', seq: 2, clipId: 'x', in: T(1), out: T(2) })).toMatchObject({ type: 'error', status: 400 });
+    expect(await c.command({ cmd: 'cue', screen: 'pgm', seq: 2, clipId: 'x', in: T(1) })).toMatchObject({ type: 'error', status: 400 });
     expect(f.mock.commands).toEqual([]);
   });
 
@@ -821,5 +822,164 @@ describe('"At clip end" is shared (#278)', () => {
     await f.app.inject({ method: 'POST', url: '/api/v1/replay-sets/g1/take' });
     await f.app.inject({ method: 'PATCH', url: '/api/v1/replay-sets/g1', payload: { name: 'renamed' } });
     expect(await f.db.docs.get('g1')).toMatchObject({ clipEndAction: 'loop', onAir: 'b', name: 'renamed' });
+  });
+});
+
+describe('the clip on a screen (#279)', () => {
+  const IN = String(1_800_000_000n * 1_000_000_000n);
+  const clipDoc = (id: string) => ({ _id: id, type: 'clip', groupId: 'g1', name: id, streamId: 'cam-flow-1', inT: IN, outT: String(BigInt(IN) + 4_000_000_000n) });
+  const source = 'tams+https://gw.test/flows/cam-flow-1';
+  const cue = { source, in: T(1_800_000_000), out: T(1_800_000_004) };
+  const tickers: ReturnType<typeof setInterval>[] = [];
+  afterEach(() => { for (const t of tickers.splice(0)) clearInterval(t); });
+
+  /** A replay whose players report their state all the time, as Strom's do; PGM's bus holds group a's clip player. */
+  async function onClipPlayer(): Promise<Fixture> {
+    const f = await fixture();
+    for (const g of ['studio-g1', 'studio-g1-a', 'studio-g1-prv', 'studio-g1-prv-a']) f.mock.setRest(g, IN, true);
+    f.mock.sw.program = 2;
+    await f.db.docs.insert(clipDoc('clip-1') as never);
+    await f.db.docs.insert(clipDoc('clip-2') as never);
+    tickers.push(setInterval(() => { for (const g of ['studio-g1', 'studio-g1-a', 'studio-g1-prv', 'studio-g1-prv-a']) f.mock.pushState(g); }, 40));
+    return f;
+  }
+  const two = async (f: Fixture) => {
+    const a = await connect(f);
+    const b = await connect(f);
+    await first(a);
+    await first(b);
+    return [a, b] as const;
+  };
+  const pgm = (c: Client) => ({ clip: c.state?.screens.pgm.clip, mode: c.state?.screens.pgm.mode.state });
+  /** Both clients show it, within a second. */
+  const both = async (a: Client, b: Client, id: string | null, mode: string, camera = 0) => {
+    const want = JSON.stringify({ clip: { id, camera }, mode });
+    await until(() => JSON.stringify(pgm(a)) === want && JSON.stringify(pgm(b)) === want, 1000);
+  };
+  const post = (f: Fixture, payload: object, screen = 'g1') => f.app.inject({ method: 'POST', url: `/api/v1/groups/${screen}/playback/command`, payload });
+
+  it.each(['socket', 'REST'] as const)('a cue with a clipId over %s gives every client the clip and the clip player\'s mode, and Strom does not get the id', async (route) => {
+    const f = await onClipPlayer();
+    const [a, b] = await two(f);
+    if (route === 'socket') expect(await a.command({ cmd: 'cue', screen: 'pgm', clipId: 'clip-1', ...cue, seq: 1 })).toMatchObject({ type: 'ack' });
+    else expect((await post(f, { cmd: 'cue', clipId: 'clip-1', ...cue })).statusCode).toBe(200);
+    // Held on its first frame: paused, not playing.
+    await both(a, b, 'clip-1', 'paused');
+    expect(f.mock.commands).toEqual([{ cmd: 'cue', ...cue }]);
+    await post(f, { cmd: 'play', speed: 1 });
+    await both(a, b, 'clip-1', 'playing');
+    await post(f, { cmd: 'pause' });
+    await both(a, b, 'clip-1', 'paused');
+    await post(f, { cmd: 'live' });
+    await both(a, b, null, 'live');
+    expect(a.gaps + b.gaps).toBe(0);
+  });
+
+  it('a cue with no id, uncue and DELETE .../playback/clip leave no clip and keep the camera', async () => {
+    const f = await onClipPlayer();
+    const [a, b] = await two(f);
+    const withId = async () => {
+      await post(f, { cmd: 'cue', clipId: 'clip-1', ...cue });
+      await both(a, b, 'clip-1', 'paused');
+    };
+    const cleared = () => until(() => [a, b].every((c) => c.state?.screens.pgm.clip?.id === null && c.state.screens.pgm.clip.camera === 0), 1000);
+    await withId();
+    await post(f, { cmd: 'cue', ...cue });
+    await cleared();
+    await withId();
+    await post(f, { cmd: 'uncue' });
+    await cleared();
+    await withId();
+    expect((await f.app.inject({ method: 'DELETE', url: '/api/v1/groups/g1/playback/clip' })).statusCode).toBe(200);
+    await cleared();
+  });
+
+  it('a cue, a Back to live or an uncue sent straight to Strom leaves no clip, also when nobody was following', async () => {
+    const f = await onClipPlayer();
+    const [a, b] = await two(f);
+    for (const sent of [{ cmd: 'cue', source, in: T(1_800_000_001), out: T(1_800_000_003) }, { cmd: 'uncue' }, { cmd: 'live' }]) {
+      await post(f, { cmd: 'cue', clipId: 'clip-1', ...cue });
+      await both(a, b, 'clip-1', 'paused');
+      await sleep(120); // the player reports the cue (every 40 ms here) before something else changes it
+      await direct(f, 'studio-g1-a', sent);
+      await until(() => a.state?.screens.pgm.clip?.id === null && b.state?.screens.pgm.clip?.id === null, 1000);
+    }
+    a.close();
+    b.close();
+    await until(() => f.mock.eventSockets.size === 0);
+    await post(f, { cmd: 'cue', clipId: 'clip-1', ...cue });
+    await direct(f, 'studio-g1-a', { cmd: 'live' });
+    const c = await connect(f);
+    await first(c);
+    await until(() => c.state?.screens.pgm.mode.state === 'live' && c.state.screens.pgm.clip?.id === null, 1000);
+  });
+
+  it('the clip cue route and a playlist run give the id', async () => {
+    const f = await onClipPlayer();
+    const [a, b] = await two(f);
+    expect((await f.app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip', payload: { clipId: 'clip-2' } })).statusCode).toBe(200);
+    await both(a, b, 'clip-2', 'paused');
+    await f.db.docs.insert({ _id: 'p1', type: 'playlist', groupId: 'g1', name: 'L', autoPlay: false, items: [{ entryId: 'e1', clipId: 'clip-1', speed: 1 }] } as never);
+    expect((await f.app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/playlist', payload: { playlistId: 'p1' } })).statusCode).toBe(200);
+    await until(() => a.state?.screens.pgm.clip?.id === 'clip-1' && b.state?.screens.pgm.clip?.id === 'clip-1', 1000);
+    await f.app.inject({ method: 'DELETE', url: '/api/v1/groups/g1/playback/playlist' });
+    await until(() => a.state?.screens.pgm.clip?.id === null && b.state?.screens.pgm.clip?.id === null, 1000);
+  });
+
+  it('a clipId on a command other than a cue is not sent to Strom either', async () => {
+    const f = await onClipPlayer();
+    await post(f, { cmd: 'cue', clipId: 'clip-1', ...cue });
+    for (const cmd of ['play', 'pause', 'uncue', 'live']) expect((await post(f, { cmd, clipId: 'clip-1' })).statusCode).toBe(200);
+    expect(f.mock.commands).toEqual([{ cmd: 'cue', ...cue }, { cmd: 'play' }, { cmd: 'pause' }, { cmd: 'uncue' }, { cmd: 'live' }]);
+  });
+
+  it('a playlist run moves the id on to the next entry, with no moment without a clip', async () => {
+    const f = await onClipPlayer();
+    const [a, b] = await two(f);
+    // Another In than clip-1: the player's readings then tell the two cues apart.
+    const later = String(BigInt(IN) + 1_000_000_000n);
+    await f.db.docs.insert({ ...clipDoc('clip-3'), inT: later } as never);
+    await f.db.docs.insert({ _id: 'p2', type: 'playlist', groupId: 'g1', name: 'L', autoPlay: false, items: [{ entryId: 'e1', clipId: 'clip-1', speed: 1 }, { entryId: 'e2', clipId: 'clip-3', speed: 1 }] } as never);
+    const playlist = '/api/v1/groups/g1/playback/playlist';
+    expect((await f.app.inject({ method: 'PUT', url: playlist, payload: { playlistId: 'p2' } })).statusCode).toBe(200);
+    await until(() => a.state?.screens.pgm.clip?.id === 'clip-1' && b.state?.screens.pgm.clip?.id === 'clip-1', 1000);
+    await until(() => runnersOf(f.services).get('g1/a')?.runner.status().state === 'held');
+    const seen: (string | null | undefined)[] = [];
+    a.ws.on('message', () => seen.push(a.state?.screens.pgm.clip?.id));
+
+    // The first frame of the next entry is slow to come, so the player reports the new cue well before the run has moved on.
+    const wait = CUE_WAIT.timeoutMs;
+    CUE_WAIT.timeoutMs = 500;
+    f.mock.onAirNever = true;
+    try {
+      expect((await f.app.inject({ method: 'POST', url: `${playlist}/next` })).statusCode).toBe(200);
+    } finally {
+      CUE_WAIT.timeoutMs = wait;
+    }
+    await until(() => a.state?.screens.pgm.clip?.id === 'clip-3' && b.state?.screens.pgm.clip?.id === 'clip-3', 1000);
+    expect(seen.filter((id) => id !== 'clip-1' && id !== 'clip-3')).toEqual([]);
+  });
+
+  it('a Take moves the clip and the mode with their group', async () => {
+    const f = await onClipPlayer();
+    const [a, b] = await two(f);
+    await post(f, { cmd: 'cue', clipId: 'clip-1', ...cue });
+    await both(a, b, 'clip-1', 'paused');
+    expect((await f.app.inject({ method: 'POST', url: '/api/v1/replay-sets/g1/take' })).statusCode).toBe(200);
+    await until(() => [a, b].every((c) => c.state?.screens.prv.clip?.id === 'clip-1' && c.state.screens.prv.mode.state === 'paused' && c.state.screens.pgm.clip === null && c.state.screens.pgm.mode.state === 'live'), 1000);
+  });
+
+  it('an angle change keeps the clip and changes the camera', async () => {
+    const f = await onClipPlayer();
+    f.mock.secondCamera = true;
+    f.mock.swInputs = 6;
+    f.mock.sw.program = 4;
+    f.mock.sw.preview = 2;
+    const [a, b] = await two(f);
+    const clip = (payload: object) => f.app.inject({ method: 'PUT', url: '/api/v1/groups/g1/playback/clip', payload });
+    expect((await clip({ clipId: 'clip-1' })).statusCode).toBe(200);
+    await both(a, b, 'clip-1', 'paused', 0);
+    expect((await clip({ clipId: 'clip-1', streamId: 'cam-flow-2', keepPosition: true })).statusCode).toBe(200);
+    await both(a, b, 'clip-1', 'paused', 1);
   });
 });

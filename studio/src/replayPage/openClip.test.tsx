@@ -141,7 +141,7 @@ describe('opening a clip', () => {
     expect(onProgram).toHaveBeenCalledWith(1)
     expect(stopPlaylist).toHaveBeenCalled()
     expect(cmds(send)).toEqual([
-      { cmd: 'cue', in: { t: ns(100) }, out: { t: ns(105) }, end_action: 'freeze' },
+      { cmd: 'cue', in: { t: ns(100) }, out: { t: ns(105) }, end_action: 'freeze', clipId: 'clip:7' },
       { cmd: 'seek', to: { t: ns(100) }, speed: 0 },
     ])
     expect(handled!.open?.id).toBe('clip:7')
@@ -193,7 +193,7 @@ describe('the handles', () => {
     expect(updateClip).toHaveBeenCalledWith('clip:7', { inT: ns(103) })
     const tail = cmds(send).slice(-2)
     expect(tail).toEqual([
-      { cmd: 'cue', in: { t: ns(103) }, out: { t: ns(105) }, end_action: 'freeze' },
+      { cmd: 'cue', in: { t: ns(103) }, out: { t: ns(105) }, end_action: 'freeze', clipId: 'clip:7' },
       { cmd: 'seek', to: { t: ns(103) }, speed: 0 },
     ])
   })
@@ -242,7 +242,7 @@ describe('Mark In and Mark Out trim', () => {
     expect(saveClip).not.toHaveBeenCalled()
     expect(cmds(send)).toEqual([
       { cmd: 'mark' },
-      { cmd: 'cue', in: { t: ns(101) }, out: { t: ns(105) }, end_action: 'freeze' },
+      { cmd: 'cue', in: { t: ns(101) }, out: { t: ns(105) }, end_action: 'freeze', clipId: 'clip:7' },
       { cmd: 'seek', to: { t: ns(101) }, speed: 0 },
     ])
     expect(screen.getByText('Mark In').className).toBe('')
@@ -256,7 +256,7 @@ describe('Mark In and Mark Out trim', () => {
     expect(toastText()).toBe('Clip 7: Out moved')
     expect(updateClip).toHaveBeenCalledWith('clip:7', { outT: ns(103) })
     expect(saveClip).not.toHaveBeenCalled()
-    expect(cmds(send)[1]).toEqual({ cmd: 'cue', in: { t: ns(100) }, out: { t: ns(104) }, end_action: 'freeze' })
+    expect(cmds(send)[1]).toEqual({ cmd: 'cue', in: { t: ns(100) }, out: { t: ns(104) }, end_action: 'freeze', clipId: 'clip:7' })
   })
   it('refuses In at or after Out - 0.1 s and Out at or before In + 0.1 s', async () => {
     const { send } = setup(viewAt(101), [103.9, 100.1], 1)

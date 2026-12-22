@@ -45,15 +45,15 @@ export const installFakeSocket = () => {
 }
 
 /** Tests only: the state a running replay has, with `over` laid on top of the screens' inputs and the active screen. */
-export const sharedState = (over: { pgm?: number | null; prv?: number | null; active?: 'pgm' | 'prv'; onAir?: 'a' | 'b'; running?: boolean; inPoint?: { t: string; at: number } | null; clipEndAction?: 'freeze' | 'loop' | 'live' } = {}) => ({
+export const sharedState = (over: { pgm?: number | null; prv?: number | null; active?: 'pgm' | 'prv'; onAir?: 'a' | 'b'; running?: boolean; inPoint?: { t: string; at: number } | null; clipEndAction?: 'freeze' | 'loop' | 'live'; pgmClip?: { id: string | null; camera: number | null } | null; prvClip?: { id: string | null; camera: number | null } | null } = {}) => ({
   running: over.running ?? true,
   flowId: 'f1',
   onAir: over.onAir ?? 'a',
   activeScreen: over.active ?? 'prv',
   stripSet: 0,
   screens: {
-    pgm: { side: 'a', input: over.pgm === undefined ? 0 : over.pgm, mode: { state: 'live', speed: 1, behindLiveMs: null }, setSpeed: 1 },
-    prv: { side: 'b', input: over.prv === undefined ? 0 : over.prv, mode: { state: 'paused', speed: 0, behindLiveMs: null }, setSpeed: 1 },
+    pgm: { side: 'a', input: over.pgm === undefined ? 0 : over.pgm, mode: { state: 'live', speed: 1, behindLiveMs: null }, clip: over.pgmClip ?? null, setSpeed: 1 },
+    prv: { side: 'b', input: over.prv === undefined ? 0 : over.prv, mode: { state: 'paused', speed: 0, behindLiveMs: null }, clip: over.prvClip ?? null, setSpeed: 1 },
   },
   inPoint: over.inPoint ?? null,
   clipEndAction: over.clipEndAction ?? 'freeze',

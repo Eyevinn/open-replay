@@ -32,7 +32,8 @@ export type Command =
   | { cmd: 'play'; speed?: number; until?: Target; end_action?: EndAction }
   | { cmd: 'pause' }
   | { cmd: 'ramp'; to: number; duration_ms: number }
-  | { cmd: 'cue'; in: Target; out: Target; end_action?: EndAction }
+  /** `clipId` is for the API (which clip the cue is, ADR-0025): it goes over the shared socket only, never to Strom. */
+  | { cmd: 'cue'; in: Target; out: Target; end_action?: EndAction; clipId?: string }
   | { cmd: 'uncue' }
   | { cmd: 'live'; margin_ms?: number }
   | { cmd: 'end' }

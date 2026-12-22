@@ -118,7 +118,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     const libraryChanged: LibraryNotify = (groupId, lists) => hub.libraryChanged(groupId, lists);
     const thumbnails = new Thumbnails(db.docs as never, services.strom, { ...defaultThumbTiming, ...services.thumbnailTiming }, (m) => app.log.warn(m), libraryChanged);
     app.addHook('onClose', async () => thumbnails.stop());
-    await v1.register(libraryRoutes, { db, runs, connections, thumbnails, libraryChanged });
+    await v1.register(libraryRoutes, { db, runs, connections, thumbnails, libraryChanged, clipCreated: (groupId, inT) => hub.clipSaved(groupId, inT) });
     await v1.register(tamsConnectionRoutes, { connections });
     const storage = new StorageConnections(db, config.storageConnectionKey, config.trustedStorageHosts ?? []);
     await v1.register(storageConnectionRoutes, { storage });

@@ -3,7 +3,7 @@ import type { Db } from '../db/index.js';
 import { clipCueOf } from './clip-cue.js';
 import { transportCommand, TRANSPORT_COMMANDS } from './live-command.js';
 import { cutProgram } from '../routes/playback.js';
-import { setActiveScreen, setScreenSpeed, takeReplay } from '../routes/replay-sets.js';
+import { clearInPoint, inPointShape, setActiveScreen, setInPoint, setScreenSpeed, takeReplay } from '../routes/replay-sets.js';
 import type { Services } from '../services.js';
 import { fail, type Outcome, type Status } from './outcome.js';
 import { prvGroupOf } from './replay-flow.js';
@@ -87,6 +87,16 @@ export const COMMANDS: Record<string, CommandDef<any>> = {
   set_speed: command({
     args: z.object({ screen, speed: z.number().finite() }),
     run: (ctx, a) => setScreenSpeed(ctx, ctx.replayId, a.screen, a.speed),
+  }),
+  /** The waiting In point: `PUT /replay-sets/:id/in-point`. */
+  set_in_point: command({
+    args: inPointShape,
+    run: (ctx, a) => setInPoint(ctx, ctx.replayId, a),
+  }),
+  /** Clear it: `DELETE /replay-sets/:id/in-point`. */
+  clear_in_point: command({
+    args: z.object({}),
+    run: (ctx) => clearInPoint(ctx, ctx.replayId),
   }),
 };
 

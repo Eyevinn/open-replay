@@ -8,7 +8,7 @@ import { useReplayShared, useSharedView } from '../lib/replayShared/useReplaySha
 import { transportRoute } from '../lib/replayShared/live'
 import { useOptionalReplayClient, useReplayApi, useReplayClient } from '../lib/replayV3/useReplayV3'
 import { prvGroupOf, replayStatus, type FlowStatus, type Mixer, type ReplayStatus, type Side } from '../lib/replayApi'
-import { setActiveScreen, setSetSpeed, takeReplay } from '../lib/replaySetsApi'
+import { setActiveScreen, setInPoint, setSetSpeed, takeReplay } from '../lib/replaySetsApi'
 import { guardedTake } from '../lib/takeGuard'
 import { beginOwnTake, endOwnTake, ownTakeActive } from '../lib/ownTake'
 import { useReplayView } from '../lib/replayV3/useReplayV3'
@@ -148,8 +148,11 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
   // The angle menu's cameras: the running replay's own, in key order (ADR-0006), the ones with a flow.
   const cameraChoices = useMemo(() => cameras.flatMap((c) => (c.flowId ? [{ streamId: c.flowId, label: c.label || `Camera ${c.index + 1}` }] : [])), [cameras])
   const stopRun = useRef<() => void>(() => undefined)
+  // The waiting In is the replay's (ADR-0025): PGM's and PRV's marking read and write the same one.
+  const sharedIn = { value: sharedState ? sharedState.inPoint : undefined, set: (p: { t: string; at: number }) => setInPoint(groupId, p) }
   const clipping = useClipping(groupId, client, streamId, {
     view,
+    sharedIn,
     // Loading a clip from elsewhere, Replay or going back to live ends a playlist run (#10).
     stopPlaylist: () => stopRun.current(),
     onSaved: (c) => cardRef.current?.saved(c),
@@ -243,6 +246,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
         streamId: prvStreamId,
         angle: programLabel(prvStatus, mixers.prv),
         onSaved: (c) => cardRef.current?.saved(c),
+        sharedIn,
       }}
       meterFrame={meterFrame}
       take={{ run: take, busy: taking, onAir: status.onAir }}

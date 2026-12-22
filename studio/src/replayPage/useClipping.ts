@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cutToProgram } from '../lib/replayApi'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { epochMs } from '../lib/replayV3/ns'
+import type { SharedInPoint } from '../lib/replayShared/state'
 import type { Command, Ns, ReplayView } from '../lib/replayV3/types'
 import type { Clip } from '../model'
 import { actions, useData } from '../state/store'
@@ -49,6 +50,17 @@ export interface ClippingOptions {
   stopPlaylist?: () => void
   /** A clip was saved by Mark Out: #8's card switches to it and flashes. */
   onSaved?: (clip: Clip) => void
+  /** Shares the In point with the replay's other clients. Without it the In is this page's alone. */
+  sharedIn?: SharedIn
+}
+
+/**
+ * The replay's waiting In point (ADR-0025). `value` is what the replay holds (null: none), or undefined while the socket is down, when the
+ * page's own marking stands in for it. `set` shares a new In with every client.
+ */
+export interface SharedIn {
+  value: SharedInPoint | null | undefined
+  set: (point: SharedInPoint) => Promise<unknown>
 }
 
 export interface SaveClipInput {
@@ -84,6 +96,13 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
   }, [])
   const streamRef = useRef(streamId)
   streamRef.current = streamId
+  // The In follows the replay's: taken when it changes there, or when the socket comes (back) up. An Out set without an In stays this page's.
+  const held = options.sharedIn?.value
+  useEffect(() => {
+    if (held === undefined) return
+    if (held) set(withIn(now.current, held.t, held.at))
+    else if (now.current.inT !== null) set(NO_MARKING)
+  }, [held === undefined, held?.t, held?.at, set]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The frame on screen, from Strom's `mark`: In and Out are that frame. */
   const point = useCallback(async () => {
@@ -236,12 +255,17 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
     [trim],
   )
 
+  /** The share of the last In, waited for before a clip is saved: a save that overtook it would leave the In waiting. */
+  const sharing = useRef<Promise<unknown>>(undefined)
+
   const markIn = useCallback(() => {
     void (async () => {
       const at = await point()
       if (!at) return
       if (openRef.current) return trimTo('in', at.t)
-      set(withIn(now.current, at.t, epochMs(at)))
+      const inAt = epochMs(at)
+      set(withIn(now.current, at.t, inAt))
+      sharing.current = opts.current.sharedIn?.set({ t: at.t, at: inAt }).catch((e: unknown) => toast(`Could not share the In: ${e instanceof Error ? e.message : String(e)}`))
     })()
   }, [point, set, trimTo])
 
@@ -259,10 +283,13 @@ export function useClipping(groupId: string, client: Pick<ReplayV3Client, 'send'
       if (!sid) return void toast('Could not save the clip: no camera is selected')
       set(NO_MARKING) // cleared at once, so the next In can be set while the server answers
       try {
+        await sharing.current
         const clip = await saveClip({ groupId, streamId: sid, inT: r.save.inT, outT: r.save.outT, at: r.save.inAt })
         opts.current.onSaved?.(clip)
         toast(`Saved Clip ${clip.number}`)
       } catch (e) {
+        // The replay still holds a shared In (no clip used it up): show it here again, unless a new one was set meanwhile.
+        if (opts.current.sharedIn && now.current.inT === null) set(withIn(now.current, r.save.inT, r.save.inAt))
         toast(`Could not save the clip: ${e instanceof Error ? e.message : String(e)}`)
       }
     })()

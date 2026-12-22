@@ -3,7 +3,7 @@ import type { Db } from '../db/index.js';
 import { camerasOf, cameraCount, flowOf, hasSwitcher, listFlows, type StromFlow } from '../routes/playback.js';
 import type { Services } from '../services.js';
 import { baseGroupOf, SIDES, type Screen, type Side } from './replay-flow.js';
-import { applyEvent, BEHIND_EVERY_MS, diff, emptyRaw, modeOf, NO_MODE, throttleMode, view, type LibraryList, type PlaylistView, type Raw, type ReplayView, type ServerMessage } from './replay-state.js';
+import { applyEvent, BEHIND_EVERY_MS, diff, emptyRaw, modeOf, NO_MODE, throttleMode, view, type InPoint, type LibraryList, type PlaylistView, type Raw, type ReplayView, type ServerMessage } from './replay-state.js';
 import { readOnAir } from './roles.js';
 import { runnersOf } from './runner-registry.js';
 import { isActive } from './playlist-runner.js';
@@ -128,7 +128,7 @@ class Feed {
   private off: (() => void) | null = null;
 
   constructor(private readonly hub: ReplayHub, readonly base: string) {
-    this.current = view(this.raw, hub.activeScreenOf(base), null, setSpeedsOf(hub.services).get(base));
+    this.current = view(this.raw, hub.activeScreenOf(base), null, setSpeedsOf(hub.services).get(base), hub.inPointOf(base));
     this.ready = this.start();
   }
 
@@ -170,7 +170,7 @@ class Feed {
   /** Send what changed since the last message as a `change`, or the whole state as a `snapshot`. Nothing when nothing changed. */
   commit(snapshot = false): void {
     if (this.closed) return;
-    const next = view(this.raw, this.hub.activeScreenOf(this.base), playlistOf(this.hub.services, this.base), setSpeedsOf(this.hub.services).get(this.base));
+    const next = view(this.raw, this.hub.activeScreenOf(this.base), playlistOf(this.hub.services, this.base), setSpeedsOf(this.hub.services).get(this.base), this.hub.inPointOf(this.base));
     if (snapshot) {
       this.current = next;
       this.broadcast({ type: 'snapshot', seq: ++this.seq, state: next });
@@ -334,7 +334,7 @@ class Feed {
 
 /**
  * The shared state of the replays (ADR-0025): one `Feed` per replay set that has a client, built from Strom's event stream and each group's replay
- * socket, the active screen of each replay set (in memory, `prv` until set) and the set speeds (`set-speeds.ts`). A client `subscribe`s and gets a `snapshot`, then `change`s.
+ * socket, the active screen of each replay set (in memory, `prv` until set), its waiting In point (in memory) and the set speeds (`set-speeds.ts`). A client `subscribe`s and gets a `snapshot`, then `change`s.
  */
 export class ReplayHub {
   readonly timing: HubTiming;
@@ -342,6 +342,7 @@ export class ReplayHub {
   readonly events: StromEvents | undefined;
   private readonly feeds = new Map<string, Feed>();
   private readonly active = new Map<string, Screen>();
+  private readonly inPoints = new Map<string, InPoint>();
 
   constructor(readonly deps: { services: Services; db: Db; log?: (message: string) => void }, timing: Partial<HubTiming> = {}) {
     this.timing = { ...HUB_TIMING, ...timing };
@@ -376,6 +377,22 @@ export class ReplayHub {
   setActiveScreen(base: string, screen: Screen): void {
     this.active.set(base, screen);
     this.feeds.get(base)?.commit();
+  }
+
+  inPointOf(base: string): InPoint | null {
+    return this.inPoints.get(base) ?? null;
+  }
+
+  /** Keep the replay set's waiting In point (null: none) and tell its clients. */
+  setInPoint(base: string, point: InPoint | null): void {
+    if (point) this.inPoints.set(base, point);
+    else this.inPoints.delete(base);
+    this.feeds.get(base)?.commit();
+  }
+
+  /** A clip with In `inT` was saved for the replay set: when that is the waiting In, it is used up. */
+  clipSaved(base: string, inT: string): void {
+    if (this.inPoints.get(base)?.t === inT) this.setInPoint(base, null);
   }
 
   /** Keep the set speed of a group of the replay set and tell its clients. Nothing is sent to Strom. */

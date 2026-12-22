@@ -13,11 +13,15 @@ import { sideOfScreen } from '../lib/roles.js';
 import type { Screen, Side } from '../lib/replay-flow.js';
 import { fail, type Outcome } from '../lib/outcome.js';
 import type { ReplayHub } from '../lib/replay-hub.js';
+import type { InPoint } from '../lib/replay-state.js';
+import { taiNs } from '../db/types.js';
 import { StromTooOldError, type StromClient } from '../lib/strom.js';
 import { cameraCount, flowOf, hasSwitcher, listFlows, startReplayFlow, stopReplay, stromFailed, type StromFlow } from './playback.js';
 
 const error = z.object({ error: z.string() });
 const idParams = z.object({ id: z.string().min(1) });
+/** The waiting In point, as the route and the socket take it. */
+export const inPointShape = z.object({ t: taiNs, at: z.number().finite().nonnegative() });
 const notReady = 'Set TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is on OSC) to read a TAMS store.';
 
 function toApi(doc: ReplaySetDoc) {
@@ -243,6 +247,35 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
     if (!out.ok) return reply.code(out.status).send({ error: out.error });
     return out.value;
   });
+
+  const inPointReply = z.object({ inPoint: inPointShape.nullable() });
+
+  r.put('/replay-sets/:id/in-point', {
+    schema: {
+      tags: ['replay-sets'],
+      description: 'Set the waiting In point of the replay set (ADR-0025): one per replay set, not per screen; a second one replaces it. It is shared (`inPoint` on the state socket) and kept in memory only. It is cleared by `DELETE`, or when a clip of this replay set is created (`POST /clips`) with this `inT`.',
+      params: idParams,
+      body: inPointShape,
+      response: { 200: inPointReply, 404: error },
+    },
+  }, async (req, reply) => {
+    const out = await setInPoint(opts, req.params.id, req.body);
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return out.value;
+  });
+
+  r.delete('/replay-sets/:id/in-point', {
+    schema: {
+      tags: ['replay-sets'],
+      description: 'Clear the waiting In point of the replay set. Not an error when there is none.',
+      params: idParams,
+      response: { 200: inPointReply, 404: error },
+    },
+  }, async (req, reply) => {
+    const out = await clearInPoint(opts, req.params.id);
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return out.value;
+  });
 }
 
 type SetDeps = { db: Db; services: Services };
@@ -357,4 +390,19 @@ export async function setScreenSpeed(deps: SetDeps & { hub: ReplayHub }, id: str
   const side = sideOfScreen(screen, set.onAir === 'b' ? 'b' : 'a');
   deps.hub.setSetSpeed(id, side, speed);
   return { ok: true, value: { screen, side, speed } };
+}
+
+/** The body of `PUT /replay-sets/:id/in-point`, which the live socket calls as well. Only stored: the replay need not be running. */
+export async function setInPoint(deps: SetDeps & { hub: ReplayHub }, id: string, point: InPoint): Promise<Outcome<{ inPoint: InPoint | null }, 404>> {
+  if (!(await loadSet(deps.db, id))) return fail(404, 'not found');
+  const inPoint = { t: point.t, at: point.at };
+  deps.hub.setInPoint(id, inPoint);
+  return { ok: true, value: { inPoint } };
+}
+
+/** The body of `DELETE /replay-sets/:id/in-point`, which the live socket calls as well. */
+export async function clearInPoint(deps: SetDeps & { hub: ReplayHub }, id: string): Promise<Outcome<{ inPoint: InPoint | null }, 404>> {
+  if (!(await loadSet(deps.db, id))) return fail(404, 'not found');
+  deps.hub.setInPoint(id, null);
+  return { ok: true, value: { inPoint: null } };
 }

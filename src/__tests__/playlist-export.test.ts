@@ -833,6 +833,68 @@ describe('offline export with one media player (#182)', () => {
   });
 });
 
+describe('the frame rate of an export (#269)', () => {
+  const CLIPS = ['mode', 'source', 'clips'];
+  type Rate = { numerator: number; denominator?: number };
+  /** A camera per entry of `rates`, recorded as Open Live does it: the rate is on the video member flow. `null`: the store has no rate. */
+  const cameras = (rates: Record<string, Rate | null>) => async (path: string) => {
+    const segments = /^\/flows\/[^/?]+\/segments/.test(path);
+    if (segments) return [{ timerange: `[${T0}:0_${T0 + 60}:0)` }];
+    const id = path.slice('/flows/'.length);
+    const video = id.endsWith('-v');
+    const rate = rates[video ? id.slice(0, -2) : id];
+    if (rate === undefined) throw new TamsHttpError(404, path);
+    return video ? { id, essence_parameters: rate ? { frame_rate: rate } : {} } : { id, flow_collection: [{ id: `${id}-v`, role: 'video' }] };
+  };
+  const run = async (offline: boolean, rates: Record<string, Rate | null>, entries?: (a: string, b: string) => object[]) => {
+    mockExtra = offline ? { mediaPlayerProperties: CLIPS } : {};
+    await setup(true, undefined, cameras(rates));
+    const { a, b, playlist } = await library();
+    const id = entries ? (await post('/playlists', { groupId: 'g1', name: 'Rates', autoPlay: true, items: entries(a, b) })).json().id as string : playlist;
+    const job = (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(id)}/export`) })).json();
+    if (offline) {
+      await until(async () => mock.requests.includes('POST /api/flows/flow-1/start') && mock.eventSockets.size > 0);
+      mock.sendPipelineEos('flow-1');
+    }
+    await finished(job.jobId);
+    expect(await jobState(job.jobId)).toMatchObject({ state: 'finished', path: offline ? 'offline' : 'realtime' });
+    const blocks = mock.createdFlows[0]!['blocks'] as { block_definition_id: string; properties: Record<string, unknown> }[];
+    const of = (type: string) => blocks.find((x) => x.block_definition_id === type)!.properties;
+    return { player: of('builtin.media_player'), encoder: of('builtin.videoenc') };
+  };
+
+  describe.each([['offline', true], ['real-time', false]])('on the %s path', (_name, offline) => {
+    it.each<[Rate, string, number]>([
+      [{ numerator: 25, denominator: 1 }, '25/1', 8000],
+      [{ numerator: 30000, denominator: 1001 }, '30000/1001', 8000],
+      [{ numerator: 30 }, '30/1', 8000],
+      [{ numerator: 50, denominator: 1 }, '50/1', 12_000],
+      [{ numerator: 60000, denominator: 1001 }, '60000/1001', 12_000],
+      [{ numerator: 60 }, '60/1', 12_000],
+      [{ numerator: 100, denominator: 1 }, '100/1', 20_000],
+    ])('exports a %o recording at %s and %d kbit/s', async (rate, expected, bitrate) => {
+      const { player, encoder } = await run(offline, { 'cam-1': rate, 'cam-2': rate });
+      expect(player['output_framerate']).toBe(expected);
+      expect(encoder['bitrate']).toBe(bitrate);
+    });
+
+    it('takes the rate of the first enabled entry of a mixed playlist', async () => {
+      const { player, encoder } = await run(offline, { 'cam-1': { numerator: 25 }, 'cam-2': { numerator: 50 } }, (a, b) => [{ clipId: a, enabled: false }, { clipId: b }, { clipId: a }]);
+      expect(player['output_framerate']).toBe('50/1');
+      expect(encoder['bitrate']).toBe(12_000);
+    });
+
+    it.each<[string, Record<string, Rate | null>]>([
+      ['the flows have none', { 'cam-1': null, 'cam-2': { numerator: 50 } }],
+      ['it is not a rate', { 'cam-1': { numerator: 0 }, 'cam-2': { numerator: 50 } }],
+    ])('leaves output_framerate out, at 8 Mbit/s, when %s', async (_why, rates) => {
+      const { player, encoder } = await run(offline, rates);
+      expect(player).not.toHaveProperty('output_framerate');
+      expect(encoder['bitrate']).toBe(8000);
+    });
+  });
+});
+
 describe('recorderHasCompactMp4 (#247)', () => {
   const probe = async (extra: MockOptions) => {
     mock = new MockStrom(extra);

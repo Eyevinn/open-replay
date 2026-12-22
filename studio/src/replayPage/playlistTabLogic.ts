@@ -156,3 +156,21 @@ export function segmentFills(durations: readonly number[], played: number): { ms
   }
   return out
 }
+
+const COMPACT_KEY = 'open-replay.replay.playlistCompact'
+
+/** Whether the Playlist tab shows one line per entry (#281), kept apart from the Clips tab's choice; the expanded entries when nothing is kept or storage cannot be read. */
+export function loadPlaylistCompact(): boolean {
+  try {
+    return localStorage.getItem(COMPACT_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+export function savePlaylistCompact(on: boolean): void {
+  try {
+    localStorage.setItem(COMPACT_KEY, on ? '1' : '0')
+  } catch {
+    // private mode or full storage: the choice is just not kept
+  }
+}

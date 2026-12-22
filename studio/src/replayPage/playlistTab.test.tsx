@@ -123,7 +123,7 @@ import { replaySetsApi } from '../lib/replaySetsApi'
 import { OverlayHost } from './overlays'
 import { getOverlayState, resetOverlays } from './overlays/overlayStore'
 import { SidePanel } from './ClipsTab'
-import { chipTitle, effectiveSpeed, enabledFrom, entryMs, totalMs, stepNext, nextAfterMove, nextAfterRemove, playingIndex, passMark, playedMs, reconcileNext } from './playlistTabLogic'
+import { chipTitle, effectiveSpeed, enabledFrom, entryMs, totalMs, stepNext, nextAfterMove, nextAfterRemove, playingIndex, passMark, playedMs, reconcileNext, loadPlaylistCompact } from './playlistTabLogic'
 import { fakeReplayClient } from './testView'
 import { useCardClip } from './useCardClip'
 import { useClipping } from './useClipping'
@@ -1462,6 +1462,79 @@ describe('drag and drop', () => {
     drag(0, 1)
     fireEvent.dragEnd(rows()[0]!)
     expect(document.querySelector('.drop')).toBeNull()
+  })
+})
+
+describe('the compact view (#281)', () => {
+  const chipBtn = () => document.querySelector<HTMLButtonElement>('#compactPlaylist')!
+  const dt = () => ({ dataTransfer: { setData: vi.fn(), effectAllowed: '' } })
+  const ready = async () => {
+    await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+  }
+  beforeEach(() => {
+    channelStreams()
+    srv.playlists[0]!.items = [item(1), item(2), item(3)]
+  })
+
+  it('is expanded by default, with the Compact chip at the end of the playlist bar', async () => {
+    await ready()
+    expect(chipBtn().textContent).toBe('Compact')
+    expect(chipBtn().title).toBe('Compact: one line per entry')
+    expect(chipBtn().getAttribute('aria-pressed')).toBe('false')
+    expect(chipBtn().className).toBe('pt')
+    expect(chipBtn().parentElement!.className).toBe('plbar')
+    expect(chipBtn().parentElement!.lastElementChild).toBe(chipBtn())
+    expect(rows().some((r) => r.classList.contains('compact'))).toBe(false)
+  })
+  it('the chip switches every entry to compact and back, with aria-pressed', async () => {
+    await ready()
+    fireEvent.click(chipBtn())
+    expect(rows().every((r) => r.classList.contains('compact'))).toBe(true)
+    expect(chipBtn().getAttribute('aria-pressed')).toBe('true')
+    expect(chipBtn().className).toBe('pt on')
+    expect(chipBtn().textContent).toBe('Expand')
+    expect(chipBtn().title).toBe('Expand: show each entry with its full picture')
+    fireEvent.click(chipBtn())
+    expect(rows().some((r) => r.classList.contains('compact'))).toBe(false)
+    expect(chipBtn().getAttribute('aria-pressed')).toBe('false')
+  })
+  it('a compact entry has the track buttons on its one line, without the label, and they work', async () => {
+    await ready()
+    await vi.waitFor(() => expect(cks(rows()[0]!)).toHaveLength(4))
+    expect(rows()[0]!.querySelector('.pv .pvl')!.textContent).toBe('Tracks')
+    fireEvent.click(chipBtn())
+    expect(document.querySelector('.prow .pv, .prow .pvl')).toBeNull()
+    expect(rows()[0]!.querySelectorAll('.tline .ctracks .ck')).toHaveLength(4)
+    expect(rows()[2]!.querySelector('.ctracks')).toBeNull() // cam-2 has one track
+    fireEvent.click(cks(rows()[0]!)[1]!)
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+  })
+  it('keeps the choice under its own key, apart from the Clips tab', async () => {
+    localStorage.setItem('open-replay.replay.clipsCompact', '1')
+    await ready()
+    expect(chipBtn().getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(chipBtn())
+    expect(localStorage.getItem('open-replay.replay.playlistCompact')).toBe('1')
+    fireEvent.click(chipBtn())
+    expect(localStorage.getItem('open-replay.replay.clipsCompact')).toBe('1')
+    expect(loadPlaylistCompact()).toBe(false)
+  })
+  it('reads the kept choice on mount', async () => {
+    localStorage.setItem('open-replay.replay.playlistCompact', '1')
+    await ready()
+    expect(chipBtn().getAttribute('aria-pressed')).toBe('true')
+    expect(rows().every((r) => r.classList.contains('compact'))).toBe(true)
+  })
+  it('a compact entry still reorders by drag', async () => {
+    await ready()
+    fireEvent.click(chipBtn())
+    fireEvent.dragStart(rows()[0]!, dt())
+    fireEvent.dragOver(rows()[2]!, dt())
+    fireEvent.drop(rows()[2]!, dt())
+    expect(rowNames()).toEqual(['Clip 2', 'Clip 1', 'Clip 3'])
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
   })
 })
 

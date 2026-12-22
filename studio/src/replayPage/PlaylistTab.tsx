@@ -7,7 +7,7 @@ import { actions, useData } from '../state/store'
 import { openPlaylistMenu, renamePlaylist } from './chipMenus'
 import { fitChips } from './fitChips'
 import { RpIcon, ask, modal, toast } from './overlays'
-import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, nextPlaylistName, passMark, playedMs, segmentFills, totalMs } from './playlistTabLogic'
+import { chipTitle, clipOf, effectiveSpeed, clips as clipsText, entryMs, isOn, nextAfterMove, nextAfterRemove, loadPlaylistCompact, nextPlaylistName, passMark, playedMs, savePlaylistCompact, segmentFills, totalMs } from './playlistTabLogic'
 import { isCued, mmss } from './quickLogic'
 import { END_OPTIONS } from './outputLogic'
 import { DestinationPick } from './DestinationPick'
@@ -56,6 +56,12 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   /** The channels of a camera (ADR-0022), from the store's streams; none for a camera that is not read. */
   const channelsOf = (streamId: string): AudioChannel[] => streams.find((s) => s.id === streamId)?.channels ?? []
   const items = open?.items ?? []
+
+  const [compact, setCompact] = useState(loadPlaylistCompact)
+  const toggleCompact = () => {
+    setCompact(!compact)
+    savePlaylistCompact(!compact)
+  }
 
   // While a name field is open the rows are not redrawn: they keep what they were when the field opened.
   const [editing, setEditing] = useState<number | null>(null)
@@ -211,7 +217,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
 
   return (
     <>
-      <PlaylistChips ctl={ctl} clips={clips} groupId={groupId} screen={entryScreen} />
+      <PlaylistChips ctl={ctl} clips={clips} groupId={groupId} screen={entryScreen} compact={compact} onCompact={toggleCompact} />
       {otherPlaying && (
         <div className="plnow" role="status" data-screen={entryScreen}>
           <RpIcon name="play" size={9} />
@@ -244,10 +250,12 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
           // The frame: the playing entry is on PGM when the run is on air, else on PRV; the entry edited on PRV is on PRV.
           const on: 'pgm' | 'prv' | null = playing ? entryScreen : r.index === editedIdx ? 'prv' : null
           const progress = playing ? Math.min(1, Math.max(0, (ctl.elapsedMs ?? 0) / Math.max(1, entryMs(r.item, clips)))) : 0
+          const channels = channelsOf(streamOf(r))
+          const tracks = channels.length > 1 && <ChannelSelector channels={channels} what={r.item} onToggle={(ch, all) => open && actions.toggleItemChannel(open.id, r.index, ch, all)} />
           return (
           <div
             key={r.index}
-            className={`prow${isOn(r.item) ? '' : ' skipped'}${playing ? ' now' : r.index === selIdx ? ' sel' : ''}${on ? ` on-${on}` : ''}${paused && playing ? ' paused' : ''}${mark ? ' past' : ''}${isAdded ? ' added' : ''}${r.index === editedIdx ? ' edited' : ''}${slot === r.index ? ' drop' : ''}${slot === items.length && r.index === items.length - 1 ? ' dropend' : ''}`}
+            className={`prow${compact ? ' compact' : ''}${isOn(r.item) ? '' : ' skipped'}${playing ? ' now' : r.index === selIdx ? ' sel' : ''}${on ? ` on-${on}` : ''}${paused && playing ? ' paused' : ''}${mark ? ' past' : ''}${isAdded ? ' added' : ''}${r.index === editedIdx ? ' edited' : ''}${slot === r.index ? ' drop' : ''}${slot === items.length && r.index === items.length - 1 ? ' dropend' : ''}`}
             data-index={r.index}
             onClick={(e) => onRow(e) && select(r.index)}
             onDoubleClick={(e) => onRow(e) && startEdit(r)} // the name's own double-click renames and stops here
@@ -301,6 +309,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
                   {mark ? <span className="skipnote"> · {mark}</span> : !isOn(r.item) && <span className="skipnote"> · skipped</span>}
                 </span>
                 <SpeedMenu speed={effectiveSpeed(r.item, r.clip)} label={`Speed of ${r.clip.name}`} onPick={(s) => open && actions.setItemSpeed(open.id, r.index, s)} />
+                {compact && tracks && <span className="ctracks">{tracks}</span>}
                 <span className="sp" />
                 <span className="mono">{mmss(entryMs(r.item, clips))}</span>
                 <SkipBox on={isOn(r.item)} onChange={(on) => open && actions.setItemEnabled(open.id, r.index, on)} label={`Play ${r.clip.name}`} />
@@ -309,10 +318,10 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
                   {armed === `${open?.id}:${r.index}` && <span>Delete</span>}
                 </button>
               </div>
-              {channelsOf(streamOf(r)).length > 1 && (
+              {!compact && tracks && (
                 <div className="pv" data-line="tracks">
                   <span className="pvl">Tracks</span>
-                  <ChannelSelector channels={channelsOf(streamOf(r))} what={r.item} onToggle={(ch, all) => open && actions.toggleItemChannel(open.id, r.index, ch, all)} />
+                  {tracks}
                 </div>
               )}
             </div>
@@ -375,8 +384,8 @@ function SkipBox({ on, onChange, label }: { on: boolean; onChange: (on: boolean)
   )
 }
 
-/** Playlist chips fitted to two rows, "+ More (n)", "+", and the Auto-play switch of the open playlist. */
-function PlaylistChips({ ctl, clips, groupId, screen }: { ctl: PlaylistCtl; clips: Clip[]; groupId: string; screen: 'pgm' | 'prv' }) {
+/** Playlist chips fitted to two rows, "+ More (n)", "+", the Auto-play switch of the open playlist and the Compact chip. */
+function PlaylistChips({ ctl, clips, groupId, screen, compact, onCompact }: { ctl: PlaylistCtl; clips: Clip[]; groupId: string; screen: 'pgm' | 'prv'; compact: boolean; onCompact: () => void }) {
   const { playlists, open } = ctl
   const row = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -443,6 +452,10 @@ function PlaylistChips({ ctl, clips, groupId, screen }: { ctl: PlaylistCtl; clip
         <span>Auto-play</span>
         <button type="button" id="plAuto" role="switch" aria-checked={on} className={`sw${on ? ' on' : ''}`} title="Play the next clip automatically" onClick={toggle} />
       </label>
+      <button type="button" id="compactPlaylist" className={`pt${compact ? ' on' : ''}`} aria-pressed={compact} title={compact ? 'Expand: show each entry with its full picture' : 'Compact: one line per entry'} onClick={onCompact}>
+        <RpIcon name={compact ? 'cards' : 'lines'} />
+        <span>{compact ? 'Expand' : 'Compact'}</span>
+      </button>
     </div>
   )
 }

@@ -39,9 +39,10 @@ export interface Flow {
   tags?: Record<string, string>;
   codec?: string;
   container?: string;
+  frame_width?: number;
   frame_height?: number;
   frame_rate?: Rational;
-  essence_parameters?: { frame_height?: number; frame_rate?: Rational };
+  essence_parameters?: { frame_width?: number; frame_height?: number; frame_rate?: Rational };
   flow_collection?: { id: string; role?: string; container_mapping?: { audio_track?: unknown } }[];
 }
 
@@ -92,21 +93,23 @@ export function videoMemberId(f: Pick<Flow, 'flow_collection'>): string | undefi
 
 /** The picture of a camera. A value the store does not have is left out. */
 export interface VideoParameters {
+  frameWidth?: number;
   frameHeight?: number;
   frameRate?: Rational;
 }
 
 /**
- * A camera's picture height and frame rate. Each value is the flow's top-level one, else its `essence_parameters`, else the
+ * A camera's picture size and frame rate. Each value is the flow's top-level one, else its `essence_parameters`, else the
  * `essence_parameters` of its video member (a camera recorded by Open Live, #270). `findFlow` gets the member, from a list already
- * read or from the store; what it throws is passed on. It is not asked when the flow has both values itself.
+ * read or from the store; what it throws is passed on. It is not asked when the flow has all the values itself.
  */
 export async function videoParameters(f: Flow, findFlow: (id: string) => Flow | undefined | Promise<Flow | undefined>): Promise<VideoParameters> {
+  const frameWidth = f.frame_width ?? f.essence_parameters?.frame_width;
   const frameHeight = f.frame_height ?? f.essence_parameters?.frame_height;
   const frameRate = f.frame_rate ?? f.essence_parameters?.frame_rate;
-  const memberId = frameHeight !== undefined && frameRate !== undefined ? undefined : videoMemberId(f);
+  const memberId = frameWidth !== undefined && frameHeight !== undefined && frameRate !== undefined ? undefined : videoMemberId(f);
   const member = memberId === undefined ? undefined : (await findFlow(memberId))?.essence_parameters;
-  return { frameHeight: frameHeight ?? member?.frame_height, frameRate: frameRate ?? member?.frame_rate };
+  return { frameWidth: frameWidth ?? member?.frame_width, frameHeight: frameHeight ?? member?.frame_height, frameRate: frameRate ?? member?.frame_rate };
 }
 
 interface Segment {

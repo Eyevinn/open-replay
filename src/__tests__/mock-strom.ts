@@ -84,7 +84,7 @@ export interface MockOptions {
   failStart?: { error?: string; details?: string } | string;
   /** Act like a Strom from before a clip's own `source`: starting a flow whose `clips` property has an item with `source` is refused with a 400 and serde's "unknown field" text in `details`. */
   refuseClipSource?: boolean;
-  /** Act like a Strom that renders a clip list of mixed picture sizes badly: after the start of an offline player (`pacing: 'offline'`) it sends a `PipelineError` that names `layout_changes`. */
+  /** Act like a Strom given clips of mixed picture sizes: after the start of an offline player (`pacing: 'offline'`) without `layout_changes` it sends a `PipelineError` that names `layout_changes`. */
   sizeRefusal?: boolean;
   /** Groups of flows created through the API have no media for this many ms (`Infinity`: never). Until then the state reads `time_domain: 'unknown'`, `motion: null`, and a command is refused with 409 `conflict` (#220). */
   groupReadyAfterMs?: number;
@@ -596,7 +596,7 @@ export class MockStrom {
         if (this.refuseClipSource && typeof player?.['clips'] === 'string' && (JSON.parse(player['clips']) as Record<string, unknown>[]).some((c) => 'source' in c)) {
           return send(400, { error: 'Invalid flow', details: 'invalid clips: unknown field `source`, expected one of `in`, `out`, `speed`, `audio_tracks`' });
         }
-        if (this.sizeRefusal && player?.['pacing'] === 'offline') void this.sendSizeRefusal(life[1]!);
+        if (this.sizeRefusal && player?.['pacing'] === 'offline' && player['layout_changes'] !== true) void this.sendSizeRefusal(life[1]!);
       }
       return send(200, {});
     }

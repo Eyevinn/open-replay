@@ -4,7 +4,7 @@ import { exportRefusalMessage, findGapNs, findRangeRefusal, utcClock } from './r
 import { StromReplayLink } from './replay-link.js';
 import type { EncoderPreference } from './replay-flow.js';
 import { S3_PART_SIZE, describeS3Failure, putObjectMultipart, type S3Target } from './s3.js';
-import { videoParameters, type Flow, type Rational } from './streams.js';
+import { videoParameters, type Flow, type Rational, type VideoParameters } from './streams.js';
 import type { TamsClient } from './tams.js';
 import { StromClient, mediaPlayerHasClips, recorderHasCompactMp4 } from './strom.js';
 import type { StromEvents } from './strom-events.js';
@@ -125,6 +125,8 @@ interface Internal {
   enabled: RunnerItem[];
   /** The first enabled entry's recorded frame rate, which the file is made at. Absent when the store does not tell it. */
   frameRate?: Rational;
+  /** The size the offline flow scales to, when the entries' pictures differ (#313). */
+  scaleTo?: string;
   /** The setup (flow built, playing) in progress, so a cancel can wait for it. */
   setup?: Promise<void>;
   /** The operator cancelled it: nothing of it may change its state any more. */
@@ -183,18 +185,37 @@ const frameNs = (rate: Rational | undefined): bigint => {
   return (1_000_000_000n * BigInt(rate.denominator ?? 1) + num - 1n) / num;
 };
 
-/** The frame rate a stream was recorded at, as the store's exact fraction. `undefined` when the store does not tell it or cannot be read. */
-async function recordedFrameRate(store: ExportRequest['store'], streamId: string | undefined): Promise<Rational | undefined> {
-  if (!store || !streamId) return undefined;
+/** What the store says about a stream's picture. Empty when the store cannot be read. */
+async function recordedVideo(store: ExportRequest['store'], streamId: string | undefined): Promise<VideoParameters> {
+  if (!store || !streamId) return {};
   const read = (id: string) => store.get<Flow>(`/flows/${id}`);
   try {
     // A member that cannot be read leaves what the flow says itself.
-    const rate = (await videoParameters(await read(streamId), (id) => read(id).catch(() => undefined))).frameRate;
-    const whole = (n: number) => Number.isInteger(n) && n > 0;
-    return rate && whole(rate.numerator) && whole(rate.denominator ?? 1) ? rate : undefined;
+    return await videoParameters(await read(streamId), (id) => read(id).catch(() => undefined));
   } catch {
-    return undefined;
+    return {};
   }
+}
+
+const positiveInteger = (n: number | undefined): n is number => n !== undefined && Number.isInteger(n) && n > 0;
+
+/** The frame rate a stream was recorded at, as the store's exact fraction. `undefined` when the store does not tell it or cannot be read. */
+async function recordedFrameRate(store: ExportRequest['store'], streamId: string | undefined): Promise<Rational | undefined> {
+  const rate = (await recordedVideo(store, streamId)).frameRate;
+  return rate && positiveInteger(rate.numerator) && positiveInteger(rate.denominator ?? 1) ? rate : undefined;
+}
+
+/**
+ * The size (`WxH`) the entries' pictures must be scaled to (#313): the first entry's, when every entry's size is known and they are not all
+ * the same. `undefined` when they are, or when any size cannot be read.
+ */
+async function mixedSizeTarget(store: ExportRequest['store'], enabled: RunnerItem[]): Promise<string | undefined> {
+  const sizes = await Promise.all([...new Set(enabled.map((i) => i.streamId))].map(async (id) => {
+    const { frameWidth, frameHeight } = await recordedVideo(store, id);
+    return positiveInteger(frameWidth) && positiveInteger(frameHeight) ? `${frameWidth}x${frameHeight}` : undefined;
+  }));
+  // The set keeps the entries' order, so the first size is the first enabled entry's.
+  return sizes.every((s) => s !== undefined) && new Set(sizes).size > 1 ? sizes[0] : undefined;
 }
 
 /** Strom's end-of-stream event for a flow, as `{ type: 'PipelineEos', data: { flow_id } }`. */
@@ -209,13 +230,14 @@ const bitrateFor = (rate: Rational | undefined): number => {
 /** The properties of the export's `builtin.videoenc`: the encoder choice and the bitrate. The file import (#238) encodes with the same, giving no rate. */
 export const exportVideoEncProperties = (encoderPreference: EncoderPreference = 'auto', frameRate?: Rational) => ({ encoder_preference: encoderPreference, bitrate: bitrateFor(frameRate), keyframe_interval: 50, quality_preset: 'medium' });
 
-/** The Strom flow of one export. */
-export function buildExportFlow(jobId: string, name: string, firstSource: string, tams: { authMode: 'osc' | 'static' }, encoderPreference: EncoderPreference = 'auto', offlineClips?: string, compactMp4 = false, frameRate?: Rational) {
+/** The Strom flow of one export. `scaleTo` (`WxH`, offline only) is the one size that pictures of different sizes are fitted to (#313). */
+export function buildExportFlow(jobId: string, name: string, firstSource: string, tams: { authMode: 'osc' | 'static' }, encoderPreference: EncoderPreference = 'auto', offlineClips?: string, compactMp4 = false, frameRate?: Rational, scaleTo?: string) {
   // Without `output_framerate` a timeline player runs at its source's own rate.
   const output = frameRate ? { output_framerate: `${frameRate.numerator}/${frameRate.denominator ?? 1}` } : {};
+  const scale = offlineClips !== undefined ? scaleTo : undefined;
   // One offline player renders the whole list faster than real time (#182): its own group is empty (Strom refuses a shared one), and no layout or live-follow settings apply.
   const player = offlineClips !== undefined
-    ? { mode: 'timeline', pacing: 'offline', source: firstSource, clips: offlineClips, auth_mode: tams.authMode, ...output, audio: true }
+    ? { mode: 'timeline', pacing: 'offline', source: firstSource, clips: offlineClips, auth_mode: tams.authMode, ...output, audio: true, ...(scale ? { layout_changes: true } : {}) }
     : { mode: 'timeline', group: exportGroupOf(jobId), source: firstSource, auth_mode: tams.authMode, ...output, audio: true, layout_changes: true, follow_live: false };
   return {
     id: randomUUID(),
@@ -228,6 +250,8 @@ export function buildExportFlow(jobId: string, name: string, firstSource: string
         properties: player,
         position: { x: 100, y: 100 },
       },
+      // Video Format pins square pixels, so a picture of another shape is fitted inside this size.
+      ...(scale ? [{ id: 'size_x', block_definition_id: 'builtin.videoformat', name: 'Size of the export', properties: { resolution: scale }, position: { x: 250, y: 100 } }] : []),
       { id: 'enc_x', block_definition_id: 'builtin.videoenc', name: 'Enc export', properties: exportVideoEncProperties(encoderPreference, frameRate), position: { x: 400, y: 100 } },
       { id: 'aenc_x', block_definition_id: 'builtin.audioenc', name: 'Audio enc export', properties: { codec: 'aac' }, position: { x: 400, y: 220 } },
       // No splitting (the size and time limits are 0), so the playlist is one file.
@@ -235,7 +259,7 @@ export function buildExportFlow(jobId: string, name: string, firstSource: string
       { id: 'rec_x', block_definition_id: 'builtin.recorder', name: 'Recorder', properties: { container: 'mp4', num_video_tracks: 1, num_audio_tracks: 1, output_dir: `${EXPORT_DIR}/${jobId}`, filename_prefix: 'export', max_size_time_secs: 0, max_size_mb: 0, max_duration_mins: 0, ...(offlineClips !== undefined && compactMp4 ? { compact_mp4: true } : {}) }, position: { x: 700, y: 160 } },
     ],
     links: [
-      { from: 'clipx:video_out', to: 'enc_x:video_in' },
+      ...(scale ? [{ from: 'clipx:video_out', to: 'size_x:video_in' }, { from: 'size_x:video_out', to: 'enc_x:video_in' }] : [{ from: 'clipx:video_out', to: 'enc_x:video_in' }]),
       { from: 'enc_x:encoded_out', to: 'rec_x:video_in_0' },
       { from: 'clipx:audio_out', to: 'aenc_x:audio_in' },
       { from: 'aenc_x:encoded_out', to: 'rec_x:audio_in_0' },
@@ -380,6 +404,8 @@ export class PlaylistExports {
     // Only the offline flow ends with an end of stream, so only it may write a compact MP4 (#247).
     const compactMp4 = offline && await recorderHasCompactMp4(strom, requestMs);
     if (e.cancelled) return;
+    if (offline) e.scaleTo = await mixedSizeTarget(req.store, enabled);
+    if (e.cancelled) return;
     return this.build(e, req, enabled, offline, compactMp4);
   }
 
@@ -421,7 +447,7 @@ export class PlaylistExports {
     e.job.path = offline ? 'offline' : 'realtime';
     // Listen before the flow exists, so the connection is up long before its end of stream.
     if (offline) e.unsubscribe = this.opts.events!.subscribe((ev) => this.onEvent(e, ev));
-    const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference, offline ? offlineClips(enabled) : undefined, compactMp4, e.frameRate);
+    const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference, offline ? offlineClips(enabled) : undefined, compactMp4, e.frameRate, e.scaleTo);
     const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: requestMs });
     const flowId = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
     if (!flowId) throw new Error(`Strom would not create the export flow: ${JSON.stringify(created.body).slice(0, 200)}`);

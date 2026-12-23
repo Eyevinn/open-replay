@@ -907,6 +907,115 @@ describe('the frame rate of an export (#269)', () => {
   });
 });
 
+describe('an export of cameras with different picture sizes (#313)', () => {
+  const CLIPS = ['mode', 'source', 'clips'];
+  type Size = [number, number] | null;
+  const HD: Size = [1920, 1080];
+  const SMALL: Size = [1280, 720];
+  /** A camera per entry of `sizes`, its size on the video member flow. `null`: the store has no size. A camera left out has no video member to read. */
+  const cameras = (sizes: Record<string, Size>) => async (path: string) => {
+    if (/^\/flows\/[^/?]+\/segments/.test(path)) return [{ timerange: `[${T0}:0_${T0 + 60}:0)` }];
+    const id = path.slice('/flows/'.length);
+    if (!id.endsWith('-v')) return { id, flow_collection: [{ id: `${id}-v`, role: 'video' }] };
+    const size = sizes[id.slice(0, -2)];
+    if (size === undefined) throw new TamsHttpError(404, path);
+    return { id, essence_parameters: size ? { frame_width: size[0], frame_height: size[1] } : {} };
+  };
+  type Block = { id: string; block_definition_id: string; properties: Record<string, unknown> };
+  const run = async (sizes: Record<string, Size>, entries?: (a: string, b: string) => object[], extra: Partial<MockOptions> = {}) => {
+    mockExtra = { mediaPlayerProperties: CLIPS, ...extra };
+    await setup(true, undefined, cameras(sizes));
+    const { a, b, playlist } = await library();
+    const id = entries ? (await post('/playlists', { groupId: 'g1', name: 'Sizes', autoPlay: true, items: entries(a, b) })).json().id as string : playlist;
+    const job = (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(id)}/export`) })).json();
+    await until(async () => mock.requests.includes('POST /api/flows/flow-1/start') && mock.eventSockets.size > 0);
+    // A size refusal arrives on its own; otherwise the render ends.
+    if (!extra.sizeRefusal) mock.sendPipelineEos('flow-1');
+    await finished(job.jobId);
+    return jobState(job.jobId);
+  };
+  const flowOf = (n = 0) => {
+    const flow = mock.createdFlows[n]! as { blocks: Block[]; links: { from: string; to: string }[] };
+    const of = (type: string) => flow.blocks.find((x) => x.block_definition_id === type);
+    return { ...flow, player: of('builtin.media_player')!.properties, format: of('builtin.videoformat') };
+  };
+  const expectScaled = (size: string) => {
+    const { player, format, links } = flowOf();
+    expect(player).toMatchObject({ pacing: 'offline', layout_changes: true });
+    expect(format!.properties).toEqual({ resolution: size });
+    expect(links).toContainEqual({ from: 'clipx:video_out', to: `${format!.id}:video_in` });
+    expect(links).toContainEqual({ from: `${format!.id}:video_out`, to: 'enc_x:video_in' });
+    expect(links).not.toContainEqual({ from: 'clipx:video_out', to: 'enc_x:video_in' });
+  };
+  const expectUnchanged = () => {
+    const { player, format, links, blocks } = flowOf();
+    expect(player).toMatchObject({ pacing: 'offline' });
+    expect(player).not.toHaveProperty('layout_changes');
+    expect(format).toBeUndefined();
+    expect(blocks.map((x) => x.id)).toEqual(['clipx', 'enc_x', 'aenc_x', 'rec_x']);
+    expect(links).toEqual([
+      { from: 'clipx:video_out', to: 'enc_x:video_in' },
+      { from: 'enc_x:encoded_out', to: 'rec_x:video_in_0' },
+      { from: 'clipx:audio_out', to: 'aenc_x:audio_in' },
+      { from: 'aenc_x:encoded_out', to: 'rec_x:audio_in_0' },
+    ]);
+  };
+
+  it.each<[string, Size, Size, string]>([
+    ['1920x1080 then 1280x720', HD, SMALL, '1920x1080'],
+    ['1280x720 then 1920x1080', SMALL, HD, '1280x720'],
+    ['1920x1080 then 4:3', HD, [1440, 1080], '1920x1080'],
+    ['two widths of one height', [1440, 1080], HD, '1440x1080'],
+  ])('renders %s offline, scaled to the first size', async (_name, first, second, size) => {
+    expect(await run({ 'cam-1': first, 'cam-2': second })).toMatchObject({ state: 'finished', path: 'offline' });
+    expect(mock.createdFlows).toHaveLength(1);
+    expectScaled(size);
+  });
+
+  it('takes the size of the first enabled entry, not of a switched-off one before it', async () => {
+    expect(await run({ 'cam-1': HD, 'cam-2': SMALL }, (a, b) => [{ clipId: a, enabled: false }, { clipId: b }, { clipId: a }])).toMatchObject({ state: 'finished', path: 'offline' });
+    expectScaled('1280x720');
+  });
+
+  it('builds the flow as before when all enabled entries are one size', async () => {
+    expect(await run({ 'cam-1': HD, 'cam-2': HD })).toMatchObject({ state: 'finished', path: 'offline' });
+    expectUnchanged();
+  });
+
+  it('does not count the size of a switched-off entry', async () => {
+    await run({ 'cam-1': HD, 'cam-2': SMALL }, (a, b) => [{ clipId: a }, { clipId: b, enabled: false }]);
+    expectUnchanged();
+  });
+
+  it.each<[string, Record<string, Size>]>([
+    ['the first camera has no size', { 'cam-1': null, 'cam-2': SMALL }],
+    ['the second camera has no size', { 'cam-1': HD, 'cam-2': null }],
+    ['a video flow cannot be read', { 'cam-1': HD }],
+    ['a size is not a size', { 'cam-1': HD, 'cam-2': [0, 720] }],
+  ])('builds the flow as before when %s', async (_why, sizes) => {
+    expect(await run(sizes)).toMatchObject({ state: 'finished', path: 'offline' });
+    expectUnchanged();
+  });
+
+  it('still falls back to real time when a size cannot be read and Strom refuses the sizes', async () => {
+    expect(await run({ 'cam-1': HD }, undefined, { sizeRefusal: true })).toMatchObject({ state: 'finished', path: 'realtime' });
+    expect(mock.createdFlows).toHaveLength(2);
+    expect(flowOf(1).format).toBeUndefined();
+  });
+
+  it('is not refused for its sizes by Strom, having layout_changes on', async () => {
+    mockExtra = { mediaPlayerProperties: CLIPS, sizeRefusal: true };
+    await setup(true, undefined, cameras({ 'cam-1': HD, 'cam-2': SMALL }));
+    const { playlist } = await library();
+    const job = (await app.inject({ method: 'POST', url: exp(`/playlists/${encodeURIComponent(playlist)}/export`) })).json();
+    await until(async () => mock.requests.includes('POST /api/flows/flow-1/start') && mock.eventSockets.size > 0);
+    mock.sendPipelineEos('flow-1');
+    await finished(job.jobId);
+    expect(await jobState(job.jobId)).toMatchObject({ state: 'finished', path: 'offline' });
+    expect(mock.createdFlows).toHaveLength(1);
+  });
+});
+
 describe('recorderHasCompactMp4 (#247)', () => {
   const probe = async (extra: MockOptions) => {
     mock = new MockStrom(extra);

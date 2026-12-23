@@ -363,11 +363,14 @@ export function ReplayPage({
   const onAirNow = take?.onAir ?? 'a'
   const screenSel: 'pgm' | 'prv' = screens.mode === 'both' && screens.active === 'prv' ? 'prv' : 'pgm'
   const [runStart, setRunStart] = useState<{ screen: 'pgm' | 'prv'; onAir: 'a' | 'b' } | null>(null)
+  // The screen the replay says the run is on (ADR-0025): a run started elsewhere need not be on the selected one.
+  const toldScreen = playlistCtl?.runScreen
   useEffect(() => {
     if (entryKey !== null) {
+      if (toldScreen) runScreen.current = toldScreen
       if (entryWas.current === null) {
-        runScreen.current = screenNow.current
-        setRunStart({ screen: screenNow.current, onAir: onAirNow })
+        runScreen.current = toldScreen ?? screenNow.current
+        setRunStart({ screen: runScreen.current, onAir: onAirNow })
       }
       setters.current[runScreen.current](entrySpeedRef.current ?? 1)
     } else if (entryWas.current !== null) {
@@ -476,7 +479,10 @@ export function ReplayPage({
   // the effect has noted it), and it stays on that group: after a Take it is on air only if that group is the program group now.
   const started = runStart ?? { screen: screenSel, onAir: onAirNow }
   const runGroup = started.screen === 'pgm' ? started.onAir : started.onAir === 'a' ? 'b' : 'a'
-  const runIsOnAir = runGroup === onAirNow
+  const runIsOnAir = toldScreen ? toldScreen === 'pgm' : runGroup === onAirNow
+  // The entry playing, or null, for what is done to `screen`: a run shown here from the screen that is not selected is left alone by what is done to the other one.
+  const runAt: 'pgm' | 'prv' = runIsOnAir ? 'pgm' : 'prv'
+  const entryOn = (screen: 'pgm' | 'prv') => (runAt !== screenSel && screen !== runAt ? null : (playlistCtl?.runNow ?? null))
   // While a clip or playlist entry plays on PGM, PGM's headphones sound as it goes out (#272).
   const clipOnPgm = pgmRun !== null || (playlistGoing && runIsOnAir) || (programPlayer !== null && players.pgm.view.motion.cue !== null)
 
@@ -493,7 +499,7 @@ export function ReplayPage({
   // What a camera tile or key also changes (#57): the playlist entry playing on PGM, or the clip loaded on the active screen.
   // A camera click on PRV with a playlist cued or playing there: the run ends (or the cued clip is cleared) so the camera can go live.
   const releasePrv = async () => {
-    if (playlistCtl && playlistCtl.runNow !== null) await playlistCtl.stop()
+    if (playlistCtl && entryOn('prv') !== null) await playlistCtl.stop()
     else if (prv) await clearClip(prv.flowGroupId ?? prv.groupId, prvPlayerId)
     // The cameras followed the clip's cursor and stay where it was left: PRV goes back to its live edge, so the camera is shown live.
     await players.prv.client.send({ cmd: 'live' })
@@ -503,7 +509,7 @@ export function ReplayPage({
   }
   // The same on PGM: the run ends (or the cued clip is cleared) and PGM goes back to its live edge, so the camera is shown live.
   const releasePgm = async () => {
-    if (playlistCtl && playlistCtl.runNow !== null) await playlistCtl.stop()
+    if (playlistCtl && entryOn('pgm') !== null) await playlistCtl.stop()
     else if (pgmPlayerId) await clearClip(allClips.find((c) => c.id === pgmClipId)?.groupId ?? session?.groupId ?? '', pgmPlayerId)
     await players.pgm.client.send({ cmd: 'live' })
     setPgmClipId(null)
@@ -515,7 +521,7 @@ export function ReplayPage({
           screen: drive.screen,
           indexOf: angles.indexOfStream,
           streamIdOf: angles.streamIdOf,
-          playlist: playlistCtl ? { open: playlistCtl.playing, now: playlistCtl.runNow } : null, // the run's playlist, not the one open in the tab
+          playlist: playlistCtl ? { open: playlistCtl.playing, now: entryOn(drive.screen) } : null, // the run's playlist, not the one open in the tab
           clips: allClips,
           prvClip: prvClipping.open,
           pgmClip: pgmClipId ? (allClips.find((c) => c.id === pgmClipId) ?? null) : null,
@@ -524,7 +530,7 @@ export function ReplayPage({
           prvFromPlaylist,
           pgmFromPlaylist,
           releasePgm,
-          prvRunning: drive.screen === 'prv' && playlistCtl !== null && playlistCtl.runNow !== null,
+          prvRunning: drive.screen === 'prv' && entryOn('prv') !== null,
           releasePrv,
           recuePrv: (clip, streamId) => cueClip(prv?.flowGroupId ?? clip.groupId, clip.id, { player: prvPlayerId, streamId, play: false, program: true, keepPosition: true, secondsAfter }),
         })

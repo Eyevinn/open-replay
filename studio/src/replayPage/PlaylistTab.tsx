@@ -175,8 +175,8 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     const to = nextCamera(cameras, streamOf(r))
     const made = open && to && actions.addClipAngle(r.clip.id, to.streamId)
     if (!open || !to || !made) return
-    // While the playlist plays a new entry always goes at the end (ADR-0016); otherwise right below this one.
-    const atEnd = now !== null
+    // While the playlist plays, on either screen, a new entry always goes at the end (ADR-0016); otherwise right below this one.
+    const atEnd = running
     void actions.addItemAfter(open.id, r.index, made.clip.id, atEnd)
     const at = atEnd ? items.length : r.index + 1
     if (!atEnd && next !== null && next > r.index) ctl.setNext(next + 1) // Next stays on its entry
@@ -190,7 +190,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   }
   // Duplicate (#300): right below this row, or at the end while the playlist plays (ADR-0016). The copy is selected and scrolled into view, and Next goes with it.
   const duplicate = (r: Row) => {
-    const atEnd = now !== null
+    const atEnd = running
     const at = atEnd ? items.length : r.index + 1
     ctl.duplicateEntry(r.index, atEnd)
     if (open && !atEnd && editedIdx !== null && editedIdx > r.index) setEditedAt({ pl: open.id, index: editedIdx + 1 })

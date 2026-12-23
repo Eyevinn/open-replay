@@ -20,6 +20,18 @@ export interface Run {
  */
 export class RunningPlaylists {
   readonly entries = new Map<string, Run>();
+  private readonly listeners = new Set<() => void>();
+
+  /** Hear that a run was added, removed or changed its state or entry. Returns the function that stops it. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
+  /** A run changed: its runner's `onChange` calls this. */
+  changed(): void {
+    for (const l of [...this.listeners]) l();
+  }
 
   get(key: string): Run | undefined {
     return this.entries.get(key);
@@ -27,10 +39,12 @@ export class RunningPlaylists {
 
   set(key: string, run: Run): void {
     this.entries.set(key, run);
+    this.changed();
   }
 
   delete(key: string): void {
     this.entries.delete(key);
+    this.changed();
   }
 
   /** The runs that still own their player. */
@@ -42,7 +56,7 @@ export class RunningPlaylists {
   async clearReplay(base: string): Promise<void> {
     for (const [key, entry] of [...this.entries]) {
       if (baseGroupOf(key.split('/')[0]!) !== base) continue;
-      this.entries.delete(key);
+      this.delete(key);
       await entry.runner.stop().catch(() => undefined);
     }
   }

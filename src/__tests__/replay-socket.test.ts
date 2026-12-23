@@ -86,8 +86,8 @@ interface Fixture {
 const fixtures: Fixture[] = [];
 const clients: Client[] = [];
 
-async function fixture(opts: { apiKey?: string; flows?: boolean } = {}): Promise<Fixture> {
-  const mock = new MockStrom({ timeScale: 0.02 });
+async function fixture(opts: { apiKey?: string; flows?: boolean; playlistMs?: number; timeScale?: number; failSource?: string } = {}): Promise<Fixture> {
+  const mock = new MockStrom({ timeScale: opts.timeScale ?? 0.02, ...(opts.failSource ? { failSource: opts.failSource } : {}) });
   if (opts.flows !== false) for (const g of ['studio-g1', 'studio-g1-a', 'studio-g1-prv', 'studio-g1-prv-a']) mock.addGroup('f1', g);
   const stromUrl = await mock.listen();
   const strom = new StromClient({ url: stromUrl, key: undefined });
@@ -95,7 +95,7 @@ async function fixture(opts: { apiKey?: string; flows?: boolean } = {}): Promise
   await db.docs.insert({ _id: 'g1', type: 'replay-set', onAir: 'a' } as never);
   const events = new StromEvents(strom, 40);
   const services: Services = { strom, stromEvents: events, tams: { host: 'gw.test', isOsc: true, authMode: 'osc', sourceOf: (id: string) => `tams+https://gw.test/flows/${id}` } as unknown as TamsClient };
-  const app = await buildServer({ apiKey: opts.apiKey, corsOrigin: undefined, logLevel: 'silent', hubTiming: { refreshMs: 20, retryMs: 50, socketRetryMs: 30, playlistMs: 40 } }, db, services);
+  const app = await buildServer({ apiKey: opts.apiKey, corsOrigin: undefined, logLevel: 'silent', hubTiming: { refreshMs: 20, retryMs: 50, socketRetryMs: 30, playlistMs: opts.playlistMs ?? 40 } }, db, services);
   await app.listen({ port: 0, host: '127.0.0.1' });
   const port = (app.server.address() as { port: number }).port;
   const f = { mock, app, db, services, events, stromUrl, url: `ws://127.0.0.1:${port}/api/v1/replay-sets` };
@@ -981,5 +981,73 @@ describe('the clip on a screen (#279)', () => {
     await both(a, b, 'clip-1', 'paused', 0);
     expect((await clip({ clipId: 'clip-1', streamId: 'cam-flow-2', keepPosition: true })).statusCode).toBe(200);
     await both(a, b, 'clip-1', 'paused', 1);
+  });
+});
+
+describe('the playlist run on each screen (#302)', () => {
+  const IN = String(1_800_000_000n * 1_000_000_000n);
+  const PLAYLIST = '/api/v1/groups/g1/playback/playlist';
+
+  /** Two clips and a playlist of them. The hub's timer is a minute away, so what arrives was sent because the run changed. */
+  async function withPlaylist(opts: { autoPlay: boolean; failSource?: string }): Promise<Fixture> {
+    const f = await fixture({ playlistMs: 60_000, timeScale: 0.25, ...(opts.failSource ? { failSource: opts.failSource } : {}) });
+    for (const g of ['studio-g1', 'studio-g1-a', 'studio-g1-prv', 'studio-g1-prv-a']) f.mock.setRest(g, IN, true);
+    for (const n of [1, 2]) await f.db.docs.insert({ _id: `clip-${n}`, type: 'clip', groupId: 'g1', name: `clip-${n}`, streamId: `cam-flow-${n}`, inT: IN, outT: String(BigInt(IN) + 4_000_000_000n) } as never);
+    const items = [{ entryId: 'e1', clipId: 'clip-1', speed: 1 }, { entryId: 'e2', clipId: 'clip-2', speed: 1 }];
+    await f.db.docs.insert({ _id: 'p1', type: 'playlist', groupId: 'g1', name: 'L', autoPlay: opts.autoPlay, items } as never);
+    return f;
+  }
+  const post = (f: Fixture, path: string) => f.app.inject({ method: 'POST', url: `${PLAYLIST}/${path}` });
+  const start = (f: Fixture) => f.app.inject({ method: 'PUT', url: PLAYLIST, payload: { playlistId: 'p1' } });
+  const run = (c: Client, screen: 'pgm' | 'prv' = 'pgm') => c.state?.screens[screen].playlist;
+  const shows = (c: Client, state: string, entryId: string) => until(() => run(c)?.state === state && run(c)?.entryId === entryId, 3000);
+
+  it('sends start, pause, resume, the wait, the next entry, the end and a stop as they happen', async () => {
+    const f = await withPlaylist({ autoPlay: false });
+    const c = await connect(f);
+    expect((await first(c)).state.screens).toMatchObject({ pgm: { playlist: null }, prv: { playlist: null } });
+    expect((await start(f)).statusCode).toBe(200);
+    await shows(c, 'running', 'e1');
+    expect(run(c)).toEqual({ playlistId: 'p1', state: 'running', entryId: 'e1', index: 0, total: 2 });
+    expect(c.state?.playlist).toEqual(run(c));
+    expect(run(c, 'prv')).toBeNull();
+    expect((await post(f, 'pause')).statusCode).toBe(200);
+    await shows(c, 'paused', 'e1');
+    expect((await post(f, 'resume')).statusCode).toBe(200);
+    await shows(c, 'running', 'e1');
+    await shows(c, 'held', 'e1');
+    expect((await post(f, 'next')).statusCode).toBe(200);
+    await shows(c, 'running', 'e2');
+    await shows(c, 'held', 'e2');
+    expect((await post(f, 'next')).statusCode).toBe(200); // past the last entry: the end
+    await until(() => run(c) === null && c.state?.playlist === null, 1000);
+    expect((await start(f)).statusCode).toBe(200);
+    await shows(c, 'running', 'e1');
+    await f.app.inject({ method: 'DELETE', url: PLAYLIST });
+    await until(() => run(c) === null, 1000);
+    expect(c.gaps).toBe(0);
+  });
+
+  it('sends a run that fails', async () => {
+    const f = await withPlaylist({ autoPlay: true, failSource: 'tams+https://gw.test/flows/cam-flow-2' });
+    const c = await connect(f);
+    await first(c);
+    expect((await start(f)).statusCode).toBe(200);
+    await shows(c, 'running', 'e1');
+    await until(() => run(c) === null && c.state?.playlist === null, 3000);
+    expect((await f.app.inject(PLAYLIST)).json()).toMatchObject({ state: 'failed' });
+  });
+
+  it('moves the run to the other screen on a Take, and gives it to a client that connects during it', async () => {
+    const f = await withPlaylist({ autoPlay: false });
+    const c = await connect(f);
+    await first(c);
+    expect((await start(f)).statusCode).toBe(200);
+    await shows(c, 'running', 'e1');
+    expect((await post(f, 'pause')).statusCode).toBe(200);
+    await shows(c, 'paused', 'e1');
+    expect((await first(await connect(f))).state.screens.pgm.playlist).toMatchObject({ playlistId: 'p1', state: 'paused' });
+    expect((await f.app.inject({ method: 'POST', url: '/api/v1/replay-sets/g1/take' })).statusCode).toBe(200);
+    await until(() => run(c, 'prv')?.playlistId === 'p1' && run(c) === null, 1000);
   });
 });

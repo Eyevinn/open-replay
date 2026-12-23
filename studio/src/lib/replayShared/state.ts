@@ -21,6 +21,15 @@ export interface SharedClip {
   camera: number | null
 }
 
+/** An active playlist run, as the replay says it. The playhead and the rest are read over REST. */
+export interface SharedRun {
+  playlistId: string
+  state: string
+  entryId: string | null
+  index: number | null
+  total: number
+}
+
 export interface SharedScreen {
   /** The group that holds the screen's role now. */
   side: Side
@@ -31,6 +40,8 @@ export interface SharedScreen {
   clip: SharedClip | null
   /** The speed the dial is set to for the screen's group: a factor, 1 by default, negative backwards. */
   setSpeed: number
+  /** The playlist run on this screen, or null. A backend from before it does not say. */
+  playlist?: SharedRun | null
 }
 
 /** The In point waiting for its Out: `t` in ns on the replay's axis, `at` the wall-clock time in epoch ms. */
@@ -52,7 +63,7 @@ export interface SharedState {
   inPoint: SharedInPoint | null
   /** "At clip end": one per replay set, saved with it. */
   clipEndAction: EndAction
-  playlist: { playlistId: string; state: string; entryId: string | null; index: number | null; total: number } | null
+  playlist: SharedRun | null
 }
 
 /** One leaf that changed: a dotted path and its new value. */
@@ -67,6 +78,8 @@ export interface SharedView {
   connected: boolean
   /** The last state known; null before the first snapshot. Stale while `connected` is false. */
   state: SharedState | null
+  /** Counts the snapshots received: it goes up when the page is opened and after a reconnect. */
+  snapshots?: number
 }
 
 const UNSAFE = new Set(['__proto__', 'constructor', 'prototype'])

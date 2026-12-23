@@ -219,7 +219,10 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       secondsAfter: req.body.secondsAfter,
       debug: (m) => req.log.debug(m),
       warn: (m) => req.log.warn(m),
-      onChange: () => tell(),
+      onChange: () => {
+        tell();
+        runs.changed();
+      },
     });
     try {
       await runner.start();

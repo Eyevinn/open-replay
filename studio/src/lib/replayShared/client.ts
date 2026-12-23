@@ -143,7 +143,7 @@ export class ReplayStateClient {
       this.lastSeq = msg['seq']
       this.resyncing = false
       this.delay = RECONNECT_MIN_MS
-      this.set({ connected: true, state: msg['state'] as SharedState })
+      this.set({ connected: true, state: msg['state'] as SharedState, snapshots: (this.current.snapshots ?? 0) + 1 })
       if (this.fresh) {
         this.fresh = false
         this.reloadLibrary(LIBRARY_LISTS)
@@ -166,7 +166,7 @@ export class ReplayStateClient {
         return
       }
       this.lastSeq = msg['seq']
-      this.set({ connected: true, state: applyChanges(this.current.state, msg['changes'] as SharedChange[]) })
+      this.set({ ...this.current, connected: true, state: applyChanges(this.current.state, msg['changes'] as SharedChange[]) })
       return
     }
     if (msg['type'] === 'ack' || msg['type'] === 'error') {

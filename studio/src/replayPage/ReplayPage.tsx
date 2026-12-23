@@ -313,11 +313,39 @@ export function ReplayPage({
   useEffect(() => {
     if (pgmWentLive) setPgmClipId(null)
   }, [pgmWentLive])
+  // The playlist run and where it is. All of it follows the playlist the run is on, not the one open in the tab (#213).
+  const playlistCtl = output?.playlist ?? null
+  // The entry playing, and whether a run is going at all (running, paused or held).
+  const playlistNow = playlistCtl?.runNow ?? null
+  const playlistGoing = (playlistCtl?.playing ?? null) !== null || playlistNow !== null
+  const onAirNow = take?.onAir ?? 'a'
+  const screenSel: 'pgm' | 'prv' = screens.mode === 'both' && screens.active === 'prv' ? 'prv' : 'pgm'
+  const sideOf = (screen: 'pgm' | 'prv'): 'a' | 'b' => (screen === 'pgm' ? onAirNow : onAirNow === 'a' ? 'b' : 'a')
+  const screenOfSide = (side: 'a' | 'b'): 'pgm' | 'prv' => (side === onAirNow ? 'pgm' : 'prv')
+  // The screen the replay says the run is on (ADR-0025): a run started elsewhere need not be on the selected one.
+  const toldScreen = playlistCtl?.runScreen
+  // The GROUP the run is on: it stays on it, so a Take moves the run to the other screen (ADR-0019).
+  const toldSide = playlistCtl?.runSide ?? (toldScreen ? sideOf(toldScreen) : undefined)
+  const runSide = useRef<'a' | 'b' | null>(null)
+  if (toldSide) runSide.current = toldSide
+  // Where the run started: the screen selected then, and which group was on air then, for while the replay does not say. Kept as state (not read from a
+  // ref in render) so the Output panel can follow the roles.
+  const [runStart, setRunStart] = useState<{ screen: 'pgm' | 'prv'; onAir: 'a' | 'b' } | null>(null)
+  // A run is on the screen that was selected when it started (the entry that starts it is on that screen from its first render, before the effect has
+  // noted it).
+  const started = runStart ?? { screen: screenSel, onAir: onAirNow }
+  const startedSide = started.screen === 'pgm' ? started.onAir : started.onAir === 'a' ? 'b' : 'a'
+  const runGroup = (runStart ? runSide.current : null) ?? startedSide
+  const runIsOnAir = toldScreen ? toldScreen === 'pgm' : runGroup === onAirNow
+  const runAt: 'pgm' | 'prv' = runIsOnAir ? 'pgm' : 'prv'
+  // The run takes its own screen only: a clip on the other one is shown as ever (#307).
+  const runTakes = (screen: 'pgm' | 'prv') => playlistGoing && screen === runAt
   // PRV needs nothing here: its clip edit ends by itself when its player goes live (useClipping), so a click is then a plain PRV camera click.
-  const playlistNow = output?.playlist?.runNow ?? null
+  // By the group, not by `runAt`: the replay can say a Take before this page's screens have swapped their notes.
+  const runNowOnPgm = playlistNow !== null && runGroup === onAirNow
   useEffect(() => {
-    if (playlistNow !== null) setPgmClipId(null)
-  }, [playlistNow])
+    if (runNowOnPgm) setPgmClipId(null)
+  }, [playlistNow, runNowOnPgm])
   // The clip that plays or is held on a screen's clip player (#60), for the Clips tab's red outline and Total / Played / Left. It is the one the
   // replay says (ADR-0025); while the shared socket is down, after a refresh the clip is found again by the cue's In. A playlist run is not a clip. The speed is the player's while above 0, else the last one above 0.
   const lastSpeeds = useRef({ pgm: 0, prv: 0 })
@@ -330,9 +358,9 @@ export function ReplayPage({
     const clip = sharedClips ? (allClips.find((c) => c.id === sharedClips[k]?.id) ?? null) : clipOnPlayer(players[k].view, allClips, heldId)
     return clip ? clipRun(players[k].view, clip, lastSpeeds.current[k] || players[k].speed, k) : null
   }
-  const pgmRun = runOn('pgm', pgmClipId, (sharedClips ? sharedClips.pgm !== null : pgmClipId !== null || programPlayer !== null) && playlistNow === null)
+  const pgmRun = runOn('pgm', pgmClipId, (sharedClips ? sharedClips.pgm !== null : pgmClipId !== null || programPlayer !== null) && !runTakes('pgm'))
   const prvHeld = prvClipId !== null || prvClip || prvClipping.open !== null
-  const prvRun = runOn('prv', prvClipId, sharedClips ? sharedClips.prv !== null && (playlistNow === null || prvHeld === true) : prvHeld === true)
+  const prvRun = runOn('prv', prvClipId, sharedClips ? sharedClips.prv !== null && (!runTakes('prv') || prvHeld === true) : prvHeld === true)
   // Stop on a playing clip holds its frame on the player the clip plays on (the run's screen), not on the selected screen.
   const stopRun = async (screenOf: 'pgm' | 'prv') => {
     try {
@@ -343,38 +371,32 @@ export function ReplayPage({
     }
   }
   // The speed fader follows what plays (ADR-0015). A playlist run: it moves to each entry's effective speed (the entry's own, else its clip's) when the
-  // entry starts, so a move during one entry never reaches the next, and goes back to 100 % when the run ends or is stopped. The run is on the screen
-  // that was selected when it started.
-  const playlistCtl = output?.playlist ?? null
-  // All of it follows the playlist the run is on, not the one open in the tab (#213).
+  // entry starts, so a move during one entry never reaches the next, and goes back to 100 % when the run ends or is stopped. A page that only comes to
+  // an entry already playing (it opened or reconnected) did not see it start: the speed is the replay's, and it is left as it is (#307).
   const entryNow = playlistCtl && playlistCtl.runNow !== null ? (playlistCtl.playing?.items[playlistCtl.runNow] ?? null) : null
   const entrySpeed = entryNow ? effectiveSpeed(entryNow, allClips.find((c) => c.id === entryNow.clipId)) : null
-  const entryKey = playlistCtl?.playing && playlistCtl.runNow !== null ? `${playlistCtl.playing.id}:${playlistCtl.runNow}` : null
-  const runScreen = useRef<'pgm' | 'prv'>('pgm')
+  // By the entry's id: a reorder during the run moves the entry, it does not start it.
+  const entryKey = playlistCtl?.playing && playlistCtl.runNow !== null ? `${playlistCtl.playing.id}:${entryNow?.entryId ?? playlistCtl.runNow}` : null
   const entrySpeedRef = useRef(entrySpeed)
   entrySpeedRef.current = entrySpeed
   const setters = useRef({ pgm: players.pgm.setSpeed, prv: players.prv.setSpeed })
   setters.current = { pgm: players.pgm.setSpeed, prv: players.prv.setSpeed }
-  const screenNow = useRef<'pgm' | 'prv'>('pgm')
-  screenNow.current = screens.mode === 'both' && screens.active === 'prv' ? 'prv' : 'pgm'
   const entryWas = useRef<string | null>(null)
-  // Where the run started: the screen selected then, and which group was on air then. Kept as state (not read from a ref in render) so the Output
-  // panel can follow the roles: a Take mid-run moves the group the run is on from PGM to PRV or back (ADR-0019).
-  const onAirNow = take?.onAir ?? 'a'
-  const screenSel: 'pgm' | 'prv' = screens.mode === 'both' && screens.active === 'prv' ? 'prv' : 'pgm'
-  const [runStart, setRunStart] = useState<{ screen: 'pgm' | 'prv'; onAir: 'a' | 'b' } | null>(null)
-  // The screen the replay says the run is on (ADR-0025): a run started elsewhere need not be on the selected one.
-  const toldScreen = playlistCtl?.runScreen
   useEffect(() => {
+    const joined = playlistCtl?.joined
     if (entryKey !== null) {
-      if (toldScreen) runScreen.current = toldScreen
       if (entryWas.current === null) {
-        runScreen.current = toldScreen ?? screenNow.current
-        setRunStart({ screen: runScreen.current, onAir: onAirNow })
+        const side = toldSide ?? sideOf(screenSel)
+        runSide.current = side
+        setRunStart({ screen: screenOfSide(side), onAir: onAirNow })
       }
-      setters.current[runScreen.current](entrySpeedRef.current ?? 1)
+      const seenStart = !joined?.has(entryKey)
+      joined?.clear()
+      if (seenStart) setters.current[screenOfSide(runSide.current!)](entrySpeedRef.current ?? 1)
     } else if (entryWas.current !== null) {
-      setters.current[runScreen.current](1)
+      joined?.clear()
+      setters.current[screenOfSide(runSide.current!)](1)
+      runSide.current = null
       setRunStart(null)
     }
     entryWas.current = entryKey
@@ -389,13 +411,13 @@ export function ReplayPage({
   const prvEnded = endedNow('prv')
   useEffect(() => {
     for (const [k, ended] of [['pgm', pgmEnded], ['prv', prvEnded]] as const) {
-      if (ended && !clipEnded.current[k] && endAction !== 'loop' && entryKey === null && (k === 'pgm' ? pgmRun : prvRun) !== null) setters.current[k](1)
+      if (ended && !clipEnded.current[k] && endAction !== 'loop' && !runTakes(k) && (k === 'pgm' ? pgmRun : prvRun) !== null) setters.current[k](1)
       clipEnded.current[k] = ended
     }
   }, [pgmEnded, prvEnded])
-  // A playlist run is going (running, paused or held; `playing` is the run's playlist, whichever one is open): the clips are the run's, so the Clips tab frames none and draws no bar on a row (#215). The row's playing state and Stop stay.
-  const playlistGoing = (output?.playlist?.playing ?? null) !== null
-  const clipRunNow = pickRun(screens.active === 'prv' ? [prvRun, pgmRun] : [pgmRun, prvRun])
+  // A clip on a screen without the run comes first: the run on the other one does not take its times or its Stop (#307).
+  const heldRuns = screens.active === 'prv' ? [prvRun, pgmRun] : [pgmRun, prvRun]
+  const clipRunNow = pickRun(heldRuns.filter((r) => r !== null && !runTakes(r.screen))) ?? pickRun(heldRuns)
   const prvMarks = useMarks(prv?.groupId ?? '', players.prv.client, players.prv.view)
   const onPrv = drive.screen === 'prv'
   const [call, setCall] = useState<'stopping' | 'restarting' | null>(null)
@@ -475,13 +497,7 @@ export function ReplayPage({
   const pgmChannels = channelsOf(quick?.streamId())
   const trackChannels = { pgm: pgmChannels, prv: prv ? channelsOf(prv.streamId()) : pgmChannels }
 
-  // A playlist run is on the screen that was selected when it started (the entry that starts it is on that screen from its first render, before
-  // the effect has noted it), and it stays on that group: after a Take it is on air only if that group is the program group now.
-  const started = runStart ?? { screen: screenSel, onAir: onAirNow }
-  const runGroup = started.screen === 'pgm' ? started.onAir : started.onAir === 'a' ? 'b' : 'a'
-  const runIsOnAir = toldScreen ? toldScreen === 'pgm' : runGroup === onAirNow
   // The entry playing, or null, for what is done to `screen`: a run shown here from the screen that is not selected is left alone by what is done to the other one.
-  const runAt: 'pgm' | 'prv' = runIsOnAir ? 'pgm' : 'prv'
   const entryOn = (screen: 'pgm' | 'prv') => (runAt !== screenSel && screen !== runAt ? null : (playlistCtl?.runNow ?? null))
   // While a clip or playlist entry plays on PGM, PGM's headphones sound as it goes out (#272).
   const clipOnPgm = pgmRun !== null || (playlistGoing && runIsOnAir) || (programPlayer !== null && players.pgm.view.motion.cue !== null)
@@ -549,7 +565,7 @@ export function ReplayPage({
   const pgmOpen = pgmPlayerId || programPlayer !== null ? (pgmRun ? (allClips.find((c) => c.id === pgmRun.clipId) ?? null) : null) : (viewer.clipping?.open ?? null)
   const libraryPanel = (
     <section className="rp-panel a-pl">
-      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={screens.mode === 'prv' && pgmPlayerId ? players.pgm.view : drive.view} run={clipRunNow} noBar={playlistGoing} stopRun={stopRun} clipScreens={{ pgm: playlistGoing || screens.mode === 'prv' ? null : (pgmRun?.clipId ?? null), prv: playlistGoing ? null : (prvRun?.clipId ?? null) }} playScreen={screenSel} entryScreen={runIsOnAir ? 'pgm' : 'prv'} marks={activeMarks} marksTab={marksOn} pgm={{ view, open: output?.playlist?.playing ? null : pgmOpen }} {...side} />}
+      {side && viewer.clipping && <SidePanel client={client} clipping={viewer.clipping} speed={speed} setSpeed={setSpeed} prv={prvLoad} mode={screens.mode} cue={cueHere} playOn={playHere} cuedView={screens.mode === 'prv' && pgmPlayerId ? players.pgm.view : drive.view} run={clipRunNow} noBar={clipRunNow !== null && runTakes(clipRunNow.screen)} stopRun={stopRun} clipScreens={{ pgm: screens.mode === 'prv' ? null : (pgmRun?.clipId ?? null), prv: runTakes('prv') ? null : (prvRun?.clipId ?? null) }} playScreen={screenSel} entryScreen={runIsOnAir ? 'pgm' : 'prv'} marks={activeMarks} marksTab={marksOn} pgm={{ view, open: runTakes('pgm') ? null : pgmOpen }} {...side} />}
     </section>
   )
   const outputPanel = (

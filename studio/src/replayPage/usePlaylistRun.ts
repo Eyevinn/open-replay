@@ -27,7 +27,14 @@ export interface RunCtl {
   failure: { playlistId?: string; error: string } | null
   /** Takes the failed note away (Play, Stop and opening another playlist do). */
   dismissFailure: () => void
+  /**
+   * The entries (`playlistId:entryId`) a run was already on when this page came to it: opening, reconnecting, or after reads that failed. The page
+   * did not see them start, so it only reads the shared speed for them (#307). Whoever follows the entries clears it.
+   */
+  joined: Set<string>
 }
+
+const entryMark = (playlistId: string, entryId: string) => `${playlistId}:${entryId}`
 
 const FAILED_TEXT = 'The playlist run failed.'
 
@@ -41,6 +48,8 @@ export interface RunFollow {
   playOn?: { groupId: string; player: PlayerId }
   /** A Play of this page started a run. */
   onPlayed?: () => void
+  /** The shared socket's last snapshot: its number, and the runs it showed, which were going before the page heard of them. */
+  snapshot?: { n: number; runs: readonly { playlistId: string; entryId: string | null }[] }
 }
 
 /**
@@ -55,8 +64,12 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
   const failure = failures[player]
   // `running` of the last answer taken, per player; undefined before the first.
   const was = useRef<Record<PlayerId, boolean | undefined>>({ a: undefined })
+  const joined = useRef(new Set<string>())
+  // True until the first answer, and again after a read that failed: what a run is on then may have started unseen.
+  const unseen = useRef(true)
   /** An answer to a Play or a Stop: it is the status, and any failed note is gone. */
   const answered = (p: PlayerId, r: PlaylistRun) => {
+    unseen.current = false
     was.current[p] = r.running
     setFailures((f) => ({ ...f, [p]: null }))
     setRuns((m) => ({ ...m, [p]: r }))
@@ -81,6 +94,8 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
       (r) => {
         if (!live.current || at !== epoch.current || n < taken.current || !r) return
         taken.current = n
+        if (unseen.current && r.running && r.playlistId && r.entryId) joined.current.add(entryMark(r.playlistId, r.entryId))
+        unseen.current = false
         if (r.running) setFailures((f) => ({ ...f, [player]: null })) // a run started since, here or elsewhere
         const error = r.error || FAILED_TEXT
         if (r.state === 'failed') {
@@ -91,7 +106,9 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
         was.current[player] = r.running
         setRuns((m) => ({ ...m, [player]: r }))
       },
-      () => undefined, // not answering is not a run
+      () => {
+        unseen.current = true // not answering is not a run
+      },
     )
   }, [groupId, player])
 
@@ -106,7 +123,11 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
     if (enabled) read()
   }, [enabled, read])
 
-  const { changed, playOn, onPlayed } = follow
+  const { changed, playOn, onPlayed, snapshot } = follow
+  // Before the read that the snapshot asks for is answered.
+  useEffect(() => {
+    for (const r of snapshot?.runs ?? []) if (r.entryId) joined.current.add(entryMark(r.playlistId, r.entryId))
+  }, [snapshot?.n]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (enabled && changed !== undefined) read()
   }, [changed]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -123,6 +144,7 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
   const play = useCallback(
     async (playlistId: string, secondsAfter: number, startIndex?: number) => {
       epoch.current++
+      joined.current.clear() // this page starts it: it sees every entry start
       try {
         // With `takes` the player is cut to the flow's program by the backend. The page always passes it.
         const r = await playPlaylist(playGroup, playlistId, playPlayer, { program: takes, secondsAfter, startIndex })
@@ -168,5 +190,5 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
 
   const dismissFailure = useCallback(() => setFailures((f) => ({ ...f, [player]: null })), [player])
 
-  return { run, active: run?.running === true, play, stop, pause, resume, failure, dismissFailure }
+  return { run, active: run?.running === true, play, stop, pause, resume, failure, dismissFailure, joined: joined.current }
 }

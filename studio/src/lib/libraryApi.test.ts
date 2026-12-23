@@ -192,3 +192,16 @@ describe('the library on the API', () => {
     await expect(libraryApi.createMark({ id: 'mark:x', groupId: 'g', t: 'abc', at: 1 })).rejects.toThrow('body/t TAI nanoseconds as a decimal string')
   })
 })
+
+describe('audio transitions (#309)', () => {
+  it('keeps the playlist\'s and an entry\'s audio transition on load', async () => {
+    stubFetch({
+      '/marks': [],
+      '/clips': [],
+      '/playlists': [{ id: 'playlist:1', name: 'A', groupId: 'g1', items: [{ clipId: 'clip:1', audioTransition: { offsetMs: -100 } }], audioTransition: { type: 'vFade', fadeInMs: 300 } }],
+    })
+    const p = (await libraryApi.load()).playlists[0]!
+    expect(p.audioTransition).toEqual({ type: 'vFade', fadeInMs: 300 })
+    expect(p.items[0]!.audioTransition).toEqual({ offsetMs: -100 })
+  })
+})

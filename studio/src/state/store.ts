@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { type CameraEdit, type Clip, type Mark, type Output, type Playlist, type ReplaySet, type Selector, type Settings, type Stream, type UserData } from '../model'
+import { type AudioTransition, type CameraEdit, type Clip, type Mark, type Output, type Playlist, type PlaylistAudioTransition, type ReplaySet, type Selector, type Settings, type Stream, type UserData } from '../model'
 import { createConnection, deleteConnection, fetchConnections, fetchStreams, renameConnection, testConnection, type Connection } from './tams'
 import { libraryApi, libraryId } from '../lib/libraryApi'
 import { setChosenLiveMargin } from '../lib/liveMargin'
@@ -567,12 +567,41 @@ export const actions = {
   createPlaylist(name: string, groupId: string, opts: { autoPlay?: boolean } = {}): string {
     const playlist: Playlist = { id: libraryId('playlist'), name, groupId, items: [], ...(opts.autoPlay !== undefined ? { autoPlay: opts.autoPlay } : {}) }
     update((d) => ({ ...d, playlists: [...d.playlists, playlist] }))
-    write(() => libraryApi.createPlaylist(playlist))
+    write(async () => {
+      // The server gives a new playlist a copy of the system's audio transition defaults (#308): take it, under what was changed here meanwhile.
+      const given = (await libraryApi.createPlaylist(playlist))?.audioTransition
+      if (given) update((d) => ({ ...d, playlists: d.playlists.map((p) => (p.id === playlist.id ? { ...p, audioTransition: { ...given, ...p.audioTransition } } : p)) }))
+    })
     return playlist.id
   },
   updatePlaylist(id: string, patch: Partial<Pick<Playlist, 'name' | 'endAction' | 'autoPlay'>>) {
     update((d) => ({ ...d, playlists: d.playlists.map((p) => (p.id === id ? { ...p, ...patch } : p)) }))
     write(() => libraryApi.patchPlaylist(id, patch))
+  },
+  /** Change only the named audio transition settings of a playlist (#309). Allowed while it plays. */
+  setPlaylistTransition(id: string, patch: PlaylistAudioTransition) {
+    update((d) => ({ ...d, playlists: d.playlists.map((p) => (p.id === id ? { ...p, audioTransition: { ...p.audioTransition, ...patch } } : p)) }))
+    write(() => libraryApi.patchPlaylist(id, { audioTransition: patch }))
+  },
+  /** Set the named settings on several entries in one save (#309). Each entry keeps its other overrides. */
+  setItemsTransition(playlistId: string, indexes: number[], patch: AudioTransition) {
+    editItems(playlistId, (items) => items.map((it, i) => (indexes.includes(i) ? { ...it, audioTransition: { ...it.audioTransition, ...patch } } : it)))
+  },
+  /** Remove one override, or all of them without `key`, from several entries in one save (#309): they follow the playlist again. */
+  resetItemsTransition(playlistId: string, indexes: number[], key?: keyof AudioTransition) {
+    editItems(playlistId, (items) => {
+      let changed = false
+      const next = items.map((it, i) => {
+        const own = it.audioTransition
+        if (!indexes.includes(i) || !own || (key && !(key in own))) return it
+        changed = true
+        const { audioTransition: _all, ...rest } = it
+        const left = { ...own }
+        if (key) delete left[key]
+        return key && Object.keys(left).length ? { ...rest, audioTransition: left } : rest
+      })
+      return changed ? next : items
+    })
   },
   deletePlaylist(id: string) {
     update((d) => ({ ...d, playlists: d.playlists.filter((p) => p.id !== id) }))

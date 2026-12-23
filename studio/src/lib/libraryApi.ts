@@ -1,5 +1,6 @@
 import { type Clip, type Mark, type Playlist, type PlaylistItem } from '../model'
 import { api, API_URL } from './api'
+import { TAI_AHEAD_OF_UTC_MS } from './replayV3/ns'
 
 /**
  * The library on the Open Replay API: marks, clips and playlists.
@@ -12,8 +13,7 @@ interface MarkDoc { id: string; groupId: string; t: string; utcMs?: number; name
 interface ClipDoc { id: string; groupId: string; number: number; name: string; streamId: string; cameraKey?: string; inT: string; outT: string; utcMs?: number; tags?: string[]; speed?: number; createdAt?: string; audio?: boolean; audioChannels?: number[]; thumbs?: Clip['thumbs']; imported?: boolean }
 interface PlaylistDoc { id: string; name: string; groupId: string; items: { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number; audio?: boolean; audioChannels?: number[] }[]; autoPlay?: boolean; endAction?: Playlist['endAction'] }
 
-/** TAI runs ahead of UTC by this much (leap seconds). Only used to show a time for an item the API holds no wall clock for. */
-const TAI_AHEAD_OF_UTC_MS = 37_000
+/** Only used to show a time for an item the API holds no wall clock for. */
 const approxUtcMs = (t: string) => Number(BigInt(t) / 1_000_000n) - TAI_AHEAD_OF_UTC_MS
 
 export const libraryId = (kind: 'mark' | 'clip' | 'playlist') => `${kind}:${crypto.randomUUID()}`

@@ -1,6 +1,7 @@
 // The Clips tab (#9 part A): the rules that need no React. Times are nanosecond strings on the group's axis.
 import type { TagDoc } from '../lib/libraryApi'
 import type { Clip } from '../model'
+import { addMs, TAI_AHEAD_OF_UTC_MS } from '../lib/replayV3/ns'
 import type { ReplayView } from '../lib/replayV3/types'
 
 export type SideTab = 'clips' | 'playlist' | 'marks'
@@ -47,14 +48,23 @@ const createdMs = (c: Clip): number => {
 }
 
 /**
- * Newest first by In time, compared as BigInt (never as a number: the times are too long). Clips with the same In come in the
+ * Where a clip goes in the list, on the group's axis (ns). A camera clip: its In. An imported clip: when it was imported (`createdAt`,
+ * UTC, moved to TAI), since its stored In is a day before the import (#306); its In when it has no readable `createdAt`.
+ */
+const listTime = (c: Clip): bigint => {
+  const made = c.imported && c.createdAt ? Date.parse(c.createdAt) : NaN
+  return BigInt(Number.isNaN(made) ? c.inT : addMs('0', made + TAI_AHEAD_OF_UTC_MS))
+}
+
+/**
+ * Newest first by In time (an imported clip by its import time), compared as BigInt (never as a number: the times are too long). Clips with the same time come in the
  * order they were made, oldest first (`createdAt`, then the server's number), so a clip's other angles follow it (#57). A clip with no
  * `createdAt` counts as the newest. A copy; the input is untouched.
  */
 export function sortClips(clips: readonly Clip[]): Clip[] {
   return [...clips].sort((a, b) => {
-    const x = BigInt(a.inT)
-    const y = BigInt(b.inT)
+    const x = listTime(a)
+    const y = listTime(b)
     if (x !== y) return x < y ? 1 : -1
     return createdMs(a) - createdMs(b) || a.number - b.number || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   })

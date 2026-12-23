@@ -1,0 +1,11 @@
+/* The audio transition settings (#309), under Settings and on the Playlist tab. */
+.tfields{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.tfield{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.tfield>label{flex:0 0 150px}
+.tsource{font-size:12px;color:var(--dim);display:inline-flex;gap:6px;align-items:center}
+.terror{flex-basis:100%}
+.rp .a-pl .tpanel{flex:none;max-height:45%;overflow:auto;border-top:1px solid var(--line);padding:8px}
+.rp .a-pl .tpanel h4{margin:8px 0 6px}
+.rp .a-pl .prow.multi{border-color:var(--teal)}
+.rp .a-pl .prow .trn{flex:none;font-size:11px;padding:3px 6px;border-radius:6px}
+.rp .a-pl .prow .trn.own{color:var(--teal);border-color:var(--teal);font-weight:600}

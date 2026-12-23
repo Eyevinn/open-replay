@@ -14,6 +14,8 @@ import { DestinationPick } from './DestinationPick'
 import { chosenDestination } from './exportDestination'
 import { startPlaylistExport } from './playlistExport'
 import { TimesFooter } from './TimesFooter'
+import { PlaylistTransitions } from './PlaylistTransitions'
+import { hasOwnTransition } from './transitionFieldsModel'
 import { RowName } from './RowName'
 import type { PrvLoad } from './ClipsTab'
 import type { CardCtl } from './useCardClip'
@@ -119,7 +121,31 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   // The selection is an entry (a click on its row), also when the playlist holds the same clip twice. It belongs to the open playlist.
   const [pick, setPick] = useState<{ pl: string; index: number } | null>(null)
   const selIdx = open && pick?.pl === open.id && pick.index < items.length ? pick.index : null
+  // The entries the transition settings act on (#309): the selected row, until others are added or taken out. Kept by entry, so a move is followed.
+  const [showTrans, setShowTrans] = useState(false)
+  const [marked, setMarked] = useState<{ pl: string; keys: string[] } | null>(null)
+  const keyOf = (i: number) => items[i]?.entryId ?? `#${i}`
+  const several = open && marked?.pl === open.id ? marked.keys : null
+  const transSel = several ? items.flatMap((_, i) => (several.includes(keyOf(i)) ? [i] : [])) : selIdx !== null ? [selIdx] : []
+  // Adding to the selection does not touch Next, and cues nothing.
+  const markRows = (indexes: number[]) => open && setMarked({ pl: open.id, keys: indexes.map(keyOf) })
+  const toggleMark = (i: number) => markRows(transSel.includes(i) ? transSel.filter((x) => x !== i) : [...transSel, i])
+  const transButton = (i: number) => {
+    if (!showTrans) {
+      setShowTrans(true)
+      if (!transSel.includes(i)) markRows([i])
+    } else toggleMark(i)
+  }
+  const rowClick = (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }, i: number) => {
+    if (e.ctrlKey || e.metaKey) return void (setShowTrans(true), toggleMark(i))
+    if (e.shiftKey) {
+      const from = selIdx ?? transSel[0] ?? i
+      return void (setShowTrans(true), markRows(Array.from({ length: Math.abs(i - from) + 1 }, (_, n) => Math.min(i, from) + n)))
+    }
+    select(i)
+  }
   const select = (index: number | null) => {
+    setMarked(null)
     setPick(open && index !== null ? { pl: open.id, index } : null)
     if (index !== null) ctl.setNext(index) // Next follows the selection
   }
@@ -264,10 +290,10 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
           return (
           <div
             key={r.index}
-            className={`prow${compact ? ' compact' : ''}${isOn(r.item) ? '' : ' skipped'}${playing ? ' now' : r.index === selIdx ? ' sel' : ''}${on ? ` on-${on}` : ''}${paused && playing ? ' paused' : ''}${mark ? ' past' : ''}${isAdded ? ' added' : ''}${r.index === editedIdx ? ' edited' : ''}${slot === r.index ? ' drop' : ''}${slot === items.length && r.index === items.length - 1 ? ' dropend' : ''}`}
+            className={`prow${compact ? ' compact' : ''}${isOn(r.item) ? '' : ' skipped'}${playing ? ' now' : r.index === selIdx ? ' sel' : ''}${on ? ` on-${on}` : ''}${paused && playing ? ' paused' : ''}${mark ? ' past' : ''}${isAdded ? ' added' : ''}${r.index === editedIdx ? ' edited' : ''}${showTrans && several && transSel.includes(r.index) ? ' multi' : ''}${slot === r.index ? ' drop' : ''}${slot === items.length && r.index === items.length - 1 ? ' dropend' : ''}`}
             data-index={r.index}
-            onClick={(e) => onRow(e) && select(r.index)}
-            onDoubleClick={(e) => onRow(e) && startEdit(r)} // the name's own double-click renames and stops here
+            onClick={(e) => onRow(e) && rowClick(e, r.index)}
+            onDoubleClick={(e) => onRow(e) && !(e.ctrlKey || e.metaKey || e.shiftKey) && startEdit(r)} // the name's own double-click renames and stops here
             draggable={editing !== r.index && !playing}
             onDragStart={(e) => {
               if (playing) return e.preventDefault()
@@ -321,6 +347,9 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
                 {compact && tracks && <span className="ctracks">{tracks}</span>}
                 <span className="sp" />
                 <span className="mono">{mmss(entryMs(r.item, clips))}</span>
+                <button type="button" className={`trn${hasOwnTransition(r.item.audioTransition) ? ' own' : ''}`} aria-pressed={showTrans && transSel.includes(r.index)} title={hasOwnTransition(r.item.audioTransition) ? 'This entry has its own audio transition' : 'Audio transition into this entry'} aria-label={`Transition into entry ${r.index + 1}, ${r.clip.name}${hasOwnTransition(r.item.audioTransition) ? ', has its own settings' : ''}`} onClick={(e) => (e.stopPropagation(), transButton(r.index))} onDoubleClick={(e) => e.stopPropagation()}>
+                  {hasOwnTransition(r.item.audioTransition) ? '• Fade' : 'Fade'}
+                </button>
                 <SkipBox on={isOn(r.item)} onChange={(on) => open && actions.setItemEnabled(open.id, r.index, on)} label={`Play ${r.clip.name}`} />
                 <button type="button" className="dup" data-a="dup" title="Duplicate" aria-label={`Duplicate ${r.clip.name}`} onClick={(e) => (e.stopPropagation(), duplicate(r))}>
                   <RpIcon name="copy" />
@@ -349,6 +378,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
           Editing {editedClip.name}. Changes it everywhere it is used.
         </div>
       )}
+      {open && showTrans && <PlaylistTransitions playlist={open} selected={transSel} />}
       <TimesFooter segments={segmentFills(durations, played)} total={total} played={played} left={total - played} playing={running && now !== null && !paused} />
       <div className="foot">
         <button type="button" onClick={clear}>
@@ -358,6 +388,9 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
           <RpIcon name="save" /> Export
         </button>
         <DestinationPick />
+        <button type="button" aria-expanded={showTrans} title="Audio transitions of the playlist and of the selected entries" onClick={() => setShowTrans(!showTrans)}>
+          Transitions
+        </button>
         <span className="sp" />
         <button type="button" id="cuePl" className={cued ? 'on' : ''} title={keyTitle("Park the output on the Next clip's first frame, ready to roll", 'cuePlaylist')} onClick={cue}>
           <RpIcon name="cue" size={14} /> {cued ? 'Cued' : 'Cue'}

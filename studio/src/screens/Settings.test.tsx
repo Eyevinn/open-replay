@@ -28,6 +28,7 @@ vi.mock('../state/store', () => ({
   actions: { updateSettings: h.updateSettings, clearStudioData: vi.fn(), addConnection: h.addConnection, testConnection: h.testConnection, removeConnection: h.removeConnection },
 }))
 
+import { api } from '../lib/api'
 import { SettingsScreen } from './Settings'
 
 const def = { id: 'default', name: 'Default', gatewayUrl: 'https://a.eyevinn-tams-gateway.auto.prod.osaas.io', oscServiceId: 'eyevinn-tams-gateway', readOnly: true, createdAt: null }
@@ -298,5 +299,53 @@ describe('the Storage panel', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Delete Archive MinIO' }))
     fireEvent.click(within(screen.getByText('Delete this connection?').parentElement!).getByRole('button', { name: 'Delete connection' }))
     await waitFor(() => expect(h.deleteStorage).toHaveBeenCalledWith('storageconn-1'))
+  })
+})
+
+describe('the audio transition defaults (#309)', () => {
+  const saved = { type: 'mix', durationMs: 200, alignment: 'centred', offsetMs: 0, curve: 'equalPower', fadeInMs: 0, fadeOutMs: 0 }
+  const serve = (refuse?: string) =>
+    vi.mocked(api).mockImplementation((async (path: string, init?: { method?: string; json?: object }) => {
+      if (path !== '/settings/audio-transition') return h.config
+      if (init?.method === 'PATCH' && refuse) throw new Error(refuse)
+      return { ...saved, ...init?.json }
+    }) as typeof api)
+  const patches = () => vi.mocked(api).mock.calls.filter((c) => c[1]?.method === 'PATCH').map((c) => c[1]!.json)
+  const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement
+  const type = (label: string, value: string) => {
+    fireEvent.change(field(label), { target: { value } })
+    fireEvent.blur(field(label))
+  }
+  afterEach(() => vi.mocked(api).mockReset().mockImplementation((async () => h.config) as typeof api))
+
+  it('shows every setting with a label, says they are for new playlists, and saves only what is changed', async () => {
+    vi.mocked(api).mockClear()
+    serve()
+    render(<SettingsScreen />)
+    await waitFor(() => expect(field('Duration (ms)').value).toBe('200'))
+    expect(screen.getByText(/used for new playlists/)).toBeTruthy()
+    expect(screen.getByText('Note: the sound plays without these transitions for now.')).toBeTruthy()
+    fireEvent.change(field('Transition type'), { target: { value: 'cut' } })
+    expect(field('Duration (ms)').disabled).toBe(false)
+    type('Playlist fade-in (ms)', '400')
+    type('Playlist fade-out (ms)', '600')
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    expect(field('Crossfade curve').disabled).toBe(false)
+    fireEvent.change(field('Alignment'), { target: { value: 'end' } })
+    type('Offset (ms)', '-2000')
+    await waitFor(() => expect(patches()).toEqual([{ type: 'cut' }, { fadeInMs: 400 }, { fadeOutMs: 600 }, { alignment: 'end' }, { offsetMs: -2000 }]))
+  })
+
+  it('does not save a value outside the limits, and says why; a refusal by the API puts the value back', async () => {
+    vi.mocked(api).mockClear()
+    serve('durationMs must be at most 2000')
+    render(<SettingsScreen />)
+    await waitFor(() => expect(field('Duration (ms)').value).toBe('200'))
+    type('Duration (ms)', 'abc')
+    expect(screen.getByRole('alert').textContent).toBe('Duration: type whole milliseconds, 0 to 2000.')
+    expect(patches()).toEqual([])
+    type('Duration (ms)', '300')
+    await waitFor(() => expect(screen.getByText('Not saved: durationMs must be at most 2000')).toBeTruthy())
+    expect(field('Duration (ms)').value).toBe('200')
   })
 })

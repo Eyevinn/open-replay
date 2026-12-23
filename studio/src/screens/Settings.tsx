@@ -7,6 +7,7 @@ import { LIVE_MARGIN_MAX_MS, LIVE_MARGIN_MIN_MS, parseLiveMargin } from '../lib/
 import { LENGTHS, checkLengths } from '../replayPage/quickLogic'
 import { RpIcon } from '../replayPage/overlays'
 import { actions, useData } from '../state/store'
+import { AudioTransitionSettings } from './AudioTransitionSettings'
 import { ShortcutsTab } from './ShortcutsTab'
 import { StoragePanel } from './StoragePanel'
 
@@ -181,6 +182,8 @@ export function SettingsScreen() {
       </section>
 
       <StoragePanel />
+
+      <AudioTransitionSettings />
 
       <section className="panel">
         <h2>Tags for marks and clips</h2>

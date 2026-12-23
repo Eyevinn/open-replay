@@ -86,7 +86,7 @@ function liveClient(v: ReplayView) {
   return { client, send: f.send, set: (n: ReplayView) => act(() => { cur = n; subs.forEach((l) => l()) }) }
 }
 
-function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView?: ReplayView; playlistNow?: number; run?: boolean } = {}) {
+function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView?: ReplayView; playlistNow?: number; run?: boolean; runScreen?: 'pgm' | 'prv' } = {}) {
   let going = o.run === true
   localStorage.setItem('open-replay.replay.view', o.mode ?? 'both')
   localStorage.setItem('open-replay.replay.sideTab', 'clips')
@@ -108,7 +108,7 @@ function setup(o: { mode?: 'both' | 'prv' | 'pgm'; pgmView?: ReplayView; prvView
         quick={{ groupId: 'g1', streamId: () => 'cam-1', cameraName: (id) => id, card, clipping }}
         side={{ groupId: 'g1', card, cameraName: (id) => id }}
         prv={{ groupId: 'g1', flowGroupId: 'g1-prv', streamId: () => 'cam-3', angle: 'Camera 3' }}
-        output={o.playlistNow !== undefined || going ? { playlist: { open: null, playing: going ? { id: 'pl1', items: [] } : null, isPlaying: () => true, now: o.playlistNow ?? null, runNow: o.playlistNow ?? null } as unknown as PlaylistCtl, tab: 'clips' } : undefined}
+        output={o.playlistNow !== undefined || going ? { playlist: { runScreen: o.runScreen, open: null, playing: going ? { id: 'pl1', items: [] } : null, isPlaying: () => true, now: o.playlistNow ?? null, runNow: o.playlistNow ?? null } as unknown as PlaylistCtl, tab: 'clips' } : undefined}
         prvPlayerId="a"
         audioTracks={{ pgm: 3, prv: 3 }}
         pgmPlayerId="a"
@@ -445,18 +445,21 @@ describe('PRV mode and a playlist run on the Clips tab (#215)', () => {
     expect(frame(same, 'Clip 1')).toBe('pgm')
   })
 
-  it('a playlist run is going (running, paused or held, whichever playlist is open): no frame and no bar on any clip; they return when it ends', async () => {
-    const m = setup({ mode: 'both', prvView: playerView(1, 102, 100, 110), pgmView: playerView(1, 201, 200, 203), run: true })
+  it.each([
+    ['pgm', ['prv', '-']],
+    ['prv', ['-', 'pgm']],
+  ] as const)('a playlist run is going on %s (running, paused or held, whichever playlist is open): no frame and no bar on its screen\'s clip, the other screen\'s stays (#307); both return when it ends', async (runScreen, during) => {
+    const m = setup({ mode: 'both', prvView: playerView(1, 102, 100, 110), pgmView: playerView(1, 201, 200, 203), run: true, runScreen })
     await act(async () => {})
-    expect([frame(m, 'Clip 1'), frame(m, 'Clip 2')]).toEqual(['-', '-'])
-    expect(bars(m)).toBe(0)
+    expect([frame(m, 'Clip 1'), frame(m, 'Clip 2')]).toEqual(during)
+    expect(bars(m)).toBe(1)
     m.setRun(false)
     expect([frame(m, 'Clip 1'), frame(m, 'Clip 2')]).toEqual(['prv', 'pgm'])
     expect(bars(m)).toBeGreaterThan(0)
   })
 
   it('a playlist run on PRV in PRV mode: no frame, no bar, but the row keeps its playing state and Stop', async () => {
-    const m = setup({ mode: 'prv', prvView: playerView(1, 102, 100, 110), run: true })
+    const m = setup({ mode: 'prv', prvView: playerView(1, 102, 100, 110), run: true, runScreen: 'prv' })
     await act(async () => {})
     expect(frame(m, 'Clip 1')).toBe('-')
     expect(bars(m)).toBe(0)

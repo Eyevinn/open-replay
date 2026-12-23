@@ -220,6 +220,8 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       active: followedRun !== null,
       playing: [sharedRuns.pgm, sharedRuns.prv].flatMap((r) => (r ? [r.playlistId] : [])),
       screen: followedRun ? followed.screen : undefined,
+      side: followedRun ? sharedState?.screens[followed.screen].side : undefined,
+      snapshot: sharedState ? { n: shared.snapshots ?? 0, runs: [sharedRuns.pgm, sharedRuns.prv].flatMap((r) => (r ? [r] : [])) } : undefined,
       onPlayed: followed.reset,
     },
   })

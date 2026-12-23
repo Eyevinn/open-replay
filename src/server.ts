@@ -24,6 +24,7 @@ import { reauthRoutes } from './routes/reauth.js';
 import { replayRoutes } from './routes/replays.js';
 import { replaySetRoutes } from './routes/replay-sets.js';
 import { replayStateRoutes } from './routes/replay-state.js';
+import { settingsRoutes } from './routes/settings.js';
 import { ReplayHub, type HubTiming } from './lib/replay-hub.js';
 import type { LibraryNotify } from './lib/replay-state.js';
 import { metricsRoutes, usageRoutes } from './routes/usage.js';
@@ -106,6 +107,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
   await app.register(async (v1) => {
     if (config.apiKey) v1.addHook('onRequest', keyHook(config.apiKey));
     await v1.register(configRoutes, { services });
+    await v1.register(settingsRoutes, { db });
     // Renews the platform's service token for a Studio tab that stays open. Inside this block, so behind the key check (unlike /signin).
     await v1.register(reauthRoutes, { oscAccessToken: services.oscAccessToken });
     await v1.register(replayRoutes, { db });

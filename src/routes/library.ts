@@ -9,6 +9,7 @@ import {
   playlistCopyInput, playlistInput, playlistPatch, playlistSchema,
   thumbName, type LibraryDoc, type ThumbMarkers,
 } from '../db/library-types.js';
+import { readSystemDefaults } from '../lib/audio-transition.js';
 import { nextClipNumber as nextNumber } from '../lib/clip-number.js';
 import { deleteStreamIfUnused } from '../lib/imported.js';
 import { hasMarker, pruneThumbs, type Thumbnails } from '../lib/thumbnails.js';
@@ -51,6 +52,8 @@ interface Resource {
   cascadeDelete?: (id: string, doc: Doc) => Promise<LibraryList[]>;
   /** Runs after a delete has been told to the clients. */
   afterDelete?: (id: string, doc: Doc) => Promise<void>;
+  /** Turns a patch into the fields to lay over the stored document, for a field that is changed in part. */
+  mergePatch?: (cur: Doc, patch: Record<string, unknown>) => Record<string, unknown>;
   /** Gives a document its server-given fields before it is stored, on create and on patch. */
   prepare?: (doc: Record<string, unknown>) => Record<string, unknown>;
   /** An async step after `prepare`, for what needs a lookup (the channels of a playlist's entries). Runs on create, and on a patch that carries the field named here. */
@@ -207,6 +210,9 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
       afterDelete: async (id, doc) => { await runs.refresh({ clipId: id }); await dropImportedStream(doc); },
       afterPatch: (id) => runs.refresh({ clipId: id }) },
     { kind: 'playlist', path: '/playlists', input: playlistInput, patch: playlistPatch, output: playlistSchema, filters: ['groupId'], check: itemsCheck, prepare: withEntryIds, fill: { on: 'items', run: withAudioChannels },
+      // #308: a new playlist starts from a copy of the system defaults; a patch changes only the settings it names.
+      beforeInsert: async (b) => ({ ...b, audioTransition: { ...(await readSystemDefaults(opts.db)), ...(b['audioTransition'] as object | undefined) } }),
+      mergePatch: (cur, patch) => (patch['audioTransition'] ? { ...patch, audioTransition: { ...(cur['audioTransition'] as object | undefined), ...(patch['audioTransition'] as object) } } : patch),
       afterStore: queuePlaylist,
       onList: (list) => list.forEach(queuePlaylist),
       // A save that drops the entry on air changes nothing. Any other save reaches the run.
@@ -455,7 +461,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
         const cur = await docs.get(req.params.id);
         if (cur.type !== res.kind) return reply.code(404).send({ error: 'not found' });
         if (rev !== undefined && rev !== cur._rev) return reply.code(409).send({ error: 'changed since it was read, reload and retry' });
-        const merged = { ...cur, ...patch, updatedAt: new Date().toISOString() };
+        const merged = { ...cur, ...(res.mergePatch?.(cur, patch) ?? patch), updatedAt: new Date().toISOString() };
         const prepared = res.prepare?.(merged) ?? merged;
         const next = noEmptyName(res.kind, res.fill && res.fill.on in patch ? await res.fill.run(prepared) : prepared) as Doc;
         const problem = await res.check?.(next);

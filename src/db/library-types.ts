@@ -88,6 +88,33 @@ export const clipInput = z.object({
   audioChannels: audioChannels.optional(),
 });
 
+/**
+ * Audio transitions between playlist entries (#308). Stored settings only: playback and export do not use them yet (#311).
+ * Times are whole milliseconds of playback time. The names are Open Replay's own.
+ */
+const transitionMs = z.number().int().min(0).max(2000);
+const transitionShape = {
+  /** `cut`, `mix` (crossfade), `fadeIn` (incoming fades in), `fadeOut` (outgoing fades out) or `vFade` (out, then in). */
+  type: z.enum(['cut', 'mix', 'fadeIn', 'fadeOut', 'vFade']),
+  /** Not used for a cut. */
+  durationMs: transitionMs,
+  /** Where the transition sits against the clip boundary: centred on it, starting at it or ending at it. */
+  alignment: z.enum(['centred', 'start', 'end']),
+  /** Negative is earlier, positive is later. */
+  offsetMs: z.number().int().min(-2000).max(2000),
+  curve: z.enum(['equalPower', 'linear']),
+};
+/** The settings of the whole installation and of a playlist: the transition, and the playlist's fade in and fade out (0 is off). */
+const playlistTransitionShape = { ...transitionShape, fadeInMs: transitionMs, fadeOutMs: transitionMs };
+
+export const audioTransitionDefaults = z.object(playlistTransitionShape);
+/** A change of some of the settings. An unknown key is refused, so a misspelt setting is not silently lost. */
+export const playlistAudioTransition = z.object(playlistTransitionShape).partial().strict();
+/** An entry's own settings, each on its own: it says how the sound goes from the entry before into this one. No playlist fades here. */
+export const entryAudioTransition = z.object(transitionShape).partial().strict();
+
+export type AudioTransition = z.infer<typeof audioTransitionDefaults>;
+
 export const playlistItem = z.object({
   /** Given by the server, unique within the playlist, never changed. A save that sends none gets a new one; one that sends it keeps it. */
   entryId: z.string().regex(/^[A-Za-z0-9-]{1,80}$/, 'entryId: letters, digits, dashes').optional(),
@@ -105,6 +132,8 @@ export const playlistItem = z.object({
   audioChannels: audioChannels.optional(),
   /** Old entries only (ADR-0018): on or off. No longer written, and with no default, so an old `false` can still be told from no value. */
   audio: z.boolean().optional(),
+  /** The entry's overrides (#308). A setting left out follows the playlist; a save without it removes it. */
+  audioTransition: entryAudioTransition.optional(),
 });
 
 export const playlistInput = z.object({
@@ -116,6 +145,11 @@ export const playlistInput = z.object({
   items: z.array(playlistItem).max(500).default([]),
   /** What happens after the last item: hold the last frame, play the list again, or go live. */
   endAction: z.enum(['freeze', 'loop', 'live']).default('freeze'),
+  /**
+   * The playlist's audio transition settings (#308). A new playlist gets a copy of the system defaults, with what it sends on top; a patch changes
+   * only the settings it names. No zod default: a playlist saved before has none and reads as a cut with no fades.
+   */
+  audioTransition: playlistAudioTransition.optional(),
 });
 
 /** A patch may carry the `rev` it was read at; a mismatch is a conflict instead of a silent overwrite. */

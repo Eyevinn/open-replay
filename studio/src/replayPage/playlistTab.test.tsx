@@ -9,7 +9,7 @@ import { act, cleanup, createEvent, fireEvent, render, renderHook, screen, withi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Doc = Record<string, unknown> & { id: string }
-type Item = { clipId: string; enabled?: boolean; streamId?: string; speed?: number; audio?: boolean; audioChannels?: number[] }
+type Item = { clipId: string; enabled?: boolean; streamId?: string; speed?: number; audio?: boolean; audioChannels?: number[]; audioTransition?: { type?: string; durationMs?: number } }
 const srv = vi.hoisted(() => ({
   clips: [] as Doc[],
   playlists: [] as (Doc & { items: unknown[]; name: string })[],
@@ -2435,6 +2435,13 @@ describe('duplicate a row (#300)', () => {
     expect(sent()[2]).toMatchObject({ entryId: 'e2' })
     expect(selected()).toEqual([1])
     expect(calls('POST').filter((c) => c.path === '/clips')).toEqual([]) // no copy of the clip
+  })
+  it('keeps the entry\'s audio transition overrides, on the copy and on the rows that are saved back (#308)', async () => {
+    withIds([item(1, { audioTransition: { type: 'vFade', durationMs: 500 } }), item(2)])
+    await ready(2)
+    duplicate(0)
+    await vi.waitFor(() => expect(calls('PATCH')).toHaveLength(1))
+    expect(sent().map((i) => i.audioTransition)).toEqual([{ type: 'vFade', durationMs: 500 }, { type: 'vFade', durationMs: 500 }, undefined])
   })
   it('a row without a speed or camera of its own still follows its clip', async () => {
     withIds([{ clipId: 'clip:1', audioChannels: [] }])

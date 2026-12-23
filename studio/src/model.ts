@@ -112,6 +112,21 @@ export interface Clip {
   thumbs?: Record<string, { inT: string; state: 'image' | 'nofootage' }>
 }
 
+/** Audio transition settings (#308), in whole milliseconds. Each is optional: what is left out is not set at this level. */
+export interface AudioTransition {
+  type?: 'cut' | 'mix' | 'fadeIn' | 'fadeOut' | 'vFade'
+  durationMs?: number
+  alignment?: 'centred' | 'start' | 'end'
+  offsetMs?: number
+  curve?: 'equalPower' | 'linear'
+}
+
+/** A playlist's settings also have its fade in and fade out (0 is off). */
+export interface PlaylistAudioTransition extends AudioTransition {
+  fadeInMs?: number
+  fadeOutMs?: number
+}
+
 export interface PlaylistItem {
   /** The entry's id, given by the server and kept by every save (ADR-0016). A new entry has none until the server has answered; a save that sends none gets one. */
   entryId?: string
@@ -129,6 +144,8 @@ export interface PlaylistItem {
   audioChannels?: number[]
   /** Old entries only (ADR-0018): the Studio no longer writes it, and sends back what it read so the server can convert it. */
   audio?: boolean
+  /** The entry's overrides of the playlist's audio transition; a save must send them back, or they are removed. */
+  audioTransition?: AudioTransition
 }
 
 export interface Playlist {
@@ -141,6 +158,8 @@ export interface Playlist {
   autoPlay?: boolean
   /** What happens after the last item: hold the last frame (the default), play the list again, or go live. */
   endAction?: EndAction
+  /** The playlist's audio transition; absent on a playlist saved before it (a cut with no fades). */
+  audioTransition?: PlaylistAudioTransition
 }
 
 export type EndAction = 'freeze' | 'loop' | 'live'

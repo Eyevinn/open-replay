@@ -1,6 +1,7 @@
 import nano from 'nano';
 import type { DocumentScope, ServerScope } from 'nano';
 import type { Config } from '../config.js';
+import type { AudioTransition } from './library-types.js';
 import { migrateLibrary } from './migrate-library.js';
 import type { ReplayDoc } from './types.js';
 
@@ -61,6 +62,16 @@ export interface GpuHourDoc {
   gpuClass: string;
   /** Integer, 0 to 3600. */
   seconds: number;
+}
+
+/** The installation's audio transition defaults (#308). One document, absent until they are first changed. */
+export const AUDIO_TRANSITION_DEFAULTS_ID = 'settings:audio-transition';
+
+export interface AudioTransitionDefaultsDoc {
+  _id: typeof AUDIO_TRANSITION_DEFAULTS_ID;
+  _rev?: string;
+  type: 'settings';
+  audioTransition: Partial<AudioTransition>;
 }
 
 export function gpuHourId(hour: string, resource: string): string {

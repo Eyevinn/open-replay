@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Clip, Mark, Playlist } from '../model'
 import { libraryApi, libraryId } from './libraryApi'
+import { sortClips } from '../replayPage/clipsTabLogic'
 
 /** A fetch that answers from a table of paths, and remembers what it was sent. */
 function stubFetch(answers: Record<string, unknown>) {
@@ -42,6 +43,20 @@ describe('the library on the API', () => {
     expect(lib.clips[0]?.createdAt).toBe('2026-12-01T10:00:00.000Z')
     await libraryApi.createClip(lib.clips[0]!)
     expect(JSON.stringify(sent.find((c) => c.method === 'POST')!.body)).not.toContain('createdAt')
+  })
+  it('sorts a stored import that has only `imported` and `createdAt` by when it was imported (#306)', async () => {
+    const doc = (number: number, inT: string, extra: object) => ({ id: `clip:${number}`, groupId: 'g1', number, name: `Clip ${number}`, streamId: 'cam-1', inT, outT: (BigInt(inT) + 8_000_000_000n).toString(), ...extra })
+    // 2026-12-01T10:00:00Z on the TAI axis; the import's In is a day before it
+    const at = BigInt(Date.parse('2026-12-01T10:00:00.000Z') + 37_000) * 1_000_000n
+    stubFetch({
+      '/marks': [],
+      '/playlists': [],
+      '/clips': [
+        doc(1, (at - 3_600_000_000_000n).toString(), { createdAt: '2026-12-01T09:00:10.000Z' }),
+        doc(2, (at - 86_400_000_000_000n).toString(), { createdAt: '2026-12-01T10:00:00.000Z', imported: true }),
+      ],
+    })
+    expect(sortClips((await libraryApi.load()).clips).map((c) => c.number)).toEqual([2, 1])
   })
   it('shows a wall-clock time for an item the API holds none for, 37 s behind the axis', async () => {
     stubFetch({ '/marks': [{ id: 'mark:2', groupId: 'g1', t: '1800000000000000000' }], '/clips': [], '/playlists': [] })

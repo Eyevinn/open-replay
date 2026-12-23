@@ -2,6 +2,9 @@ import type { Instant, Ns } from './types'
 
 const MS = 1_000_000n
 
+/** TAI, the group's axis, runs ahead of UTC by this much (leap seconds). */
+export const TAI_AHEAD_OF_UTC_MS = 37_000
+
 /** Milliseconds from `from` to `to` (positive when `to` is later). Both are nanosecond strings. */
 export function diffMs(to: Ns, from: Ns): number {
   return Number((BigInt(to) - BigInt(from)) / MS)

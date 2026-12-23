@@ -120,6 +120,44 @@ describe('logic', () => {
   })
 })
 
+describe('imported clips (#306)', () => {
+  const IMPORTED_AT = Date.parse('2026-12-22T12:00:00.000Z')
+  // The group's axis is TAI: 37 s ahead of the UTC `createdAt`.
+  const taiAt = (s: number) => (BigInt(IMPORTED_AT + 37_000 + s * 1000) * 1_000_000n).toString()
+  const utcAt = (s: number) => new Date(IMPORTED_AT + s * 1000).toISOString()
+  const camera = (n: number, inS: number): Clip => ({ ...mk(n, 0, 8), inT: taiAt(inS), outT: taiAt(inS + 8), createdAt: utcAt(inS + 10) })
+  // As the API stores an import: In a day before the clock, `createdAt` the time it was imported.
+  const imported = (n: number, atS: number, inS = atS - 86_400): Clip => ({ ...mk(n, 0, 8), inT: taiAt(inS), outT: taiAt(inS + 8), createdAt: utcAt(atS), imported: true })
+  const ids = (c: Clip[]) => sortClips(c).map((x) => x.number)
+
+  it('lists an import above camera clips with an earlier In, and a camera clip with a later In above the import', () => {
+    expect(ids([camera(1, -3600), imported(2, 0), camera(3, -1), camera(4, 1)])).toEqual([4, 2, 3, 1])
+  })
+  it('lists imports newest import first, whatever their stored In', () => {
+    // the later import has the earlier In
+    expect(ids([imported(1, 0, -86_400), imported(2, 60, -90_000), imported(3, -60, -80_000)])).toEqual([2, 1, 3])
+  })
+  it('keeps the order among camera clips, which is by In and not by when they were made', () => {
+    const cams = [{ ...camera(1, -300), createdAt: utcAt(500) }, camera(2, -100), camera(3, -200)]
+    expect(ids(cams)).toEqual([2, 3, 1])
+    expect(ids([...cams, imported(4, -150), imported(5, 30)])).toEqual([5, 2, 4, 3, 1])
+  })
+  it('falls back to the In of an imported clip with no createdAt', () => {
+    const { createdAt: _, ...bare } = imported(2, 0)
+    expect(ids([bare, camera(1, -3600)])).toEqual([1, 2])
+  })
+  it.each([
+    ['normal', false],
+    ['compact', true],
+  ])('shows that order in the %s view', (_view, compact) => {
+    if (compact) localStorage.setItem('open-replay.replay.clipsCompact', '1')
+    stored = [camera(1, -3600), imported(2, 0), camera(3, 60), imported(4, 30)]
+    setup()
+    expect(document.querySelectorAll('.crow.compact')).toHaveLength(compact ? 4 : 0)
+    expect(names()).toEqual(['Clip 3', 'Clip 4', 'Clip 2', 'Clip 1'])
+  })
+})
+
 describe('tabs', () => {
   it('opens the Clips tab on a first visit, with no counts on the tabs', () => {
     setup()

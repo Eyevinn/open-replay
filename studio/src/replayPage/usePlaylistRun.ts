@@ -31,11 +31,23 @@ export interface RunCtl {
 
 const FAILED_TEXT = 'The playlist run failed.'
 
+/** What the replay's shared socket adds to the run (ADR-0025). */
+export interface RunFollow {
+  /** Changes when the run watched changes on the shared socket, and with each snapshot: the run is read again. Undefined while the socket is down. */
+  changed?: string
+  /** The shared state has a run here: it is read every `RUN_POLL_MS` even when the last answer said otherwise. */
+  active?: boolean
+  /** Where Play starts a run, when that is not where the run is watched. */
+  playOn?: { groupId: string; player: PlayerId }
+  /** A Play of this page started a run. */
+  onPlayed?: () => void
+}
+
 /**
  * Reads the run once on mount (a run started earlier carries on) and again every `RUN_POLL_MS` while one is going; the
- * timer is cleared when the run ends and on unmount. `enabled: false` asks nothing.
+ * timer is cleared when the run ends and on unmount. `enabled: false` asks nothing. A run started or changed elsewhere is read when `follow` says so.
  */
-export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId = 'a', takes: boolean = player === 'a'): RunCtl {
+export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId = 'a', takes: boolean = player === 'a', follow: RunFollow = {}): RunCtl {
   // One status per player. A flow has one clip player, so this is one entry: PGM and PRV each have their own flow and their own run (ADR-0013).
   const [runs, setRuns] = useState<Record<PlayerId, PlaylistRun | null>>({ a: null })
   const [failures, setFailures] = useState<Record<PlayerId, RunCtl['failure']>>({ a: null })
@@ -51,6 +63,9 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
   }
   // A poll that started before a Play or Stop must not overwrite its answer.
   const epoch = useRef(0)
+  // Two reads can be on their way at once: one asked earlier must not overwrite the answer to a later one.
+  const asked = useRef(0)
+  const taken = useRef(0)
   const live = useRef(true)
   useEffect(() => {
     live.current = true
@@ -61,9 +76,12 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
 
   const read = useCallback(() => {
     const at = epoch.current
+    const n = ++asked.current
     playlistRun(groupId, player).then(
       (r) => {
-        if (!live.current || at !== epoch.current || !r) return
+        if (!live.current || at !== epoch.current || n < taken.current || !r) return
+        taken.current = n
+        if (r.running) setFailures((f) => ({ ...f, [player]: null })) // a run started since, here or elsewhere
         const error = r.error || FAILED_TEXT
         if (r.state === 'failed') {
           // Running then failed: tell it once (polling stops with it). Failed on the first read: show the note only.
@@ -77,32 +95,49 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
     )
   }, [groupId, player])
 
+  // Another screen's run: what was seen of the one before says nothing about it, and its answers still on the way are not taken.
+  useEffect(() => {
+    epoch.current++
+    was.current[player] = undefined
+  }, [groupId, player])
+
   // Read again when the player changes: the run on the other player may have moved on meanwhile.
   useEffect(() => {
     if (enabled) read()
   }, [enabled, read])
 
-  const active = run?.running === true
+  const { changed, playOn, onPlayed } = follow
+  useEffect(() => {
+    if (enabled && changed !== undefined) read()
+  }, [changed]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const active = run?.running === true || follow.active === true
   useEffect(() => {
     if (!enabled || !active) return
     const t = setInterval(read, RUN_POLL_MS)
     return () => clearInterval(t)
   }, [enabled, active, read])
 
+  const playGroup = playOn?.groupId ?? groupId
+  const playPlayer = playOn?.player ?? player
   const play = useCallback(
     async (playlistId: string, secondsAfter: number, startIndex?: number) => {
       epoch.current++
       try {
         // With `takes` the player is cut to the flow's program by the backend. The page always passes it.
-        const r = await playPlaylist(groupId, playlistId, player, { program: takes, secondsAfter, startIndex })
-        if (live.current) answered(player, r)
+        const r = await playPlaylist(playGroup, playlistId, playPlayer, { program: takes, secondsAfter, startIndex })
+        if (live.current) {
+          epoch.current++ // a read asked while the PUT was out is older than its answer
+          answered(playPlayer, r)
+          onPlayed?.()
+        }
         return true
       } catch (e) {
         toast(why(e)) // a 409 carries the backend's own words, e.g. that Strom's clip queue is not there yet
         return false
       }
     },
-    [groupId, player, takes],
+    [playGroup, playPlayer, takes, onPlayed],
   )
 
   const stop = useCallback(async () => {
@@ -133,5 +168,5 @@ export function usePlaylistRun(groupId: string, enabled = true, player: PlayerId
 
   const dismissFailure = useCallback(() => setFailures((f) => ({ ...f, [player]: null })), [player])
 
-  return { run, active, play, stop, pause, resume, failure, dismissFailure }
+  return { run, active: run?.running === true, play, stop, pause, resume, failure, dismissFailure }
 }

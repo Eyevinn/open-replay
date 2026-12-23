@@ -40,15 +40,20 @@ export type Listener = (message: ServerMessage) => void;
 /** The Strom events that say a flow came, went or changed: a new read of the flow list is due when one is of this replay's flow (or the replay has none). */
 const FLOW_EVENTS = new Set(['FlowCreated', 'FlowStarted', 'FlowStopped', 'FlowDeleted', 'FlowUpdated']);
 
-/** The playlist run that owns a clip player of the replay now, or null. */
-function playlistOf(services: object, base: string): PlaylistView | null {
+/** The playlist runs that own a clip player of the replay now: the first one of the replay, and the one of each group, or null. */
+function playlistsOf(services: object, base: string): { first: PlaylistView | null; sides: Record<Side, PlaylistView | null> } {
+  let first: PlaylistView | null = null;
+  const sides: Record<Side, PlaylistView | null> = { a: null, b: null };
   for (const [key, run] of runnersOf(services).entries) {
-    if (baseGroupOf(key.split('/')[0]!) !== base) continue;
+    const group = key.split('/')[0]!;
+    if (baseGroupOf(group) !== base) continue;
     const status = run.runner.status();
     if (!isActive(status.state)) continue;
-    return { playlistId: run.playlistId, state: status.state, entryId: status.entryId, index: status.index, total: status.total };
+    const playlist = { playlistId: run.playlistId, state: status.state, entryId: status.entryId, index: status.index, total: status.total };
+    first ??= playlist;
+    sides[group === prvGroupOf(base) ? 'b' : 'a'] = playlist;
   }
-  return null;
+  return { first, sides };
 }
 
 /** The players of one group: its cameras' replay group, and its clip player's. */
@@ -142,13 +147,14 @@ class Feed {
   /** The flow the sockets are for, to say which camera a clip player shows. */
   private flow: StromFlow | undefined;
   private offClips: (() => void) | null = null;
+  private offRuns: (() => void) | null = null;
   private commitTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private playlistTimer: ReturnType<typeof setInterval> | null = null;
   private off: (() => void) | null = null;
 
   constructor(private readonly hub: ReplayHub, readonly base: string) {
-    this.current = this.viewNow(null);
+    this.current = this.viewNow({ first: null, sides: { a: null, b: null } });
     this.ready = this.start();
   }
 
@@ -162,6 +168,8 @@ class Feed {
       this.off = events.subscribe((event) => this.onEvent(event), (up) => this.onStatus(up));
     }
     this.offClips = clipsOnPlayersOf(this.hub.services).onChange(() => this.commit());
+    // A run that starts, moves on or ends is sent at once; the timer below is the backup.
+    this.offRuns = runnersOf(this.hub.services).onChange(() => this.commitSoon());
     await this.refresh(true);
     if (this.closed) return;
     this.playlistTimer = setInterval(() => this.commit(), this.hub.timing.playlistMs);
@@ -172,6 +180,7 @@ class Feed {
     this.closed = true;
     this.off?.();
     this.offClips?.();
+    this.offRuns?.();
     for (const t of [this.commitTimer, this.refreshTimer]) if (t) clearTimeout(t);
     if (this.playlistTimer) clearInterval(this.playlistTimer);
     this.dropSockets();
@@ -193,7 +202,7 @@ class Feed {
   commit(snapshot = false): void {
     // Nothing goes out before the first snapshot: what is learned while the first read is on is part of it.
     if (this.closed || (!snapshot && this.seq === 0)) return;
-    const next = this.viewNow(playlistOf(this.hub.services, this.base));
+    const next = this.viewNow(playlistsOf(this.hub.services, this.base));
     if (snapshot) {
       this.current = next;
       this.broadcast({ type: 'snapshot', seq: ++this.seq, state: next });
@@ -205,10 +214,10 @@ class Feed {
     this.broadcast({ type: 'change', seq: ++this.seq, changes });
   }
 
-  private viewNow(playlist: PlaylistView | null): ReplayView {
+  private viewNow(runs: ReturnType<typeof playlistsOf>): ReplayView {
     const clips = clipsOnPlayersOf(this.hub.services);
     const id = (side: Side) => (this.raw.clipKeys[side] ? clips.get(this.raw.clipKeys[side]) : null);
-    return view(this.raw, this.hub.activeScreenOf(this.base), playlist, setSpeedsOf(this.hub.services).get(this.base), this.hub.inPointOf(this.base), this.hub.clipEndActionOf(this.base), { a: id('a'), b: id('b') });
+    return view(this.raw, this.hub.activeScreenOf(this.base), runs.first, setSpeedsOf(this.hub.services).get(this.base), this.hub.inPointOf(this.base), this.hub.clipEndActionOf(this.base), { a: id('a'), b: id('b') }, runs.sides);
   }
 
   private commitSoon(): void {

@@ -7,7 +7,18 @@ import { toast } from './overlays'
 import { enabledFrom, nextAfterMove, nextAfterRemove, nextPlaylistName, playingIndex, reconcileNext, stepNext } from './playlistTabLogic'
 import type { PlayerId } from '../lib/replayApi'
 import { registerNextSource, takeRestoredNext } from '../lib/signinState'
-import { usePlaylistRun } from './usePlaylistRun'
+import type { Screen } from '../lib/replayShared/state'
+import { usePlaylistRun, type RunFollow } from './usePlaylistRun'
+
+/** What the replay's shared state says about the runs (ADR-0025). */
+export interface SharedRuns extends Pick<RunFollow, 'changed' | 'active' | 'onPlayed'> {
+  /** Where the run is read, stopped and paused: the screen the page follows, which need not be the selected one. */
+  watch: { groupId: string; player: PlayerId }
+  /** The playlists with a run on either screen. */
+  playing: string[]
+  /** The screen of the run watched, when the shared state has it. */
+  screen?: Screen
+}
 
 /** The open playlist of a group and its Next pointer (#10 part A). */
 export interface PlaylistCtl {
@@ -17,7 +28,9 @@ export interface PlaylistCtl {
   open: Playlist | null
   /** A position in the open playlist, or null (empty, or after the last entry). */
   next: number | null
-  /** True while the backend is playing this playlist (the run's state is `running`). */
+  /** The screen the run is on, when the replay's shared state says. */
+  runScreen?: Screen
+  /** True while the backend is playing this playlist: the run read here, or one on either screen by the shared state. */
   isPlaying: (p: Playlist) => boolean
   /** The playlist the run is on, open or not; null without a run. The tabs mark it and the strip offers Show and Stop while another one is open. */
   playing: Playlist | null
@@ -76,7 +89,7 @@ const ids = (p: Playlist | null) => (p ? p.items.map((i) => i.clipId) : [])
  * "Playlist 1" once the library has loaded. Only one hook of a page should ask for it. `run: false` leaves the backend's run alone (a second
  * controller that only wants the Next rules). `isPlaying` replaces the run's answer, for tests. `secondsAfter` (#11, seconds, one by default) goes to the backend with Play: it is held after the last entry's Out.
  */
-export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = true, isPlaying: playing, secondsAfter = 1, player = 'a', takes, runGroup }: { ensureOne?: boolean; run?: boolean; isPlaying?: (p: Playlist) => boolean; secondsAfter?: number; player?: PlayerId | null; takes?: boolean; runGroup?: string } = {}): PlaylistCtl {
+export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = true, isPlaying: playing, secondsAfter = 1, player = 'a', takes, runGroup, shared }: { ensureOne?: boolean; run?: boolean; isPlaying?: (p: Playlist) => boolean; secondsAfter?: number; player?: PlayerId | null; takes?: boolean; runGroup?: string; shared?: SharedRuns } = {}): PlaylistCtl {
   const { playlists: all, openPlaylists, library } = useData()
   const playlists = useMemo(() => all.filter((p) => p.groupId === groupId), [all, groupId])
   const open = openOf(playlists, openPlaylists, groupId)
@@ -134,7 +147,10 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
 
   // The run is on a clip player of the selected screen's flow, which is cut to that flow's program (ADR-0013). `runGroup` addresses that flow (PRV's is the
   // replay's id with `-prv`); the playlists themselves stay the group's. `null`: no player (kept as a guard).
-  const runCtl = usePlaylistRun(runGroup ?? groupId, runs, player ?? 'a', takes)
+  const own = { groupId: runGroup ?? groupId, player: player ?? ('a' as const) }
+  const runCtl = usePlaylistRun(shared?.watch.groupId ?? own.groupId, runs, shared?.watch.player ?? own.player, takes, { changed: shared?.changed, active: shared?.active, onPlayed: shared?.onPlayed, playOn: own })
+  const sharedRef = useRef(shared)
+  sharedRef.current = shared
   const playerRef = useRef(player)
   playerRef.current = player
   const runRef = useRef(runCtl)
@@ -143,7 +159,7 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
   afterRef.current = secondsAfter
   const playingRef = useRef(playing)
   playingRef.current = playing
-  const isPlaying = useCallback((p: Playlist) => playingRef.current?.(p) ?? (runRef.current.active && runRef.current.run?.playlistId === p.id), [])
+  const isPlaying = useCallback((p: Playlist) => playingRef.current?.(p) ?? ((runRef.current.active && runRef.current.run?.playlistId === p.id) || (sharedRef.current?.playing.includes(p.id) ?? false)), [])
   const state = runCtl.run?.playlistId === open?.id ? runCtl.run : null
   // The playlist the run is on, which need not be the open one (opening another playlist leaves the run alone).
   const playingPl = playlists.find((p) => isPlaying(p)) ?? null
@@ -312,5 +328,5 @@ export function usePlaylistCtl(groupId: string, { ensureOne = true, run: runs = 
     [isPlaying, hooks],
   )
 
-  return { playlists, open, next, isPlaying, playing: playingPl, runNow, now, paused, runState, seen: playedIds, finished, elapsedMs, failed, play, stop, pause, resume, switchTo, setNext, step, moveAbove, removeEntry, restoreEntry, duplicateEntry, clear, hooks, menus }
+  return { playlists, open, next, runScreen: shared?.screen, isPlaying, playing: playingPl, runNow, now, paused, runState, seen: playedIds, finished, elapsedMs, failed, play, stop, pause, resume, switchTo, setNext, step, moveAbove, removeEntry, restoreEntry, duplicateEntry, clear, hooks, menus }
 }

@@ -17,6 +17,7 @@ import { useProgramMeters } from '../lib/meters/useProgramMeters'
 import { actions, loadLibrary, useData } from '../state/store'
 import { toast } from '../replayPage/overlays'
 import { usePlaylistCtl } from '../replayPage/usePlaylistCtl'
+import { useRunScreen } from '../replayPage/useRunScreen'
 import { useCardClip, type CardCtl } from '../replayPage/useCardClip'
 import { useClipping } from '../replayPage/useClipping'
 import { useMarks } from '../replayPage/useMarks'
@@ -203,11 +204,31 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       }
   // With both on view that is the selected screen; with PRV alone on view it still goes on PGM, with a notice.
   const onPrv = screens.mode === 'both' && screens.active === 'prv'
-  const ctl = usePlaylistCtl(groupId, { secondsAfter: after.seconds, player: onPrv ? prv.runPlayer : pgm.runPlayer, runGroup: onPrv ? prvGroupId : groupId, takes: true })
+  // A run started elsewhere (another window, a panel, the API) is shown too: the shared state says on which screen it is and when it changes, and
+  // the page reads it over REST (ADR-0025).
+  const sharedRuns = { pgm: sharedState?.screens.pgm.playlist ?? null, prv: sharedState?.screens.prv.playlist ?? null }
+  const followed = useRunScreen(onPrv ? 'prv' : 'pgm', sharedRuns)
+  const followedRun = sharedRuns[followed.screen]
+  const ctl = usePlaylistCtl(groupId, {
+    secondsAfter: after.seconds,
+    player: onPrv ? prv.runPlayer : pgm.runPlayer,
+    runGroup: onPrv ? prvGroupId : groupId,
+    takes: true,
+    shared: {
+      watch: { groupId: followed.screen === 'prv' ? prvGroupId : groupId, player: (followed.screen === 'prv' ? prv.runPlayer : pgm.runPlayer) ?? 'a' },
+      changed: sharedState ? JSON.stringify([shared.snapshots, followed.screen, followedRun?.playlistId, followedRun?.state, followedRun?.entryId]) : undefined,
+      active: followedRun !== null,
+      playing: [sharedRuns.pgm, sharedRuns.prv].flatMap((r) => (r ? [r.playlistId] : [])),
+      screen: followedRun ? followed.screen : undefined,
+      onPlayed: followed.reset,
+    },
+  })
   const playlist = screens.mode === 'prv' ? { ...ctl, play: (from?: number) => (toast('Playing the playlist on PGM'), ctl.play(from)) } : ctl
   const [tab, setTab] = useState<SideTab>(loadTab)
   const hooks: CardRowHooks = playlist.hooks
   stopRun.current = () => {
+    // A run on the other screen is not the operator's to end by what is done here.
+    if (playlist.runScreen !== undefined && playlist.runScreen !== (onPrv ? 'prv' : 'pgm')) return
     if (playlist.open && playlist.isPlaying(playlist.open)) void playlist.stop()
   }
   const marks = useMarks(groupId, client, view, clipping.gotoMark, programClient === client ? undefined : { client: programClient, view: programView, strip: client })

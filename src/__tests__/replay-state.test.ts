@@ -19,8 +19,19 @@ describe('view: the raw state as the two screens', () => {
     const live: Mode = { state: 'live', speed: 1, behindLiveMs: 1500 };
     const raw = running({ program: 1, preview: 0, onAir: 'b', modes: { a: NO_MODE, b: live } });
     const v = view(raw, 'pgm', null);
-    expect(v.screens.pgm).toEqual({ side: 'b', input: 0, mode: live, clip: null, setSpeed: 1 });
+    expect(v.screens.pgm).toEqual({ side: 'b', input: 0, mode: live, clip: null, setSpeed: 1, playlist: null });
     expect(v.screens.prv).toMatchObject({ side: 'a', input: 0, mode: NO_MODE });
+  });
+  it('has each group\'s run on the screen that group is on, as one leaf that moves with a Take', () => {
+    const run = { playlistId: 'p1', state: 'running' as const, entryId: 'e1', index: 0, total: 2 };
+    const at = (raw: Raw) => view(raw, 'prv', run, undefined, null, 'freeze', undefined, { a: run, b: null });
+    const before = at(running());
+    expect([before.screens.pgm.playlist, before.screens.prv.playlist]).toEqual([run, null]);
+    const after = at(running({ program: 1, preview: 0, onAir: 'b' }));
+    expect([after.screens.pgm.playlist, after.screens.prv.playlist]).toEqual([null, run]);
+    const moved = diff(before, after).filter((c) => c.path.endsWith('.playlist'));
+    expect(moved).toEqual([{ path: 'screens.pgm.playlist', value: null }, { path: 'screens.prv.playlist', value: run }]);
+    expect(applyChanges(before, diff(before, after))).toEqual(after);
   });
   it('names the clip player as the input past the cameras, and has no input for one that is not in the screen\'s group', () => {
     expect(view(running({ program: 2 }), 'prv', null).screens.pgm.input).toBe(1);

@@ -69,8 +69,8 @@ const items = [{ clipId: 'clip:1', speed: 0.5, audio: true, entryId: 'e1' }, { c
 const A = { id: 'pa', name: 'List A', groupId: 'g1', items, autoPlay: false, endAction: 'freeze' }
 const B = { id: 'pb', name: 'List B', groupId: 'g1', items: [], autoPlay: false, endAction: 'freeze' }
 /** A plays, B is the open playlist: `now` (the open one's) is null, `runNow` is A's entry. */
-const ctl = (runNow: number | null, stop: () => Promise<void>) =>
-  ({ playlists: [A, B], open: B, playing: A, runNow, now: null, isPlaying: (p: { id: string }) => p.id === 'pa', stop, next: null, menus: {}, hooks: {} }) as unknown as PlaylistCtl
+const ctl = (runNow: number | null, stop: () => Promise<void>, runScreen?: 'pgm' | 'prv') =>
+  ({ runScreen, playlists: [A, B], open: B, playing: A, runNow, now: null, isPlaying: (p: { id: string }) => p.id === 'pa', stop, next: null, menus: {}, hooks: {} }) as unknown as PlaylistCtl
 
 const sources = [
   { index: 0, label: 'Camera 1' },
@@ -99,7 +99,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function setup(o: { mode: 'both' | 'pgm' | 'prv'; pgmView?: ReplayView; prvView?: ReplayView; runNow?: number | null }) {
+function setup(o: { mode: 'both' | 'pgm' | 'prv'; pgmView?: ReplayView; prvView?: ReplayView; runNow?: number | null; runScreen?: 'pgm' | 'prv' }) {
   const stop = vi.fn(async () => {})
   localStorage.setItem('open-replay.replay.view', o.mode)
   localStorage.setItem('open-replay.replay.sideTab', 'clips')
@@ -123,7 +123,7 @@ function setup(o: { mode: 'both' | 'pgm' | 'prv'; pgmView?: ReplayView; prvView?
         prv={{ groupId: 'g1', flowGroupId: 'g1-prv', streamId: () => 'cam-3', angle: 'Camera 3' }}
         angles={{ groupId: 'g1', sources, strip: stripFor(sources), program: 0, streamIdOf: (i) => ids[i] ?? null, indexOfStream: (s) => (ids.indexOf(s) < 0 ? null : ids.indexOf(s)) }}
         prvAngles={{ groupId: 'g1-prv', sources, strip: stripFor(sources), program: 2, streamIdOf: (i) => ids[i] ?? null, indexOfStream: (s) => (ids.indexOf(s) < 0 ? null : ids.indexOf(s)) }}
-        output={{ playlist: ctl(o.runNow ?? 0, stop), tab: 'playlist' }}
+        output={{ playlist: ctl(o.runNow ?? 0, stop, o.runScreen), tab: 'playlist' }}
         prvPlayerId="a"
         pgmPlayerId="a"
       />
@@ -151,6 +151,17 @@ describe('a camera click while A plays and B is open (ADR-0021)', () => {
     fireEvent.click(m.tile(1))
     await waitFor(() => expect(m.stop).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(m.b.send.mock.calls.map((c) => c[0])).toContainEqual({ cmd: 'live' }))
+  })
+})
+
+describe('a run shown from the screen that is not selected (#302)', () => {
+  it('a camera click on PRV leaves the run on PGM going', async () => {
+    localStorage.setItem('open-replay.replay.view', 'both') // PRV is the selected screen
+    const m = setup({ mode: 'both', runScreen: 'pgm' })
+    await act(async () => {})
+    fireEvent.click(m.tile(1))
+    await act(async () => {})
+    expect(m.stop).not.toHaveBeenCalled()
   })
 })
 

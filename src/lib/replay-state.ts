@@ -48,6 +48,8 @@ export interface ScreenView {
   clip: ClipView | null;
   /** The speed the dial is set to for the screen's group (`set-speeds.ts`): a factor, 1 by default, negative backwards. `mode.speed` is how fast the player runs. */
   setSpeed: number;
+  /** The playlist run on the clip player of the screen's group, or null. It moves with its group on a Take. */
+  playlist: PlaylistView | null;
 }
 
 /** The In point waiting for its Out: `t` in ns on the replay's axis, `at` the wall-clock time in epoch ms. */
@@ -98,14 +100,14 @@ export interface Raw {
 export const emptyRaw = (onAir: Side = 'a'): Raw => ({ running: false, flowId: null, cameras: 0, program: null, preview: null, stripSet: null, onAir, modes: { a: NO_MODE, b: NO_MODE }, clipModes: { a: NO_MODE, b: NO_MODE }, clipCameras: { a: null, b: null }, clipKeys: { a: null, b: null } });
 
 /** The state clients see: the screens are the roles, so a Take moves each group's side and mode from one screen to the other. */
-export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | null, setSpeeds: Record<Side, number> = { a: 1, b: 1 }, inPoint: InPoint | null = null, clipEndAction: ClipEndAction = 'freeze', clipIds: Record<Side, string | null> = { a: null, b: null }): ReplayView {
+export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | null, setSpeeds: Record<Side, number> = { a: 1, b: 1 }, inPoint: InPoint | null = null, clipEndAction: ClipEndAction = 'freeze', clipIds: Record<Side, string | null> = { a: null, b: null }, runs: Record<Side, PlaylistView | null> = { a: null, b: null }): ReplayView {
   const screen = (s: Screen): ScreenView => {
     const side = sideOfScreen(s, raw.onAir);
     const bus = s === 'pgm' ? raw.program : raw.preview;
     const input = bus === null ? null : localInput(side, bus, raw.cameras);
     // The clip player's input follows the group's cameras, 0..N-1.
     const onClip = input !== null && input === raw.cameras;
-    return { side, input, mode: onClip ? raw.clipModes[side] : raw.modes[side], clip: onClip ? { id: clipIds[side], camera: raw.clipCameras[side] } : null, setSpeed: setSpeeds[side] };
+    return { side, input, mode: onClip ? raw.clipModes[side] : raw.modes[side], clip: onClip ? { id: clipIds[side], camera: raw.clipCameras[side] } : null, setSpeed: setSpeeds[side], playlist: runs[side] };
   };
   return { running: raw.running, flowId: raw.flowId, onAir: raw.onAir, activeScreen, stripSet: raw.stripSet, screens: { pgm: screen('pgm'), prv: screen('prv') }, inPoint, clipEndAction, playlist };
 }
@@ -165,8 +167,8 @@ export interface Change {
   value: unknown;
 }
 
-/** `playlist`, `inPoint` and each screen's `clip` are leaves as a whole: the next one replaces the one before, and null means none. */
-const LEAF_OBJECTS = new Set(['playlist', 'inPoint', 'screens.pgm.clip', 'screens.prv.clip']);
+/** `playlist`, `inPoint` and each screen's `clip` and `playlist` are leaves as a whole: the next one replaces the one before, and null means none. */
+const LEAF_OBJECTS = new Set(['playlist', 'inPoint', 'screens.pgm.clip', 'screens.prv.clip', 'screens.pgm.playlist', 'screens.prv.playlist']);
 
 function leaves(value: unknown, path: string, into: Map<string, unknown>): void {
   const o = obj(value);

@@ -61,7 +61,7 @@ async function finishRun(streamId = 'imp-1') {
   const out = mock.createdFlows.at(-1)!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output');
   tams.write(streamId, out.properties.tags);
   await until(() => mock.eventSockets.size > 0);
-  mock.sendPipelineEos(`flow-${mock.createdFlows.length}`);
+  mock.sendTamsWriteFinished(`flow-${mock.createdFlows.length}`);
 }
 
 beforeEach(async () => {
@@ -70,7 +70,7 @@ beforeEach(async () => {
   tams = new FakeTams();
   db = fakeDb();
   db.seed({ _id: 'g1', type: 'replay-set', name: 'Cup final', gateway: 'gw.test', selector: { kind: 'endpoints', flowIds: ['cam-1', 'cam-2'] }, cameras: {}, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
-  mock = new MockStrom({ timeScale: 0.02, mediaPlayerProperties: ['mode', 'playlist', 'eos_at_end'] });
+  mock = new MockStrom({ timeScale: 0.02, mediaPlayerProperties: ['mode', 'playlist', 'eos_at_end'], tamsOutputProperties: ['offline'] });
   mock.addGroup('f1', 'studio-g1');
   mock.addGroup('f1', 'studio-g1-a');
   const strom = new StromClient({ url: await mock.listen(), key: undefined });

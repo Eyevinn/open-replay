@@ -76,6 +76,10 @@ export interface MockOptions {
   recorderProperties?: string[];
   /** Answer `GET /api/blocks/builtin.recorder` with this status and an error body instead. */
   recorderStatus?: number;
+  /** The `exposed_properties` its `builtin.tams_output` definition lists (#303). Absent: it answers 404. */
+  tamsOutputProperties?: string[];
+  /** Answer `GET /api/blocks/builtin.tams_output` with this status and an error body instead. */
+  tamsOutputStatus?: number;
   /** Answer the start of a flow with a 500 and Strom's `{ error, details }` body (a body of any other shape is sent as is). */
   failStart?: { error?: string; details?: string } | string;
   /** Act like a Strom from before a clip's own `source`: starting a flow whose `clips` property has an item with `source` is refused with a 400 and serde's "unknown field" text in `details`. */
@@ -104,6 +108,9 @@ export const mediaPlayerDefinition = (names: string[]) => ({ block: { id: 'built
 
 /** What Strom's `GET /api/blocks/builtin.recorder` answers; `compact_mp4` is there once Strom can write a compact MP4. */
 export const recorderDefinition = (names: string[]) => ({ block: { id: 'builtin.recorder', name: 'Recorder', exposed_properties: names.map((name) => ({ name, label: name })) } });
+
+/** What Strom's `GET /api/blocks/builtin.tams_output` answers; `offline` is there once Strom can write a file faster than real time. */
+export const tamsOutputDefinition = (names: string[]) => ({ block: { id: 'builtin.tams_output', name: 'TAMS Output', exposed_properties: names.map((name) => ({ name, label: name })) } });
 
 export class MockStrom {
   readonly commands: Record<string, unknown>[] = [];
@@ -165,6 +172,8 @@ export class MockStrom {
   private readonly mediaPlayerStatus: number | undefined;
   private readonly recorderProperties: string[] | undefined;
   private readonly recorderStatus: number | undefined;
+  private readonly tamsOutputProperties: string[] | undefined;
+  private readonly tamsOutputStatus: number | undefined;
   /** The end of the recording, which every group reports as `range.live_edge`. */
   liveEdge = '1800000100000000000';
   private readonly groups = new Map<string, Group>();
@@ -253,6 +262,8 @@ export class MockStrom {
     this.mediaPlayerStatus = opts.mediaPlayerStatus;
     this.recorderProperties = opts.recorderProperties;
     this.recorderStatus = opts.recorderStatus;
+    this.tamsOutputProperties = opts.tamsOutputProperties;
+    this.tamsOutputStatus = opts.tamsOutputStatus;
     this.groupReadyAfterMs = opts.groupReadyAfterMs;
     this.refuseCue = opts.refuseCue;
   }
@@ -329,6 +340,11 @@ export class MockStrom {
     this.sendEvent({ type: 'PipelineError', data: { flow_id: flowId, error: 'clips differ in picture size; set layout_changes to render them' } });
   }
 
+  /** The end of an offline write of a TAMS Output block (`TamsWriteFinished`), `complete` or `failed` with a reason. */
+  sendTamsWriteFinished(flowId: string, result: 'complete' | 'failed' = 'complete', o: { blockId?: string; reason?: string } = {}): void {
+    this.sendEvent({ type: 'TamsWriteFinished', data: { flow_id: flowId, block_id: o.blockId ?? 'imp_out', tams_source_id: 'source', tams_flow_id: 'flow', result, ...(o.reason ? { reason: o.reason } : {}) } });
+  }
+
   /** Strom's end of stream for a flow: `PipelineEos`, which an offline export waits for. */
   sendPipelineEos(flowId: string): void {
     this.sendEvent({ type: 'PipelineEos', data: { flow_id: flowId } });
@@ -403,6 +419,10 @@ export class MockStrom {
     if (path === '/api/blocks/builtin.recorder') {
       if (this.recorderStatus !== undefined) return send(this.recorderStatus, { error: 'mock failure' });
       return this.recorderProperties ? send(200, recorderDefinition(this.recorderProperties)) : send(404, { error: 'Block not found' });
+    }
+    if (path === '/api/blocks/builtin.tams_output') {
+      if (this.tamsOutputStatus !== undefined) return send(this.tamsOutputStatus, { error: 'mock failure' });
+      return this.tamsOutputProperties ? send(200, tamsOutputDefinition(this.tamsOutputProperties)) : send(404, { error: 'Block not found' });
     }
     if (path === '/api/blocks/builtin.strip_switcher') return send(200, switcherDefinition(this.switcherProperties));
     if (path === '/api/flows' && req.method !== 'POST') {

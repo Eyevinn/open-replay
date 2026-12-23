@@ -21,7 +21,7 @@ const jobSchema = z.object({
   key: z.string(),
   fileName: z.string(),
   state: z.enum(['waiting', 'downloading', 'importing', 'finished', 'failed']),
-  /** 0 to 1: the download is the first half; the real-time import reports 0.5 until it is done. */
+  /** 0 to 1: the download is the first half; the import reports 0.5 until it is done. */
   progress: z.number().min(0).max(1),
   bytes: z.number().optional(),
   totalBytes: z.number().optional(),
@@ -60,7 +60,7 @@ export async function mediaImportRoutes(app: FastifyInstance, opts: { db: Db; se
   r.post('/groups/:groupId/imports', {
     schema: {
       tags: ['imports'],
-      description: 'Starts an import of one file from a storage connection into a group (a replay). Strom downloads the object from a short-lived signed URL, plays it once in real time into the group\'s store (the size of the group\'s first camera, the export\'s encoder, the file\'s own frame rate) and one clip, named after the file, covers it; the clip has `imported: true`. A failed or cancelled job makes no clip and deletes what it wrote. One import runs at a time.',
+      description: 'Starts an import of one file from a storage connection into a group (a replay). Strom downloads the object from a short-lived signed URL, plays it once, faster than real time, into the group\'s store (the size of the group\'s first camera, the export\'s encoder, the file\'s own frame rate) and one clip, named after the file, covers it; the clip has `imported: true`. A failed or cancelled job makes no clip and deletes what it wrote. One import runs at a time.',
       params: z.object({ groupId: z.string().min(1).max(100) }),
       body: startBody,
       response: { 202: jobSchema, 404: error, 409: error, 422: error, 503: error },

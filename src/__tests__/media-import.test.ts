@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReplayHub } from '../lib/replay-hub.js';
 import { IMPORTED_TAG, IMPORTED_TAG_VALUE, isImported } from '../lib/imported.js';
-import { IMPORT_DIR, IMPORT_JOB_TAG, MediaImports } from '../lib/media-import.js';
+import { IMPORT_DIR, IMPORT_JOB_TAG, IMPORT_START_BEFORE_MS, MediaImports } from '../lib/media-import.js';
 import { exportVideoEncProperties } from '../lib/playlist-export.js';
 import { MAX_PRESIGN_SECONDS, presignGetUrl } from '../lib/s3.js';
 import { StromClient } from '../lib/strom.js';
@@ -42,7 +42,7 @@ const clipsOf = async () => (await app.inject(api('/clips?groupId=g1'))).json() 
 const importOf = (key: string, connectionId: string) => post('/groups/g1/imports', { connectionId, key });
 
 async function boot(opts: { mock?: ConstructorParameters<typeof MockStrom>[0]; keepDb?: boolean } = {}) {
-  mock = new MockStrom({ timeScale: 0.02, mediaPlayerProperties: PLAYER, ...opts.mock });
+  mock = new MockStrom({ timeScale: 0.02, mediaPlayerProperties: PLAYER, tamsOutputProperties: ['offline'], ...opts.mock });
   mock.addGroup('f1', 'studio-g1');
   mock.addGroup('f1', 'studio-g1-a');
   const strom = new StromClient({ url: await mock.listen(), key: undefined });
@@ -76,16 +76,18 @@ async function connection(over: Record<string, unknown> = {}): Promise<string> {
   return res.json().id as string;
 }
 
-/** Plays Strom's side of a running import: the flow started, the TAMS Output wrote a stream, the player reached its end. */
-async function finishRun(streamId = 'imp-1', outcome: 'eos' | 'error' = 'eos') {
+/** Plays Strom's side of a running import: the flow started, the TAMS Output wrote a stream, the player reached its end, the write ended. */
+async function finishRun(streamId = 'imp-1', outcome: 'complete' | 'error' = 'complete') {
   await until(() => mock.requests.some((r) => /^POST \/api\/flows\/flow-\d+\/start$/.test(r)));
   const flow = mock.createdFlows.at(-1)!;
   const out = flow['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output');
   tams.write(streamId, out.properties.tags);
   await until(() => mock.eventSockets.size > 0);
   const flowId = `flow-${mock.createdFlows.length}`;
-  if (outcome === 'eos') mock.sendPipelineEos(flowId);
-  else mock.sendEvent({ type: 'PipelineError', data: { flow_id: flowId, error: 'no decoder for application/pdf' } });
+  if (outcome === 'complete') {
+    mock.sendPipelineEos(flowId);
+    mock.sendTamsWriteFinished(flowId);
+  } else mock.sendEvent({ type: 'PipelineError', data: { flow_id: flowId, error: 'no decoder for application/pdf' } });
 }
 
 describe('listing the objects of a connection', () => {
@@ -173,7 +175,7 @@ describe('an import that works', () => {
     expect(mock.createdFlows).toHaveLength(1);
     const blocks = Object.fromEntries(mock.createdFlows[0]!['blocks'].map((b: any) => [b.block_definition_id, b.properties]));
     expect(JSON.parse(blocks['builtin.media_player'].playlist)).toEqual([`${IMPORT_DIR}/${jobId}/source.mp4`]);
-    expect(blocks['builtin.media_player']).toMatchObject({ mode: 'playlist', loop_playlist: false, eos_at_end: true });
+    expect(blocks['builtin.media_player']).toMatchObject({ mode: 'playlist', loop_playlist: false, eos_at_end: true, sync: false });
     expect(blocks['builtin.media_player']).not.toHaveProperty('output_framerate');
     expect(blocks['builtin.videoformat']).toEqual({ resolution: '1280x720' });
     expect(blocks['builtin.videoenc']).toEqual(exportVideoEncProperties('software'));
@@ -181,7 +183,11 @@ describe('an import that works', () => {
     const out = blocks['builtin.tams_output'];
     expect(out).toMatchObject({ gateway_url: 'https://gw.test', auth_mode: 'osc', osc_service_id: 'svc-tams', container: 'mpegts' });
     expect(out).not.toHaveProperty('sync');
-    expect(out).not.toHaveProperty('offline');
+    expect(out.offline).toBe(true);
+    // The stored times start a day before the clock (TAI, 37 s ahead of UTC), so an import never ends ahead of it.
+    const [s, ns] = (out.offline_start_tai as string).split(':').map(Number) as [number, number];
+    expect(ns).toBeLessThan(1e9);
+    expect(Math.abs(s - (Date.now() / 1000 + 37 - IMPORT_START_BEFORE_MS / 1000))).toBeLessThan(30);
     expect(out.tags).toContain(`${IMPORTED_TAG}=${IMPORTED_TAG_VALUE}`);
     expect(out.tags).toContain(`${IMPORT_JOB_TAG}=${jobId}`);
     expect(out).not.toHaveProperty('retention_s');
@@ -243,7 +249,7 @@ describe('an import that works', () => {
     tams.segments.set('imp-mp4-a', ['[99:0_105:0)', '[155:0_159:0)']);
     expect(tams.segments.has('imp-mp4')).toBe(false);
     await until(() => mock.eventSockets.size > 0);
-    mock.sendPipelineEos('flow-1');
+    mock.sendTamsWriteFinished('flow-1');
     await settled(jobId);
     expect(await jobOf(jobId)).toMatchObject({ state: 'finished', streamId: 'imp-mp4' });
     expect(await clipsOf()).toMatchObject([{ streamId: 'imp-mp4', inT: sec(99), outT: sec(160) }]);
@@ -293,7 +299,7 @@ describe('an import that works', () => {
     await until(() => mock.createdFlows.length === 2);
     await until(() => mock.requests.filter((r) => /\/start$/.test(r)).length === 2);
     tams.write('imp-2', mock.createdFlows[1]!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output').properties.tags);
-    mock.sendPipelineEos('flow-2');
+    mock.sendTamsWriteFinished('flow-2');
     await settled(b.jobId);
     expect((await jobOf(b.jobId)).state).toBe('finished');
     expect((await clipsOf()).map((c) => c['name']).sort()).toEqual(['goal one.mov', 'match.mp4']);
@@ -362,6 +368,56 @@ describe('an import that fails', () => {
     await noTrace(jobId);
   });
 
+  /** A running import whose stream is half in the store, before Strom says anything about the end. */
+  async function running(streamId = 'imp-partial'): Promise<string> {
+    const id = await connection();
+    const jobId = (await importOf('imports/match.mp4', id)).json().jobId as string;
+    await until(() => mock.requests.some((r) => /\/start$/.test(r)));
+    tams.write(streamId, mock.createdFlows.at(-1)!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output').properties.tags);
+    await until(() => mock.eventSockets.size > 0);
+    return jobId;
+  }
+
+  it('a write Strom reports as failed ends the job with its reason, deletes the partial stream and makes no clip', async () => {
+    const jobId = await running();
+    mock.sendPipelineEos('flow-1');
+    mock.sendTamsWriteFinished('flow-1', 'failed', { reason: '2 of 12 segments could not be written' });
+    await settled(jobId);
+    const job = await jobOf(jobId);
+    expect(job.state).toBe('failed');
+    expect(job.error).toBe('Strom could not write the file to the store: 2 of 12 segments could not be written');
+    expect(job.clipId).toBeUndefined();
+    expect(tams.flows.has('imp-partial')).toBe(false);
+    expect(mock.requests).toContain('DELETE /api/flows/flow-1');
+    await noTrace(jobId);
+  });
+
+  it('an end of stream alone, or a report from another flow or block, does not end the import', async () => {
+    const jobId = await running();
+    mock.sendPipelineEos('flow-1');
+    mock.sendTamsWriteFinished('flow-9');
+    mock.sendTamsWriteFinished('flow-1', 'complete', { blockId: 'other' });
+    await new Promise((r) => setTimeout(r, 100));
+    expect((await jobOf(jobId)).state).toBe('importing');
+    expect(await clipsOf()).toEqual([]);
+    expect(mock.requests).not.toContain('POST /api/flows/flow-1/stop');
+    mock.sendTamsWriteFinished('flow-1');
+    await settled(jobId);
+    expect((await jobOf(jobId)).state).toBe('finished');
+    expect(await clipsOf()).toHaveLength(1);
+  });
+
+  it('a file whose stored times would end ahead of the clock is refused and leaves no stream', async () => {
+    const jobId = await running('imp-long');
+    const ahead = Math.floor(Date.now() / 1000) + 3600;
+    tams.segments.set('imp-long', [`[${ahead}:0_${ahead + 5}:0)`, `[${ahead + 55}:0_${ahead + 60}:0)`]);
+    mock.sendTamsWriteFinished('flow-1');
+    await settled(jobId);
+    expect((await jobOf(jobId)).error).toBe('The file is too long to import: it has to be shorter than 24 hours.');
+    expect(tams.flows.has('imp-long')).toBe(false);
+    await noTrace(jobId);
+  });
+
   it('a flow Strom will not start ends failed with Strom\'s reason, and cleans up', async () => {
     await app.close();
     await mock.close();
@@ -384,7 +440,7 @@ describe('an import that fails', () => {
     tams.segments.delete('imp-empty-v');
     tams.segments.delete('imp-empty-a');
     await until(() => mock.eventSockets.size > 0);
-    mock.sendPipelineEos('flow-1');
+    mock.sendTamsWriteFinished('flow-1');
     await settled(jobId);
     expect((await jobOf(jobId)).error).toContain('The file gave no video to import');
     expect(tams.flows.has('imp-empty')).toBe(false);
@@ -398,7 +454,7 @@ describe('an import that fails', () => {
     tams.writeMp4('imp-sound', mock.createdFlows.at(-1)!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output').properties.tags);
     tams.segments.delete('imp-sound-v');
     await until(() => mock.eventSockets.size > 0);
-    mock.sendPipelineEos('flow-1');
+    mock.sendTamsWriteFinished('flow-1');
     await settled(jobId);
     expect((await jobOf(jobId)).error).toContain('The file gave no video to import');
     expect(tams.flows.has('imp-sound')).toBe(false);
@@ -409,6 +465,9 @@ describe('an import that fails', () => {
     ['has no eos_at_end property', { mediaPlayerProperties: ['mode', 'playlist'] }, /no eos_at_end property\. Update Strom/],
     ['has no media player definition', { mediaPlayerProperties: undefined }, /no eos_at_end property\. Update Strom/],
     ['cannot give the definition', { mediaPlayerStatus: 500 }, /media player definition answered 500/],
+    ['has no offline property on its TAMS Output', { tamsOutputProperties: ['gateway_url'] }, /TAMS Output has no offline property\. Update Strom\. Nothing was downloaded\./],
+    ['has no TAMS Output definition', { tamsOutputProperties: undefined }, /TAMS Output has no offline property\. Update Strom/],
+    ['cannot give the TAMS Output definition', { tamsOutputStatus: 500 }, /TAMS Output definition answered 500/],
   ])('a Strom that %s fails the job before any download is asked for', async (_name, options, error) => {
     await app.close();
     await mock.close();
@@ -429,13 +488,16 @@ describe('an import that fails', () => {
     // runMs is 4 s in boot; this case needs a shorter one.
     await app.close();
     await mock.close();
-    mock = new MockStrom({ timeScale: 0.02, mediaPlayerProperties: PLAYER });
+    mock = new MockStrom({ timeScale: 0.02, mediaPlayerProperties: PLAYER, tamsOutputProperties: ['offline'] });
     const strom = new StromClient({ url: await mock.listen(), key: undefined });
     app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent', trustedStorageHosts: ['127.0.0.1'] }, db, { strom, stromEvents: new StromEvents(strom, 50), tams: tams as unknown as TamsClient, importTiming: { pollMs: 10, runMs: 150 } });
     const id = await connection();
     const jobId = (await importOf('imports/match.mp4', id)).json().jobId as string;
+    await until(() => mock.requests.some((r) => /\/start$/.test(r)));
+    tams.write('imp-late', mock.createdFlows.at(-1)!['blocks'].find((b: any) => b.block_definition_id === 'builtin.tams_output').properties.tags);
     await settled(jobId);
     expect((await jobOf(jobId)).error).toBe('The import did not finish in time.');
+    expect(tams.flows.has('imp-late')).toBe(false);
     await noTrace(jobId);
   });
 

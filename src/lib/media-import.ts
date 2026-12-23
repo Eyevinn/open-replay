@@ -6,10 +6,11 @@ import { IMPORTED_TAG_FILTER, deleteStreamIfUnused } from './imported.js';
 import type { LocalUploads } from './local-upload.js';
 import { exportVideoEncProperties } from './playlist-export.js';
 import type { EncoderPreference } from './replay-flow.js';
+import { TAI_AHEAD_OF_UTC_NS } from './range-check.js';
 import { checkCameras, resolveCameras } from './replay-set.js';
 import type { LibraryNotify } from './replay-state.js';
 import { presignGetUrl, type S3Target } from './s3.js';
-import { mediaPlayerHasEosAtEnd, type StromClient } from './strom.js';
+import { mediaPlayerHasEosAtEnd, tamsOutputHasOffline, type StromClient } from './strom.js';
 import type { StromEvents } from './strom-events.js';
 import { streamExtentNs } from './streams.js';
 import type { TamsClient } from './tams.js';
@@ -19,10 +20,10 @@ import type { TamsClient } from './tams.js';
  *
  * 1. Strom downloads the object from a short-lived signed URL into its media folder (`POST /api/media/download`, polled through
  *    `GET /api/media/downloads`).
- * 2. A flow of its own plays the file once, in real time: a media player, `builtin.videoformat` to the size of the group's first camera,
- *    the export's H.264 encoder (and AAC for the sound) and Strom's TAMS Output into the group's store, tagged as imported
- *    (`imported.ts`). The frame rate is the file's own.
- * 3. When the file has played, one clip covers the written stream, from its first segment to its last (`imported: true` on the clip).
+ * 2. A flow of its own plays the file once, as fast as Strom can (#303): a media player with `sync` off, `builtin.videoformat` to the size of
+ *    the group's first camera, the export's H.264 encoder (and AAC for the sound) and Strom's TAMS Output in offline mode into the group's
+ *    store, tagged as imported (`imported.ts`). The frame rate is the file's own.
+ * 3. When the TAMS Output reports the write complete (`TamsWriteFinished`; an end of stream alone is not enough), one clip covers the written stream, from its first segment to its last (`imported: true` on the clip).
  *
  * A file from the operator's own disk (#240) takes the place of step 1's S3 URL: the Studio has uploaded it to Open Replay (`local-upload.ts`),
  * and Strom downloads it from a one-time address of Open Replay with a service token in the `Authorization` header. Open Replay's copy is deleted
@@ -42,6 +43,17 @@ export const MAX_IMPORT_JOBS = 20;
 /** The flow tag that names the job that wrote a stream, so a half-written stream can be found and deleted. Dot-free like the marker. */
 export const IMPORT_JOB_TAG = 'openreplay_import_job';
 
+/**
+ * How far before the clock the stored times of an import start. Left to itself an offline write starts at the clock and ends ahead of it,
+ * and Strom's replay player takes a flow that ends ahead of the clock for a live one with a negative lag, which it shares with every player
+ * on the same store (Strom `replay/timeline/edge.rs`, `observe_lag`: only a lag over 30 s is left out). The length of the file is not
+ * known before the flow runs, so the start is a day back; a file that would still end ahead of the clock is refused.
+ */
+export const IMPORT_START_BEFORE_MS = 24 * 60 * 60_000;
+
+/** The clock as Strom writes it: TAI, in ns. */
+const taiNowNs = () => BigInt(Date.now()) * 1_000_000n + TAI_AHEAD_OF_UTC_NS;
+
 /** How long the signed URL handed to Strom lives, in seconds. Strom reads it once, when the download starts. */
 export const IMPORT_URL_SECONDS = 900;
 
@@ -60,7 +72,7 @@ export interface ImportJob {
   key: string;
   fileName: string;
   state: ImportState;
-  /** 0 to 1: the download is the first half (bytes received over the size), the real-time import is the second half and reports 0.5 until it is done. */
+  /** 0 to 1: the download is the first half (bytes received over the size), the import is the second half and reports 0.5 until it is done. */
   progress: number;
   /** Bytes Strom has downloaded, and the size when the store announced it. */
   bytes?: number;
@@ -81,13 +93,13 @@ export interface ImportTiming {
   pollMs: number;
   /** A download whose byte count has not moved for this long is failed, in ms. */
   stallMs: number;
-  /** The longest the real-time import may take after the download, in ms. */
+  /** The longest the import may take after the download, in ms. */
   runMs: number;
 }
 export const IMPORT_TIMING: ImportTiming = { pollMs: 500, stallMs: 5 * 60_000, runMs: 2 * 60 * 60_000 };
 
 export interface ImportsOptions {
-  /** Strom's event stream: the import ends on its `PipelineEos` and fails on its `PipelineError`. */
+  /** Strom's event stream: the import ends on its `TamsWriteFinished` and fails on its `PipelineError`. */
   events: Pick<StromEvents, 'subscribe'>;
   storage: ImportStorage;
   /** The group's store (`Connections.clientForGroup`). */
@@ -167,14 +179,15 @@ export async function firstCameraSize(docs: DocumentScope<Record<string, unknown
 /** The Strom flow of one import. Exported for the tests. */
 export function buildImportFlow(o: { jobId: string; fileName: string; file: string; size: Size; tams: Pick<TamsClient, 'url' | 'authMode' | 'serviceId' | 'isOsc'>; encoderPreference?: EncoderPreference }) {
   const { jobId, size, tams } = o;
+  const start = taiNowNs() - BigInt(IMPORT_START_BEFORE_MS) * 1_000_000n;
   return {
     id: randomUUID(),
     name: `Open Replay import: ${o.fileName}`.slice(0, 100),
     properties: { description: `Open Replay import ${jobId}`, ephemeral: false },
     elements: [],
     blocks: [
-      // The file plays once, in real time, at its own frame rate (no `output_framerate`, no `videorate`).
-      { id: 'imp_in', block_definition_id: 'builtin.media_player', name: 'Import player', properties: { mode: 'playlist', playlist: JSON.stringify([o.file]), loop_playlist: false, eos_at_end: true, num_video_tracks: 1, num_audio_tracks: 1 }, position: { x: 100, y: 100 } },
+      // The file plays once, not paced by the clock, at its own frame rate (no `output_framerate`, no `videorate`).
+      { id: 'imp_in', block_definition_id: 'builtin.media_player', name: 'Import player', properties: { mode: 'playlist', playlist: JSON.stringify([o.file]), loop_playlist: false, eos_at_end: true, sync: false, num_video_tracks: 1, num_audio_tracks: 1 }, position: { x: 100, y: 100 } },
       { id: 'imp_fmt', block_definition_id: 'builtin.videoformat', name: 'Size of the group', properties: { resolution: `${size.width}x${size.height}` }, position: { x: 300, y: 100 } },
       { id: 'imp_enc', block_definition_id: 'builtin.videoenc', name: 'Enc import', properties: exportVideoEncProperties(o.encoderPreference), position: { x: 500, y: 100 } },
       { id: 'imp_aenc', block_definition_id: 'builtin.audioenc', name: 'Audio enc import', properties: { codec: 'aac' }, position: { x: 500, y: 220 } },
@@ -184,6 +197,7 @@ export function buildImportFlow(o: { jobId: string; fileName: string; file: stri
         properties: {
           gateway_url: tams.url, auth_mode: tams.authMode, ...(tams.isOsc ? { osc_service_id: tams.serviceId } : {}), container: 'mpegts',
           label: `Import: ${o.fileName}`.slice(0, 200), tags: `${IMPORTED_TAG_FILTER}, ${IMPORT_JOB_TAG}=${jobId}`, num_video_tracks: 1, num_audio_tracks: 1,
+          offline: true, offline_start_tai: `${start / 1_000_000_000n}:${start % 1_000_000_000n}`,
         },
         position: { x: 750, y: 160 },
       },
@@ -371,6 +385,9 @@ export class MediaImports {
     if (!(await mediaPlayerHasEosAtEnd(strom, requestMs))) {
       throw new Error('This Strom cannot import a file yet: its media player has no eos_at_end property. Update Strom. Nothing was downloaded.');
     }
+    if (!(await tamsOutputHasOffline(strom, requestMs))) {
+      throw new Error('This Strom cannot import a file yet: its TAMS Output has no offline property. Update Strom. Nothing was downloaded.');
+    }
 
     // 1. Strom downloads the file from a short-lived signed URL.
     const dir = `${IMPORT_DIR}/${job.jobId}`;
@@ -402,11 +419,14 @@ export class MediaImports {
     const flow = buildImportFlow({ jobId: job.jobId, fileName: job.fileName, file: `${dir}/${filename}`, size, tams, encoderPreference: this.opts.encoderPreference });
     const ended = new Promise<void>((resolve, reject) => { e.end = { resolve, reject }; });
     ended.catch(() => undefined);
-    // Listen before the flow exists, so the connection is up long before its end of stream.
+    // Listen before the flow exists, so the connection is up long before the write ends.
     e.unsubscribe = this.opts.events.subscribe((ev) => {
       if (ev.data?.['flow_id'] !== e.flowId || e.flowId === undefined) return;
-      if (ev.type === 'PipelineEos') e.end?.resolve();
-      else if (ev.type === 'PipelineError') e.end?.reject(new Error(`Strom could not import the file: ${String(ev.data?.['error'] ?? 'unknown error')}`));
+      if (ev.type === 'TamsWriteFinished' && ev.data?.['block_id'] === 'imp_out') {
+        // Only `complete` says the whole file is in the store: an end of stream can come with segments still to upload.
+        if (ev.data['result'] === 'complete') e.end?.resolve();
+        else e.end?.reject(new Error(`Strom could not write the file to the store: ${String(ev.data['reason'] ?? 'Strom gave no reason')}`));
+      } else if (ev.type === 'PipelineError') e.end?.reject(new Error(`Strom could not import the file: ${String(ev.data?.['error'] ?? 'unknown error')}`));
     });
     const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: requestMs });
     const flowId = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
@@ -423,13 +443,14 @@ export class MediaImports {
       clearTimeout(guard);
     }
     if (e.cancelled) throw new Cancelled();
-    // Stopping the flow closes the last segment.
+    // The write is complete; the flow is done with.
     await strom.request(`/api/flows/${flowId}/stop`, { method: 'POST', timeoutMs: requestMs });
 
     // 3. One clip covers the stream.
     const streamId = await this.findStream(e, tams);
     const extent = await streamExtentNs(tams, streamId);
     if (!extent || extent.end <= extent.start) throw new Error('The file gave no video to import. Is it a video file Strom can read?');
+    if (extent.end > taiNowNs()) throw new Error(`The file is too long to import: it has to be shorter than ${IMPORT_START_BEFORE_MS / 3_600_000} hours.`);
     if (e.cancelled) throw new Cancelled();
     job.streamId = streamId;
     job.clipId = await this.makeClip(job, streamId, extent);

@@ -138,28 +138,30 @@ export async function switcherHasAudioTracks(strom: StromClient, timeoutMs: numb
 }
 
 /**
- * Whether Strom's `builtin.media_player` has a property. Reads `GET /api/blocks/builtin.media_player` the way
- * `requireSwitcherDefinition` reads the switcher. A 404 or a definition without the property is an older Strom: false. A definition
- * that cannot be read (Strom unreachable, a timeout, any other status, no property list) throws a plain error: never a silent pass.
+ * Whether one of Strom's built-in blocks has a property. Reads `GET /api/blocks/{id}` the way `requireSwitcherDefinition` reads the
+ * switcher. A 404 or a definition without the property is an older Strom: false. A definition that cannot be read (Strom unreachable,
+ * a timeout, any other status, no property list) throws a plain error: never a silent pass.
  */
-async function mediaPlayerHas(strom: StromClient, property: string, timeoutMs: number): Promise<boolean> {
+async function blockHas(strom: StromClient, block: { id: string; name: string }, property: string, timeoutMs: number): Promise<boolean> {
   let res: StromReply;
   try {
-    res = await strom.request('/api/blocks/builtin.media_player', { timeoutMs });
+    res = await strom.request(`/api/blocks/${block.id}`, { timeoutMs });
   } catch (err) {
-    throw new Error(`Could not check what this Strom can do (reading the media player definition failed: ${err instanceof Error ? err.message : String(err)}). Nothing was started.`);
+    throw new Error(`Could not check what this Strom can do (reading the ${block.name} definition failed: ${err instanceof Error ? err.message : String(err)}). Nothing was started.`);
   }
   if (res.status === 404) return false;
-  if (!res.ok) throw new Error(`Could not check what this Strom can do: reading the media player definition answered ${res.status}. Nothing was started.`);
-  const block = (res.body['block'] ?? res.body) as { exposed_properties?: unknown };
-  const listed = Array.isArray(block.exposed_properties) ? block.exposed_properties : null;
-  if (!listed) throw new Error('Could not check what this Strom can do: its media player definition lists no properties. Nothing was started.');
+  if (!res.ok) throw new Error(`Could not check what this Strom can do: reading the ${block.name} definition answered ${res.status}. Nothing was started.`);
+  const definition = (res.body['block'] ?? res.body) as { exposed_properties?: unknown };
+  const listed = Array.isArray(definition.exposed_properties) ? definition.exposed_properties : null;
+  if (!listed) throw new Error(`Could not check what this Strom can do: its ${block.name} definition lists no properties. Nothing was started.`);
   return listed.some((p) => (p as { name?: unknown } | null)?.name === property);
 }
 
+const MEDIA_PLAYER = { id: 'builtin.media_player', name: 'media player' };
+
 /** Whether the media player can render a list of clips in one offline player (its `clips` property, #182). Without it the caller keeps the real-time export. */
 export function mediaPlayerHasClips(strom: StromClient, timeoutMs: number): Promise<boolean> {
-  return mediaPlayerHas(strom, 'clips', timeoutMs);
+  return blockHas(strom, MEDIA_PLAYER, 'clips', timeoutMs);
 }
 
 /**
@@ -167,25 +169,21 @@ export function mediaPlayerHasClips(strom: StromClient, timeoutMs: number): Prom
  * Without it a playlist player never sends end of stream, and an import would not finish.
  */
 export function mediaPlayerHasEosAtEnd(strom: StromClient, timeoutMs: number): Promise<boolean> {
-  return mediaPlayerHas(strom, 'eos_at_end', timeoutMs);
+  return blockHas(strom, MEDIA_PLAYER, 'eos_at_end', timeoutMs);
 }
 
 /**
  * Whether Strom's `builtin.recorder` can write a compact MP4 (its `compact_mp4` property, #247): no reserved `moov` space, for a recording
- * that ends with an end of stream. Read as `mediaPlayerHasClips` reads the media player: a 404 or a definition without `compact_mp4` is
- * false, and a definition that cannot be read (Strom unreachable, a timeout, any other status, no property list) throws a plain error.
+ * that ends with an end of stream. Read as `blockHas` reads any block.
  */
-export async function recorderHasCompactMp4(strom: StromClient, timeoutMs: number): Promise<boolean> {
-  let res: StromReply;
-  try {
-    res = await strom.request('/api/blocks/builtin.recorder', { timeoutMs });
-  } catch (err) {
-    throw new Error(`Could not check what this Strom can do (reading the recorder definition failed: ${err instanceof Error ? err.message : String(err)}). Nothing was started.`);
-  }
-  if (res.status === 404) return false;
-  if (!res.ok) throw new Error(`Could not check what this Strom can do: reading the recorder definition answered ${res.status}. Nothing was started.`);
-  const block = (res.body['block'] ?? res.body) as { exposed_properties?: unknown };
-  const listed = Array.isArray(block.exposed_properties) ? block.exposed_properties : null;
-  if (!listed) throw new Error('Could not check what this Strom can do: its recorder definition lists no properties. Nothing was started.');
-  return listed.some((p) => (p as { name?: unknown } | null)?.name === 'compact_mp4');
+export function recorderHasCompactMp4(strom: StromClient, timeoutMs: number): Promise<boolean> {
+  return blockHas(strom, { id: 'builtin.recorder', name: 'recorder' }, 'compact_mp4', timeoutMs);
+}
+
+/**
+ * Whether Strom's TAMS Output can write a file faster than real time (its `offline` property, #303, Eyevinn/strom#1618). An import
+ * is built on it.
+ */
+export function tamsOutputHasOffline(strom: StromClient, timeoutMs: number): Promise<boolean> {
+  return blockHas(strom, { id: 'builtin.tams_output', name: 'TAMS Output' }, 'offline', timeoutMs);
 }

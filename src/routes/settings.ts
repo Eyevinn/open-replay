@@ -4,17 +4,27 @@ import { z } from 'zod';
 import { isConflict, type Db } from '../db/index.js';
 import { audioTransitionDefaults, playlistAudioTransition } from '../db/library-types.js';
 import { changeSystemDefaults, readSystemDefaults } from '../lib/audio-transition.js';
+import { readAudioFeatures } from '../lib/replay-link.js';
+import type { Services } from '../services.js';
 
 const error = z.object({ error: z.string(), message: z.string().optional() });
 
 /** Settings of the whole installation, kept in the database. */
-export async function settingsRoutes(app: FastifyInstance, opts: { db: Db }) {
+export async function settingsRoutes(app: FastifyInstance, opts: { db: Db; services: Services }) {
   const r = app.withTypeProvider<ZodTypeProvider>();
   const path = '/settings/audio-transition';
 
   r.get(path, {
     schema: { tags: ['settings'], description: 'The audio transition defaults that a new playlist gets a copy of.', response: { 200: audioTransitionDefaults } },
   }, async () => readSystemDefaults(opts.db));
+
+  r.get(`${path}/support`, {
+    schema: { tags: ['settings'], description: 'Whether Strom plays and exports audio transitions. False also when Strom is not set or cannot be reached.', response: { 200: z.object({ transitions: z.boolean() }) } },
+  }, async () => {
+    const { strom } = opts.services;
+    const audio = strom ? await readAudioFeatures(strom, 5000).catch(() => null) : null;
+    return { transitions: audio?.transitions ?? false };
+  });
 
   r.patch(path, {
     schema: {

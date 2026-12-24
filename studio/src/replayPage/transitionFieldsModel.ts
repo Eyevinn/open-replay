@@ -16,6 +16,7 @@ export const entryTransition = (playlist: PlaylistAudioTransition | undefined, e
 
 export const hasOwnTransition = (entry: AudioTransition | undefined) => Object.keys(entry ?? {}).length > 0
 
+/** Shown when Strom does not have transitions. */
 export const TRANSITION_NOTE = 'Note: the sound plays without these transitions for now.'
 
 export const CHOICES = {

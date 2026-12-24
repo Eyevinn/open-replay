@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PlaylistRunner, type EndAction, type RunnerItem } from './playlist-runner.js';
 import { exportRefusalMessage, findGapNs, findRangeRefusal, utcClock } from './range-check.js';
-import { StromReplayLink } from './replay-link.js';
+import { NO_AUDIO_FEATURES, StromReplayLink, readAudioFeatures, stromAudioFields, type AudioFeatures } from './replay-link.js';
 import type { EncoderPreference } from './replay-flow.js';
 import { S3_PART_SIZE, describeS3Failure, putObjectMultipart, type S3Target } from './s3.js';
 import { videoParameters, type Flow, type Rational, type VideoParameters } from './streams.js';
@@ -14,6 +14,7 @@ import { START_TIMING, waitPlaying, type Timing } from './take.js';
  * Exporting a playlist as an MP4 (#141). A job plays the playlist in a Strom flow of its own (never the operator's replay flow), in real time:
  * a clip player, an H.264 encoder and an AAC encoder, and Strom's Recorder block writing one MP4. The playlist is played by the same runner as
  * a normal playback, so entry order, In/Out, speed, skipped entries and each entry's Audio setting (ADR-0005, ADR-0018) mean the same here.
+ * A playlist's audio transitions and fades are in the file also when the playlist has auto-play off, as the entries play back to back.
  * When the run is over the flow is taken down and the file is left in Strom's media folder, to be streamed to the browser.
  * The job makes the file first and hands it over after: to the browser (local disk, the default) or, with a storage connection (#232),
  * streamed from Strom into an S3 bucket, after which the file is deleted from Strom.
@@ -113,6 +114,8 @@ export interface ExportRequest {
   destination?: string;
   items: RunnerItem[];
   endAction?: EndAction;
+  /** The playlist's fade-in and fade-out, ms (0 is off). Left out for a clip export. */
+  fades?: { fadeInMs: number; fadeOutMs: number };
   tams: { authMode: 'osc' | 'static'; isOsc: boolean };
   /** The store the entries are read from. With it the job checks each entry's range before it builds the flow and, when Strom fails, looks for a gap in the recording. */
   store?: Pick<TamsClient, 'get'>;
@@ -127,6 +130,8 @@ interface Internal {
   frameRate?: Rational;
   /** The size the offline flow scales to, when the entries' pictures differ (#313). */
   scaleTo?: string;
+  /** What Strom takes for the sound, read once for a playlist export. A clip export sends none of it. */
+  audio: AudioFeatures;
   /** The setup (flow built, playing) in progress, so a cancel can wait for it. */
   setup?: Promise<void>;
   /** The operator cancelled it: nothing of it may change its state any more. */
@@ -270,11 +275,15 @@ export function buildExportFlow(jobId: string, name: string, firstSource: string
 /**
  * The `clips` property of the offline player: a JSON string of `{source, in, out, speed, audio_tracks?}` per enabled item, in order. `source` is the
  * entry's own camera (the player's `source` is only the first one's). `in` and `out` are the `t` values the runner sends. `audio_tracks` follows the entry's channels (ADR-0022): absent leaves it out (all tracks), an empty list is `[]` (silent).
+ * `fades` is given when Strom has `audio_transitions`: each item but the first then has its `transition`, the first the fade-in and the last the fade-out.
+ * Without it none of the three is sent, as Strom refuses a field it does not know.
  */
-export function offlineClips(items: RunnerItem[]): string {
-  return JSON.stringify(items.filter((i) => i.enabled).map((i) => ({
+export function offlineClips(items: RunnerItem[], fades?: { fadeInMs: number; fadeOutMs: number }): string {
+  const enabled = items.filter((i) => i.enabled);
+  return JSON.stringify(enabled.map((i, at) => ({
     source: i.source, in: i.inT, out: i.outT, speed: i.speed,
     ...(i.audioChannels ? { audio_tracks: i.audioChannels } : i.audio === false ? { audio_tracks: [] } : {}),
+    ...(fades ? stromAudioFields({ transition: at > 0 ? i.transition : undefined, fadeInMs: at === 0 ? fades.fadeInMs : 0, fadeOutMs: at === enabled.length - 1 ? fades.fadeOutMs : 0 }) : {}),
   })));
 }
 
@@ -335,7 +344,7 @@ export class PlaylistExports {
     if (this.jobs.size >= MAX_EXPORT_JOBS) throw new ExportRefused(409, `There are already ${MAX_EXPORT_JOBS} exports in the list. Remove finished ones (Clear finished), then export again.`);
     const jobId = randomUUID().slice(0, 8);
     const destination = req.destination ?? LOCAL_DESTINATION;
-    const e: Internal = { req, enabled, job: { jobId, destination, kind: req.clipId ? 'clip' : 'playlist', ...(req.clipId ? { clipId: req.clipId } : req.playlistId ? { playlistId: req.playlistId } : {}), ...(req.camera ? { camera: req.camera } : {}), name: req.name, clips: enabled.length, state: 'waiting', totalMs, progress: 0 } };
+    const e: Internal = { req, enabled, audio: NO_AUDIO_FEATURES, job: { jobId, destination, kind: req.clipId ? 'clip' : 'playlist', ...(req.clipId ? { clipId: req.clipId } : req.playlistId ? { playlistId: req.playlistId } : {}), ...(req.camera ? { camera: req.camera } : {}), name: req.name, clips: enabled.length, state: 'waiting', totalMs, progress: 0 } };
     this.jobs.set(jobId, e);
     this.pump();
     return this.view(e);
@@ -406,6 +415,8 @@ export class PlaylistExports {
     if (e.cancelled) return;
     if (offline) e.scaleTo = await mixedSizeTarget(req.store, enabled);
     if (e.cancelled) return;
+    if (!req.clipId) e.audio = await readAudioFeatures(strom, requestMs);
+    if (e.cancelled) return;
     return this.build(e, req, enabled, offline, compactMp4);
   }
 
@@ -447,7 +458,7 @@ export class PlaylistExports {
     e.job.path = offline ? 'offline' : 'realtime';
     // Listen before the flow exists, so the connection is up long before its end of stream.
     if (offline) e.unsubscribe = this.opts.events!.subscribe((ev) => this.onEvent(e, ev));
-    const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference, offline ? offlineClips(enabled) : undefined, compactMp4, e.frameRate, e.scaleTo);
+    const flow = buildExportFlow(jobId, req.name, enabled[0]!.source, req.tams, this.opts.encoderPreference, offline ? offlineClips(enabled, e.audio.transitions ? (req.fades ?? { fadeInMs: 0, fadeOutMs: 0 }) : undefined) : undefined, compactMp4, e.frameRate, e.scaleTo);
     const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: requestMs });
     const flowId = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
     if (!flowId) throw new Error(`Strom would not create the export flow: ${JSON.stringify(created.body).slice(0, 200)}`);
@@ -469,7 +480,7 @@ export class PlaylistExports {
     if (e.cancelled) return;
     if (!hasMedia) throw new Error(`The export player did not get its media within ${Math.round(wait.timeoutMs / 1000)} s.`);
     const runner = new PlaylistRunner(link, req.items, {
-      endAction: 'freeze', autoPlay: true, debug: this.opts.debug, warn: (m) => this.warn(m),
+      endAction: 'freeze', autoPlay: true, ...e.audio, ...req.fades, debug: this.opts.debug, warn: (m) => this.warn(m),
       onChange: (s) => {
         if (e.cancelled || e.job.state === 'failed' || e.job.state === 'finished') return;
         if (s.state === 'finished') void this.finish(e).catch((err: unknown) => this.fail(e, err));

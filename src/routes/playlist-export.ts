@@ -4,6 +4,7 @@ import type { DocumentScope } from 'nano';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { isNotFound, type Db } from '../db/index.js';
+import { playlistFades } from '../lib/audio-transition.js';
 import { EXPORT_EXPIRED, ExportRefused, LOCAL_DESTINATION, PlaylistExports } from '../lib/playlist-export.js';
 import { loadClipItems, loadPlaylistItems } from '../lib/playlist-items.js';
 import type { EndAction } from '../lib/playlist-runner.js';
@@ -97,7 +98,7 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
     if ('error' in dest) return reply.code(422).send({ error: dest.error });
     const { items } = await loadPlaylistItems(getDoc, playlist, tams);
     try {
-      const job = exports.start({ playlistId: playlist._id, name: String(playlist['name'] ?? 'Playlist'), fileName: exportFileName(String(playlist['name'] ?? 'Playlist')), ...dest, items, endAction: playlist['endAction'] as EndAction | undefined, tams: { authMode: tams.authMode, isOsc: tams.isOsc }, store: tams });
+      const job = exports.start({ playlistId: playlist._id, name: String(playlist['name'] ?? 'Playlist'), fileName: exportFileName(String(playlist['name'] ?? 'Playlist')), ...dest, items, endAction: playlist['endAction'] as EndAction | undefined, fades: playlistFades(playlist), tams: { authMode: tams.authMode, isOsc: tams.isOsc }, store: tams });
       return reply.code(202).send(view(job));
     } catch (err) {
       if (err instanceof ExportRefused) return reply.code(err.status).send({ error: err.message });

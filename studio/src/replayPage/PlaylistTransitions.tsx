@@ -1,7 +1,8 @@
 import type { AudioTransition, Playlist } from '../model'
 import { actions } from '../state/store'
 import { TransitionFields, type ShownTransition } from './TransitionFields'
-import { TRANSITION_NOTE, entryTransition, hasOwnTransition, playlistTransition, type TransitionKey } from './transitionFieldsModel'
+import { useTransitionNote } from './useTransitionNote'
+import { entryTransition, hasOwnTransition, playlistTransition, type TransitionKey } from './transitionFieldsModel'
 
 /** The settings an entry can override. */
 const ENTRY_KEYS = ['type', 'durationMs', 'alignment', 'offsetMs', 'curve'] as const
@@ -13,9 +14,10 @@ export function PlaylistTransitions({ playlist, selected }: { playlist: Playlist
   const values: ShownTransition = Object.fromEntries(ENTRY_KEYS.map((k) => [k, all.every((v) => v[k] === all[0]?.[k]) ? all[0]?.[k] : undefined]))
   const own = new Set<TransitionKey>(selected.flatMap((i) => Object.keys(playlist.items[i]!.audioTransition ?? {}) as (keyof AudioTransition)[]))
   const n = selected[0]
+  const note = useTransitionNote()
   return (
     <div className="tpanel" role="group" aria-label="Audio transitions">
-      <p className="muted small">{TRANSITION_NOTE}</p>
+      {note && <p className="muted small">{note}</p>}
       <h4>Playlist</h4>
       <TransitionFields key={playlist.id} values={playlistTransition(playlist.audioTransition)} onChange={(p) => actions.setPlaylistTransition(playlist.id, p)} />
       {selected.length === 0 ? (

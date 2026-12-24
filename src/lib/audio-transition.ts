@@ -26,6 +26,15 @@ export function entryTransition(playlist: Partial<AudioTransition> | undefined, 
   return { ...base, ...entry };
 }
 
+/** A cut at the clip boundary is what Strom does with no `transition` at all, so none is sent for it. */
+export const isPlainCut = (t: Required<EntrySettings>): boolean => t.type === 'cut' && t.offsetMs === 0;
+
+/** A stored playlist's fade-in and fade-out (0 is off). */
+export function playlistFades(playlist: Record<string, unknown>): { fadeInMs: number; fadeOutMs: number } {
+  const { fadeInMs, fadeOutMs } = playlistTransition(playlist['audioTransition'] as Partial<AudioTransition> | undefined);
+  return { fadeInMs, fadeOutMs };
+}
+
 const docsOf = (db: Db) => db.docs as unknown as DocumentScope<AudioTransitionDefaultsDoc>;
 
 async function defaultsDoc(db: Db): Promise<AudioTransitionDefaultsDoc | undefined> {

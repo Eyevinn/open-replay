@@ -146,6 +146,8 @@ export const libraryApi = {
   patchPlaylist: (id: string, patch: { name?: string; items?: Playlist['items']; autoPlay?: boolean; endAction?: Playlist['endAction']; audioTransition?: PlaylistAudioTransition }) =>
     api<PlaylistDoc>(`/playlists/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
   deletePlaylist: (id: string) => del(`/playlists/${encodeURIComponent(id)}`),
+  /** Whether Strom plays the transitions (#311). */
+  audioTransitionSupport: () => api<{ transitions: boolean }>('/settings/audio-transition/support'),
   /** The system's audio transition defaults (#308). A patch changes only the settings it names, and answers with all of them. */
   audioTransitionDefaults: () => api<Required<PlaylistAudioTransition>>('/settings/audio-transition'),
   patchAudioTransitionDefaults: (patch: PlaylistAudioTransition) => api<Required<PlaylistAudioTransition>>('/settings/audio-transition', { method: 'PATCH', json: patch }),

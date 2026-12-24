@@ -304,8 +304,9 @@ describe('the Storage panel', () => {
 
 describe('the audio transition defaults (#309)', () => {
   const saved = { type: 'mix', durationMs: 200, alignment: 'centred', offsetMs: 0, curve: 'equalPower', fadeInMs: 0, fadeOutMs: 0 }
-  const serve = (refuse?: string) =>
+  const serve = (refuse?: string, transitions = false) =>
     vi.mocked(api).mockImplementation((async (path: string, init?: { method?: string; json?: object }) => {
+      if (path === '/settings/audio-transition/support') return { transitions }
       if (path !== '/settings/audio-transition') return h.config
       if (init?.method === 'PATCH' && refuse) throw new Error(refuse)
       return { ...saved, ...init?.json }
@@ -324,7 +325,7 @@ describe('the audio transition defaults (#309)', () => {
     render(<SettingsScreen />)
     await waitFor(() => expect(field('Duration (ms)').value).toBe('200'))
     expect(screen.getByText(/used for new playlists/)).toBeTruthy()
-    expect(screen.getByText('Note: the sound plays without these transitions for now.')).toBeTruthy()
+    await waitFor(() => expect(screen.getByText('Note: the sound plays without these transitions for now.')).toBeTruthy())
     fireEvent.change(field('Transition type'), { target: { value: 'cut' } })
     expect(field('Duration (ms)').disabled).toBe(false)
     type('Playlist fade-in (ms)', '400')
@@ -334,6 +335,15 @@ describe('the audio transition defaults (#309)', () => {
     fireEvent.change(field('Alignment'), { target: { value: 'end' } })
     type('Offset (ms)', '-2000')
     await waitFor(() => expect(patches()).toEqual([{ type: 'cut' }, { fadeInMs: 400 }, { fadeOutMs: 600 }, { alignment: 'end' }, { offsetMs: -2000 }]))
+  })
+
+  it('does not show the note when Strom has transitions', async () => {
+    vi.mocked(api).mockClear()
+    serve(undefined, true)
+    render(<SettingsScreen />)
+    await waitFor(() => expect(field('Duration (ms)').value).toBe('200'))
+    expect(vi.mocked(api).mock.calls.some((c) => c[0] === '/settings/audio-transition/support')).toBe(true)
+    expect(screen.queryByText(/plays without these transitions/)).toBeNull()
   })
 
   it('does not save a value outside the limits, and says why; a refusal by the API puts the value back', async () => {

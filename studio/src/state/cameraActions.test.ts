@@ -70,6 +70,25 @@ describe('the camera of a clip and of a playlist entry (#57)', () => {
     expect(actions.addClipAngle('clip:nope', 'cam-2')).toBeNull()
   })
 
+  it('an imported clip never gets a camera: not on the clip, not on its entry, and no other angle', async () => {
+    const id = actions.addClip({ groupId: 'g1', name: 'Sting', streamId: 'file-1', inT: '1', outT: '2', at: 0, durationMs: 0, tags: [], imported: true })
+    const pid = actions.createPlaylist('P', 'g1')
+    await actions.addItem(pid, id)
+    await actions.settled()
+    patchClip.mockClear()
+    patchPlaylist.mockClear()
+    createClip.mockClear()
+    act(() => actions.setClipCamera(id, 'cam-2'))
+    act(() => actions.setItemCamera(pid, 0, 'cam-2'))
+    expect(actions.addClipAngle(id, 'cam-2')).toBeNull()
+    await actions.settled()
+    expect(now().clips.find((c) => c.id === id)!.streamId).toBe('file-1')
+    expect(now().playlists.find((p) => p.id === pid)!.items[0]!.streamId).toBeUndefined()
+    expect(patchClip).not.toHaveBeenCalled()
+    expect(patchPlaylist).not.toHaveBeenCalled()
+    expect(createClip).not.toHaveBeenCalled()
+  })
+
   it('addItemAfter puts the entry right below silent when the entry is, and no speed, and moves nothing else', async () => {
     const a = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
     const b = await actions.saveClip({ groupId: 'g1', streamId: 'cam-2', inT: '3', outT: '4', at: 0, durationMs: 0 })

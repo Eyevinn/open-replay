@@ -75,7 +75,8 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
   if (editing === null) frozen.current = null
   else frozen.current ??= live
   const rows = frozen.current ?? live
-  const streamOf = (r: Row) => r.item.streamId ?? r.clip.streamId
+  // An imported clip has no camera: it plays its own file, whatever camera an entry has saved.
+  const streamOf = (r: Row) => (r.clip.imported ? r.clip.streamId : (r.item.streamId ?? r.clip.streamId))
 
   // Drag and drop: `dropAt` is the slot the row lands in, from 0 (above the first row) to the length (below the last). The playing row is never dragged.
   const [dragFrom, setDragFrom] = useState<number | null>(null)
@@ -169,8 +170,8 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     if (otherPlaying) return void toast(`"${otherPlaying.name}" is playing. Stop it first.`)
     if (!cueEntry || !cueClip) return void toast('The playlist is empty')
     card.pick(cueClip.id)
-    // The entry's own camera when it has one, else the clip's; Next stays where it is.
-    const clip = cueEntry.streamId ? { ...cueClip, streamId: cueEntry.streamId } : cueClip
+    // The entry's own camera when it has one, else the clip's (an imported clip: always its own file); Next stays where it is.
+    const clip = cueEntry.streamId && !cueClip.imported ? { ...cueClip, streamId: cueEntry.streamId } : cueClip
     void (cueOn ? Promise.resolve(cueOn(clip, { fromPlaylist: true })) : clipping.openClip(clip).then(() => toast(`Cued ${cueClip.name}. Space rolls it.`)))
   }
 
@@ -340,7 +341,11 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
                 <RowName clip={r.clip} editing={editing === r.index} onEdit={() => setEditing(r.index)} onDone={() => setEditing(null)} tip="Double-click to rename" />
                 {isAdded && !playing && <span className="tag add">ADDED</span>}
                 <span className="c">
-                  <AngleMenu variant="entry" cameras={cameras} streamId={streamOf(r)} name={cameraName(streamOf(r))} canAdd={nextCamera(cameras, streamOf(r)) !== null} onPick={(sid) => open && actions.setItemCamera(open.id, r.index, sid)} onAdd={() => addAngle(r)} />
+                  {r.clip.imported ? (
+                    <span className="imptag" title="Imported from a storage connection; not a camera">Imported</span>
+                  ) : (
+                    <AngleMenu variant="entry" cameras={cameras} streamId={streamOf(r)} name={cameraName(streamOf(r))} canAdd={nextCamera(cameras, streamOf(r)) !== null} onPick={(sid) => open && actions.setItemCamera(open.id, r.index, sid)} onAdd={() => addAngle(r)} />
+                  )}
                   {mark ? <span className="skipnote"> · {mark}</span> : !isOn(r.item) && <span className="skipnote"> · skipped</span>}
                 </span>
                 <SpeedMenu speed={effectiveSpeed(r.item, r.clip)} label={`Speed of ${r.clip.name}`} onPick={(s) => open && actions.setItemSpeed(open.id, r.index, s)} />

@@ -449,11 +449,11 @@ export const actions = {
   },
   /**
    * Add another angle (#57): a new clip of its own (own id, own number and `Clip N` name from the server) with the same group, In, Out and tags as
-   * `clipId`, from `streamId`. It shows at once (`clip`, number 0); `saved` answers with the clip as the server stored it. Null when there is no such clip.
+   * `clipId`, from `streamId`. It shows at once (`clip`, number 0); `saved` answers with the clip as the server stored it. Null when there is no such clip, or it is imported.
    */
   addClipAngle(clipId: string, streamId: string): { clip: Clip; saved: Promise<Clip> } | null {
     const src = data.clips.find((c) => c.id === clipId)
-    if (!src) return null
+    if (!src || src.imported) return null // an imported clip has no camera, so no other angle
     return insertClip({ groupId: src.groupId, streamId, inT: src.inT, outT: src.outT, at: src.at, durationMs: src.durationMs, tags: [...src.tags] })
   },
   /** Trim a clip's In and Out (#7 edit mode): shows at once, then the API is told. */
@@ -474,7 +474,7 @@ export const actions = {
    */
   setClipCamera(clipId: string, streamId: string) {
     const cur = data.clips.find((c) => c.id === clipId)
-    if (!cur || cur.streamId === streamId) return
+    if (!cur || cur.imported || cur.streamId === streamId) return
     const cameraKey = cameraKeys.get(cur.groupId)?.get(streamId)
     update((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clipId ? { ...c, streamId, ...(cameraKey ? { cameraKey } : {}) } : c)) }))
     write(() => libraryApi.patchClip(clipId, { streamId, ...(cameraKey ? { cameraKey } : {}) }))
@@ -682,6 +682,8 @@ export const actions = {
   },
   /** The camera one entry plays from (#57); the clip itself is unchanged. Applies from the entry's next play. */
   setItemCamera(playlistId: string, index: number, streamId: string) {
+    const clipId = data.playlists.find((p) => p.id === playlistId)?.items[index]?.clipId
+    if (data.clips.find((c) => c.id === clipId)?.imported) return // an imported clip has no camera
     editItems(playlistId, (items) => (items[index] && items[index]!.streamId !== streamId ? items.map((it, i) => (i === index ? { ...it, streamId } : it)) : items))
   },
   /**

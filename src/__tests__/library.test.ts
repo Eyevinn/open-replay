@@ -484,6 +484,14 @@ describe('audio channels of a playlist entry (ADR-0022)', () => {
     expect(back.json().items[0].audioChannels).toEqual([0, 1, 2, 3]);
   });
 
+  it('fills in an imported clip\'s entry from the imported file, not from a camera the entry has saved', async () => {
+    const db = fakeDb();
+    const app = await buildServer({ apiKey: undefined, corsOrigin: undefined, logLevel: 'silent' }, db, { tams: { get: lookup() } as never });
+    await (db as unknown as { docs: { insert: (d: object) => Promise<unknown> } }).docs.insert({ _id: 'clip:imp', type: 'clip', ...clipBody, streamId: 'four', imported: true });
+    const res = await save(app, [{ clipId: 'clip:imp', streamId: 'one' }]);
+    expect(res.json().items[0].audioChannels).toEqual([0, 1, 2, 3]);
+  });
+
   it('gives an empty list, with no lookup, to an entry whose clip or own audio is off', async () => {
     const looked: string[] = [];
     const app = await makeTams(lookup(looked));

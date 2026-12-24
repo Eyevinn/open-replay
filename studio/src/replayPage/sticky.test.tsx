@@ -350,3 +350,82 @@ describe('a playlist cued or playing on PRV: a camera click shows that camera li
     expect(calls).toEqual([])
   })
 })
+
+describe('an imported clip never gets a camera', () => {
+  const T = '1000000000000000000'
+  const imported: Clip = { id: 'clip:9', groupId: 'g', number: 9, name: 'Sting', streamId: 'file-9', inT: T, outT: T, at: 0, durationMs: 0, tags: [], imported: true }
+  const camera: Clip = { ...imported, id: 'clip:1', name: 'Clip 1', streamId: 'cam-a', imported: undefined }
+  const ids = ['cam-a', 'cam-b', 'cam-c']
+  const saveClip = vi.fn()
+  const saveItem = vi.fn()
+  const input = (over: Partial<StickyInput> = {}): StickyInput => ({
+    screen: 'pgm',
+    indexOf: (s) => (ids.indexOf(s) < 0 ? null : ids.indexOf(s)),
+    streamIdOf: (i) => ids[i] ?? null,
+    playlist: null,
+    clips: [imported],
+    prvClip: null,
+    pgmClip: null,
+    editClip: null,
+    save: { clip: saveClip, item: saveItem },
+    recuePrv: vi.fn(async () => {}),
+    ...over,
+  })
+  const show = (sticky: Sticky, program: number, screen: 'pgm' | 'prv' = 'pgm') => render(<Angles groupId="g" sources={sources} strip={stripFor(sources)} program={program} screen={screen} sticky={sticky} />)
+  beforeEach(() => {
+    saveClip.mockClear()
+    saveItem.mockClear()
+  })
+
+  it('on PGM\'s clip player: the picture stays, nothing is saved and a toast says why, for a click and a key', async () => {
+    show(stickyFor(input({ pgmClip: imported })), 5)
+    fireEvent.click(tile(1))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Sting is imported: it has no camera'))
+    vi.mocked(toast).mockClear()
+    key('3')
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Sting is imported: it has no camera'))
+    expect(saveClip).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+    expect(tile(1).className).not.toContain('on')
+  })
+
+  it('as a playlist entry on PGM with nothing to release: nothing is saved and a toast says why', async () => {
+    const open: Playlist = { id: 'pl:1', name: 'Goals', groupId: 'g', items: [{ clipId: imported.id, speed: 1, audio: true }], autoPlay: false, endAction: 'freeze' }
+    show(stickyFor(input({ playlist: { open, now: 0 } })), 5)
+    fireEvent.click(tile(1))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Sting is imported: it has no camera'))
+    expect(saveItem).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+  })
+
+  it('in edit mode: a plain cut, with nothing saved, also for the camera already on air', async () => {
+    show(stickyFor(input({ editClip: imported })), 0)
+    fireEvent.click(tile(2))
+    await waitFor(() => expect(calls).toEqual(['cut 2']))
+    fireEvent.click(tile(2))
+    await Promise.resolve()
+    expect(saveClip).not.toHaveBeenCalled()
+    expect(toast).not.toHaveBeenCalled()
+  })
+
+  it('on PRV: the clip is released and the camera goes live, never cued from that camera', async () => {
+    const release = vi.fn(async () => void calls.push('release'))
+    const recue = vi.fn(async () => {})
+    show(stickyFor(input({ screen: 'prv', prvClip: imported, releasePrv: release, recuePrv: recue })), 5, 'prv')
+    fireEvent.click(tile(1))
+    await waitFor(() => expect(calls).toEqual(['release', 'cut 1']))
+    expect(recue).not.toHaveBeenCalled()
+    expect(saveClip).not.toHaveBeenCalled()
+  })
+
+  it('on PRV without a release: no cue from a camera either', () => {
+    expect(stickyFor(input({ screen: 'prv', prvClip: imported }))).toEqual(NO_STICKY)
+  })
+
+  it('a camera clip on PRV keeps the angle swap', () => {
+    const release = vi.fn(async () => {})
+    const s = stickyFor(input({ screen: 'prv', prvClip: camera, releasePrv: release }))
+    expect(s.playlistLive).toBeUndefined()
+    expect(s.clip?.where).toBe('prv')
+  })
+})

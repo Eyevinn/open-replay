@@ -32,3 +32,20 @@ describe('loadPlaylistItems: audio channels (ADR-0022)', () => {
     expect(await load([{ clipId: 'clip:a', audioChannels: [0, 3] }], tams)).toEqual([[true, [0, 3]]]);
   });
 });
+
+describe('loadPlaylistItems: imported clips', () => {
+  const tams = tamsOf(async () => { throw new Error('unreachable'); });
+  const streams = async (imported: boolean) => {
+    const get = async () => ({ ...clip, streamId: 'file', ...(imported ? { imported: true } : {}) });
+    const r = await loadPlaylistItems(get, { _id: 'playlist:p', items: [{ clipId: 'clip:a', streamId: 'cam' }, { clipId: 'clip:a' }] }, tams);
+    return { items: r.items.map((i) => i.streamId), playable: r.playable.map((i) => i.streamId) };
+  };
+
+  it('plays the imported file, whatever camera an entry has saved', async () => {
+    expect(await streams(true)).toEqual({ items: ['file', 'file'], playable: ['file', 'file'] });
+  });
+
+  it('still plays a camera clip\'s entry from the entry\'s own camera', async () => {
+    expect(await streams(false)).toEqual({ items: ['cam', 'file'], playable: ['cam', 'file'] });
+  });
+});

@@ -38,13 +38,15 @@ export interface StickyInput {
 /**
  * The thing a camera click on the active screen also changes. A clip on PRV's player comes first on PRV (it is cued again from the new
  * camera). On either screen a playing playlist entry wins over a clip, as in the mockup. On PGM a clip on PGM's own player is saved only
- * (it is on program) and a clip open in edit mode on the replay playhead is cut to. Nothing loaded (a row that is only selected does not
+ * (it is on program) and a clip open in edit mode on the replay playhead is cut to. An imported clip never gets a camera: on PRV the click
+ * releases it and goes live. Nothing loaded (a row that is only selected does not
  * count): `NO_STICKY`.
  */
 export function stickyFor(i: StickyInput): Sticky {
   const clipSticky = (clip: Clip, where: 'prv' | 'pgm' | 'cursor'): Sticky['clip'] => ({
     name: clip.name,
     camera: i.indexOf(clip.streamId),
+    ...(clip.imported ? { imported: true } : {}),
     where,
     save: (index) => {
       const sid = i.streamIdOf(index)
@@ -67,7 +69,11 @@ export function stickyFor(i: StickyInput): Sticky {
   if (i.screen === 'pgm' && i.releasePgm && ((i.playlist && i.playlist.now !== null) || (i.pgmClip && i.pgmFromPlaylist))) {
     return { entry: null, clip: null, playlistLive: { release: i.releasePgm } }
   }
-  if (i.screen === 'prv' && i.prvClip) return { entry: null, clip: clipSticky(i.prvClip, 'prv') }
+  if (i.screen === 'prv' && i.prvClip) {
+    // An imported clip cannot be cued from a camera: the click leaves it and shows the camera live, as with a playlist (ADR-0021).
+    if (i.prvClip.imported) return i.releasePrv ? { entry: null, clip: null, playlistLive: { release: i.releasePrv } } : NO_STICKY
+    return { entry: null, clip: clipSticky(i.prvClip, 'prv') }
+  }
   const open = i.playlist?.open
   const item = open && i.playlist!.now !== null ? open.items[i.playlist!.now] : undefined
   const entryClip = item ? i.clips.find((c) => c.id === item.clipId) : undefined
@@ -78,6 +84,7 @@ export function stickyFor(i: StickyInput): Sticky {
         clip: entryClip.name,
         playlist: open.name,
         camera: i.indexOf(item.streamId ?? entryClip.streamId),
+        ...(entryClip.imported ? { imported: true } : {}),
         save: (index) => {
           const sid = i.streamIdOf(index)
           if (sid) i.save.item(open.id, i.playlist!.now!, sid)

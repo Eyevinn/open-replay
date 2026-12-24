@@ -138,7 +138,7 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
       const clip = await clipOf(i.clipId);
       if (clip && Array.isArray(clip['audioChannels'])) return { ...i, audioChannels: clip['audioChannels'] as number[] };
       if (clip && clip['audio'] === false) return { ...i, audioChannels: [] };
-      const streamId = i.streamId ?? (clip ? String(clip['streamId']) : undefined);
+      const streamId = (clip?.['imported'] ? undefined : i.streamId) ?? (clip ? String(clip['streamId']) : undefined);
       const all = streamId ? await channelsOf(streamId) : null;
       return all ? { ...i, audioChannels: all } : i;
     }));

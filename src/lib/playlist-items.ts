@@ -30,7 +30,8 @@ export async function loadPlaylistItems(getDoc: (id: string, type: string) => Pr
       continue;
     }
     const enabled = it.enabled !== false;
-    const streamId = it.streamId ?? String(clip['streamId']);
+    // An imported clip is its own file, not a moment the cameras recorded: an entry's camera never applies to it.
+    const streamId = clip['imported'] ? String(clip['streamId']) : (it.streamId ?? String(clip['streamId']));
     if (enabled) playable.push({ name: String(clip['name']), streamId, inT: String(clip['inT']), outT: String(clip['outT']) });
     // ADR-0022: a list wins; an old entry with no list reads `audio: false` as none and anything else as all (no list sent).
     let audioChannels: number[] | undefined = it.audioChannels ?? (it.audio === false ? [] : undefined);

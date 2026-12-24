@@ -1839,6 +1839,23 @@ describe('footer', () => {
     expect(cmds[1]).toMatchObject({ cmd: 'seek', to: { t: ns(200) }, speed: 0 })
     expect(cmds.some((c) => c.cmd === 'play')).toBe(false)
   })
+  it('an imported entry shows Imported instead of the angle menu, and a saved camera does not apply to it', async () => {
+    srv.clips[1] = { ...clipDoc(2, 65, 'file-2'), imported: true }
+    srv.playlists[0]!.items = [item(1), item(2, { streamId: 'cam-2' })]
+    const { send } = await setup()
+    await loaded()
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    expect(rows()[1]!.querySelector('.imptag')!.textContent).toBe('Imported')
+    expect(rows()[1]!.querySelector('.cam')).toBeNull()
+    expect(rows()[0]!.querySelector('.imptag')).toBeNull()
+    expect(rows()[0]!.querySelector('.cam')).not.toBeNull()
+    expect(rows()[1]!.querySelector('.thumb img')!.getAttribute('src')).toContain('streamId=file-2&')
+    fireEvent.click(rows()[1]!)
+    fireEvent.click(document.querySelector('#cuePl')!)
+    await vi.waitFor(() => expect(toastText()).toBe('Cued Clip 2. Space rolls it.'))
+    expect(cutToProgram).not.toHaveBeenCalled() // the saved camera is not cut to
+    expect(send.mock.calls[0]![0]).toMatchObject({ cmd: 'cue', in: { t: ns(200) } })
+  })
   it('Cue cues on PGM whichever screen is active: the Cue button is always PGM\'s (#42)', async () => {
     srv.playlists[0]!.items = [item(1)]
     const { send } = await setup(undefined, false, { screen: 'prv', inert: false })

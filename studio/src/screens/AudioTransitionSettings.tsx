@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { libraryApi } from '../lib/libraryApi'
 import { TransitionFields } from '../replayPage/TransitionFields'
-import { BUILT_IN_DEFAULTS, TRANSITION_NOTE, type FullTransition } from '../replayPage/transitionFieldsModel'
+import { useTransitionNote } from '../replayPage/useTransitionNote'
+import { BUILT_IN_DEFAULTS, type FullTransition } from '../replayPage/transitionFieldsModel'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -9,6 +10,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export function AudioTransitionSettings() {
   const [values, setValues] = useState<FullTransition | null>(null)
   const [error, setError] = useState('')
+  const note = useTransitionNote()
   useEffect(() => {
     libraryApi
       .audioTransitionDefaults()
@@ -31,7 +33,7 @@ export function AudioTransitionSettings() {
     <section className="panel">
       <h2>Audio transitions</h2>
       <p className="muted">The defaults are used for new playlists. Playlists that exist keep their own settings.</p>
-      <p className="muted small">{TRANSITION_NOTE}</p>
+      {note && <p className="muted small">{note}</p>}
       {values && <TransitionFields values={values} onChange={(p) => void change(p)} />}
       {error && (
         <p className="error" role="alert">

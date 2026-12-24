@@ -2,6 +2,7 @@ import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { DocumentScope } from 'nano';
 import { z } from 'zod';
+import { playlistFades } from '../lib/audio-transition.js';
 import { fail, type Outcome } from '../lib/outcome.js';
 import { setClipCue } from '../lib/clip-cue.js';
 import { clipsOnPlayersOf, playerKey } from '../lib/clips-on-players.js';
@@ -12,7 +13,7 @@ import { isActive, later, PlaylistRunner, RunnerStateError, type EndAction, type
 import { runnersOf } from '../lib/runner-registry.js';
 import type { RunningPlaylists, Run } from '../lib/running-playlists.js';
 import { loadPlaylistItems } from '../lib/playlist-items.js';
-import { readQueueFeatures, StromReplayLink } from '../lib/replay-link.js';
+import { readAudioFeatures, readQueueFeatures, StromReplayLink, type AudioFeatures } from '../lib/replay-link.js';
 import { baseGroupOf, clipGroupOf, type ClipPlayer, type Side } from '../lib/replay-flow.js';
 import { resolveRoles, type Resolved } from '../lib/roles.js';
 import { findRangeRefusal, playRefusalMessage } from '../lib/range-check.js';
@@ -201,6 +202,13 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     const refusal = await refusalFor(tams, playable);
     if (refusal) return reply.code(409).send({ error: refusal });
 
+    let audio: AudioFeatures;
+    try {
+      audio = await readAudioFeatures(strom);
+    } catch (err) {
+      return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+
     await release(groupId, player);
     // The clip on the player is the one of the entry playing; told once per entry, so that a command of the operator's since then stands.
     const onPlayer = playerKey(found.flowId, found.group);
@@ -215,6 +223,8 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
       endAction: (playlist['endAction'] as EndAction | undefined) ?? 'freeze',
       autoPlay: playlist['autoPlay'] === true,
       startIndex: first,
+      ...audio,
+      ...playlistFades(playlist),
       // Seconds after: the last enabled entry's out is later, so the player holds on the clip's Out and goes on.
       secondsAfter: req.body.secondsAfter,
       debug: (m) => req.log.debug(m),
@@ -242,7 +252,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
         const l = await loadItems(cur, tams);
         run.skipped = l.skipped;
         run.clipIds = new Set(l.items.map((i) => i.clipId));
-        await runner.update(l.items, { endAction: (cur['endAction'] as EndAction | undefined) ?? 'freeze' });
+        await runner.update(l.items, { endAction: (cur['endAction'] as EndAction | undefined) ?? 'freeze', fadeOutMs: playlistFades(cur).fadeOutMs });
       },
     };
     runs.set(keyOf(groupId, player), run);

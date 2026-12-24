@@ -28,6 +28,8 @@ const srv = vi.hoisted(() => ({
   buckets: [] as Doc[],
   /** The system's audio transition defaults a new playlist gets (#308). */
   defaults: null as Record<string, unknown> | null,
+  /** Whether Strom has audio transitions (#311). */
+  transitions: false,
 }))
 
 vi.mock('../lib/api', () => {
@@ -65,6 +67,7 @@ vi.mock('../lib/api', () => {
       srv.run = { ...srv.run, running: false, state: 'stopped' }
       return srv.run
     }
+    if (path === '/settings/audio-transition/support') return { transitions: srv.transitions }
     if (path.startsWith('/streams')) return srv.streams
     if (path.startsWith('/clips?')) return srv.clips
     if (path === '/clips' && method === 'POST') {
@@ -2586,10 +2589,19 @@ describe('audio transitions (#309)', () => {
   beforeEach(async () => {
     await prepare()
     srv.defaults = null
+    srv.transitions = false
+  })
+
+  it('does not show the note when Strom has transitions', async () => {
+    srv.transitions = true
+    await open()
+    await flush()
+    expect(within(panel()).queryByText(NOTE)).toBeNull()
   })
 
   it('shows the note, and the playlist fades can be set on the playlist', async () => {
     await open()
+    await flush()
     expect(within(panel()).getByText(NOTE)).toBeTruthy()
     type(field(0, 'Playlist fade-in (ms)'), '500')
     type(field(0, 'Playlist fade-out (ms)'), '700')

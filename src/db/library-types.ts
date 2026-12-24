@@ -89,7 +89,7 @@ export const clipInput = z.object({
 });
 
 /**
- * Audio transitions between playlist entries (#308). Stored settings only: playback and export do not use them yet (#311).
+ * Audio transitions between playlist entries (#308). Playback and export send them to a Strom that has them (#311).
  * Times are whole milliseconds of playback time. The names are Open Replay's own.
  */
 const transitionMs = z.number().int().min(0).max(2000);

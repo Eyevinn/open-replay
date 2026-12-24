@@ -10,7 +10,12 @@
  * `update` swaps the list while the run goes on. The entry playing is tracked by its id and is never interrupted; what is queued
  * behind it is cleared (`clear_queue`) and rebuilt from the new list. Entries above the playing one in the list are passed for
  * this pass; with `loop`, the end of the list starts a new pass from the top of the list as it is then.
+ *
+ * Sound between entries (#311): on a Strom that has transitions, a run with auto-play on sends each queued entry's transition with it and the
+ * playlist's fades with the first and last. A Strom that takes a clip's own audio tracks gets them with each clip; else they are set as it starts.
  */
+
+import type { AudioTransition } from '../db/library-types.js';
 
 export type EndAction = 'freeze' | 'loop' | 'live';
 
@@ -24,7 +29,17 @@ export interface QueueItem {
   speed: number;
   end_action: EndAction;
   client_ref: string;
+  /** The entry's audio tracks, heard from its start (`[]` is silent). Left out: the group's choice. */
+  audio_tracks?: number[];
+  /** How the sound goes into this item from the one before it. */
+  transition?: TransitionSettings;
+  /** The playlist's fade-in, on the first item of a run. */
+  fadeInMs?: number;
+  /** The playlist's fade-out, on its last item. */
+  fadeOutMs?: number;
 }
+
+export type TransitionSettings = Pick<AudioTransition, 'type' | 'durationMs' | 'alignment' | 'offsetMs' | 'curve'>;
 
 /** What a clip player reports about itself. `null` when the state does not say. */
 export interface ClipPlayerState {
@@ -56,8 +71,8 @@ export interface ReplayLink {
    * the cue or the cursor (Strom's `play` keeps both). Without them the cue is as it was.
    */
   play(speed: number, change?: { endAction?: EndAction; clientRef?: string }): Promise<void>;
-  /** Add an item behind the current one. */
-  queue(item: QueueItem): Promise<void>;
+  /** Add an item behind the current one. With `replace`, what was queued is dropped first, in the same command. */
+  queue(item: QueueItem, opts?: { replace?: boolean }): Promise<void>;
   /** Audio on or off (ADR-0018), with the channels to play (ADR-0022; left out: all). Optional: a player with no audio command is simply not told. */
   setAudio?(on: boolean, channels?: number[]): Promise<'on-off' | void>;
   /** Empty the queue behind the current item. The item playing goes on to its out point and its end action. */
@@ -101,6 +116,8 @@ export interface RunnerItem {
   audioChannels?: number[];
   /** Set by the loader when `audioChannels` is every channel the camera has now: the entry is then not a selection that a later reset must undo (ADR-0022 decision 4). */
   allChannels?: boolean;
+  /** How the sound goes into this entry (#308), resolved by the loader. Left out: a plain cut. */
+  transition?: TransitionSettings;
 }
 
 /** `paused` and `held` are active states: the run is still going, waiting on the operator. */
@@ -153,6 +170,14 @@ export interface RunnerOptions {
   startIndex?: number;
   /** Seconds added after the out point of whichever enabled entry is last when it is queued. */
   secondsAfter?: number;
+  /** Strom has `audio_transitions`: send the entries' transitions and the playlist fades, when auto-play is on. */
+  transitions?: boolean;
+  /** Strom has `clip_audio_tracks`: send each entry's audio tracks with its clip, and no `audio` command when it starts. */
+  clipTracks?: boolean;
+  /** The playlist fade-in at the start of the run, ms (0 is off). */
+  fadeInMs?: number;
+  /** The playlist fade-out at its end, ms (0 is off). Never across a loop. */
+  fadeOutMs?: number;
   onChange?: (status: RunnerStatus) => void;
 }
 
@@ -176,6 +201,11 @@ export class PlaylistRunner {
   private readonly autoPlay: boolean;
   private readonly startIndex: number;
   private readonly secondsAfter: number;
+  /** Whether this run sends transitions and playlist fades. */
+  private readonly transitions: boolean;
+  private readonly clipTracks: boolean;
+  /** The playlist fade-out as saved now: `update` sets it. */
+  private fadeOutMs: number;
   private readonly runId = Math.random().toString(36).slice(2, 8);
   private unsubscribe?: () => void;
   private timer?: ReturnType<typeof setInterval>;
@@ -210,6 +240,9 @@ export class PlaylistRunner {
     this.autoPlay = opts.autoPlay ?? true;
     this.startIndex = opts.startIndex ?? 0;
     this.secondsAfter = opts.secondsAfter ?? 0;
+    this.transitions = this.autoPlay && (opts.transitions ?? false);
+    this.clipTracks = opts.clipTracks ?? false;
+    this.fadeOutMs = opts.fadeOutMs ?? 0;
   }
 
   status(): RunnerStatus {
@@ -249,8 +282,11 @@ export class PlaylistRunner {
     if (first < 0) throw new Error('There is no enabled clip to play from the start index on.');
     this.unsubscribe = this.link.subscribe((e) => this.onEvent(e), () => void this.resync());
     try {
+      // With the clips' own tracks sent along, the group is only turned on, once, with all channels: a later `audio` command would end a transition.
+      if (this.clipTracks) await this.link.setAudio?.(true)?.catch((err: unknown) => this.warn(`The audio was not turned on: ${err instanceof Error ? err.message : String(err)}`));
       const sent = this.sentFor(first, 0);
-      await this.link.cue(sent.item);
+      const fadeInMs = this.transitions ? this.opts.fadeInMs : undefined;
+      await this.link.cue(fadeInMs ? { ...sent.item, fadeInMs } : sent.item);
       await this.awaitFirstFrame(sent.item); // on a timeout it plays on, as before
       await this.applyAudio(sent);
       await this.link.play(sent.item.speed);
@@ -334,12 +370,13 @@ export class PlaylistRunner {
    * `change.endAction` is the playlist's end action as saved now (ADR-0016). The entry playing is never cued again: when it is the last
    * enabled one and its end changes, it gets a `play` with the new end action (see `retarget`); the others follow from `rebuild`.
    */
-  update(items: RunnerItem[], change: { endAction?: EndAction } = {}): Promise<void> {
+  update(items: RunnerItem[], change: { endAction?: EndAction; fadeOutMs?: number } = {}): Promise<void> {
     const cur = this.playing;
     if (isActive(this.state) && cur && !items.some((i) => i.entryId === cur.entryId)) {
       throw new RunnerStateError('The entry that is playing cannot be removed from the playlist.');
     }
     this.items = items;
+    if (change.fadeOutMs !== undefined) this.fadeOutMs = change.fadeOutMs;
     const endChanged = change.endAction !== undefined && change.endAction !== this.endAction;
     if (change.endAction !== undefined) this.endAction = change.endAction;
     if (!isActive(this.state)) return Promise.resolve();
@@ -468,6 +505,8 @@ export class PlaylistRunner {
 
   private sentFor(idx: number, pass: number): Sent {
     const it = this.items[idx]!;
+    const tracks = it.audio ? it.audioChannels : [];
+    const fadeOut = this.transitions && this.endAction !== 'loop' && idx === this.lastEnabled() ? this.fadeOutMs : 0;
     return {
       entryId: it.entryId,
       pass,
@@ -480,6 +519,9 @@ export class PlaylistRunner {
         speed: it.speed,
         end_action: this.endActionAt(idx),
         client_ref: this.ref(pass, it.entryId),
+        ...(this.clipTracks && tracks ? { audio_tracks: tracks } : {}),
+        ...(this.transitions && it.transition ? { transition: it.transition } : {}),
+        ...(fadeOut ? { fadeOutMs: fadeOut } : {}),
       },
     };
   }
@@ -558,10 +600,13 @@ export class PlaylistRunner {
         const want = this.extend([]);
         if (JSON.stringify(want.map((w) => w.item)) === JSON.stringify(this.queued.map((q) => q.item))) return; // nothing queued changes
         this.requeuing = new Set(want.map((w) => w.entryId));
-        await this.link.clearQueue(); // the entry playing goes on to its out point
+        // With transitions the first clip replaces the queue in one command: Strom then keeps a transition that is running into the same clip,
+        // so a change applies from the next one that has not started. Removing the queued clip would end it.
+        const replace = this.transitions && want.length > 0;
+        if (!replace) await this.link.clearQueue(); // the entry playing goes on to its out point
         this.queued = [];
-        for (const w of want) {
-          await this.link.queue(w.item);
+        for (const [i, w] of want.entries()) {
+          await this.link.queue(w.item, replace && i === 0 ? { replace: true } : undefined);
           this.queued.push(w);
         }
         this.changed();
@@ -611,10 +656,12 @@ export class PlaylistRunner {
 
   /**
    * Tell the player the audio of the entry `s` as it starts. Best effort: a Strom that does not know the command yet must not stop the playlist.
-   * A queued entry cannot carry it, as that would change the audio of the one still playing, so it is sent as the entry starts. The list as
+   * The `audio` command of a queued entry would change the audio of the one still playing, so it is sent as the entry starts. The list as
    * it is now wins over the audio the entry had when it was queued, so an edit of a queued entry's audio is heard.
+   * Not on a Strom that takes a clip's own tracks: they went with its `cue` or `cue_next`.
    */
   private async applyAudio(s: Sent): Promise<void> {
+    if (this.clipTracks) return;
     const key = `${s.pass}${SEP}${s.entryId}`;
     if (key === this.audioOf) return; // an entry's start can be seen twice: by its event and by the state
     this.audioOf = key;

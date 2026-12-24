@@ -107,7 +107,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
   await app.register(async (v1) => {
     if (config.apiKey) v1.addHook('onRequest', keyHook(config.apiKey));
     await v1.register(configRoutes, { services });
-    await v1.register(settingsRoutes, { db });
+    await v1.register(settingsRoutes, { db, services });
     // Renews the platform's service token for a Studio tab that stays open. Inside this block, so behind the key check (unlike /signin).
     await v1.register(reauthRoutes, { oscAccessToken: services.oscAccessToken });
     await v1.register(replayRoutes, { db });

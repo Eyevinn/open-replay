@@ -20,6 +20,8 @@ interface Item {
   speed: number;
   end_action: string;
   client_ref: string;
+  /** The audio fields of the `cue` or `cue_next`, as sent. */
+  audio?: Record<string, unknown>;
   /** Queued behind an item on another source and prepared early (`prepareEarly`). */
   prepared?: boolean;
 }
@@ -702,11 +704,22 @@ export class MockStrom {
     return { source: cmd['source'], in: inT, out: outT, speed, end_action: String(cmd['end_action'] ?? 'freeze'), client_ref: String(cmd['client_ref'] ?? '') };
   }
 
+  /** Like Strom: an audio field is taken only where it belongs, and only by a Strom that reports its feature. */
+  private refusedAudioField(cmd: Record<string, unknown>, allowed: string[]): { status: number; error: string; message: string } | null {
+    for (const k of ['audio_tracks', 'transition', 'fade_in_ms', 'fade_out_ms']) {
+      const feature = k === 'audio_tracks' ? 'clip_audio_tracks' : 'audio_transitions';
+      if (k in cmd && (!allowed.includes(k) || !this.features.includes(feature))) return { status: 400, error: 'invalid', message: `unknown field \`${k}\`` };
+    }
+    return null;
+  }
+
   private apply(g: Group, cmd: Record<string, unknown>): { status: number; error: string; message: string } | null {
     if (!this.ready(g)) return { status: 409, error: 'conflict', message: 'the group has no media yet' };
     switch (cmd['cmd']) {
       case 'cue': {
         if (this.refuseCue) return { status: this.refuseCue.status, error: this.refuseCue.error, message: this.refuseCue.details };
+        const refused = this.refusedAudioField(cmd, ['audio_tracks', 'fade_in_ms', 'fade_out_ms']);
+        if (refused) return refused;
         const it = this.item(cmd, 1);
         if ('status' in it) return it;
         this.halt(g);
@@ -731,9 +744,12 @@ export class MockStrom {
       }
       case 'cue_next': {
         if (!g.current) return { status: 409, error: 'conflict', message: 'nothing to queue behind' };
+        const refused = this.refusedAudioField(cmd, ['audio_tracks', 'transition', 'fade_out_ms']);
+        if (refused) return refused;
         const it = this.item(cmd, typeof cmd['speed'] === 'number' ? cmd['speed'] : 1);
         if ('status' in it) return it;
         if (this.prepareEarly && it.source !== (g.queue[g.queue.length - 1] ?? g.current).source) it.prepared = true;
+        if (cmd['replace'] === true) g.queue = [];
         g.queue.push(it);
         return null;
       }

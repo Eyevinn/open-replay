@@ -79,7 +79,11 @@ export interface ExportJob {
   retryable?: boolean;
   /** Which way the job rendered: one offline player (faster than real time) or the real-time player. Absent while it waits. */
   path?: ExportPath;
+  /** A finished local export whose file is no longer kept: it was downloaded in full, or its time ran out. Absent while the file is there. */
+  fileGone?: FileGone;
 }
+
+export type FileGone = 'downloaded' | 'expired';
 
 export type ExportKind = 'playlist' | 'clip';
 
@@ -150,6 +154,8 @@ interface Internal {
   uploadAbort?: AbortController;
   /** The file has been deleted (or its deletion was tried): a download is answered "expired". */
   expired?: boolean;
+  /** A browser has had the whole file. */
+  downloaded?: boolean;
   /** The offline attempt was refused and is being replaced by the real-time export. */
   fallingBack?: boolean;
   /** A failure is being torn down; the state turns `failed` when the flow is gone. */
@@ -325,7 +331,7 @@ export class PlaylistExports {
 
   private view(e: Internal): ExportJob {
     const { job } = e;
-    if (job.state === 'finished' && e.expired && !e.uploaded) return { ...job, state: 'failed', progress: 1, error: EXPORT_EXPIRED };
+    if (job.state === 'finished' && e.expired && !e.uploaded) return { ...job, progress: 1, fileGone: e.downloaded ? 'downloaded' : 'expired' };
     if (job.state === 'finished' || job.state === 'uploading') return { ...job, progress: 1 };
     if (job.state === 'failed' && job.file) return e.expired ? { ...job, progress: 1, retryable: false, error: EXPORT_EXPIRED } : { ...job, progress: 1, retryable: true };
     if (job.state === 'running' && e.playingSince !== undefined && job.totalMs > 0) return { ...job, progress: Math.min(0.99, (Date.now() - e.playingSince) / job.totalMs) };
@@ -660,7 +666,10 @@ export class PlaylistExports {
   /** The browser has the whole file: delete it now. Called by the file route when the response has ended in full. */
   async downloaded(jobId: string): Promise<void> {
     const e = this.jobs.get(jobId);
-    if (e) await this.removeFile(e);
+    if (!e) return;
+    // Also when the keep time ran out while the file was being sent: the browser has all of it.
+    e.downloaded = true;
+    await this.removeFile(e);
   }
 
   /**

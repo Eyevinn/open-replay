@@ -45,6 +45,8 @@ const jobSchema = z.object({
   error: z.string().optional(),
   /** Which way the export rendered: one offline player (faster than real time), or the real-time player. Absent while it waits. */
   path: z.enum(['offline', 'realtime']).optional(),
+  /** A finished local export whose file is no longer kept: `downloaded` in full, or `expired` without a full download. */
+  fileGone: z.enum(['downloaded', 'expired']).optional(),
 });
 
 const EXPIRED = EXPORT_EXPIRED;
@@ -85,7 +87,7 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
     if (id === undefined || id === LOCAL_DESTINATION) return {};
     return (await opts.storage.get(id)) ? { destination: id } : { error: 'No such storage connection.' };
   };
-  const view = (j: NonNullable<ReturnType<PlaylistExports['get']>>) => ({ jobId: j.jobId, kind: j.kind, ...(j.playlistId ? { playlistId: j.playlistId } : {}), ...(j.clipId ? { clipId: j.clipId } : {}), ...(j.camera ? { camera: j.camera } : {}), name: j.name, clips: j.clips, state: j.state, destination: j.destination, ...(j.connectionName ? { connectionName: j.connectionName } : {}), ...(j.bucket ? { bucket: j.bucket } : {}), ...(j.key ? { key: j.key } : {}), ...(j.retryable !== undefined ? { retryable: j.retryable } : {}), progress: j.progress, totalMs: j.totalMs, ...(j.error ? { error: j.error } : {}), ...(j.path ? { path: j.path } : {}) });
+  const view = (j: NonNullable<ReturnType<PlaylistExports['get']>>) => ({ jobId: j.jobId, kind: j.kind, ...(j.playlistId ? { playlistId: j.playlistId } : {}), ...(j.clipId ? { clipId: j.clipId } : {}), ...(j.camera ? { camera: j.camera } : {}), name: j.name, clips: j.clips, state: j.state, destination: j.destination, ...(j.connectionName ? { connectionName: j.connectionName } : {}), ...(j.bucket ? { bucket: j.bucket } : {}), ...(j.key ? { key: j.key } : {}), ...(j.retryable !== undefined ? { retryable: j.retryable } : {}), progress: j.progress, totalMs: j.totalMs, ...(j.error ? { error: j.error } : {}), ...(j.path ? { path: j.path } : {}), ...(j.fileGone ? { fileGone: j.fileGone } : {}) });
 
   r.post('/playlists/:id/export', {
     schema: { tags: ['playlists'], description: 'Starts an export job. `destination` is optional: left out (or `local`) the file stays in Strom for the browser to download; a storage connection id uploads it to that bucket.', params: z.object({ id: z.string().min(1) }), body: startBody, response: { 202: jobSchema, 404: error, 409: error, 422: error, 503: error } },
@@ -142,7 +144,7 @@ export async function playlistExportRoutes(app: FastifyInstance, opts: { db: Db;
   }, async (req, reply) => {
     const job = exports?.get(req.params.jobId);
     if (!job) return reply.code(exports?.expired(req.params.jobId) ? 409 : 404).send({ error: exports?.expired(req.params.jobId) ? EXPIRED : 'No such export.' });
-    if (!exports!.retryUpload(job.jobId)) return reply.code(409).send({ error: job.error === EXPIRED ? EXPIRED : 'Only a failed upload whose file is still kept can be retried. Export again.' });
+    if (!exports!.retryUpload(job.jobId)) return reply.code(409).send({ error: job.error === EXPIRED || job.fileGone ? EXPIRED : 'Only a failed upload whose file is still kept can be retried. Export again.' });
     return reply.code(202).send(view(exports!.get(job.jobId)!));
   });
 

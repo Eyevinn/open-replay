@@ -353,8 +353,13 @@ describe('export cleanup (ADR-0023)', () => {
       const again = await app.inject(exp(`/exports/${job.jobId}/file`));
       expect(again.statusCode).toBe(410);
       expect(again.json().error).toBe('That export has expired. Export again.');
-      // The job itself is still listed; its file is gone, so it reads failed with the expired message.
-      expect(await jobState(job.jobId)).toMatchObject({ state: 'failed', error: 'That export has expired. Export again.' });
+      // The job itself is still listed, as finished and downloaded, also in the list a reload reads.
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished', fileGone: 'downloaded' });
+      expect(await jobState(job.jobId)).not.toHaveProperty('error');
+      expect((await app.inject(exp('/exports'))).json()).toMatchObject([{ jobId: job.jobId, state: 'finished', fileGone: 'downloaded' }]);
+      const retried = await app.inject({ method: 'POST', url: exp(`/exports/${job.jobId}/retry`) });
+      expect(retried.statusCode).toBe(409);
+      expect(retried.json().error).toBe('That export has expired. Export again.');
     });
 
     it('keeps the file when the download is aborted', async () => {
@@ -372,7 +377,25 @@ describe('export cleanup (ADR-0023)', () => {
       ac.abort();
       await new Promise((r) => setTimeout(r, 100));
       expect(mediaKeys()).toHaveLength(1);
+      expect(await jobState(job.jobId)).not.toHaveProperty('fileGone');
       expect((await app.inject(exp(`/exports/${job.jobId}/file`))).statusCode).toBe(200);
+    });
+
+    it('reports expired, not downloaded, when an aborted download is followed by the timeout', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+      const { playlist } = await library();
+      const job = await startExport(playlist);
+      await finished(job.jobId);
+      mock.media.set(mediaKeys()[0]!, Buffer.alloc(64 * 1024 * 1024));
+      await app.listen({ port: 0, host: '127.0.0.1' });
+      const port = (app.server.address() as { port: number }).port;
+      const ac = new AbortController();
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/exports/${job.jobId}/file`, { signal: ac.signal });
+      await res.body!.getReader().read();
+      ac.abort();
+      await vi.advanceTimersByTimeAsync(15 * 60 * 1000 + 1000);
+      await until(async () => mediaKeys().length === 0);
+      expect(await jobState(job.jobId)).toMatchObject({ state: 'finished', fileGone: 'expired' });
     });
 
     it('deletes the file 15 minutes after the export finished', async () => {
@@ -493,7 +516,8 @@ describe('the export queue (#192)', () => {
       await finished(id);
       await vi.advanceTimersByTimeAsync(15 * 60 * 1000 + 1000);
       await until(async () => mediaKeys().length === 0);
-      expect(await list()).toMatchObject([{ jobId: id, state: 'failed', error: 'That export has expired. Export again.' }]);
+      expect(await list()).toMatchObject([{ jobId: id, state: 'finished', fileGone: 'expired' }]);
+      expect((await list())[0]).not.toHaveProperty('error');
     });
 
     it('refuses the 21st job with a clear message', async () => {

@@ -88,6 +88,8 @@ export interface ExportJob {
   key?: string
   /** A failed upload whose file the API still holds: Retry uploads it again without rendering again. */
   retryable?: boolean
+  /** A finished local export whose file the API no longer keeps: it was downloaded, or it expired without a download. */
+  fileGone?: 'downloaded' | 'expired'
 }
 /** A storage connection as the API lists it (no secret key). */
 export interface StorageConnection { id: string; name: string; bucket: string; prefix: string }

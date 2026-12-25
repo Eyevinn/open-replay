@@ -16,9 +16,10 @@ export const metaOf = (j: ExportJob): string =>
 function Row({ job, downloaded }: { job: ExportJob; downloaded: boolean }) {
   const running = job.state === 'starting' || job.state === 'running'
   const bucketRow = toBucket(job)
-  const failed = job.state === 'failed' && !downloaded
+  const failed = job.state === 'failed'
+  const gone = job.state === 'finished' ? (job.fileGone ?? (downloaded ? 'downloaded' : undefined)) : undefined
   return (
-    <li className={`exrow ${downloaded ? 'finished' : job.state}`} data-state={downloaded ? 'downloaded' : job.state} title={failed ? (job.error ?? 'The export failed.') : undefined}>
+    <li className={`exrow ${job.state}`} data-state={gone ?? job.state} title={failed ? (job.error ?? 'The export failed.') : undefined}>
       <RpIcon name={job.kind === 'clip' ? 'film' : 'plist'} size={16} />
       <div className="exinfo">
         <b className="exname">{job.name}</b>
@@ -42,9 +43,17 @@ function Row({ job, downloaded }: { job: ExportJob; downloaded: boolean }) {
       {job.state === 'waiting' && <span className="extag wait">Waiting</span>}
       {running && <span className="extag run">Exporting</span>}
       {job.state === 'uploading' && <span className="extag run">Uploading</span>}
-      {downloaded && <span className="extag wait">Downloaded</span>}
-      {job.state === 'finished' && !downloaded && toBucket(job) && <span className="extag done">Uploaded</span>}
-      {job.state === 'finished' && !downloaded && !toBucket(job) && (
+      {gone === 'downloaded' && <span className="extag wait">Downloaded</span>}
+      {gone === 'expired' && (
+        <>
+          <span className="extag wait">Expired</span>
+          <button type="button" className="exact" onClick={() => void retryExport(job)}>
+            Export again
+          </button>
+        </>
+      )}
+      {job.state === 'finished' && !gone && bucketRow && <span className="extag done">Uploaded</span>}
+      {job.state === 'finished' && !gone && !bucketRow && (
         <button type="button" className="exact dl" onClick={() => downloadExport(job)}>
           Download
         </button>

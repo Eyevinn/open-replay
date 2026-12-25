@@ -10,7 +10,7 @@ import { toast } from './overlays'
  */
 export interface ExportQueue {
   jobs: ExportJob[]
-  /** Jobs whose file this browser has fetched. The API deletes the file then and reports the job as expired, but the row should not turn red. */
+  /** Jobs whose Download this browser has pressed: shown as downloaded at once. The API's `fileGone` decides once it says anything. */
   downloaded: ReadonlySet<string>
 }
 
@@ -74,13 +74,13 @@ async function enqueue(start: () => Promise<ExportJob>, what: string): Promise<b
 }
 
 /** Add the playlist to the queue. Never blocked by a running export. */
-export async function startPlaylistExport(playlistId: string, destination?: string): Promise<void> {
-  await enqueue(() => libraryApi.startExport(playlistId, destination), 'playlist')
+export async function startPlaylistExport(playlistId: string, destination?: string): Promise<boolean> {
+  return enqueue(() => libraryApi.startExport(playlistId, destination), 'playlist')
 }
 
 /** Add one clip to the queue (#183), behind whatever runs. Never blocked by a running export. */
-export async function startClipExport(clipId: string, destination?: string): Promise<void> {
-  await enqueue(() => libraryApi.startClipExport(clipId, destination), 'clip')
+export async function startClipExport(clipId: string, destination?: string): Promise<boolean> {
+  return enqueue(() => libraryApi.startClipExport(clipId, destination), 'clip')
 }
 
 /** The cross: cancels a waiting or running job, removes a finished or failed one. */
@@ -99,15 +99,15 @@ export async function clearFinished(): Promise<void> {
   await Promise.all(queue.jobs.filter(isDone).map((j) => removeExport(j.jobId)))
 }
 
-/** Retry a failed job: a new job for the same playlist or clip, put last; the failed row goes (it stays when the new job is refused). */
+/** Retry a failed job, or export an expired one again: a new job for the same playlist or clip, put last; the old row goes (it stays when the new job is refused). */
 export async function retryExport(job: ExportJob): Promise<void> {
   // A failed upload keeps its file: the API uploads it again, no new render (#232).
   if (job.retryable) return retryUpload(job)
   const to = toBucket(job) ? job.destination : undefined
-  if (job.kind === 'clip' && job.clipId) await startClipExport(job.clipId, to)
-  else if (job.playlistId) await startPlaylistExport(job.playlistId, to)
-  else return
-  await removeExport(job.jobId)
+  let added = false
+  if (job.kind === 'clip' && job.clipId) added = await startClipExport(job.clipId, to)
+  else if (job.playlistId) added = await startPlaylistExport(job.playlistId, to)
+  if (added) await removeExport(job.jobId)
 }
 
 async function retryUpload(job: ExportJob): Promise<void> {
@@ -130,6 +130,8 @@ export function downloadExport(job: ExportJob): void {
   a.click()
   a.remove()
   set({ downloaded: new Set([...queue.downloaded, job.jobId]) })
+  // The list is not polled once everything is done: read it, so a row whose file had already expired says so.
+  void loadExports()
 }
 
 /** For tests: forget everything and stop reading. */

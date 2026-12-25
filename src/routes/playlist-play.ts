@@ -22,7 +22,7 @@ import type { StromClient } from '../lib/strom.js';
 import type { Connections } from '../lib/tams-connections.js';
 import type { TamsClient } from '../lib/tams.js';
 import type { Services } from '../services.js';
-import { cameraInputOf, clipInputIn, cutToInput, flowOf, hasSwitcher, listFlows, onSideQueued, programInput, setProgramInput, type StromFlow } from './playback.js';
+import { cameraInputOf, clipInputIn, cutToInput, flowOf, hasSwitcher, listFlows, onSideQueued, programInput, releaseCameras, setProgramInput, type StromFlow } from './playback.js';
 
 type Doc = Record<string, unknown> & { _id: string; type?: string };
 
@@ -438,7 +438,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
 
   r.delete('/groups/:groupId/playback/clip', {
     schema: {
-      tags: ['playback'], params, querystring: z.object({ player: z.enum(['a']).default('a') }),
+      tags: ['playback'], description: "Empty the clip player. When it is on the screen's bus, the screen's cameras stop following it and go live.", params, querystring: z.object({ player: z.enum(['a']).default('a') }),
       response: { 200: z.object({ cleared: z.boolean() }), 409: error, 502: error, 503: error },
     },
   }, async (req, reply) => {
@@ -453,6 +453,7 @@ export async function playlistPlayRoutes(app: FastifyInstance, opts: { db: Db; s
     try {
       await new StromReplayLink(strom, found.flowId, found.group).stop();
       clipsOnPlayersOf(opts.services).put(playerKey(found.flowId, found.group), null);
+      await cutQueued(groupId, found.roles.side, (flow, now) => releaseCameras(strom, flow, now));
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }

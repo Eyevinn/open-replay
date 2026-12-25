@@ -1,7 +1,7 @@
 import nano from 'nano';
 import type { DocumentScope, ServerScope } from 'nano';
 import type { Config } from '../config.js';
-import type { AudioTransition } from './library-types.js';
+import type { AudioTransition, VideoTransition } from './library-types.js';
 import { migrateLibrary } from './migrate-library.js';
 import type { ReplayDoc } from './types.js';
 
@@ -72,6 +72,16 @@ export interface AudioTransitionDefaultsDoc {
   _rev?: string;
   type: 'settings';
   audioTransition: Partial<AudioTransition>;
+}
+
+/** The installation's video transition defaults (#330). One document, absent until they are first changed. */
+export const VIDEO_TRANSITION_DEFAULTS_ID = 'settings:video-transition';
+
+export interface VideoTransitionDefaultsDoc {
+  _id: typeof VIDEO_TRANSITION_DEFAULTS_ID;
+  _rev?: string;
+  type: 'settings';
+  videoTransition: Partial<VideoTransition>;
 }
 
 export function gpuHourId(hour: string, resource: string): string {

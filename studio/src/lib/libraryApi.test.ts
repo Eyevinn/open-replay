@@ -205,3 +205,19 @@ describe('audio transitions (#309)', () => {
     expect(p.items[0]!.audioTransition).toEqual({ offsetMs: -100 })
   })
 })
+
+describe('video transitions (#330)', () => {
+  it('keeps the playlist\'s and an entry\'s video transition on load, and sends the entry\'s back with a save', async () => {
+    const own = { type: 'wipe', wipeDirection: 'rightToLeft', fadeColour: '#ffffff' } as const
+    const sent = stubFetch({
+      '/marks': [],
+      '/clips': [],
+      '/playlists': [{ id: 'playlist:1', name: 'A', groupId: 'g1', items: [{ clipId: 'clip:1', videoTransition: own }], videoTransition: { type: 'vFade', fadeInMs: 300 } }],
+    })
+    const p = (await libraryApi.load()).playlists[0]!
+    expect(p.videoTransition).toEqual({ type: 'vFade', fadeInMs: 300 })
+    expect(p.items[0]!.videoTransition).toEqual(own)
+    await libraryApi.patchPlaylist(p.id, { items: p.items }).catch(() => undefined)
+    expect(sent.at(-1)).toMatchObject({ method: 'PATCH', body: { items: [{ videoTransition: own }] } })
+  })
+})

@@ -154,3 +154,17 @@ describe('the camera of a clip and of a playlist entry (#57)', () => {
     expect(patchPlaylist.mock.calls[0]![1].items.map((i: { entryId?: string }) => i.entryId)).toEqual(['srv-0', undefined])
   })
 })
+
+describe('video transition overrides (#330)', () => {
+  it('a duplicated entry keeps them, and the save sends both', async () => {
+    for (const f of [createClip, patchClip, createPlaylist, patchPlaylist]) f.mockReset().mockResolvedValue({ number: 1 })
+    const clip = await actions.saveClip({ groupId: 'g1', streamId: 'cam-1', inT: '1', outT: '2', at: 0, durationMs: 0 })
+    const pid = actions.createPlaylist('V', 'g1')
+    const videoTransition = { type: 'wipe', wipeDirection: 'rightToLeft' } as const
+    await actions.restoreItem(pid, 0, { clipId: clip.id, entryId: 'e1', videoTransition })
+    await actions.duplicateItem(pid, 0)
+    await actions.settled()
+    expect(now().playlists.find((p) => p.id === pid)!.items.map((i) => i.videoTransition)).toEqual([videoTransition, videoTransition])
+    expect(patchPlaylist.mock.calls.at(-1)![1].items.map((i: { videoTransition: unknown }) => i.videoTransition)).toEqual([videoTransition, videoTransition])
+  })
+})

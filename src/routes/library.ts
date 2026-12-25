@@ -13,6 +13,7 @@ import { readSystemDefaults } from '../lib/audio-transition.js';
 import { nextClipNumber as nextNumber } from '../lib/clip-number.js';
 import { deleteStreamIfUnused } from '../lib/imported.js';
 import { hasMarker, pruneThumbs, type Thumbnails } from '../lib/thumbnails.js';
+import { readSystemDefaults as readVideoDefaults } from '../lib/video-transition.js';
 import type { LibraryList, LibraryNotify } from '../lib/replay-state.js';
 import { RunningPlaylists } from '../lib/running-playlists.js';
 import { streamChannels } from '../lib/streams.js';
@@ -210,9 +211,19 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; runs?:
       afterDelete: async (id, doc) => { await runs.refresh({ clipId: id }); await dropImportedStream(doc); },
       afterPatch: (id) => runs.refresh({ clipId: id }) },
     { kind: 'playlist', path: '/playlists', input: playlistInput, patch: playlistPatch, output: playlistSchema, filters: ['groupId'], check: itemsCheck, prepare: withEntryIds, fill: { on: 'items', run: withAudioChannels },
-      // #308: a new playlist starts from a copy of the system defaults; a patch changes only the settings it names.
-      beforeInsert: async (b) => ({ ...b, audioTransition: { ...(await readSystemDefaults(opts.db)), ...(b['audioTransition'] as object | undefined) } }),
-      mergePatch: (cur, patch) => (patch['audioTransition'] ? { ...patch, audioTransition: { ...(cur['audioTransition'] as object | undefined), ...(patch['audioTransition'] as object) } } : patch),
+      // #308, #330: a new playlist starts from a copy of the system defaults; a patch changes only the settings it names.
+      beforeInsert: async (b) => ({
+        ...b,
+        audioTransition: { ...(await readSystemDefaults(opts.db)), ...(b['audioTransition'] as object | undefined) },
+        videoTransition: { ...(await readVideoDefaults(opts.db)), ...(b['videoTransition'] as object | undefined) },
+      }),
+      mergePatch: (cur, patch) => {
+        const merged = { ...patch };
+        for (const key of ['audioTransition', 'videoTransition']) {
+          if (patch[key]) merged[key] = { ...(cur[key] as object | undefined), ...(patch[key] as object) };
+        }
+        return merged;
+      },
       afterStore: queuePlaylist,
       onList: (list) => list.forEach(queuePlaylist),
       // A save that drops the entry on air changes nothing. Any other save reaches the run.

@@ -115,6 +115,35 @@ export const entryAudioTransition = z.object(transitionShape).partial().strict()
 
 export type AudioTransition = z.infer<typeof audioTransitionDefaults>;
 
+/**
+ * Video transitions between playlist entries (#330), with the same three levels as the audio ones and settings of their own. Stored only:
+ * playback and export do not send them yet (#332). Times are whole milliseconds of playback time.
+ */
+const videoTransitionShape = {
+  /** `cut`, `mix` (dissolve), `wipe`, `fadeIn` (incoming fades in from the colour), `fadeOut` (outgoing fades to it) or `vFade` (out, then in; half each). */
+  type: z.enum(['cut', 'mix', 'wipe', 'fadeIn', 'fadeOut', 'vFade']),
+  /** Not used for a cut. */
+  durationMs: transitionMs,
+  /** Where the transition sits against the clip boundary: centred on it, starting at it or ending at it. */
+  alignment: z.enum(['centred', 'start', 'end']),
+  /** Linear is the only curve for now. */
+  curve: z.enum(['linear']),
+  /** The solid colour of the fades, `#rrggbb`. */
+  fadeColour: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'fadeColour: a colour as #rrggbb'),
+  /** Which way a wipe moves. */
+  wipeDirection: z.enum(['leftToRight', 'rightToLeft']),
+};
+/** The settings of the whole installation and of a playlist: the transition, and the playlist's fade in and fade out (0 is off). */
+const playlistVideoTransitionShape = { ...videoTransitionShape, fadeInMs: transitionMs, fadeOutMs: transitionMs };
+
+export const videoTransitionDefaults = z.object(playlistVideoTransitionShape);
+/** A change of some of the settings. An unknown key is refused. */
+export const playlistVideoTransition = z.object(playlistVideoTransitionShape).partial().strict();
+/** An entry's own settings, each on its own: how the picture goes from the entry before into this one. No playlist fades here. */
+export const entryVideoTransition = z.object(videoTransitionShape).partial().strict();
+
+export type VideoTransition = z.infer<typeof videoTransitionDefaults>;
+
 export const playlistItem = z.object({
   /** Given by the server, unique within the playlist, never changed. A save that sends none gets a new one; one that sends it keeps it. */
   entryId: z.string().regex(/^[A-Za-z0-9-]{1,80}$/, 'entryId: letters, digits, dashes').optional(),
@@ -134,6 +163,8 @@ export const playlistItem = z.object({
   audio: z.boolean().optional(),
   /** The entry's overrides (#308). A setting left out follows the playlist; a save without it removes it. */
   audioTransition: entryAudioTransition.optional(),
+  /** The entry's video overrides (#330), with the same rules. */
+  videoTransition: entryVideoTransition.optional(),
 });
 
 export const playlistInput = z.object({
@@ -150,6 +181,8 @@ export const playlistInput = z.object({
    * only the settings it names. No zod default: a playlist saved before has none and reads as a cut with no fades.
    */
   audioTransition: playlistAudioTransition.optional(),
+  /** The playlist's video transition settings (#330), with the same rules. A playlist saved before reads as a cut with no fades. */
+  videoTransition: playlistVideoTransition.optional(),
 });
 
 /** A patch may carry the `rev` it was read at; a mismatch is a conflict instead of a silent overwrite. */

@@ -127,7 +127,7 @@ export interface PlaylistAudioTransition extends AudioTransition {
   fadeOutMs?: number
 }
 
-/** Video transition settings (#330), stored by the API. The Studio does not edit them yet (#331): it carries them so a save keeps them. */
+/** Video transition settings (#330), stored by the API, in whole milliseconds. Each is optional: what is left out is not set at this level. */
 export interface VideoTransition {
   type?: 'cut' | 'mix' | 'wipe' | 'fadeIn' | 'fadeOut' | 'vFade'
   durationMs?: number

@@ -30,8 +30,8 @@ export function AudioTransitionSettings() {
     }
   }
   return (
-    <section className="panel">
-      <h2>Audio transitions</h2>
+    <section className="panel" aria-labelledby="audio-transitions-title">
+      <h2 id="audio-transitions-title">Audio transitions</h2>
       <p className="muted">The defaults are used for new playlists. Playlists that exist keep their own settings.</p>
       {note && <p className="muted small">{note}</p>}
       {values && <TransitionFields values={values} onChange={(p) => void change(p)} />}

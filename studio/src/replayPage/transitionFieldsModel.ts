@@ -1,4 +1,4 @@
-import type { AudioTransition, PlaylistAudioTransition } from '../model'
+import type { AudioTransition, PlaylistAudioTransition, VideoTransition } from '../model'
 
 export type FullTransition = Required<PlaylistAudioTransition>
 export type TransitionKey = keyof FullTransition
@@ -14,7 +14,7 @@ export const playlistTransition = (playlist: PlaylistAudioTransition | undefined
 /** How the sound goes into an entry: each setting is the entry's own, else the playlist's. */
 export const entryTransition = (playlist: PlaylistAudioTransition | undefined, entry: AudioTransition | undefined): FullTransition => ({ ...playlistTransition(playlist), ...entry })
 
-export const hasOwnTransition = (entry: AudioTransition | undefined) => Object.keys(entry ?? {}).length > 0
+export const hasOwnTransition = (entry: AudioTransition | VideoTransition | undefined) => Object.keys(entry ?? {}).length > 0
 
 /** Shown when Strom does not have transitions. */
 export const TRANSITION_NOTE = 'Note: the sound plays without these transitions for now.'

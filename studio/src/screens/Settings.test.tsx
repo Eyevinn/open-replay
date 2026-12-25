@@ -312,7 +312,8 @@ describe('the audio transition defaults (#309)', () => {
       return { ...saved, ...init?.json }
     }) as typeof api)
   const patches = () => vi.mocked(api).mock.calls.filter((c) => c[1]?.method === 'PATCH').map((c) => c[1]!.json)
-  const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement
+  const section = () => within(screen.getByRole('region', { name: 'Audio transitions' }))
+  const field = (label: string) => section().getByLabelText(label) as HTMLInputElement
   const type = (label: string, value: string) => {
     fireEvent.change(field(label), { target: { value } })
     fireEvent.blur(field(label))
@@ -324,13 +325,13 @@ describe('the audio transition defaults (#309)', () => {
     serve()
     render(<SettingsScreen />)
     await waitFor(() => expect(field('Duration (ms)').value).toBe('200'))
-    expect(screen.getByText(/used for new playlists/)).toBeTruthy()
+    expect(section().getByText(/used for new playlists/)).toBeTruthy()
     await waitFor(() => expect(screen.getByText('Note: the sound plays without these transitions for now.')).toBeTruthy())
     fireEvent.change(field('Transition type'), { target: { value: 'cut' } })
     expect(field('Duration (ms)').disabled).toBe(false)
     type('Playlist fade-in (ms)', '400')
     type('Playlist fade-out (ms)', '600')
-    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(section().getByRole('button', { name: 'More' }))
     expect(field('Crossfade curve').disabled).toBe(false)
     fireEvent.change(field('Alignment'), { target: { value: 'end' } })
     type('Offset (ms)', '-2000')
@@ -352,10 +353,66 @@ describe('the audio transition defaults (#309)', () => {
     render(<SettingsScreen />)
     await waitFor(() => expect(field('Duration (ms)').value).toBe('200'))
     type('Duration (ms)', 'abc')
-    expect(screen.getByRole('alert').textContent).toBe('Duration: type whole milliseconds, 0 to 2000.')
+    expect(section().getByRole('alert').textContent).toBe('Duration: type whole milliseconds, 0 to 2000.')
     expect(patches()).toEqual([])
     type('Duration (ms)', '300')
-    await waitFor(() => expect(screen.getByText('Not saved: durationMs must be at most 2000')).toBeTruthy())
+    await waitFor(() => expect(section().getByText('Not saved: durationMs must be at most 2000')).toBeTruthy())
     expect(field('Duration (ms)').value).toBe('200')
+  })
+})
+
+describe('the video transition defaults (#331)', () => {
+  const saved = { type: 'cut', durationMs: 400, alignment: 'centred', curve: 'linear', fadeColour: '#000000', wipeDirection: 'leftToRight', fadeInMs: 0, fadeOutMs: 0 }
+  const serve = (refuse?: string) =>
+    vi.mocked(api).mockImplementation((async (path: string, init?: { method?: string; json?: object }) => {
+      if (path !== '/settings/video-transition') return h.config
+      if (init?.method === 'PATCH' && refuse) throw new Error(refuse)
+      return { ...saved, ...init?.json }
+    }) as typeof api)
+  const patches = () => vi.mocked(api).mock.calls.filter((c) => c[1]?.method === 'PATCH').map((c) => [c[0], c[1]!.json])
+  const section = () => within(screen.getByRole('region', { name: 'Video transitions' }))
+  const field = (label: string) => section().getByLabelText(label) as HTMLInputElement
+  const type = (label: string, value: string) => {
+    fireEvent.change(field(label), { target: { value } })
+    fireEvent.blur(field(label))
+  }
+  afterEach(() => vi.mocked(api).mockReset().mockImplementation((async () => h.config) as typeof api))
+
+  it('shows type and duration first and the rest behind More, always editable, and saves only what is changed', async () => {
+    vi.mocked(api).mockClear()
+    serve()
+    render(<SettingsScreen />)
+    await waitFor(() => expect(field('Duration (ms)').value).toBe('400'))
+    expect(section().getByText(/used for new playlists/)).toBeTruthy()
+    expect(section().getByText('Note: the picture cuts between the clips for now.')).toBeTruthy()
+    expect(section().queryByLabelText('Fade colour')).toBeNull()
+    fireEvent.click(section().getByRole('button', { name: 'More' }))
+    for (const label of ['Duration (ms)', 'Alignment', 'Curve', 'Fade colour', 'Wipe direction']) expect(field(label).disabled).toBe(false)
+    fireEvent.change(field('Transition type'), { target: { value: 'mix' } })
+    type('Duration (ms)', '600')
+    fireEvent.change(field('Alignment'), { target: { value: 'end' } })
+    fireEvent.change(field('Fade colour'), { target: { value: '#ffffff' } })
+    fireEvent.change(field('Wipe direction'), { target: { value: 'rightToLeft' } })
+    type('Playlist fade-in (ms)', '100')
+    type('Playlist fade-out (ms)', '200')
+    await waitFor(() =>
+      expect(patches()).toEqual(
+        [{ type: 'mix' }, { durationMs: 600 }, { alignment: 'end' }, { fadeColour: '#ffffff' }, { wipeDirection: 'rightToLeft' }, { fadeInMs: 100 }, { fadeOutMs: 200 }].map((p) => ['/settings/video-transition', p]),
+      ),
+    )
+  })
+
+  it('does not save a value outside the limits, and says why; a refusal by the API puts the value back', async () => {
+    vi.mocked(api).mockClear()
+    serve('fadeColour: a colour as #rrggbb')
+    render(<SettingsScreen />)
+    await waitFor(() => expect(field('Duration (ms)').value).toBe('400'))
+    type('Duration (ms)', '-1')
+    expect(section().getByRole('alert').textContent).toBe('Duration: type whole milliseconds, 0 to 2000.')
+    expect(patches()).toEqual([])
+    fireEvent.click(section().getByRole('button', { name: 'More' }))
+    fireEvent.change(field('Fade colour'), { target: { value: '#ff0000' } })
+    await waitFor(() => expect(section().getByText('Not saved: fadeColour: a colour as #rrggbb')).toBeTruthy())
+    expect(field('Fade colour').value).toBe('#000000')
   })
 })

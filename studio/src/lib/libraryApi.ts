@@ -1,4 +1,4 @@
-import { type Clip, type Mark, type Playlist, type PlaylistAudioTransition, type PlaylistItem } from '../model'
+import { type Clip, type Mark, type Playlist, type PlaylistAudioTransition, type PlaylistItem, type PlaylistVideoTransition } from '../model'
 import { api, API_URL } from './api'
 import { TAI_AHEAD_OF_UTC_MS } from './replayV3/ns'
 
@@ -146,7 +146,7 @@ export const libraryApi = {
   deleteClip: (id: string) => del(`/clips/${encodeURIComponent(id)}`),
 
   createPlaylist: (p: Playlist) => api<PlaylistDoc>('/playlists', { method: 'POST', json: playlistToApi(p) }),
-  patchPlaylist: (id: string, patch: { name?: string; items?: Playlist['items']; autoPlay?: boolean; endAction?: Playlist['endAction']; audioTransition?: PlaylistAudioTransition }) =>
+  patchPlaylist: (id: string, patch: { name?: string; items?: Playlist['items']; autoPlay?: boolean; endAction?: Playlist['endAction']; audioTransition?: PlaylistAudioTransition; videoTransition?: PlaylistVideoTransition }) =>
     api<PlaylistDoc>(`/playlists/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
   deletePlaylist: (id: string) => del(`/playlists/${encodeURIComponent(id)}`),
   /** Whether Strom plays the transitions (#311). */
@@ -154,6 +154,9 @@ export const libraryApi = {
   /** The system's audio transition defaults (#308). A patch changes only the settings it names, and answers with all of them. */
   audioTransitionDefaults: () => api<Required<PlaylistAudioTransition>>('/settings/audio-transition'),
   patchAudioTransitionDefaults: (patch: PlaylistAudioTransition) => api<Required<PlaylistAudioTransition>>('/settings/audio-transition', { method: 'PATCH', json: patch }),
+  /** The system's video transition defaults (#330), with the same rules as the audio ones. */
+  videoTransitionDefaults: () => api<Required<PlaylistVideoTransition>>('/settings/video-transition'),
+  patchVideoTransitionDefaults: (patch: PlaylistVideoTransition) => api<Required<PlaylistVideoTransition>>('/settings/video-transition', { method: 'PATCH', json: patch }),
   /** "Save as": the server makes a new playlist in the same group with the same entries (cameras and audio choices too). */
   async copyPlaylist(id: string, name: string): Promise<Playlist> {
     return playlistFromApi(await api<PlaylistDoc>(`/playlists/${encodeURIComponent(id)}/copy`, { method: 'POST', json: { name } }))

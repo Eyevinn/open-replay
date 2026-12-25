@@ -8,7 +8,7 @@ import { entryTransition, hasOwnTransition, playlistTransition, type TransitionK
 const ENTRY_KEYS = ['type', 'durationMs', 'alignment', 'offsetMs', 'curve'] as const
 
 /** The open playlist's audio transition, and that of the selected entries (#309). Nothing here starts, stops or cues. */
-export function PlaylistTransitions({ playlist, selected }: { playlist: Playlist; selected: number[] }) {
+export function PlaylistTransitions({ playlist, selected, onClose }: { playlist: Playlist; selected: number[]; onClose: () => void }) {
   const all = selected.map((i) => entryTransition(playlist.audioTransition, playlist.items[i]!.audioTransition))
   // A value is shown when every selected entry has it; else the field reads Mixed.
   const values: ShownTransition = Object.fromEntries(ENTRY_KEYS.map((k) => [k, all.every((v) => v[k] === all[0]?.[k]) ? all[0]?.[k] : undefined]))
@@ -17,6 +17,9 @@ export function PlaylistTransitions({ playlist, selected }: { playlist: Playlist
   const note = useTransitionNote()
   return (
     <div className="tpanel" role="group" aria-label="Audio transitions">
+      <button type="button" className="tclose" title="Close" aria-label="Close the audio transitions" onClick={onClose}>
+        ×
+      </button>
       {note && <p className="muted small">{note}</p>}
       <h4>Playlist</h4>
       <TransitionFields key={playlist.id} values={playlistTransition(playlist.audioTransition)} onChange={(p) => actions.setPlaylistTransition(playlist.id, p)} />

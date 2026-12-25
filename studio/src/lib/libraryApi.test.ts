@@ -221,3 +221,17 @@ describe('video transitions (#330)', () => {
     expect(sent.at(-1)).toMatchObject({ method: 'PATCH', body: { items: [{ videoTransition: own }] } })
   })
 })
+
+describe('video transitions (#331)', () => {
+  it('reads and changes the system defaults, and patches a playlist with only the named settings', async () => {
+    const sent = stubFetch({ '/settings/video-transition': { type: 'cut' }, '/playlists/p1': {} })
+    await libraryApi.videoTransitionDefaults()
+    await libraryApi.patchVideoTransitionDefaults({ type: 'mix' })
+    await libraryApi.patchPlaylist('p1', { videoTransition: { durationMs: 600 } })
+    expect(sent).toEqual([
+      { url: '/settings/video-transition', method: 'GET', body: undefined },
+      { url: '/settings/video-transition', method: 'PATCH', body: { type: 'mix' } },
+      { url: '/playlists/p1', method: 'PATCH', body: { videoTransition: { durationMs: 600 } } },
+    ])
+  })
+})

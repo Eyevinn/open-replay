@@ -9,6 +9,7 @@ import { RpIcon } from '../replayPage/overlays'
 import { actions, useData } from '../state/store'
 import { AudioTransitionSettings } from './AudioTransitionSettings'
 import { ShortcutsTab } from './ShortcutsTab'
+import { VideoTransitionSettings } from './VideoTransitionSettings'
 import { StoragePanel } from './StoragePanel'
 
 export function SettingsScreen() {
@@ -182,6 +183,8 @@ export function SettingsScreen() {
       </section>
 
       <StoragePanel />
+
+      <VideoTransitionSettings />
 
       <AudioTransitionSettings />
 

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { type AudioTransition, type CameraEdit, type Clip, type Mark, type Output, type Playlist, type PlaylistAudioTransition, type ReplaySet, type Selector, type Settings, type Stream, type UserData } from '../model'
+import { type AudioTransition, type CameraEdit, type Clip, type Mark, type Output, type Playlist, type PlaylistAudioTransition, type PlaylistVideoTransition, type ReplaySet, type Selector, type Settings, type Stream, type UserData, type VideoTransition } from '../model'
 import { createConnection, deleteConnection, fetchConnections, fetchStreams, renameConnection, testConnection, type Connection } from './tams'
 import { libraryApi, libraryId } from '../lib/libraryApi'
 import { setChosenLiveMargin } from '../lib/liveMargin'
@@ -312,6 +312,21 @@ function editItems(playlistId: string, fn: (items: Playlist['items']) => Playlis
   return done
 }
 
+/** The items with one override of `field` (all of them without `key`) removed from the entries at `indexes`; the same array when none had it. */
+function withoutOverrides(items: Playlist['items'], field: 'audioTransition' | 'videoTransition', indexes: number[], key?: string): Playlist['items'] {
+  let changed = false
+  const next = items.map((it, i) => {
+    const own = it[field]
+    if (!indexes.includes(i) || !own || (key && !(key in own))) return it
+    changed = true
+    const { [field]: _all, ...rest } = it
+    const left: Record<string, unknown> = { ...own }
+    if (key) delete left[key]
+    return key && Object.keys(left).length ? { ...rest, [field]: left } : rest
+  })
+  return changed ? next : items
+}
+
 /** Fire and forget: failures are logged and never block creating the set. One at a time, the server keeps the list in one document. */
 async function seedTags(groupId: string, names: string[]) {
   for (const name of names) {
@@ -568,9 +583,17 @@ export const actions = {
     const playlist: Playlist = { id: libraryId('playlist'), name, groupId, items: [], ...(opts.autoPlay !== undefined ? { autoPlay: opts.autoPlay } : {}) }
     update((d) => ({ ...d, playlists: [...d.playlists, playlist] }))
     write(async () => {
-      // The server gives a new playlist a copy of the system's audio transition defaults (#308): take it, under what was changed here meanwhile.
-      const given = (await libraryApi.createPlaylist(playlist))?.audioTransition
-      if (given) update((d) => ({ ...d, playlists: d.playlists.map((p) => (p.id === playlist.id ? { ...p, audioTransition: { ...given, ...p.audioTransition } } : p)) }))
+      // The server gives a new playlist a copy of the system's transition defaults (#308, #330): take them, under what was changed here meanwhile.
+      const given = await libraryApi.createPlaylist(playlist)
+      const audio = given?.audioTransition
+      const video = given?.videoTransition
+      if (audio || video)
+        update((d) => ({
+          ...d,
+          playlists: d.playlists.map((p) =>
+            p.id === playlist.id ? { ...p, ...(audio ? { audioTransition: { ...audio, ...p.audioTransition } } : {}), ...(video ? { videoTransition: { ...video, ...p.videoTransition } } : {}) } : p,
+          ),
+        }))
     })
     return playlist.id
   },
@@ -589,19 +612,20 @@ export const actions = {
   },
   /** Remove one override, or all of them without `key`, from several entries in one save (#309): they follow the playlist again. */
   resetItemsTransition(playlistId: string, indexes: number[], key?: keyof AudioTransition) {
-    editItems(playlistId, (items) => {
-      let changed = false
-      const next = items.map((it, i) => {
-        const own = it.audioTransition
-        if (!indexes.includes(i) || !own || (key && !(key in own))) return it
-        changed = true
-        const { audioTransition: _all, ...rest } = it
-        const left = { ...own }
-        if (key) delete left[key]
-        return key && Object.keys(left).length ? { ...rest, audioTransition: left } : rest
-      })
-      return changed ? next : items
-    })
+    editItems(playlistId, (items) => withoutOverrides(items, 'audioTransition', indexes, key))
+  },
+  /** Change only the named video transition settings of a playlist (#331). Allowed while it plays. */
+  setPlaylistVideoTransition(id: string, patch: PlaylistVideoTransition) {
+    update((d) => ({ ...d, playlists: d.playlists.map((p) => (p.id === id ? { ...p, videoTransition: { ...p.videoTransition, ...patch } } : p)) }))
+    write(() => libraryApi.patchPlaylist(id, { videoTransition: patch }))
+  },
+  /** Set the named video settings on several entries in one save (#331). Each entry keeps its other overrides. */
+  setItemsVideoTransition(playlistId: string, indexes: number[], patch: VideoTransition) {
+    editItems(playlistId, (items) => items.map((it, i) => (indexes.includes(i) ? { ...it, videoTransition: { ...it.videoTransition, ...patch } } : it)))
+  },
+  /** Like `resetItemsTransition`, for the video overrides (#331). The audio ones stay. */
+  resetItemsVideoTransition(playlistId: string, indexes: number[], key?: keyof VideoTransition) {
+    editItems(playlistId, (items) => withoutOverrides(items, 'videoTransition', indexes, key))
   },
   deletePlaylist(id: string) {
     update((d) => ({ ...d, playlists: d.playlists.filter((p) => p.id !== id) }))

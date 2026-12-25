@@ -75,7 +75,7 @@ export function TransitionFields({ values, onChange, entry }: {
 }
 
 /** A field of whole milliseconds, saved on Enter or when it is left. What is outside the limits stays in the field with the reason and is not saved. */
-function MsInput({ id, name, value, disabled, onSave }: { id: string; name: NumberKey; value: number | undefined; disabled?: boolean; onSave: (v: number) => void }) {
+export function MsInput({ id, name, value, disabled, onSave }: { id: string; name: NumberKey; value: number | undefined; disabled?: boolean; onSave: (v: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState('')
   const shown = value === undefined ? '' : String(value)

@@ -9,7 +9,7 @@ import { act, cleanup, createEvent, fireEvent, render, renderHook, screen, withi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Doc = Record<string, unknown> & { id: string }
-type Item = { clipId: string; enabled?: boolean; streamId?: string; speed?: number; audio?: boolean; audioChannels?: number[]; audioTransition?: { type?: string; durationMs?: number; offsetMs?: number } }
+type Item = { clipId: string; enabled?: boolean; streamId?: string; speed?: number; audio?: boolean; audioChannels?: number[]; audioTransition?: { type?: string; durationMs?: number; offsetMs?: number }; videoTransition?: Record<string, unknown> }
 const srv = vi.hoisted(() => ({
   clips: [] as Doc[],
   playlists: [] as (Doc & { items: unknown[]; name: string })[],
@@ -28,6 +28,8 @@ const srv = vi.hoisted(() => ({
   buckets: [] as Doc[],
   /** The system's audio transition defaults a new playlist gets (#308). */
   defaults: null as Record<string, unknown> | null,
+  /** The system's video transition defaults a new playlist gets (#330). */
+  videoDefaults: null as Record<string, unknown> | null,
   /** Whether Strom has audio transitions (#311). */
   transitions: false,
 }))
@@ -79,7 +81,7 @@ vi.mock('../lib/api', () => {
     if (path.startsWith('/marks?')) return []
     if (/^\/groups\/[^/]+\/tags$/.test(path)) return method === 'GET' ? [] : { name: json!.name, count: 0 }
     if (path === '/playlists' && method === 'POST') {
-      const made = { ...(json as Doc), ...(srv.defaults ? { audioTransition: srv.defaults } : {}) }
+      const made = { ...(json as Doc), ...(srv.defaults ? { audioTransition: srv.defaults } : {}), ...(srv.videoDefaults ? { videoTransition: srv.videoDefaults } : {}) }
       srv.playlists.push({ items: [], ...made } as never)
       return made
     }
@@ -113,7 +115,7 @@ vi.mock('../lib/api', () => {
         return null
       }
       const doc = srv.playlists.find((p) => p.id === id)!
-      Object.assign(doc, json, json?.audioTransition ? { audioTransition: { ...(doc.audioTransition as object), ...(json.audioTransition as object) } } : {})
+      Object.assign(doc, json, ...['audioTransition', 'videoTransition'].map((k) => (json?.[k] ? { [k]: { ...(doc[k] as object), ...(json[k] as object) } } : {})))
       return doc
     }
     throw new Error(`unexpected ${method} ${path}`)
@@ -2584,6 +2586,7 @@ describe('audio transitions (#309)', () => {
     await setup(undefined, true)
     await act(async () => { await loadLibrary() })
     fireEvent.click(screen.getByRole('button', { name: 'Transitions' }))
+    fireEvent.click(within(document.querySelector<HTMLElement>('.tpanel')!).getByRole('button', { name: 'Audio transitions' }))
     srv.calls.length = 0
   }
   beforeEach(async () => {
@@ -2646,7 +2649,7 @@ describe('audio transitions (#309)', () => {
     type(field(1, 'Duration (ms)'), '800')
     await flush()
     expect(trn(2).className).toContain('own')
-    expect(trn(2).getAttribute('aria-label')).toContain('has its own settings')
+    expect(trn(2).getAttribute('aria-label')).toContain('has its own audio settings')
     expect(trn(1).className).not.toContain('own')
     expect(fields(1).getAllByText('Own')).toHaveLength(2)
     fireEvent.click(fields(1).getByRole('button', { name: "Reset Transition type to the playlist's" }))
@@ -2672,7 +2675,7 @@ describe('audio transitions (#309)', () => {
     await flush()
     expect(patches()).toHaveLength(1)
     expect(doc().items.map((i) => i.audioTransition)).toEqual([{ type: 'vFade', durationMs: 100 }, { type: 'vFade', offsetMs: -50 }, { type: 'vFade' }])
-    fireEvent.click(within(panel()).getByRole('button', { name: "Use the playlist's settings" }))
+    fireEvent.click(within(panel()).getByRole('button', { name: "Use the playlist's audio settings" }))
     await flush()
     expect(patches()).toHaveLength(2)
     expect(doc().items.filter((i) => 'audioTransition' in i)).toEqual([])
@@ -2745,7 +2748,7 @@ describe('audio transitions (#309)', () => {
     fireEvent.click(rowEls()[1]!)
     const before = nextRows()
     srv.calls.length = 0
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Close the audio transitions' }))
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Close the transitions' }))
     expect(closed()).toBe(true)
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
     expect(nextRows()).toEqual(before)
@@ -2762,7 +2765,7 @@ describe('audio transitions (#309)', () => {
     const input = field(0, 'Duration (ms)')
     fireEvent.change(input, { target: { value: '600' } })
     fireEvent.blur(input)
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Close the audio transitions' }))
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Close the transitions' }))
     await flush()
     expect(patches()).toEqual([{ audioTransition: { durationMs: 600 } }])
   })
@@ -2800,5 +2803,230 @@ describe('audio transitions (#309)', () => {
     expect(field(0, 'Transition type').value).toBe('fadeIn')
     expect(field(0, 'Duration (ms)').value).toBe('750')
     expect(field(0, 'Playlist fade-in (ms)').value).toBe('90')
+  })
+})
+
+describe('video transitions (#331)', () => {
+  const NOTE = 'Note: the picture cuts between the clips for now.'
+  const doc = () => srv.playlists.find((p) => p.id === 'p1')! as Doc & { items: Item[] }
+  const rowEls = () => [...document.querySelectorAll<HTMLElement>('.prow')]
+  const panel = () => screen.getByRole('group', { name: 'Video transitions' })
+  const trn = (n: number) => screen.getByRole('button', { name: new RegExp(`^Transition into entry ${n},`) })
+  /** The fields under the playlist heading (0) or the entries heading (1). */
+  const fields = (n: 0 | 1) => within(panel().querySelectorAll<HTMLElement>('.tfields')[n]!)
+  const field = (n: 0 | 1, label: string) => fields(n).getByLabelText(label) as HTMLInputElement
+  const more = (n: 0 | 1) => fireEvent.click(fields(n).getByRole('button', { name: 'More' }))
+  const type = (el: HTMLInputElement, value: string) => {
+    fireEvent.change(el, { target: { value } })
+    fireEvent.keyDown(el, { key: 'Enter' })
+  }
+  const pick = (n: 0 | 1, value: string) => fireEvent.change(field(n, 'Transition type'), { target: { value } })
+  const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+  const patches = () => srv.calls.filter((c) => c.method === 'PATCH').map((c) => c.json as { items?: Item[]; videoTransition?: unknown; audioTransition?: unknown })
+  const selectAll = () => {
+    fireEvent.click(rowEls()[0]!)
+    fireEvent.click(rowEls()[2]!, { shiftKey: true })
+  }
+
+  async function open(items: Item[] = [item(1), item(2), item(3)], video: object | undefined = undefined) {
+    srv.clips = [clipDoc(1, 4), clipDoc(2, 4), clipDoc(3, 4)]
+    srv.playlists = [{ ...plDoc('p1', 'Highlights', items), ...(video ? { videoTransition: video } : {}) }]
+    await setup(undefined, true)
+    await act(async () => { await loadLibrary() })
+    fireEvent.click(screen.getByRole('button', { name: 'Transitions' }))
+    srv.calls.length = 0
+  }
+  beforeEach(async () => {
+    await prepare()
+    srv.defaults = null
+    srv.videoDefaults = null
+  })
+
+  it('opens on the video settings, apart from the audio ones, and always shows the note, also when Strom has audio transitions', async () => {
+    srv.transitions = true
+    await open()
+    expect(within(panel()).getByText(NOTE)).toBeTruthy()
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Audio transitions' }))
+    expect(screen.queryByRole('group', { name: 'Video transitions' })).toBeNull()
+    expect(screen.queryByText(NOTE)).toBeNull()
+    expect(screen.getByRole('group', { name: 'Audio transitions' })).toBeTruthy()
+  })
+
+  it('choosing Mix on a playlist with the built-in defaults gives 400 ms and writes only the type', async () => {
+    await open()
+    expect(field(0, 'Transition type').value).toBe('cut')
+    pick(0, 'mix')
+    await flush()
+    expect(field(0, 'Duration (ms)').value).toBe('400')
+    expect(patches()).toEqual([{ videoTransition: { type: 'mix' } }])
+  })
+
+  it('changing the playlist duration changes it for every entry without its own, and for no other', async () => {
+    await open([item(1), item(2, { videoTransition: { durationMs: 900 } }), item(3)], { type: 'mix' })
+    type(field(0, 'Duration (ms)'), '600')
+    await flush()
+    expect(patches()).toEqual([{ videoTransition: { durationMs: 600 } }])
+    const shown = [1, 2, 3].map((n) => {
+      fireEvent.click(rowEls()[n - 1]!)
+      return field(1, 'Duration (ms)').value
+    })
+    expect(shown).toEqual(['600', '900', '600'])
+  })
+
+  it('sets the fades, the fade colour and the wipe direction on the playlist, all editable for Cut', async () => {
+    await open()
+    more(0)
+    for (const label of ['Duration (ms)', 'Alignment', 'Curve', 'Fade colour', 'Wipe direction', 'Playlist fade-in (ms)', 'Playlist fade-out (ms)'])
+      expect(field(0, label).disabled).toBe(false)
+    type(field(0, 'Playlist fade-in (ms)'), '500')
+    type(field(0, 'Playlist fade-out (ms)'), '700')
+    fireEvent.change(field(0, 'Fade colour'), { target: { value: '#ff8800' } })
+    await flush()
+    expect(patches()).toEqual([{ videoTransition: { fadeInMs: 500 } }, { videoTransition: { fadeOutMs: 700 } }, { videoTransition: { fadeColour: '#ff8800' } }])
+    expect(field(0, 'Fade colour').value).toBe('#ff8800')
+  })
+
+  it('on an entry, each setting can be edited only for the types that use it', async () => {
+    await open()
+    fireEvent.click(rowEls()[0]!)
+    more(1)
+    const editable = () => ['Duration (ms)', 'Alignment', 'Curve', 'Fade colour', 'Wipe direction'].filter((l) => !field(1, l).disabled)
+    const timing = ['Duration (ms)', 'Alignment', 'Curve']
+    const expected = { cut: [], mix: timing, wipe: [...timing, 'Wipe direction'], fadeIn: [...timing, 'Fade colour'], fadeOut: [...timing, 'Fade colour'], vFade: [...timing, 'Fade colour'] }
+    for (const [t, labels] of Object.entries(expected)) {
+      pick(1, t)
+      expect([t, editable()]).toEqual([t, labels])
+    }
+    expect(fields(1).queryByLabelText('Playlist fade-in (ms)')).toBeNull()
+  })
+
+  it('a setting not used by every selected entry cannot be edited for them', async () => {
+    await open([item(1, { videoTransition: { type: 'wipe' } }), item(2, { videoTransition: { type: 'mix' } }), item(3)])
+    fireEvent.click(rowEls()[0]!)
+    fireEvent.click(rowEls()[1]!, { ctrlKey: true })
+    more(1)
+    expect(field(1, 'Transition type').value).toBe('')
+    expect(field(1, 'Duration (ms)').disabled).toBe(false)
+    expect(field(1, 'Wipe direction').disabled).toBe(true)
+  })
+
+  it('marks an entry with a video override apart from an audio one, says which values are its own, and loses the mark when all are reset', async () => {
+    await open([item(1, { audioTransition: { durationMs: 100 } }), item(2), item(3)])
+    const marks = (n: number) => [...trn(n).querySelectorAll('b')].map((b) => b.className)
+    expect(marks(1)).toEqual(['amark'])
+    fireEvent.click(rowEls()[1]!)
+    pick(1, 'mix')
+    type(field(1, 'Duration (ms)'), '800')
+    await flush()
+    expect(marks(2)).toEqual(['vmark'])
+    expect(trn(2).getAttribute('aria-label')).toContain('has its own video settings')
+    expect(trn(1).getAttribute('aria-label')).toContain('has its own audio settings')
+    expect(fields(1).getAllByText('Own')).toHaveLength(2)
+    fireEvent.click(fields(1).getByRole('button', { name: "Reset Transition type to the playlist's" }))
+    await flush()
+    expect(doc().items[1]!.videoTransition).toEqual({ durationMs: 800 })
+    expect(marks(2)).toEqual(['vmark'])
+    fireEvent.click(fields(1).getByRole('button', { name: "Reset Duration to the playlist's" }))
+    await flush()
+    expect(doc().items[1]).not.toHaveProperty('videoTransition')
+    expect(marks(2)).toEqual([])
+    expect(trn(2).className).not.toContain('own')
+  })
+
+  it('sets Mix on three selected entries in one save and changes nothing else', async () => {
+    await open([item(1, { videoTransition: { durationMs: 100 }, audioTransition: { type: 'vFade' } }), item(2, { videoTransition: { type: 'wipe', wipeDirection: 'rightToLeft' } }), item(3, { speed: 0.5 })])
+    selectAll()
+    const before = structuredClone(doc().items)
+    pick(1, 'mix')
+    await flush()
+    expect(patches()).toHaveLength(1)
+    expect(Object.keys(patches()[0]!)).toEqual(['items'])
+    expect(doc().items).toEqual(before.map((i) => ({ ...i, videoTransition: { ...i.videoTransition, type: 'mix' } })))
+  })
+
+  it('resets the video settings of three selected entries in one save and leaves their audio settings', async () => {
+    const audio = { durationMs: 100 }
+    await open([1, 2, 3].map((n) => item(n, { videoTransition: { type: 'mix' }, audioTransition: audio })))
+    selectAll()
+    fireEvent.click(within(panel()).getByRole('button', { name: "Use the playlist's video settings" }))
+    await flush()
+    expect(patches()).toHaveLength(1)
+    expect(doc().items.map((i) => [i.videoTransition, i.audioTransition])).toEqual([[undefined, audio], [undefined, audio], [undefined, audio]])
+    expect(document.querySelector('.vmark')).toBeNull()
+    expect(document.querySelectorAll('.amark')).toHaveLength(3)
+  })
+
+  it('resetting audio leaves the video settings', async () => {
+    await open([item(1, { videoTransition: { type: 'mix' }, audioTransition: { durationMs: 100 } }), item(2), item(3)])
+    fireEvent.click(rowEls()[0]!)
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Audio transitions' }))
+    fireEvent.click(screen.getByRole('button', { name: "Use the playlist's audio settings" }))
+    await flush()
+    expect(doc().items[0]!.videoTransition).toEqual({ type: 'mix' })
+    expect(doc().items[0]).not.toHaveProperty('audioTransition')
+  })
+
+  it('selecting several entries starts, stops and cues nothing', async () => {
+    await open()
+    selectAll()
+    fireEvent.click(trn(2))
+    fireEvent.click(rowEls()[1]!, { ctrlKey: true })
+    expect(srv.calls).toEqual([])
+    expect(cutToProgram).not.toHaveBeenCalled()
+  })
+
+  it('saves a change while the playlist plays', async () => {
+    srv.run = { running: true, state: 'running', playlistId: 'p1', index: 0, total: 3, queued: 1, round: 0 }
+    await open()
+    fireEvent.click(rowEls()[1]!)
+    srv.calls.length = 0
+    pick(0, 'wipe')
+    pick(1, 'mix')
+    await flush()
+    expect(patches()).toHaveLength(2)
+    expect(srv.calls.every((c) => c.method === 'PATCH')).toBe(true)
+  })
+
+  it('shows a readable error for a value outside the limits and does not save it', async () => {
+    await open()
+    type(field(0, 'Duration (ms)'), '2001')
+    await flush()
+    expect(patches()).toEqual([])
+    expect(within(panel()).getByRole('alert').textContent).toBe('Duration: type whole milliseconds, 0 to 2000.')
+  })
+
+  it('shows what another page changed when the library is read again', async () => {
+    await open()
+    fireEvent.click(rowEls()[0]!)
+    doc().videoTransition = { type: 'fadeOut', durationMs: 1200 }
+    doc().items = [item(1, { videoTransition: { durationMs: 40 } }), item(2), item(3)]
+    await act(async () => { await loadLibrary() })
+    expect(field(0, 'Duration (ms)').value).toBe('1200')
+    expect(field(1, 'Duration (ms)').value).toBe('40')
+    expect(trn(1).querySelector('.vmark')).toBeTruthy()
+  })
+
+  it('a playlist made after the defaults changed has the new values', async () => {
+    await open()
+    srv.videoDefaults = { type: 'wipe', durationMs: 750, alignment: 'end', curve: 'linear', fadeColour: '#112233', wipeDirection: 'rightToLeft', fadeInMs: 90, fadeOutMs: 0 }
+    await act(async () => {
+      actions.createPlaylist('New one', 'g1')
+      await new Promise((r) => setTimeout(r, 20))
+    })
+    fireEvent.click(chip('New one'))
+    more(0)
+    expect(field(0, 'Transition type').value).toBe('wipe')
+    expect(field(0, 'Duration (ms)').value).toBe('750')
+    expect(field(0, 'Fade colour').value).toBe('#112233')
+    expect(field(0, 'Playlist fade-in (ms)').value).toBe('90')
+  })
+
+  it('keeps the rows compact while the panel is open, and as they were when it closes', async () => {
+    await open()
+    expect(rowEls().every((r) => r.className.includes(' compact'))).toBe(true)
+    expect(document.querySelector('.list')!.className).toContain('withpanel')
+    expect((document.getElementById('compactPlaylist') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Close the transitions' }))
+    expect(rowEls().some((r) => r.className.includes(' compact'))).toBe(false)
   })
 })

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 type Job = { destination?: string; bucket?: string; key?: string; retryable?: boolean; fileGone?: string; jobId: string; kind?: string; playlistId?: string; clipId?: string; camera?: string; name: string; clips: number; state: string; progress: number; totalMs: number; error?: string }
 const srv = vi.hoisted(() => ({
   jobs: [] as Record<string, unknown>[],
+  imports: [] as Record<string, unknown>[],
   calls: [] as string[],
   refuse: null as string | null,
   next: 1,
@@ -25,6 +26,7 @@ vi.mock('../lib/api', () => {
     const method = init?.method ?? 'GET'
     srv.calls.push(`${method} ${path}`)
     if (path === '/exports' && method === 'GET') return structuredClone(srv.jobs)
+    if (path === '/imports' && method === 'GET') return structuredClone(srv.imports)
     const del = /^\/exports\/(.+)$/.exec(path)
     if (del && method === 'DELETE') {
       srv.jobs = srv.jobs.filter((j) => j.jobId !== del[1])
@@ -56,6 +58,8 @@ vi.mock('../lib/api', () => {
   return { api, ApiError, API_URL: 'http://api.test' }
 })
 
+import { ImportQueue } from './ImportQueue'
+import { resetImports } from './mediaImport'
 import { ExportQueue, clock, metaOf } from './ExportQueue'
 import { OverlayHost } from './overlays'
 import { resetOverlays } from './overlays/overlayStore'
@@ -81,6 +85,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   resetExports()
+  resetImports()
+  srv.imports = []
   vi.restoreAllMocks()
 })
 
@@ -153,7 +159,43 @@ describe('the export queue', () => {
     expect(list).toMatch(/flex:1 1 auto/)
     expect(list).not.toMatch(/(^|;)(max-)?height:/)
     expect(rule('\\.exrow')).toMatch(/(^|;)height:3[6-9]px|(^|;)height:40px/)
-    expect(css).toMatch(/\.a-ut>\.exq\{[^}]*min-height:0/)
+  })
+
+  it('keeps Imports and Exports in sections of their own that cannot shrink onto each other (#324)', async () => {
+    srv.imports = ['downloading', 'waiting', 'finished'].map((state, i) => ({ jobId: `i${i}`, groupId: 'g1', connectionId: 'c', key: `${i}.mp4`, fileName: `file${i}.mp4`, state, progress: 0 }))
+    srv.jobs = [job('a', 'finished'), job('b', 'finished'), job('c', 'running'), job('d', 'waiting'), job('e', 'waiting')]
+    render(
+      <div className="a-ut">
+        <ImportQueue />
+        <ExportQueue />
+      </div>,
+    )
+    await act(async () => {})
+    const imports = screen.getByRole('region', { name: 'Imports' })
+    const exports = screen.getByRole('region', { name: 'Exports' })
+    for (const [section, name, count] of [[imports, /^Imports/, 3], [exports, /^Exports/, 5]] as const) {
+      expect(section.parentElement!.className).toBe('a-ut')
+      expect(within(section).getByRole('heading', { name })).toBeTruthy()
+      expect(section.querySelectorAll('ul.exlist')).toHaveLength(1)
+      expect(section.querySelectorAll('ul.exlist > li.exrow')).toHaveLength(count)
+    }
+    expect(within(imports).getAllByRole('button', { name: /^Cancel import / })).toHaveLength(2)
+    expect(within(imports).getAllByRole('button', { name: /^Remove import / })).toHaveLength(1)
+    expect(within(exports).getAllByRole('button', { name: /^Cancel List / })).toHaveLength(3)
+    expect(within(exports).getAllByRole('button', { name: /^Remove List / })).toHaveLength(2)
+    expect(within(exports).getAllByRole('button', { name: 'Download' })).toHaveLength(2)
+
+    // jsdom does no layout: the floor of a section has to hold its border, padding, heading, the list's margin and one row with the fade.
+    const css = readFileSync(resolve(__dirname, 'output.css'), 'utf8')
+    const px = (sel: string, prop: RegExp) => Number(prop.exec(new RegExp(`\\.rp ${sel}\\{([^}]*)\\}`).exec(css)![1]!)![1])
+    const border = px('\\.exq', /border-top:(\d+)px/)
+    const padding = px('\\.exq', /padding-top:(\d+)px/)
+    const head = px('\\.exhead', /min-height:(\d+)px/)
+    const margin = px('\\.exlist', /margin:(\d+)px/)
+    const list = px('\\.exlist', /min-height:(\d+)px/)
+    expect(list).toBeGreaterThanOrEqual(px('\\.exrow', /(?:^|;)height:(\d+)px/) + px('\\.exlist', /padding:0 0 (\d+)px/))
+    expect(px('\\.a-ut>\\.exq', /min-height:(\d+)px/)).toBeGreaterThanOrEqual(border + padding + head + margin + list)
+    expect(css).toMatch(/\.rp \.a-ut\{[^}]*overflow:auto/)
   })
 
   it('keeps the heading and Clear finished outside the scrolling list', async () => {

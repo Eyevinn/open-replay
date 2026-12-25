@@ -127,6 +127,23 @@ export interface PlaylistAudioTransition extends AudioTransition {
   fadeOutMs?: number
 }
 
+/** Video transition settings (#330), stored by the API. The Studio does not edit them yet (#331): it carries them so a save keeps them. */
+export interface VideoTransition {
+  type?: 'cut' | 'mix' | 'wipe' | 'fadeIn' | 'fadeOut' | 'vFade'
+  durationMs?: number
+  alignment?: 'centred' | 'start' | 'end'
+  curve?: 'linear'
+  /** `#rrggbb`. */
+  fadeColour?: string
+  wipeDirection?: 'leftToRight' | 'rightToLeft'
+}
+
+/** A playlist's video settings also have its fade in and fade out (0 is off). */
+export interface PlaylistVideoTransition extends VideoTransition {
+  fadeInMs?: number
+  fadeOutMs?: number
+}
+
 export interface PlaylistItem {
   /** The entry's id, given by the server and kept by every save (ADR-0016). A new entry has none until the server has answered; a save that sends none gets one. */
   entryId?: string
@@ -146,6 +163,8 @@ export interface PlaylistItem {
   audio?: boolean
   /** The entry's overrides of the playlist's audio transition; a save must send them back, or they are removed. */
   audioTransition?: AudioTransition
+  /** The entry's video overrides; a save must send them back, or they are removed. */
+  videoTransition?: VideoTransition
 }
 
 export interface Playlist {
@@ -160,6 +179,8 @@ export interface Playlist {
   endAction?: EndAction
   /** The playlist's audio transition; absent on a playlist saved before it (a cut with no fades). */
   audioTransition?: PlaylistAudioTransition
+  /** The playlist's video transition; absent on a playlist saved before it (a cut with no fades). */
+  videoTransition?: PlaylistVideoTransition
 }
 
 export type EndAction = 'freeze' | 'loop' | 'live'

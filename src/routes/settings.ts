@@ -2,9 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { isConflict, type Db } from '../db/index.js';
-import { audioTransitionDefaults, playlistAudioTransition } from '../db/library-types.js';
+import { audioTransitionDefaults, playlistAudioTransition, playlistVideoTransition, videoTransitionDefaults } from '../db/library-types.js';
 import { changeSystemDefaults, readSystemDefaults } from '../lib/audio-transition.js';
 import { readAudioFeatures } from '../lib/replay-link.js';
+import * as video from '../lib/video-transition.js';
 import type { Services } from '../services.js';
 
 const error = z.object({ error: z.string(), message: z.string().optional() });
@@ -36,6 +37,28 @@ export async function settingsRoutes(app: FastifyInstance, opts: { db: Db; servi
   }, async (req, reply) => {
     try {
       return await changeSystemDefaults(opts.db, req.body);
+    } catch (err) {
+      if (isConflict(err)) return reply.code(409).send({ error: 'conflict, retry' });
+      throw err;
+    }
+  });
+
+  const videoPath = '/settings/video-transition';
+
+  r.get(videoPath, {
+    schema: { tags: ['settings'], description: 'The video transition defaults that a new playlist gets a copy of.', response: { 200: videoTransitionDefaults } },
+  }, async () => video.readSystemDefaults(opts.db));
+
+  r.patch(videoPath, {
+    schema: {
+      tags: ['settings'],
+      description: 'Changes the named video transition defaults. Playlists that exist keep their own settings.',
+      body: playlistVideoTransition,
+      response: { 200: videoTransitionDefaults, 400: error, 409: error },
+    },
+  }, async (req, reply) => {
+    try {
+      return await video.changeSystemDefaults(opts.db, req.body);
     } catch (err) {
       if (isConflict(err)) return reply.code(409).send({ error: 'conflict, retry' });
       throw err;

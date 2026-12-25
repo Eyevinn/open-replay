@@ -2697,6 +2697,76 @@ describe('audio transitions (#309)', () => {
     expect(document.querySelector('.prow.multi')).toBeNull()
   })
 
+  const closed = () => screen.queryByRole('group', { name: 'Audio transitions' }) === null
+  const toggle = () => screen.getByRole('button', { name: 'Transitions' })
+  const nextRows = () => rowEls().map((r) => r.className.includes(' sel'))
+
+  it('Fade again on the only selected entry closes the panel, when Fade opened it', async () => {
+    await open()
+    fireEvent.click(toggle()) // closed again: the panel is opened by Fade below
+    fireEvent.click(trn(2))
+    expect(panel().textContent).toContain('Into entry 2,')
+    fireEvent.click(trn(2))
+    expect(closed()).toBe(true)
+    expect(trn(2).getAttribute('aria-pressed')).toBe('false')
+    expect(srv.calls).toEqual([])
+  })
+
+  it('Fade on the only selected entry closes a panel opened with Transitions, picked by Fade or by its row', async () => {
+    await open()
+    fireEvent.click(trn(2))
+    expect(panel().textContent).toContain('Into entry 2,')
+    fireEvent.click(trn(2))
+    expect(closed()).toBe(true)
+    fireEvent.click(toggle())
+    fireEvent.click(rowEls()[2]!)
+    const before = nextRows()
+    srv.calls.length = 0
+    fireEvent.click(trn(3))
+    expect(closed()).toBe(true)
+    expect(nextRows()).toEqual(before)
+    expect(srv.calls).toEqual([])
+  })
+
+  it('with several entries selected, Fade only removes that one; on an entry not selected, it adds it', async () => {
+    await open()
+    fireEvent.click(rowEls()[0]!)
+    fireEvent.click(trn(2))
+    expect(panel().textContent).toContain('Into each of 2 selected entries')
+    fireEvent.click(trn(1))
+    expect(panel().textContent).toContain('Into entry 2,')
+    expect(trn(1).getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(trn(2))
+    expect(closed()).toBe(true)
+  })
+
+  it('has a close button that closes the panel and changes no setting; Transitions still opens and closes it', async () => {
+    await open()
+    fireEvent.click(rowEls()[1]!)
+    const before = nextRows()
+    srv.calls.length = 0
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Close the audio transitions' }))
+    expect(closed()).toBe(true)
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(nextRows()).toEqual(before)
+    await flush()
+    expect(srv.calls).toEqual([])
+    fireEvent.click(toggle())
+    expect(panel().textContent).toContain('Into entry 2,')
+    fireEvent.click(toggle())
+    expect(closed()).toBe(true)
+  })
+
+  it('a value typed in a field is saved when the field is left for the close button', async () => {
+    await open()
+    const input = field(0, 'Duration (ms)')
+    fireEvent.change(input, { target: { value: '600' } })
+    fireEvent.blur(input)
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Close the audio transitions' }))
+    await flush()
+    expect(patches()).toEqual([{ audioTransition: { durationMs: 600 } }])
+  })
+
   it('takes a negative offset, and shows a readable error for a value outside the limits without saving it', async () => {
     await open()
     fireEvent.click(fields(0).getByRole('button', { name: 'More' }))

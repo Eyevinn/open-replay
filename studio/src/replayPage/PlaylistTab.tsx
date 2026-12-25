@@ -135,7 +135,8 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
     if (!showTrans) {
       setShowTrans(true)
       if (!transSel.includes(i)) markRows([i])
-    } else toggleMark(i)
+    } else if (transSel.length === 1 && transSel[0] === i) setShowTrans(false) // Fade again on the only selected entry (#320)
+    else toggleMark(i)
   }
   const rowClick = (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }, i: number) => {
     if (e.ctrlKey || e.metaKey) return void (setShowTrans(true), toggleMark(i))
@@ -383,7 +384,7 @@ export function PlaylistTab({ client, clipping, groupId, cameraName, cameras = N
           Editing {editedClip.name}. Changes it everywhere it is used.
         </div>
       )}
-      {open && showTrans && <PlaylistTransitions playlist={open} selected={transSel} />}
+      {open && showTrans && <PlaylistTransitions playlist={open} selected={transSel} onClose={() => setShowTrans(false)} />}
       <TimesFooter segments={segmentFills(durations, played)} total={total} played={played} left={total - played} playing={running && now !== null && !paused} />
       <div className="foot">
         <button type="button" onClick={clear}>

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_URL } from './api'
 import { KEEP_ALIVE_MS, startKeepAlive } from './keepAlive'
+import { isSignedOut, setSignedOut } from './signedOut'
 import { resetSignInState } from './signinState'
 
 const ok = (body: unknown) => ({ type: 'basic', ok: true, status: 200, json: async () => body }) as unknown as Response
@@ -24,6 +25,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   sessionStorage.clear()
   resetSignInState()
+  setSignedOut(false)
   assign.mockReset()
   visibility = 'visible'
   vi.stubGlobal('location', { assign, hash: '#/replay/g-1' })
@@ -95,6 +97,14 @@ describe('keep-alive', () => {
     tabVisible('visible')
     await vi.advanceTimersByTimeAsync(0)
     expect(assign).toHaveBeenCalledTimes(1)
+  })
+
+  it('a 401 answer marks the Studio as signed out, and does not send the page away', async () => {
+    fetchMock.mockResolvedValue({ type: 'basic', ok: false, status: 401, statusText: 'Unauthorized', json: async () => ({}) } as unknown as Response)
+    start()
+    await vi.advanceTimersByTimeAsync(KEEP_ALIVE_MS)
+    expect(isSignedOut()).toBe(true)
+    expect(assign).not.toHaveBeenCalled()
   })
 
   it('removes its timer and listener when stopped', async () => {

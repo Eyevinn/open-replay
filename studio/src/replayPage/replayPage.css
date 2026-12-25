@@ -49,6 +49,12 @@ body.rp-lock{overflow:hidden}
 .rp .rp-pill i{width:8px;height:8px;border-radius:50%;background:#fff}
 .rp .rp-pill.ok{background:#14301f;border-color:#1f5a35;color:var(--green)}
 .rp .rp-pill.ok i{background:var(--green)}
+.rp .rp-pill.warn{background:#33270b;border-color:#6b5215;color:var(--amber)}
+.rp .rp-pill.warn i{background:var(--amber)}
+/* The sign-in has run out (#325): a row of its own between the header and the page. */
+.rp[data-signed-out]{grid-template-rows:auto auto 1fr}
+.rp .rp-signedout{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:0 22px 12px;padding:8px 14px;border:1px solid #6b5215;border-radius:8px;background:#33270b}
+.rp.solo .rp-signedout{margin:10px 10px 0}
 
 .rp main{display:grid;grid-template-columns:var(--rp-cols,minmax(0,1.58fr) minmax(0,1fr));grid-template-rows:var(--rp-rows,auto auto 1fr);
   grid-template-areas:var(--rp-areas,"top pl" "snab pl" "ang ut");gap:12px;padding:0 22px 16px;min-height:0}

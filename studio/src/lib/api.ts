@@ -1,3 +1,4 @@
+import { setSignedOut } from './signedOut'
 import { saveSignInState } from './signinState'
 
 /**
@@ -27,10 +28,14 @@ function signIn(): boolean {
   } catch {
     return false
   }
-  // The page is about to leave: keep the route and the Next positions, to put them back afterwards.
+  signInAgain()
+  return true
+}
+
+/** Send the whole page through the sign-in, keeping the route and the Next positions to put them back afterwards. */
+export function signInAgain(): void {
   saveSignInState()
   location.assign(`${API_URL}/api/v1/signin`)
-  return true
 }
 
 /**
@@ -64,8 +69,11 @@ async function read<T>(res: Response): Promise<T> {
   if (res.type === 'opaqueredirect') {
     // The page is leaving for the sign-in; a call waits for it rather than failing in front of the operator. Where it cannot (it just tried), it says so.
     if (signIn()) return new Promise<T>(() => {})
+    setSignedOut(true)
     throw new ApiError('You are not signed in. Open the address of this Studio again, or sign in at the platform and reload.', 401)
   }
+  if (res.status === 401) setSignedOut(true)
+  else if (res.ok) setSignedOut(false)
   const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
   if (!res.ok) throw new ApiError(body.message ?? body.error ?? `${res.status} ${res.statusText}`, res.status, body)
   return body as T

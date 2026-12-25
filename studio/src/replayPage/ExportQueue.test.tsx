@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-type Job = { destination?: string; bucket?: string; key?: string; retryable?: boolean; jobId: string; kind?: string; playlistId?: string; clipId?: string; camera?: string; name: string; clips: number; state: string; progress: number; totalMs: number; error?: string }
+type Job = { destination?: string; bucket?: string; key?: string; retryable?: boolean; fileGone?: string; jobId: string; kind?: string; playlistId?: string; clipId?: string; camera?: string; name: string; clips: number; state: string; progress: number; totalMs: number; error?: string }
 const srv = vi.hoisted(() => ({
   jobs: [] as Record<string, unknown>[],
   calls: [] as string[],
@@ -195,9 +195,55 @@ describe('the export queue', () => {
     fireEvent.click(screen.getByText('Download'))
     expect(downloads).toEqual(['http://api.test/api/v1/exports/a/file'])
     expect(rows()).toHaveLength(1)
-    // The API now reports the deleted file as expired: the row does not turn red.
+    // Shown at once, before the API has seen the whole file go out.
     expect(within(rows()[0]!).getByText('Downloaded')).toBeTruthy()
     expect(screen.queryByText('Failed')).toBeNull()
+  })
+
+  it('after a reload shows downloaded, expired and failed exports apart, and only the failed one as Failed', async () => {
+    srv.jobs = [job('a', 'finished', { fileGone: 'downloaded' }), job('b', 'finished', { fileGone: 'expired' }), job('c', 'failed', { error: 'boom' })]
+    await setup()
+    cleanup()
+    resetExports() // a reload, or another browser: nothing is remembered here
+    await setup()
+    const [a, b, c] = rows()
+    expect(rows().map((r) => r.dataset.state)).toEqual(['downloaded', 'expired', 'failed'])
+    expect(within(a!).getByText('Downloaded')).toBeTruthy()
+    expect(within(b!).getByText('Expired')).toBeTruthy()
+    expect(within(b!).getByRole('button', { name: 'Export again' })).toBeTruthy()
+    for (const r of [a!, b!]) {
+      expect(within(r).queryByText('Failed')).toBeNull()
+      expect(within(r).queryByRole('alert')).toBeNull()
+      expect(within(r).queryByText('Download')).toBeNull()
+      expect(r.querySelector('.fail')).toBeNull()
+      expect(r.classList.contains('failed')).toBe(false)
+      expect(r.title).toBe('')
+    }
+    expect(within(c!).getByText('Failed')).toBeTruthy()
+    expect(within(c!).getByRole('alert').textContent).toBe('boom')
+  })
+
+  it('Export again on an expired row starts a new job and removes the row, which stays when the API refuses', async () => {
+    srv.jobs = [job('a', 'finished', { fileGone: 'expired', playlistId: 'playlist:7' })]
+    await setup()
+    srv.refuse = 'There are already 20 exports in the list.'
+    await act(async () => void fireEvent.click(screen.getByText('Export again')))
+    expect(rows().map((r) => r.dataset.state)).toEqual(['expired'])
+    expect(srv.calls).not.toContain('DELETE /exports/a')
+    srv.refuse = null
+    await act(async () => void fireEvent.click(screen.getByText('Export again')))
+    await vi.waitFor(() => expect(rows().map((r) => r.querySelector('.exname')!.textContent)).toEqual(['Again']))
+    expect(srv.calls).toContain('POST /playlists/playlist%3A7/export')
+    expect(srv.calls).toContain('DELETE /exports/a')
+  })
+
+  it('pressing Download on a row whose file has expired since it was read shows Expired, not Downloaded', async () => {
+    srv.jobs = [job('a', 'finished')]
+    await setup()
+    srv.jobs = [job('a', 'finished', { fileGone: 'expired' })]
+    await act(async () => void fireEvent.click(screen.getByText('Download')))
+    expect(rows()[0]!.dataset.state).toBe('expired')
+    expect(screen.queryByText('Downloaded')).toBeNull()
   })
 
   it('the cross on a waiting or running row cancels it on the API, and on a finished row removes it', async () => {

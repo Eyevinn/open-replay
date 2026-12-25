@@ -176,6 +176,17 @@ async function followProgram(strom: StromClient, flow: StromFlow, side: Side, in
 }
 
 /**
+ * Send a group's cameras back to the live edge when the clip player they follow is about to be cleared from its screen (ADR-0021): they let go of the
+ * clip's cursor first, else they stay paused where the clip left them. A screen already on a camera is left alone: the operator may be scrubbing it.
+ */
+export async function releaseCameras(strom: StromClient, flow: StromFlow, target: Target): Promise<void> {
+  const clip = clipInputIn(flow, target.side, 'a');
+  const on = await programInput(strom, flow, target);
+  if (clip === null || (on !== null && on !== clip)) return;
+  await followProgram(strom, flow, target.side, clip, false, false);
+}
+
+/**
  * Cut a group-local input straight to the screen's bus, and let the strip follow the clip player when that is what goes on air (`follow`, on by default).
  * An input already there is left as it is (and its follow state is still made right).
  */

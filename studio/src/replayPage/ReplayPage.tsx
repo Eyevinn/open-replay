@@ -517,7 +517,7 @@ export function ReplayPage({
   const releasePrv = async () => {
     if (playlistCtl && entryOn('prv') !== null) await playlistCtl.stop()
     else if (prv) await clearClip(prv.flowGroupId ?? prv.groupId, prvPlayerId)
-    // The cameras followed the clip's cursor and stay where it was left: PRV goes back to its live edge, so the camera is shown live.
+    // Clearing the clip also sends the cameras live (the API does it: this `live` goes to the clip player while PRV's bus still holds it).
     await players.prv.client.send({ cmd: 'live' })
     prvClipping.leave?.()
     setPrvClipId(null)

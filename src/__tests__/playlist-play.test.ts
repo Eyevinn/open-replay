@@ -820,6 +820,35 @@ describe('the PRV screen is the other group of the one flow (ADR-0019)', () => {
     await app.inject({ method: 'DELETE', url: '/api/v1/groups/g1-prv/playback/playlist?player=a' });
   });
 
+  // ADR-0021, #322: PRV's cameras (group b) follow the clip's cursor, so clearing the clip has to send them live before the cut to a camera.
+  const toPrvCameras = () => mock.commandTargets.filter((c) => c.startsWith('studio-g1-prv ')).map((c) => c.split(' ')[1]);
+
+  it.each([
+    ['cued', false],
+    ['playing', true],
+  ])('sends the PRV cameras live when an imported clip %s on PRV is cleared, and leaves the clip as it was', async (_name, play) => {
+    const clip = { _id: 'clip:imported', type: 'clip', groupId: 'g1', number: 9, name: 'Sting', streamId: 'file-9', inT: sec(T0), outT: sec(T0 + 4), imported: true };
+    await (db.docs as any).insert({ ...clip });
+    expect((await app.inject({ method: 'PUT', url: prvClip(), payload: { clipId: clip._id, program: true, play } })).statusCode).toBe(200);
+    const before = await (db.docs as any).get(clip._id);
+    mock.commandTargets.length = 0;
+    expect((await app.inject({ method: 'DELETE', url: prvClip() })).statusCode).toBe(200);
+    expect(toPrvCameras()).toEqual(['unfollow', 'live']);
+    expect(mock.commandTargets.filter((c) => c.startsWith('studio-g1 '))).toEqual([]); // PGM's cameras are not touched
+    expect((await app.inject({ method: 'PUT', url: '/api/v1/groups/g1-prv/playback/program', payload: { source: 0 } })).statusCode).toBe(200);
+    expect(mock.mixerCalls.at(-1)).toBe('preview 1');
+    expect(toPrvCameras()).not.toContain('follow');
+    expect(await (db.docs as any).get(clip._id)).toEqual(before);
+  });
+
+  it('leaves the cameras alone when the cleared clip is not on the screen\'s bus', async () => {
+    const { a } = await library();
+    await app.inject({ method: 'PUT', url: prvClip(), payload: { clipId: a } }); // cued only: PRV stays on its camera
+    mock.commandTargets.length = 0;
+    expect((await app.inject({ method: 'DELETE', url: prvClip() })).statusCode).toBe(200);
+    expect(toPrvCameras()).toEqual([]);
+  });
+
   it('answers 409 for a replay with no PRV flow, and does not fall back to PGM', async () => {
     const { a } = await library();
     const res = await app.inject({ method: 'PUT', url: '/api/v1/groups/g2-prv/playback/clip?player=a', payload: { clipId: a } });

@@ -116,6 +116,8 @@ export const tamsOutputDefinition = (names: string[]) => ({ block: { id: 'builti
 
 export class MockStrom {
   readonly commands: Record<string, unknown>[] = [];
+  /** The same commands as `<group> <cmd>`, to tell which group each went to. */
+  readonly commandTargets: string[] = [];
   /** The `audio` commands, in order. */
   readonly audioCommands: Record<string, unknown>[] = [];
   /** The `audio` commands that were accepted, in order (`audioCommands` also holds the refused ones). */
@@ -645,6 +647,7 @@ export class MockStrom {
       const cmd = JSON.parse(text) as Record<string, unknown>;
       // `audio` (ADR-0018, not final) is kept apart, so the tests of the transport commands read as they did.
       (cmd['cmd'] === 'audio' ? this.audioCommands : this.commands).push(cmd);
+      if (cmd['cmd'] !== 'audio') this.commandTargets.push(`${g.name} ${String(cmd['cmd'])}`);
       const refused = this.apply(g, cmd);
       return refused ? send(refused.status, { error: refused.error, details: refused.message }) : send(200, this.state(g));
     }

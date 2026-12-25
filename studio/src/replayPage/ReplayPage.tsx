@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Icon } from '../app/icons'
 import { href } from '../app/router'
+import { signInAgain } from '../lib/api'
+import { useSignedOut } from '../lib/signedOut'
 import type { ReplayV3Client } from '../lib/replayV3/client'
 import { clippingFor, marksFor, useScreenPlayers } from './screens'
 import type { SharedSpeeds } from './speedState'
@@ -145,6 +147,8 @@ export function ReplayPage({
   speeds?: SharedSpeeds
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>> & { meterFrame?: MeterFrame }) {
   const { tally, clips: allClips, store } = useData()
+  // The API refused the last request for lack of a sign-in (#325). The replay connection to Strom can stay up through that, so it says nothing here.
+  const signedOut = useSignedOut()
   const app = useRef<HTMLDivElement>(null)
   // Which panels show (#46): kept in this browser; the header's strip changes it.
   const stored = usePanels()
@@ -583,6 +587,15 @@ export function ReplayPage({
     </section>
   )
 
+  const signedOutNotice = signedOut && (
+    <div className="rp-signedout" role="alert">
+      <span>Your sign-in has run out, so changes cannot be saved. Signing in again does not change what is on PGM.</span>
+      <button type="button" onClick={signInAgain}>
+        Sign in again
+      </button>
+    </div>
+  )
+
   // A popped-out window (#47): the one panel under a small header, filling the window. Its own PRV / PGM switch picks the screen its controls and keys drive.
   if (panel) {
     const solo = { screens: progPanel, speed: speedPanel, clip: clipPanel, cameras: camerasPanel, library: libraryPanel, output: outputPanel }[panel]
@@ -593,6 +606,7 @@ export function ReplayPage({
             <h1>{PANEL_LABEL[panel].name}</h1>
             {panel === 'screens' ? <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} /> : <ScreenPick active={screens.active} onPick={screens.setMode} />}
           </header>
+          {signedOutNotice}
           <main>{solo}</main>
         </div>
         <OverlayHost />
@@ -602,13 +616,18 @@ export function ReplayPage({
 
   return (
     <>
-      <div className="rp" data-screen={drive.screen} data-prv-only={screens.mode === 'prv' ? '' : undefined} ref={app}>
+      <div className="rp" data-screen={drive.screen} data-prv-only={screens.mode === 'prv' ? '' : undefined} data-signed-out={signedOut ? '' : undefined} ref={app}>
         <header className="rp-head">
           <h1>{title}</h1>
           <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} />
           <PanelStrip shown={shown} toggle={toggle} marksOn={marksOn} toggleMarks={toggleMarks} hideMenu={hideMenu} toggleHideMenu={toggleHideMenu} popOut={popOut} />
           <span className="sp" />
-          {connected ? (
+          {signedOut ? (
+            <span className="rp-pill warn">
+              <i />
+              Sign-in has run out
+            </span>
+          ) : connected ? (
             <span className="rp-pill ok">
               <i />
               Connected
@@ -638,6 +657,7 @@ export function ReplayPage({
             <Icon name="gear" size={17} />
           </a>
         </header>
+        {signedOutNotice}
         <main
           style={
             {

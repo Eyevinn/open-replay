@@ -8,10 +8,11 @@
 .rp .ugrid input{width:60px;margin-top:4px;color:var(--amber);font-weight:700}
 .rp #uQ.cued{color:var(--amber)}
 
-/* The export queue (#192, #207): the Exports section takes whatever height the Output panel has left (a column of flex boxes with min-height 0 all the way down), the heading stays and only the list scrolls. No pixel height: a short window gets a short list, never a clipped panel. The list always keeps one full row (row 38 + 18 under it for the fade); the panel scrolls itself below that. */
+/* The Imports and Exports sections (#192, #207, #324): they share whatever height the Output panel has left, the headings stay and only the lists scroll (min-height 0 on the panel and on the lists' flex boxes). No pixel height on a list: a short window gets a short list, never a clipped panel. A section never shrinks below its floor, or one list would paint over the next one: 95 = border 1 + padding 8 + heading 26 + list margin 4 + one row 38 + 18 under it for the fade. When the floors do not fit, the panel scrolls. The empty Exports section keeps the height of its text. */
 .rp .a-ut{display:flex;flex-direction:column;min-height:0;overflow:auto}
 .rp .a-ut>*{flex:none}
-.rp .a-ut>.exq{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}
+.rp .a-ut>.exq{flex:1 1 auto;display:flex;flex-direction:column;min-height:95px}
+.rp .a-ut>.exq:has(>.exempty){flex-shrink:0;min-height:0}
 .rp .exq{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
 .rp .exhead{display:flex;align-items:center;justify-content:space-between;min-height:26px;flex:none}
 .rp .exhead h3{margin:0;font-size:15px;font-weight:700}

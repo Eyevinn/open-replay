@@ -32,6 +32,8 @@ const srv = vi.hoisted(() => ({
   videoDefaults: null as Record<string, unknown> | null,
   /** Whether Strom has audio transitions (#311). */
   transitions: false,
+  /** Whether Strom has video transitions (#332). */
+  videoSupport: false,
 }))
 
 vi.mock('../lib/api', () => {
@@ -70,6 +72,7 @@ vi.mock('../lib/api', () => {
       return srv.run
     }
     if (path === '/settings/audio-transition/support') return { transitions: srv.transitions }
+    if (path === '/settings/video-transition/support') return { transitions: srv.videoSupport }
     if (path.startsWith('/streams')) return srv.streams
     if (path.startsWith('/clips?')) return srv.clips
     if (path === '/clips' && method === 'POST') {
@@ -2840,11 +2843,20 @@ describe('video transitions (#331)', () => {
     await prepare()
     srv.defaults = null
     srv.videoDefaults = null
+    srv.videoSupport = false
   })
 
-  it('opens on the video settings, apart from the audio ones, and always shows the note, also when Strom has audio transitions', async () => {
+  it('does not show the note when Strom has video transitions (#332)', async () => {
+    srv.videoSupport = true
+    await open()
+    await flush()
+    expect(within(panel()).queryByText(NOTE)).toBeNull()
+  })
+
+  it('opens on the video settings, apart from the audio ones, and shows the note when Strom has audio transitions but no video ones', async () => {
     srv.transitions = true
     await open()
+    await flush()
     expect(within(panel()).getByText(NOTE)).toBeTruthy()
     fireEvent.click(within(panel()).getByRole('button', { name: 'Audio transitions' }))
     expect(screen.queryByRole('group', { name: 'Video transitions' })).toBeNull()

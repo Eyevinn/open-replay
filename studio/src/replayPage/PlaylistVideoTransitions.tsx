@@ -1,8 +1,9 @@
 import type { Playlist } from '../model'
 import { actions } from '../state/store'
 import { hasOwnTransition } from './transitionFieldsModel'
+import { useVideoTransitionNote } from './useTransitionNote'
 import { VideoFields, type ShownVideo } from './VideoFields'
-import { VIDEO_ENTRY_KEYS, VIDEO_NOTE, entryVideo, playlistVideo, usesSetting, type VideoKey } from './videoTransitionModel'
+import { VIDEO_ENTRY_KEYS, entryVideo, playlistVideo, usesSetting, type VideoKey } from './videoTransitionModel'
 
 /** The open playlist's video transition, and that of the selected entries (#331). Nothing here starts, stops or cues. */
 export function PlaylistVideoTransitions({ playlist, selected }: { playlist: Playlist; selected: number[] }) {
@@ -11,9 +12,10 @@ export function PlaylistVideoTransitions({ playlist, selected }: { playlist: Pla
   const values: ShownVideo = Object.fromEntries(VIDEO_ENTRY_KEYS.map((k) => [k, all.every((v) => v[k] === all[0]?.[k]) ? all[0]?.[k] : undefined]))
   const own = new Set<VideoKey>(selected.flatMap((i) => Object.keys(playlist.items[i]!.videoTransition ?? {}) as VideoKey[]))
   const n = selected[0]
+  const note = useVideoTransitionNote()
   return (
     <>
-      <p className="muted small">{VIDEO_NOTE}</p>
+      {note && <p className="muted small">{note}</p>}
       <h4>Playlist</h4>
       <VideoFields key={playlist.id} values={playlistVideo(playlist.videoTransition)} onChange={(p) => actions.setPlaylistVideoTransition(playlist.id, p)} />
       {selected.length === 0 ? (

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { libraryApi } from '../lib/libraryApi'
+import { useVideoTransitionNote } from '../replayPage/useTransitionNote'
 import { VideoFields } from '../replayPage/VideoFields'
-import { VIDEO_DEFAULTS, VIDEO_NOTE, type FullVideoTransition } from '../replayPage/videoTransitionModel'
+import { VIDEO_DEFAULTS, type FullVideoTransition } from '../replayPage/videoTransitionModel'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -9,6 +10,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export function VideoTransitionSettings() {
   const [values, setValues] = useState<FullVideoTransition | null>(null)
   const [error, setError] = useState('')
+  const note = useVideoTransitionNote()
   useEffect(() => {
     libraryApi
       .videoTransitionDefaults()
@@ -31,7 +33,7 @@ export function VideoTransitionSettings() {
     <section className="panel" aria-labelledby="video-transitions-title">
       <h2 id="video-transitions-title">Video transitions</h2>
       <p className="muted">The defaults are used for new playlists. Playlists that exist keep their own settings.</p>
-      <p className="muted small">{VIDEO_NOTE}</p>
+      {note && <p className="muted small">{note}</p>}
       {values && <VideoFields values={values} onChange={(p) => void change(p)} />}
       {error && (
         <p className="error" role="alert">

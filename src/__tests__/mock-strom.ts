@@ -707,10 +707,10 @@ export class MockStrom {
     return { source: cmd['source'], in: inT, out: outT, speed, end_action: String(cmd['end_action'] ?? 'freeze'), client_ref: String(cmd['client_ref'] ?? '') };
   }
 
-  /** Like Strom: an audio field is taken only where it belongs, and only by a Strom that reports its feature. */
-  private refusedAudioField(cmd: Record<string, unknown>, allowed: string[]): { status: number; error: string; message: string } | null {
-    for (const k of ['audio_tracks', 'transition', 'fade_in_ms', 'fade_out_ms']) {
-      const feature = k === 'audio_tracks' ? 'clip_audio_tracks' : 'audio_transitions';
+  /** Like Strom: an audio or video transition field is taken only where it belongs, and only by a Strom that reports its feature. */
+  private refusedPlayerField(cmd: Record<string, unknown>, allowed: string[]): { status: number; error: string; message: string } | null {
+    for (const k of ['audio_tracks', 'transition', 'fade_in_ms', 'fade_out_ms', 'video_transition', 'video_fade_in', 'video_fade_out']) {
+      const feature = k === 'audio_tracks' ? 'clip_audio_tracks' : k.startsWith('video_') ? 'video_transitions' : 'audio_transitions';
       if (k in cmd && (!allowed.includes(k) || !this.features.includes(feature))) return { status: 400, error: 'invalid', message: `unknown field \`${k}\`` };
     }
     return null;
@@ -721,7 +721,7 @@ export class MockStrom {
     switch (cmd['cmd']) {
       case 'cue': {
         if (this.refuseCue) return { status: this.refuseCue.status, error: this.refuseCue.error, message: this.refuseCue.details };
-        const refused = this.refusedAudioField(cmd, ['audio_tracks', 'fade_in_ms', 'fade_out_ms']);
+        const refused = this.refusedPlayerField(cmd, ['audio_tracks', 'fade_in_ms', 'fade_out_ms', 'video_fade_in', 'video_fade_out']);
         if (refused) return refused;
         const it = this.item(cmd, 1);
         if ('status' in it) return it;
@@ -747,7 +747,7 @@ export class MockStrom {
       }
       case 'cue_next': {
         if (!g.current) return { status: 409, error: 'conflict', message: 'nothing to queue behind' };
-        const refused = this.refusedAudioField(cmd, ['audio_tracks', 'transition', 'fade_out_ms']);
+        const refused = this.refusedPlayerField(cmd, ['audio_tracks', 'transition', 'fade_out_ms', 'video_transition', 'video_fade_out']);
         if (refused) return refused;
         const it = this.item(cmd, typeof cmd['speed'] === 'number' ? cmd['speed'] : 1);
         if ('status' in it) return it;

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { isConflict, type Db } from '../db/index.js';
 import { audioTransitionDefaults, playlistAudioTransition, playlistVideoTransition, videoTransitionDefaults } from '../db/library-types.js';
 import { changeSystemDefaults, readSystemDefaults } from '../lib/audio-transition.js';
-import { readAudioFeatures } from '../lib/replay-link.js';
+import { readAudioFeatures, readPlayerFeatures } from '../lib/replay-link.js';
 import * as video from '../lib/video-transition.js';
 import type { Services } from '../services.js';
 
@@ -48,6 +48,14 @@ export async function settingsRoutes(app: FastifyInstance, opts: { db: Db; servi
   r.get(videoPath, {
     schema: { tags: ['settings'], description: 'The video transition defaults that a new playlist gets a copy of.', response: { 200: videoTransitionDefaults } },
   }, async () => video.readSystemDefaults(opts.db));
+
+  r.get(`${videoPath}/support`, {
+    schema: { tags: ['settings'], description: 'Whether Strom plays and exports video transitions. False also when Strom is not set or cannot be reached.', response: { 200: z.object({ transitions: z.boolean() }) } },
+  }, async () => {
+    const { strom } = opts.services;
+    const features = strom ? await readPlayerFeatures(strom, 5000).catch(() => null) : null;
+    return { transitions: features?.videoTransitions ?? false };
+  });
 
   r.patch(videoPath, {
     schema: {

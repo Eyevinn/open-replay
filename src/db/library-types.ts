@@ -116,8 +116,8 @@ export const entryAudioTransition = z.object(transitionShape).partial().strict()
 export type AudioTransition = z.infer<typeof audioTransitionDefaults>;
 
 /**
- * Video transitions between playlist entries (#330), with the same three levels as the audio ones and settings of their own. Stored only:
- * playback and export do not send them yet (#332). Times are whole milliseconds of playback time.
+ * Video transitions between playlist entries (#330), with the same three levels as the audio ones and settings of their own. Playback and export
+ * send them to a Strom that has them (#332). Times are whole milliseconds of playback time.
  */
 const videoTransitionShape = {
   /** `cut`, `mix` (dissolve), `wipe`, `fadeIn` (incoming fades in from the colour), `fadeOut` (outgoing fades to it) or `vFade` (out, then in; half each). */

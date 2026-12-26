@@ -1,6 +1,6 @@
 import WebSocket from 'ws';
-import type { AudioTransition } from '../db/library-types.js';
-import type { ClipPlayerState, EndAction, LinkEvent, QueueItem, ReplayLink, TransitionSettings } from './playlist-runner.js';
+import type { AudioTransition, VideoTransition } from '../db/library-types.js';
+import type { ClipPlayerState, EndAction, LinkEvent, QueueItem, ReplayLink, TransitionSettings, VideoFade, VideoTransitionSettings } from './playlist-runner.js';
 import { replayAudioCommand, type StromClient } from './strom.js';
 
 /** Strom answered a replay command with an error status. */
@@ -27,6 +27,24 @@ export function stromAudioFields(a: { audio_tracks?: number[] | undefined; trans
     ...(t ? { transition: { type: TRANSITION_TYPES[t.type], duration_ms: t.durationMs, alignment: t.alignment, offset_ms: t.offsetMs, curve: TRANSITION_CURVES[t.curve] } } : {}),
     ...(a.fadeInMs ? { fade_in_ms: a.fadeInMs } : {}),
     ...(a.fadeOutMs ? { fade_out_ms: a.fadeOutMs } : {}),
+  };
+}
+
+const VIDEO_TYPES: Record<VideoTransition['type'], string> = { cut: 'cut', mix: 'mix', wipe: 'wipe', fadeIn: 'fade_in', fadeOut: 'fade_out', vFade: 'v_fade' };
+const WIPE_DIRECTIONS: Record<VideoTransition['wipeDirection'], string> = { leftToRight: 'left_to_right', rightToLeft: 'right_to_left' };
+const stromVideoFade = (f: VideoFade) => ({ duration_ms: f.durationMs, color: f.color });
+
+/**
+ * The video fields of a clip as Strom takes them (#332), on `cue`, `cue_next` and the items of the offline `clips`. A field with no value, and a
+ * fade of 0 ms, is left out. `color` goes with the three fade types only and `direction` with a wipe only. Strom refuses any other field.
+ */
+export function stromVideoFields(v: { videoTransition?: VideoTransitionSettings | undefined; videoFadeIn?: VideoFade | undefined; videoFadeOut?: VideoFade | undefined }): Record<string, unknown> {
+  const t = v.videoTransition;
+  const colour = t && (t.type === 'fadeIn' || t.type === 'fadeOut' || t.type === 'vFade');
+  return {
+    ...(t ? { video_transition: { type: VIDEO_TYPES[t.type], duration_ms: t.durationMs, alignment: t.alignment, curve: t.curve, ...(colour ? { color: t.fadeColour } : {}), ...(t.type === 'wipe' ? { direction: WIPE_DIRECTIONS[t.wipeDirection] } : {}) } } : {}),
+    ...(v.videoFadeIn?.durationMs ? { video_fade_in: stromVideoFade(v.videoFadeIn) } : {}),
+    ...(v.videoFadeOut?.durationMs ? { video_fade_out: stromVideoFade(v.videoFadeOut) } : {}),
   };
 }
 
@@ -62,10 +80,10 @@ export class StromReplayLink implements ReplayLink {
     }
   }
 
-  /** A `cue` takes no `transition`: there is no clip before it. */
+  /** A `cue` takes no `transition` and no `video_transition`: there is no clip before it. */
   cue(item: QueueItem): Promise<void> {
-    const { transition: _none, ...audio } = item;
-    return this.command({ cmd: 'cue', source: item.source, in: { t: item.in }, out: { t: item.out }, end_action: item.end_action, client_ref: item.client_ref, ...stromAudioFields(audio) });
+    const { transition: _none, videoTransition: _noVideo, ...rest } = item;
+    return this.command({ cmd: 'cue', source: item.source, in: { t: item.in }, out: { t: item.out }, end_action: item.end_action, client_ref: item.client_ref, ...stromAudioFields(rest), ...stromVideoFields(rest) });
   }
 
   /** Move the cursor to an instant of the group's axis. The cue is kept when it holds that instant (Strom's REPLAY_API.md at 4a6690f1). */
@@ -96,10 +114,10 @@ export class StromReplayLink implements ReplayLink {
     return this.command({ cmd: 'play', speed, ...(change?.endAction ? { end_action: change.endAction } : {}), ...(change?.clientRef ? { client_ref: change.clientRef } : {}) });
   }
 
-  /** A `cue_next` takes no `fade_in_ms`: the playlist fade-in is on the run's first `cue`. With `replace` the queue is emptied first, in one command. */
+  /** A `cue_next` takes no `fade_in_ms` and no `video_fade_in`: the playlist fade-in is on the run's first `cue`. With `replace` the queue is emptied first, in one command. */
   queue(item: QueueItem, opts: { replace?: boolean } = {}): Promise<void> {
-    const { fadeInMs: _none, ...audio } = item;
-    return this.command({ cmd: 'cue_next', source: item.source, in: { t: item.in }, out: { t: item.out }, speed: item.speed, end_action: item.end_action, client_ref: item.client_ref, ...stromAudioFields(audio), ...(opts.replace ? { replace: true } : {}) });
+    const { fadeInMs: _none, videoFadeIn: _noVideo, ...rest } = item;
+    return this.command({ cmd: 'cue_next', source: item.source, in: { t: item.in }, out: { t: item.out }, speed: item.speed, end_action: item.end_action, client_ref: item.client_ref, ...stromAudioFields(rest), ...stromVideoFields(rest), ...(opts.replace ? { replace: true } : {}) });
   }
 
   /** Empty the queue. The clip playing goes on to its out point and its end action (Strom's REPLAY_API.md). */
@@ -266,12 +284,23 @@ export interface AudioFeatures {
 
 export const NO_AUDIO_FEATURES: AudioFeatures = { transitions: false, clipTracks: false };
 
-/** Read from the replay API's `features`. A Strom without the replay API (404) has neither; any other failed reply throws, so it is not read as a Strom without them. */
-export async function readAudioFeatures(strom: StromClient, timeoutMs?: number): Promise<AudioFeatures> {
+/** What this Strom's replay player takes between clips: for the sound, and `video_transition` and the video fades (`video_transitions`). */
+export interface PlayerFeatures {
+  audio: AudioFeatures;
+  videoTransitions: boolean;
+}
+
+/** Read from the replay API's `features`. A Strom without the replay API (404) has none; any other failed reply throws, so it is not read as a Strom without them. */
+export async function readPlayerFeatures(strom: StromClient, timeoutMs?: number): Promise<PlayerFeatures> {
   const r = await strom.request('/api/replay', timeoutMs === undefined ? {} : { timeoutMs });
   if (!r.ok && r.status !== 404) throw new Error(`Strom answered ${r.status} when asked what it can do.`);
   const features = Array.isArray(r.body['features']) ? (r.body['features'] as unknown[]) : [];
-  return { transitions: features.includes('audio_transitions'), clipTracks: features.includes('clip_audio_tracks') };
+  return { audio: { transitions: features.includes('audio_transitions'), clipTracks: features.includes('clip_audio_tracks') }, videoTransitions: features.includes('video_transitions') };
+}
+
+/** The audio part of `readPlayerFeatures`. */
+export async function readAudioFeatures(strom: StromClient, timeoutMs?: number): Promise<AudioFeatures> {
+  return (await readPlayerFeatures(strom, timeoutMs)).audio;
 }
 
 /** Whether this Strom's replay player can send each audio track on a pad of its own (`audio_out_tracks`): the replay API's `features`. */

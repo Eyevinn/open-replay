@@ -154,6 +154,8 @@ export const libraryApi = {
   /** The system's audio transition defaults (#308). A patch changes only the settings it names, and answers with all of them. */
   audioTransitionDefaults: () => api<Required<PlaylistAudioTransition>>('/settings/audio-transition'),
   patchAudioTransitionDefaults: (patch: PlaylistAudioTransition) => api<Required<PlaylistAudioTransition>>('/settings/audio-transition', { method: 'PATCH', json: patch }),
+  /** Whether Strom plays the video transitions (#332). */
+  videoTransitionSupport: () => api<{ transitions: boolean }>('/settings/video-transition/support'),
   /** The system's video transition defaults (#330), with the same rules as the audio ones. */
   videoTransitionDefaults: () => api<Required<PlaylistVideoTransition>>('/settings/video-transition'),
   patchVideoTransitionDefaults: (patch: PlaylistVideoTransition) => api<Required<PlaylistVideoTransition>>('/settings/video-transition', { method: 'PATCH', json: patch }),

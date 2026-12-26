@@ -27,6 +27,12 @@ export function entryTransition(playlist: Partial<VideoTransition> | undefined, 
   return t.type === 'cut' ? { ...t, durationMs: 0 } : t;
 }
 
+/** A stored playlist's video fade-in and fade-out, each in the playlist's fade colour (a duration of 0 is off). */
+export function playlistFades(playlist: Record<string, unknown>): { videoFadeIn: { durationMs: number; color: string }; videoFadeOut: { durationMs: number; color: string } } {
+  const { fadeInMs, fadeOutMs, fadeColour } = playlistTransition(playlist['videoTransition'] as Partial<VideoTransition> | undefined);
+  return { videoFadeIn: { durationMs: fadeInMs, color: fadeColour }, videoFadeOut: { durationMs: fadeOutMs, color: fadeColour } };
+}
+
 const docsOf = (db: Db) => db.docs as unknown as DocumentScope<VideoTransitionDefaultsDoc>;
 
 async function defaultsDoc(db: Db): Promise<VideoTransitionDefaultsDoc | undefined> {

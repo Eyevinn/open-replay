@@ -13,9 +13,12 @@
  *
  * Sound between entries (#311): on a Strom that has transitions, a run with auto-play on sends each queued entry's transition with it and the
  * playlist's fades with the first and last. A Strom that takes a clip's own audio tracks gets them with each clip; else they are set as it starts.
+ *
+ * Picture between entries (#332, ADR-0027): the video transitions and video fades go the same way, on a Strom that has them. Strom works out how
+ * long each transition really gets, so only the settings are sent.
  */
 
-import type { AudioTransition } from '../db/library-types.js';
+import type { AudioTransition, VideoTransition } from '../db/library-types.js';
 
 export type EndAction = 'freeze' | 'loop' | 'live';
 
@@ -37,6 +40,20 @@ export interface QueueItem {
   fadeInMs?: number;
   /** The playlist's fade-out, on its last item. */
   fadeOutMs?: number;
+  /** How the picture goes into this item from the one before it. Left out: a cut. */
+  videoTransition?: VideoTransitionSettings;
+  /** The playlist's video fade-in, on the first item of a run. */
+  videoFadeIn?: VideoFade;
+  /** The playlist's video fade-out, on its last item. */
+  videoFadeOut?: VideoFade;
+}
+
+export type VideoTransitionSettings = Pick<VideoTransition, 'type' | 'durationMs' | 'alignment' | 'curve' | 'fadeColour' | 'wipeDirection'>;
+
+/** A fade of the picture from or to a colour (`#rrggbb`). A duration of 0 is off. */
+export interface VideoFade {
+  durationMs: number;
+  color: string;
 }
 
 export type TransitionSettings = Pick<AudioTransition, 'type' | 'durationMs' | 'alignment' | 'offsetMs' | 'curve'>;
@@ -118,6 +135,8 @@ export interface RunnerItem {
   allChannels?: boolean;
   /** How the sound goes into this entry (#308), resolved by the loader. Left out: a plain cut. */
   transition?: TransitionSettings;
+  /** How the picture goes into this entry (#330), resolved by the loader. Left out: a cut. */
+  videoTransition?: VideoTransitionSettings;
 }
 
 /** `paused` and `held` are active states: the run is still going, waiting on the operator. */
@@ -178,6 +197,12 @@ export interface RunnerOptions {
   fadeInMs?: number;
   /** The playlist fade-out at its end, ms (0 is off). Never across a loop. */
   fadeOutMs?: number;
+  /** Strom has `video_transitions`: send the entries' video transitions and the playlist's video fades, when auto-play is on. */
+  videoTransitions?: boolean;
+  /** The playlist video fade-in at the start of the run. */
+  videoFadeIn?: VideoFade;
+  /** The playlist video fade-out at its end. Never across a loop. */
+  videoFadeOut?: VideoFade;
   onChange?: (status: RunnerStatus) => void;
 }
 
@@ -206,6 +231,10 @@ export class PlaylistRunner {
   private readonly clipTracks: boolean;
   /** The playlist fade-out as saved now: `update` sets it. */
   private fadeOutMs: number;
+  /** Whether this run sends video transitions and video fades. */
+  private readonly videoTransitions: boolean;
+  /** The playlist video fade-out as saved now: `update` sets it. */
+  private videoFadeOut: VideoFade | undefined;
   private readonly runId = Math.random().toString(36).slice(2, 8);
   private unsubscribe?: () => void;
   private timer?: ReturnType<typeof setInterval>;
@@ -243,6 +272,8 @@ export class PlaylistRunner {
     this.transitions = this.autoPlay && (opts.transitions ?? false);
     this.clipTracks = opts.clipTracks ?? false;
     this.fadeOutMs = opts.fadeOutMs ?? 0;
+    this.videoTransitions = this.autoPlay && (opts.videoTransitions ?? false);
+    this.videoFadeOut = opts.videoFadeOut;
   }
 
   status(): RunnerStatus {
@@ -286,7 +317,8 @@ export class PlaylistRunner {
       if (this.clipTracks) await this.link.setAudio?.(true)?.catch((err: unknown) => this.warn(`The audio was not turned on: ${err instanceof Error ? err.message : String(err)}`));
       const sent = this.sentFor(first, 0);
       const fadeInMs = this.transitions ? this.opts.fadeInMs : undefined;
-      await this.link.cue(fadeInMs ? { ...sent.item, fadeInMs } : sent.item);
+      const videoFadeIn = this.videoTransitions ? this.opts.videoFadeIn : undefined;
+      await this.link.cue({ ...sent.item, ...(fadeInMs ? { fadeInMs } : {}), ...(videoFadeIn?.durationMs ? { videoFadeIn } : {}) });
       await this.awaitFirstFrame(sent.item); // on a timeout it plays on, as before
       await this.applyAudio(sent);
       await this.link.play(sent.item.speed);
@@ -370,13 +402,14 @@ export class PlaylistRunner {
    * `change.endAction` is the playlist's end action as saved now (ADR-0016). The entry playing is never cued again: when it is the last
    * enabled one and its end changes, it gets a `play` with the new end action (see `retarget`); the others follow from `rebuild`.
    */
-  update(items: RunnerItem[], change: { endAction?: EndAction; fadeOutMs?: number } = {}): Promise<void> {
+  update(items: RunnerItem[], change: { endAction?: EndAction; fadeOutMs?: number; videoFadeOut?: VideoFade } = {}): Promise<void> {
     const cur = this.playing;
     if (isActive(this.state) && cur && !items.some((i) => i.entryId === cur.entryId)) {
       throw new RunnerStateError('The entry that is playing cannot be removed from the playlist.');
     }
     this.items = items;
     if (change.fadeOutMs !== undefined) this.fadeOutMs = change.fadeOutMs;
+    if (change.videoFadeOut !== undefined) this.videoFadeOut = change.videoFadeOut;
     const endChanged = change.endAction !== undefined && change.endAction !== this.endAction;
     if (change.endAction !== undefined) this.endAction = change.endAction;
     if (!isActive(this.state)) return Promise.resolve();
@@ -506,7 +539,9 @@ export class PlaylistRunner {
   private sentFor(idx: number, pass: number): Sent {
     const it = this.items[idx]!;
     const tracks = it.audio ? it.audioChannels : [];
-    const fadeOut = this.transitions && this.endAction !== 'loop' && idx === this.lastEnabled() ? this.fadeOutMs : 0;
+    const ends = this.endAction !== 'loop' && idx === this.lastEnabled();
+    const fadeOut = this.transitions && ends ? this.fadeOutMs : 0;
+    const videoFadeOut = this.videoTransitions && ends && this.videoFadeOut?.durationMs ? this.videoFadeOut : undefined;
     return {
       entryId: it.entryId,
       pass,
@@ -522,6 +557,8 @@ export class PlaylistRunner {
         ...(this.clipTracks && tracks ? { audio_tracks: tracks } : {}),
         ...(this.transitions && it.transition ? { transition: it.transition } : {}),
         ...(fadeOut ? { fadeOutMs: fadeOut } : {}),
+        ...(this.videoTransitions && it.videoTransition ? { videoTransition: it.videoTransition } : {}),
+        ...(videoFadeOut ? { videoFadeOut } : {}),
       },
     };
   }
@@ -602,7 +639,7 @@ export class PlaylistRunner {
         this.requeuing = new Set(want.map((w) => w.entryId));
         // With transitions the first clip replaces the queue in one command: Strom then keeps a transition that is running into the same clip,
         // so a change applies from the next one that has not started. Removing the queued clip would end it.
-        const replace = this.transitions && want.length > 0;
+        const replace = (this.transitions || this.videoTransitions) && want.length > 0;
         if (!replace) await this.link.clearQueue(); // the entry playing goes on to its out point
         this.queued = [];
         for (const [i, w] of want.entries()) {

@@ -1,8 +1,9 @@
-import type { AudioTransition } from '../db/library-types.js';
+import type { AudioTransition, VideoTransition } from '../db/library-types.js';
 import { entryTransition, isPlainCut } from './audio-transition.js';
 import type { RunnerItem } from './playlist-runner.js';
 import { streamChannels } from './streams.js';
 import type { TamsClient } from './tams.js';
+import { entryTransition as entryVideoTransition } from './video-transition.js';
 
 type Doc = Record<string, unknown> & { _id: string; type?: string };
 
@@ -12,7 +13,7 @@ type Doc = Record<string, unknown> & { _id: string; type?: string };
  * Shared by playing a playlist and exporting it (ADR-0005: one meaning of order, In/Out, speed and audio).
  */
 export async function loadPlaylistItems(getDoc: (id: string, type: string) => Promise<Doc | null>, playlist: Doc, tams: TamsClient) {
-  const stored = (playlist['items'] as { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number; audio?: boolean; audioChannels?: number[]; audioTransition?: Partial<AudioTransition> }[] | undefined) ?? [];
+  const stored = (playlist['items'] as { entryId?: string; enabled?: boolean; clipId: string; streamId?: string; speed?: number; audio?: boolean; audioChannels?: number[]; audioTransition?: Partial<AudioTransition>; videoTransition?: Partial<VideoTransition> }[] | undefined) ?? [];
   const skipped: string[] = [];
   const items: RunnerItem[] = [];
   const playable: { name: string; streamId: string; inT: string; outT: string }[] = [];
@@ -46,7 +47,9 @@ export async function loadPlaylistItems(getDoc: (id: string, type: string) => Pr
       }
     }
     const transition = entryTransition(playlist['audioTransition'] as Partial<AudioTransition> | undefined, it.audioTransition);
+    const videoTransition = entryVideoTransition(playlist['videoTransition'] as Partial<VideoTransition> | undefined, it.videoTransition);
     items.push({
+      ...(videoTransition.type === 'cut' ? {} : { videoTransition }),
       ...(isPlainCut(transition) ? {} : { transition }),
       entryId: it.entryId ?? `entry-${at}`, enabled, clipId: it.clipId, name: String(clip['name']), source: tams.sourceOf(streamId), streamId,
       inT: String(clip['inT']), outT: String(clip['outT']), speed: it.speed ?? (typeof clip['speed'] === 'number' ? clip['speed'] : 1),

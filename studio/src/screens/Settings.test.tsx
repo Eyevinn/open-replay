@@ -363,8 +363,9 @@ describe('the audio transition defaults (#309)', () => {
 
 describe('the video transition defaults (#331)', () => {
   const saved = { type: 'cut', durationMs: 400, alignment: 'centred', curve: 'linear', fadeColour: '#000000', wipeDirection: 'leftToRight', fadeInMs: 0, fadeOutMs: 0 }
-  const serve = (refuse?: string) =>
+  const serve = (refuse?: string, transitions = false) =>
     vi.mocked(api).mockImplementation((async (path: string, init?: { method?: string; json?: object }) => {
+      if (path === '/settings/video-transition/support') return { transitions }
       if (path !== '/settings/video-transition') return h.config
       if (init?.method === 'PATCH' && refuse) throw new Error(refuse)
       return { ...saved, ...init?.json }
@@ -378,13 +379,22 @@ describe('the video transition defaults (#331)', () => {
   }
   afterEach(() => vi.mocked(api).mockReset().mockImplementation((async () => h.config) as typeof api))
 
+  it('does not show the note when Strom has video transitions (#332)', async () => {
+    vi.mocked(api).mockClear()
+    serve(undefined, true)
+    render(<SettingsScreen />)
+    await waitFor(() => expect(field('Duration (ms)').value).toBe('400'))
+    expect(vi.mocked(api).mock.calls.some((c) => c[0] === '/settings/video-transition/support')).toBe(true)
+    expect(screen.queryByText(/picture cuts between the clips/)).toBeNull()
+  })
+
   it('shows type and duration first and the rest behind More, always editable, and saves only what is changed', async () => {
     vi.mocked(api).mockClear()
     serve()
     render(<SettingsScreen />)
     await waitFor(() => expect(field('Duration (ms)').value).toBe('400'))
     expect(section().getByText(/used for new playlists/)).toBeTruthy()
-    expect(section().getByText('Note: the picture cuts between the clips for now.')).toBeTruthy()
+    await waitFor(() => expect(section().getByText('Note: the picture cuts between the clips for now.')).toBeTruthy())
     expect(section().queryByLabelText('Fade colour')).toBeNull()
     fireEvent.click(section().getByRole('button', { name: 'More' }))
     for (const label of ['Duration (ms)', 'Alignment', 'Curve', 'Fade colour', 'Wipe direction']) expect(field(label).disabled).toBe(false)

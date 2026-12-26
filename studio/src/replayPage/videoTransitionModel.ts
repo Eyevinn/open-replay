@@ -26,7 +26,7 @@ export function usesSetting(type: FullVideoTransition['type'], key: VideoEntryKe
   return type !== 'cut'
 }
 
-/** Always shown until Strom's replay player makes the transitions (#332). */
+/** Shown when Strom has no video transitions (#332). */
 export const VIDEO_NOTE = 'Note: the picture cuts between the clips for now.'
 
 export const VIDEO_CHOICES = {

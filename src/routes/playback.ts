@@ -467,11 +467,23 @@ export interface StartRequest {
   members: { streamId: string; label: string; key?: string }[];
 }
 
-/** Strom's `ErrorResponse { error, details }` as ": error: details" (each cut to 200 characters), or '.' when the body has neither (or is not JSON). */
+/** How much of what Strom said about a refused start is passed on. A safety net only: Strom's reasons are a few hundred characters. */
+const MAX_REASON = 1000;
+
+/** Strom's text with the value of every `passphrase` and `streamid` of an SRT address replaced by `***`. */
+const redactSrtSecrets = (text: string) => text.replace(/([?&](?:passphrase|streamid)=)[^&\s"]+/gi, '$1***');
+
+/** Text from Strom as it may be shown: without SRT secrets, then cut to `MAX_REASON` characters with `…` when cut. In that order, so a cut never leaves part of a secret. */
+function shownReason(text: string): string {
+  const safe = redactSrtSecrets(text);
+  return safe.length > MAX_REASON ? `${safe.slice(0, MAX_REASON)}…` : safe;
+}
+
+/** Strom's `ErrorResponse { error, details }` as ": error: details" (see `shownReason`), or '.' when the body has neither (or is not JSON). */
 function stromReason(body: Record<string, unknown>): string {
-  const part = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 200) : '');
+  const part = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   const text = [part(body['error']), part(body['details'])].filter(Boolean).join(': ');
-  return text ? `: ${text}` : '.';
+  return text ? `: ${shownReason(text)}` : '.';
 }
 
 /**
@@ -529,7 +541,7 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
         await runnersOf(services).clearReplay(base);
         const created = await strom.request('/api/flows', { method: 'POST', json: flow, timeoutMs: limits.requestMs });
         newId = ((created.body['flow'] as { id?: string } | undefined)?.id ?? created.body['id']) as string | undefined;
-        if (!newId) throw new Error(`Strom would not create the replay: ${JSON.stringify(created.body).slice(0, 200)}`);
+        if (!newId) throw new Error(`Strom would not create the replay: ${shownReason(JSON.stringify(created.body))}`);
         // A Stop that came while the flow was being created could not see it: take it down here (the catch below does).
         throwIfStopped(signal);
         if (tams.isOsc) await strom.request(`/api/osc/pat/${newId}`, { method: 'PUT', json: { pat: oscAccessToken }, timeoutMs: limits.requestMs });

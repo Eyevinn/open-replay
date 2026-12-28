@@ -567,6 +567,8 @@ describe('starting a replay from a set', () => {
   });
 
   describe('a Strom that refuses to start the new flow', () => {
+    const PORT_IN_USE = 'Pipeline state change failed: Failed to start: Element failed to change its state; srt_air:srtsink: Could not open resource for writing. (Failed to open SRT: failed to bind socket (reason: Operation not supported: Another socket is already listening on the same port))';
+
     const startAgainst = async (failStart: ConstructorParameters<typeof MockStrom>[0] extends infer O ? (O extends { failStart?: infer F } ? F : never) : never) => {
       const mock = new MockStrom({ failStart });
       try {
@@ -588,9 +590,29 @@ describe('starting a replay from a set', () => {
       expect(requests).toContain('DELETE /api/flows/flow-1');
     });
 
-    it('cuts a long reason to a fixed length', async () => {
+    it('passes on the whole reason of an SRT port already in use (#337)', async () => {
+      const { res } = await startAgainst({ error: 'Failed to start flow', details: PORT_IN_USE });
+      expect(res.statusCode).toBe(502);
+      expect(res.json().error).toBe(`Strom would not start the replay (500): Failed to start flow: ${PORT_IN_USE}`);
+      expect(res.json().error).toContain('Another socket is already listening on the same port');
+    });
+
+    it('leaves the passphrase and stream ID of an SRT address out', async () => {
+      const address = 'srt://127.0.0.1:45871?mode=listener&passphrase=fake-pass\'123&StreamID=#!::r=fake-cam,m=publish&latency=200';
+      const { res } = await startAgainst({ error: `Cannot open '${address}'`, details: `uri="${address}"` });
+      const { error } = res.json();
+      expect(error).not.toMatch(/fake-pass|123|fake-cam|publish/);
+      expect(error).toContain('uri="srt://127.0.0.1:45871?mode=listener&passphrase=***&StreamID=***&latency=200"');
+    });
+
+    it('cuts a reason that is still too long, and marks the cut', async () => {
       const { res } = await startAgainst({ error: 'x'.repeat(5000), details: 'y'.repeat(5000) });
-      expect(res.json().error.length).toBeLessThan(500);
+      expect(res.json().error).toBe(`Strom would not start the replay (500): ${'x'.repeat(1000)}…`);
+    });
+
+    it('redacts before it cuts, so a cut leaves no part of a secret', async () => {
+      const { res } = await startAgainst({ details: `${'x'.repeat(980)}?passphrase=${'fake'.repeat(20)}` });
+      expect(res.json().error).not.toContain('fake');
     });
 
     it('answers with the status code alone when the body has neither field or is not JSON', async () => {
@@ -600,6 +622,20 @@ describe('starting a replay from a set', () => {
         expect(requests).toContain('DELETE /api/flows/flow-1');
       }
     });
+  });
+
+  it('leaves the passphrase out when Strom answers the create without a flow id and echoes the address (#337)', async () => {
+    const { strom } = fakeStrom();
+    const orig = strom.request.bind(strom);
+    strom.request = (async (path, init) =>
+      path === '/api/flows' && init?.method === 'POST' ? { ok: false, status: 400, body: { error: 'Invalid flow', srt_uri: 'srt://127.0.0.1:5031?passphrase=fake-pass-123&streamid=fake-cam' } } : orig(path, init)) as typeof strom.request;
+    const app = await buildServer(base, fakeDb(), services(twoCameras(), { strom, ...ready }));
+    const set = (await create(app)).json();
+    const res = await app.inject({ method: 'PUT', url: `/api/v1/replay-sets/${set.id}/playback`, payload: { srtUri: SRT } });
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error).toContain('Strom would not create the replay');
+    expect(res.json().error).toContain('passphrase=***&streamid=***');
+    expect(res.json().error).not.toMatch(/fake-pass-123|fake-cam/);
   });
 
   describe('a Strom that may be too old for the two-bus switcher', () => {

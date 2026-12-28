@@ -218,6 +218,15 @@ describe('starting a stopped replay', () => {
     expect(screen.getByRole('button', { name: 'Start replay' })).toBeTruthy()
   })
 
+  it('shows the whole reason of a failed start, to its last word (#337)', async () => {
+    const message = 'Strom would not start the replay (500): Failed to start flow: Pipeline state change failed: Failed to start: Element failed to change its state; srt_air:srtsink: Could not open resource for writing. (Failed to open SRT: failed to bind socket (reason: Operation not supported: Another socket is already listening on the same port))'
+    vi.mocked(startReplay).mockRejectedValue(new ApiError(message, 502, { error: message }))
+    await chooseAndStart()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(message)
+    expect(alert.textContent).toContain('Another socket is already listening on the same port')
+  })
+
   it('shows the message of a 409 from an old Strom and stays on the start screen, never Running', async () => {
     const message = 'This Strom cannot run a replay yet: its strip switcher has no buses, strip_sets, audio properties. Update Strom to a build with the two-bus strip switcher (buses, strip_sets, audio). Nothing was started.'
     vi.mocked(startReplay).mockRejectedValue(new ApiError(message, 409, { error: message }))

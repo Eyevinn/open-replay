@@ -63,7 +63,14 @@ it does not belong in a deployment's environment.
 The Studio sends no key: with `API_KEY` set, the Studio gets 401 on every call. Use `API_KEY` only for a service that is not behind such a proxy and is
 used without the Studio.
 
-**Stall log.** The warning `the server stalled` means the server could not run for more than 500 ms (`stalledMs`): high `cpuUserMs` and `cpuSystemMs` mean it was busy itself, a rise in `throttledPeriods` and `throttledMs` that the container's CPU limit held it back, and neither that it got no CPU at all (`throttle: "unavailable"`: the container's throttling could not be read).
+**Stall log.** The warning `the server stalled` means the server could not run for more than 500 ms (`stalledMs`). Every figure in it is the change over that stall:
+
+- `cpuUserMs`, `cpuSystemMs`: CPU time the process used. High means it was busy itself.
+- `throttledPeriods`, `throttledMs`: a rise means the container's CPU limit held it back. `cpuPeriods` counts the limit's periods that passed: if it does not rise, no CPU limit is counted in the file read. `throttle: "unavailable"` means that file could not be read.
+- `runQueueMs`: time the main thread was ready to run and waited for a CPU. High means it got none.
+- `majorFaults`: major page faults of the process. Rising, with little CPU and `runQueueMs`, means it was waiting on memory paging.
+
+Low CPU, `runQueueMs` and `majorFaults` with no throttling mean it was blocked in some other way. `runQueueMs` or `majorFaults` reads `"unavailable"` where its file in `/proc/self` cannot be read. At startup one `info` line, `watching for stalls of the event loop`, gives the process's `cgroup`, the `cpu.stat` read (`cpuStatPath`) and that group's `cpuLimit` (`cpu.max`, or the cgroup v1 quota and period).
 
 ## One service (ADR-0010)
 

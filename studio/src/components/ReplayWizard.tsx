@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { go } from '../app/router'
+import { graphicsApi } from '../lib/graphicsApi'
 import { MAX_NAMED_STREAMS, neverTogether } from '../lib/productionTags'
 import { StartRefused, problemLines, startReplay } from '../lib/replaySetsApi'
 import { displayName, frameRate, groupStreams, isProgram } from '../lib/sourceGroups'
 import { sourcesOf } from '../lib/sources'
 import { actions, useData } from '../state/store'
-import type { ReplaySet, Selector } from '../model'
+import type { Graphic, ReplaySet, Selector } from '../model'
 
 const isSrt = (v: string) => /^srt:\/\/\S+$/.test(v)
 const clock = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
@@ -21,7 +22,7 @@ export interface WizardResult {
  * The pop-up that makes and edits a replay: 1 Name, 2 Sources, 3 Output. New replay when `edit` is absent. A replay is
  * always saved as the streams picked, by id; an Edit whose ticks did not change keeps its selector (tags too).
  */
-export function ReplayWizard({ edit, onClose, onSaved }: { edit?: ReplaySet; onClose: () => void; onSaved?: (r: WizardResult) => void }) {
+export function ReplayWizard({ edit, running = false, onClose, onSaved }: { edit?: ReplaySet; /** The replay being edited runs now: its graphics are locked. */ running?: boolean; onClose: () => void; onSaved?: (r: WizardResult) => void }) {
   const { store, outputs, connectionId } = useData()
   const editing = !!edit
   const groups = useMemo(() => groupStreams(store.streams.filter((s) => !isProgram(s))), [store.streams])
@@ -33,6 +34,9 @@ export function ReplayWizard({ edit, onClose, onSaved }: { edit?: ReplaySet; onC
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('')
   const [out, setOut] = useState(edit?.outputUri ?? '')
+  const [dsk, setDsk] = useState({ dsk1: edit?.dsk1 ?? '', dsk2: edit?.dsk2 ?? '' })
+  const [graphics, setGraphics] = useState<Graphic[] | null>(null)
+  const [graphicsError, setGraphicsError] = useState('')
   const [busy, setBusy] = useState<'Saving…' | 'Starting…' | null>(null)
   const [problems, setProblems] = useState<string[]>([])
   const body = useRef<HTMLDivElement>(null)
@@ -45,6 +49,19 @@ export function ReplayWizard({ edit, onClose, onSaved }: { edit?: ReplaySet; onC
   // Focus goes to the step's first field when it opens.
   useEffect(() => {
     body.current?.querySelector<HTMLElement>('input')?.focus()
+  }, [step])
+
+  // The list is read when the last step, which has the menus, opens.
+  useEffect(() => {
+    if (step !== 2) return
+    let cancelled = false
+    graphicsApi.list().then(
+      (list) => !cancelled && (setGraphics(list), setGraphicsError('')),
+      (e) => !cancelled && setGraphicsError(e instanceof Error ? e.message : String(e)),
+    )
+    return () => {
+      cancelled = true
+    }
   }, [step])
 
   const q = query.trim().toLowerCase()
@@ -74,22 +91,27 @@ export function ReplayWizard({ edit, onClose, onSaved }: { edit?: ReplaySet; onC
       if (edit) {
         setBusy('Saving…')
         const same = ids.length === initial.length && ids.every((id) => initial.includes(id))
-        const patch: { name?: string; selector?: Selector; outputUri?: string | null } = {}
+        const patch: { name?: string; selector?: Selector; outputUri?: string | null; dsk1?: string | null; dsk2?: string | null } = {}
         if (name.trim() !== edit.name) patch.name = name.trim()
         if (!same) patch.selector = { kind: 'endpoints', flowIds: ids }
         if (uri !== (edit.outputUri ?? '')) patch.outputUri = uri || null
+        if (!running) {
+          for (const k of ['dsk1', 'dsk2'] as const) if (dsk[k] !== (edit[k] ?? '')) patch[k] = dsk[k] || null
+        }
         if (Object.keys(patch).length > 0) await actions.updateSet(edit.id, patch)
         onSaved?.({ id: edit.id, sourcesOrOutputChanged: patch.selector !== undefined || patch.outputUri !== undefined })
         return onClose()
       }
       const selector: Selector = { kind: 'endpoints', flowIds: ids }
+      // Passed only when a graphic is chosen.
+      const chosen = dsk.dsk1 || dsk.dsk2 ? ([{ ...(dsk.dsk1 ? { dsk1: dsk.dsk1 } : {}), ...(dsk.dsk2 ? { dsk2: dsk.dsk2 } : {}) }] as const) : ([] as const)
       if (name.trim()) {
         setBusy('Saving…')
-        await actions.createSet(name.trim(), selector, true, connectionId, uri || undefined)
+        await actions.createSet(name.trim(), selector, true, connectionId, uri || undefined, ...chosen)
         return onClose()
       }
       setBusy('Starting…')
-      const id = await actions.createSet(`Replay ${clock(new Date())}`, selector, false, connectionId, uri || undefined)
+      const id = await actions.createSet(`Replay ${clock(new Date())}`, selector, false, connectionId, uri || undefined, ...chosen)
       await startReplay(id, uri || undefined)
       onClose()
       go(`replay/${id}`)
@@ -177,6 +199,23 @@ export function ReplayWizard({ edit, onClose, onSaved }: { edit?: ReplaySet; onC
                   ))}
               </div>
               {badUri && <p className="wz-warn">Use an address starting with srt://</p>}
+              {(['dsk1', 'dsk2'] as const).map((k, i) => (
+                <label key={k} className="field">
+                  <span>DSK {i + 1}</span>
+                  <select value={dsk[k]} disabled={running} onChange={(e) => setDsk((d) => ({ ...d, [k]: e.target.value }))}>
+                    <option value="">None</option>
+                    {/* The saved choice stays shown while the list is not read. */}
+                    {dsk[k] && !graphics?.some((g) => g.id === dsk[k]) && <option value={dsk[k]}>{dsk[k]}</option>}
+                    {graphics?.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              {running && <p className="muted small">The graphics are locked while the replay runs. Stop the replay to change them.</p>}
+              {graphicsError && <p className="wz-warn">The graphics could not be read: {graphicsError}</p>}
             </>
           )}
         </div>

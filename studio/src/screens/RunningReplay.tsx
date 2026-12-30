@@ -283,6 +283,7 @@ function V3Page({ groupId, title, panel, status, onStatus }: { groupId: string; 
       }}
       meterFrame={meterFrame}
       take={{ run: take, busy: taking, onAir: status.onAir }}
+      graphics={{ replayId: groupId, flowId: shared.state?.flowId ?? null, layers: shared.state?.running ? shared.state.graphics : undefined, connected: shared.connected }}
       angles={anglesOf('pgm', groupId, status, view.audioLevels, mixers.pgm, (p) => setMixers({ pgm: { program: p } }), pgm.feeder, programView)}
       prvAngles={anglesOf('prv', prvGroupId, prvStatus, prvView.audioLevels, mixers.prv, (p) => setMixers({ prv: { program: p } }), prv.feeder, prvProgramView)}
     />

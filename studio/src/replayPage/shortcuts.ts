@@ -72,6 +72,8 @@ export const ACTIONS: readonly ShortcutAction[] = [
   single('take', 'Take (swap PRV and PGM)', 'Screens', 'KeyT'),
   single('showPrv', 'Show PRV', 'Screens'),
   single('showPgm', 'Show PGM', 'Screens'),
+  single('dsk1', 'DSK 1 on / off', 'Graphics'),
+  single('dsk2', 'DSK 2 on / off', 'Graphics'),
   ...numbered('camera', 'Cameras', (n) => `Camera ${n}`),
   ...numbered('speed', 'Speed', (n) => `Speed ${SPEED_PRESETS[n - 1]} %`),
   single('speedDown', 'Speed down one step', 'Speed'),

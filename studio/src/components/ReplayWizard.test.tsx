@@ -14,6 +14,8 @@ vi.mock('../state/store', () => ({
 }))
 vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: h.start }))
 
+vi.mock('../lib/graphicsApi', () => ({ graphicsApi: { list: vi.fn(async () => [{ id: 'gfx-1', name: 'Score bug', address: 'https://g.example.com' }]) } }))
+
 import { StartRefused } from '../lib/replaySetsApi'
 import { ReplayWizard } from './ReplayWizard'
 import type { ReplaySet } from '../model'
@@ -268,5 +270,41 @@ describe('the finish button', () => {
   it('stays within the dialog', () => {
     render(<ReplayWizard onClose={() => undefined} />)
     expect(within(screen.getByRole('dialog')).getByText('1. Name')).toBeTruthy()
+  })
+})
+
+describe('the graphics choice', () => {
+  const menu = (n: number) => screen.getByRole('combobox', { name: `DSK ${n}` }) as HTMLSelectElement
+
+  it('shows the saved choice after a reload and saves a change', async () => {
+    render(<ReplayWizard edit={editSet({ dsk1: 'gfx-1' })} onClose={() => undefined} />)
+    fireEvent.click(screen.getByRole('button', { name: '3. Output' }))
+    expect(await screen.findAllByRole('option', { name: 'Score bug' })).toHaveLength(2)
+    expect(menu(1).value).toBe('gfx-1')
+    expect(menu(2).value).toBe('')
+    fireEvent.change(menu(1), { target: { value: '' } })
+    fireEvent.change(menu(2), { target: { value: 'gfx-1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(h.updateSet).toHaveBeenCalledWith('rs-1', { dsk1: null, dsk2: 'gfx-1' }))
+  })
+
+  it('saves the choice with a new replay', async () => {
+    render(<ReplayWizard onClose={() => undefined} />)
+    fireEvent.change(screen.getByPlaceholderText('Saturday match'), { target: { value: 'Cup' } })
+    next()
+    tick('Camera 1')
+    next()
+    await screen.findAllByRole('option', { name: 'Score bug' })
+    fireEvent.change(menu(1), { target: { value: 'gfx-1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create replay' }))
+    await waitFor(() => expect(h.createSet).toHaveBeenCalledWith('Cup', { kind: 'endpoints', flowIds: ['a'] }, true, 'c2', undefined, { dsk1: 'gfx-1' }))
+  })
+
+  it('locks the menus while the replay runs and says why', () => {
+    render(<ReplayWizard edit={editSet()} running onClose={() => undefined} />)
+    next() // an Edit opens on Sources
+    expect(menu(1).disabled).toBe(true)
+    expect(menu(2).disabled).toBe(true)
+    expect(screen.getByText(/locked while the replay runs/)).toBeTruthy()
   })
 })

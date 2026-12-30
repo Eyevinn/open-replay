@@ -125,3 +125,24 @@ describe('create and patch with an output and a selector', () => {
     expect(calls[0]!.json).toEqual({ selector: { kind: 'endpoints', flowIds: ['f2'] }, outputUri: null })
   })
 })
+
+describe('the graphics of a set', () => {
+  const doc = { id: 'rs-1', name: 'A', gateway: 'g', selector: { kind: 'endpoints', flowIds: ['f1'] }, cameras: {}, createdAt: '2026-01-01T00:00:00Z' }
+
+  it('keeps the choice of each layer when a set is read, and leaves out a layer that is null', async () => {
+    fakeFetch({ 'GET /replay-sets': { body: [{ ...doc, dsk1: 'gfx-1', dsk2: 'gfx-2' }, { ...doc, id: 'rs-2', dsk1: null, dsk2: 'gfx-2' }, { ...doc, id: 'rs-3', dsk1: null, dsk2: null }] } })
+    const [both, one, none] = await replaySetsApi.list()
+    expect(both).toMatchObject({ dsk1: 'gfx-1', dsk2: 'gfx-2' })
+    expect(one!.dsk2).toBe('gfx-2')
+    expect('dsk1' in one!).toBe(false)
+    expect('dsk1' in none!).toBe(false)
+    expect('dsk2' in none!).toBe(false)
+  })
+
+  it('sends the chosen graphics on create', async () => {
+    const calls = fakeFetch({ 'POST /replay-sets': { body: { ...doc, dsk1: 'gfx-1', dsk2: 'gfx-2' } } })
+    const made = await replaySetsApi.create('A', { kind: 'endpoints', flowIds: ['f1'] }, true, 'default', undefined, { dsk1: 'gfx-1', dsk2: 'gfx-2' })
+    expect(calls[0]!.json).toEqual({ name: 'A', selector: { kind: 'endpoints', flowIds: ['f1'] }, dsk1: 'gfx-1', dsk2: 'gfx-2' })
+    expect(made).toMatchObject({ dsk1: 'gfx-1', dsk2: 'gfx-2' })
+  })
+})

@@ -63,6 +63,8 @@ it does not belong in a deployment's environment.
 The Studio sends no key: with `API_KEY` set, the Studio gets 401 on every call. Use `API_KEY` only for a service that is not behind such a proxy and is
 used without the Studio.
 
+**Stall log.** The warning `the server stalled` means the server could not run for more than 500 ms (`stalledMs`): high `cpuUserMs` and `cpuSystemMs` mean it was busy itself, a rise in `throttledPeriods` and `throttledMs` that the container's CPU limit held it back, and neither that it got no CPU at all (`throttle: "unavailable"`: the container's throttling could not be read).
+
 ## One service (ADR-0010)
 
 The image holds the API and the Studio and serves both from one address: the Studio at `/` (which redirects to `/index.html`), the API at `/api/v1`. The [Dockerfile](Dockerfile)

@@ -1,7 +1,8 @@
 import WebSocket from 'ws';
 import type { Db } from '../db/index.js';
-import type { ClipEndAction } from '../db/replay-set-types.js';
-import { readClipEndAction } from './clip-end-action.js';
+import type { ClipEndAction, LayersOn } from '../db/replay-set-types.js';
+import { hasLayer } from './graphics-keyer.js';
+import { readClipEndAction, readLayersOn } from './clip-end-action.js';
 import { camerasOf, cameraCount, cameraInputOf, clipGroupIn, flowIdInSource, flowOf, hasSwitcher, listFlows, type StromFlow } from '../routes/playback.js';
 import { clipsOnPlayersOf, playerKey } from './clips-on-players.js';
 import type { Services } from '../services.js';
@@ -217,7 +218,7 @@ class Feed {
   private viewNow(runs: ReturnType<typeof playlistsOf>): ReplayView {
     const clips = clipsOnPlayersOf(this.hub.services);
     const id = (side: Side) => (this.raw.clipKeys[side] ? clips.get(this.raw.clipKeys[side]) : null);
-    return view(this.raw, this.hub.activeScreenOf(this.base), runs.first, setSpeedsOf(this.hub.services).get(this.base), this.hub.inPointOf(this.base), this.hub.clipEndActionOf(this.base), { a: id('a'), b: id('b') }, runs.sides);
+    return view(this.raw, this.hub.activeScreenOf(this.base), runs.first, setSpeedsOf(this.hub.services).get(this.base), this.hub.inPointOf(this.base), this.hub.clipEndActionOf(this.base), { a: id('a'), b: id('b') }, runs.sides, this.hub.layersOnOf(this.base));
   }
 
   private commitSoon(): void {
@@ -272,6 +273,7 @@ class Feed {
     const { strom } = this.hub.services;
     if (this.closed) return;
     await this.hub.loadClipEndAction(this.base);
+    await this.hub.loadLayersOn(this.base);
     if (!strom) return this.commit(snapshot || this.seq === 0);
     try {
       let flow: StromFlow | undefined;
@@ -300,6 +302,7 @@ class Feed {
             program,
             preview: sw?.preview ?? null,
             stripSet: sw?.stripSet ?? null,
+            layers: { dsk1: hasLayer(flow.blocks, 1), dsk2: hasLayer(flow.blocks, 2) },
             onAir: onAirOfProgram(program, cameras, stored),
             modes: same ? this.raw.modes : { a: NO_MODE, b: NO_MODE },
             clipModes: same ? this.raw.clipModes : { a: NO_MODE, b: NO_MODE },
@@ -427,6 +430,9 @@ export class ReplayHub {
   /** "At clip end" as saved with each replay set, once read or set. */
   private readonly clipEndActions = new Map<string, ClipEndAction>();
 
+  /** The layers that are on, as saved with each replay set, once read or set. */
+  private readonly layersOn = new Map<string, LayersOn | null>();
+
   constructor(readonly deps: { services: Services; db: Db; log?: (message: string) => void }, timing: Partial<HubTiming> = {}) {
     this.timing = { ...HUB_TIMING, ...timing };
     this.events = deps.services.stromEvents ?? (deps.services.strom ? new StromEvents(deps.services.strom) : undefined);
@@ -496,6 +502,27 @@ export class ReplayHub {
   /** "At clip end" was saved with the replay set: tell its clients. */
   setClipEndAction(base: string, endAction: ClipEndAction): void {
     this.clipEndActions.set(base, endAction);
+    this.feeds.get(base)?.commit();
+  }
+
+  layersOnOf(base: string): LayersOn | null {
+    return this.layersOn.get(base) ?? null;
+  }
+
+  /** Read which layers are on from the replay set, once, so that it is still known after a restart of this API. */
+  async loadLayersOn(base: string): Promise<void> {
+    if (this.layersOn.has(base)) return;
+    try {
+      const saved = await readLayersOn(this.db, base);
+      if (!this.layersOn.has(base)) this.layersOn.set(base, saved);
+    } catch (err) {
+      this.log(`replay ${base}: could not read the graphic layers: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** A layer was turned on or off: tell the replay set's clients. */
+  setLayersOn(base: string, layersOn: LayersOn): void {
+    this.layersOn.set(base, layersOn);
     this.feeds.get(base)?.commit();
   }
 

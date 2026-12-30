@@ -46,6 +46,9 @@ export type CameraEdit = z.infer<typeof cameraEdit>;
 export const clipEndAction = z.enum(['freeze', 'loop', 'live']);
 export type ClipEndAction = z.infer<typeof clipEndAction>;
 
+/** The graphic (its id) on a layer of program, or null for none. */
+const layerGraphic = z.string().min(1).max(100).nullable();
+
 export const replaySetInput = z.object({
   name,
   selector: selectorSchema,
@@ -57,6 +60,9 @@ export const replaySetInput = z.object({
   outputUri: outputUri.optional(),
   /** Kept on the Replays list. False for a replay made only to be run now: it still has its id, marks and clips, but is not listed. */
   saved: z.boolean().default(true),
+  /** The graphics on DSK 1 and DSK 2 (DSK 2 lies on top). Used when the replay starts. */
+  dsk1: layerGraphic.optional(),
+  dsk2: layerGraphic.optional(),
 });
 export const replaySetPatch = z.object({
   name: name.optional(),
@@ -66,6 +72,9 @@ export const replaySetPatch = z.object({
   outputUri: outputUri.nullable().optional(),
   cameras: z.record(z.string().min(1).max(100), cameraEdit).optional(),
   saved: z.boolean().optional(),
+  /** `null` takes the graphic off the layer. Refused while the replay runs. */
+  dsk1: layerGraphic.optional(),
+  dsk2: layerGraphic.optional(),
   rev: z.string().optional(),
 });
 
@@ -88,6 +97,8 @@ export const replaySetSchema = z.object({
   /** The output kept with the set; absent when none. */
   outputUri: z.string().optional(),
   saved: z.boolean(),
+  dsk1: layerGraphic,
+  dsk2: layerGraphic,
   running: runningSchema.optional(),
   /** The group on air (ADR-0019): PGM is this group, PRV the other. `a` for a set that has never had a Take. */
   onAir: z.enum(['a', 'b']),
@@ -117,8 +128,19 @@ export interface ReplaySetDoc {
   onAir?: 'a' | 'b';
   /** Absent until set: `freeze`. */
   clipEndAction?: ClipEndAction;
+  /** Absent: no graphic on the layer. */
+  dsk1?: string;
+  dsk2?: string;
+  /** Which layers are on, in the flow they were turned on in; any other flow has both off. */
+  layersOn?: LayersOn;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface LayersOn {
+  flowId: string;
+  dsk1: boolean;
+  dsk2: boolean;
 }
 
 /** The checked state of one camera, as `resolve` and a refused start report it. */

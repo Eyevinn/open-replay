@@ -1,4 +1,4 @@
-import type { ClipEndAction } from '../db/replay-set-types.js';
+import type { ClipEndAction, LayersOn } from '../db/replay-set-types.js';
 import type { Screen, Side } from './replay-flow.js';
 import { sideOfScreen } from './roles.js';
 import { localInput, onAirOfProgram, SW } from './switcher.js';
@@ -58,6 +58,16 @@ export interface InPoint {
   at: number;
 }
 
+/** A graphic layer of program. `loaded`: the running flow has a graphic on it (which one is the set's `dsk1`/`dsk2`). `on`: it is shown. */
+export interface LayerView {
+  loaded: boolean;
+  on: boolean;
+}
+export interface GraphicsView {
+  dsk1: LayerView;
+  dsk2: LayerView;
+}
+
 /** The state a client holds: the whole of it in a `snapshot`, the leaves that changed in a `change`. */
 export interface ReplayView {
   /** False when there is no replay flow, or the link to Strom is down (then everything else is as it was last known, and a new snapshot follows when it is back). */
@@ -70,6 +80,8 @@ export interface ReplayView {
   /** The strip's set (0 is group a's cameras, 1 group b's), or null when Strom does not say. */
   stripSet: number | null;
   screens: Record<Screen, ScreenView>;
+  /** The graphic layers: one pair per replay, not per screen (they are on program only). */
+  graphics: GraphicsView;
   /** The waiting In point: one per replay set (not per screen), a second one replaces it; null when none. In memory. */
   inPoint: InPoint | null;
   /** "At clip end": one per replay set, saved with it; `freeze` until set. A clip cued with no `endAction` uses it. */
@@ -89,6 +101,8 @@ export interface Raw {
   preview: number | null;
   stripSet: number | null;
   onAir: Side;
+  /** Which graphic layers the flow was built with. */
+  layers: { dsk1: boolean; dsk2: boolean };
   /** The mode of each group's cameras, by physical side. */
   modes: Record<Side, Mode>;
   /** The mode of each group's clip player, the camera it plays from, and its key in `clips-on-players.ts`. */
@@ -97,10 +111,10 @@ export interface Raw {
   clipKeys: Record<Side, string | null>;
 }
 
-export const emptyRaw = (onAir: Side = 'a'): Raw => ({ running: false, flowId: null, cameras: 0, program: null, preview: null, stripSet: null, onAir, modes: { a: NO_MODE, b: NO_MODE }, clipModes: { a: NO_MODE, b: NO_MODE }, clipCameras: { a: null, b: null }, clipKeys: { a: null, b: null } });
+export const emptyRaw = (onAir: Side = 'a'): Raw => ({ running: false, flowId: null, cameras: 0, program: null, preview: null, stripSet: null, onAir, layers: { dsk1: false, dsk2: false }, modes: { a: NO_MODE, b: NO_MODE }, clipModes: { a: NO_MODE, b: NO_MODE }, clipCameras: { a: null, b: null }, clipKeys: { a: null, b: null } });
 
 /** The state clients see: the screens are the roles, so a Take moves each group's side and mode from one screen to the other. */
-export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | null, setSpeeds: Record<Side, number> = { a: 1, b: 1 }, inPoint: InPoint | null = null, clipEndAction: ClipEndAction = 'freeze', clipIds: Record<Side, string | null> = { a: null, b: null }, runs: Record<Side, PlaylistView | null> = { a: null, b: null }): ReplayView {
+export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | null, setSpeeds: Record<Side, number> = { a: 1, b: 1 }, inPoint: InPoint | null = null, clipEndAction: ClipEndAction = 'freeze', clipIds: Record<Side, string | null> = { a: null, b: null }, runs: Record<Side, PlaylistView | null> = { a: null, b: null }, layersOn: LayersOn | null = null): ReplayView {
   const screen = (s: Screen): ScreenView => {
     const side = sideOfScreen(s, raw.onAir);
     const bus = s === 'pgm' ? raw.program : raw.preview;
@@ -109,7 +123,11 @@ export function view(raw: Raw, activeScreen: Screen, playlist: PlaylistView | nu
     const onClip = input !== null && input === raw.cameras;
     return { side, input, mode: onClip ? raw.clipModes[side] : raw.modes[side], clip: onClip ? { id: clipIds[side], camera: raw.clipCameras[side] } : null, setSpeed: setSpeeds[side], playlist: runs[side] };
   };
-  return { running: raw.running, flowId: raw.flowId, onAir: raw.onAir, activeScreen, stripSet: raw.stripSet, screens: { pgm: screen('pgm'), prv: screen('prv') }, inPoint, clipEndAction, playlist };
+  // What was turned on in another flow (before a restart of the replay) does not count.
+  const on = layersOn && layersOn.flowId === raw.flowId ? layersOn : null;
+  const layer = (k: 'dsk1' | 'dsk2'): LayerView => ({ loaded: raw.running && raw.layers[k], on: raw.running && raw.layers[k] && (on?.[k] ?? false) });
+  const graphics = { dsk1: layer('dsk1'), dsk2: layer('dsk2') };
+  return { running: raw.running, flowId: raw.flowId, onAir: raw.onAir, activeScreen, stripSet: raw.stripSet, screens: { pgm: screen('pgm'), prv: screen('prv') }, graphics, inPoint, clipEndAction, playlist };
 }
 
 /**

@@ -11,6 +11,7 @@ import {
 import type { Config } from './config.js';
 import type { Db } from './db/index.js';
 import { configRoutes } from './routes/config.js';
+import { graphicsRoutes } from './routes/graphics.js';
 import { healthRoutes } from './routes/health.js';
 import { libraryRoutes } from './routes/library.js';
 import { meterRoutes } from './routes/meters.js';
@@ -111,6 +112,7 @@ export async function buildServer(config: Pick<Config, 'apiKey' | 'corsOrigin' |
     // Renews the platform's service token for a Studio tab that stays open. Inside this block, so behind the key check (unlike /signin).
     await v1.register(reauthRoutes, { oscAccessToken: services.oscAccessToken });
     await v1.register(replayRoutes, { db });
+    await v1.register(graphicsRoutes, { db, services });
     // One set of playlist runs per API: the library (edits reach a run), the play routes and the playback routes (a stopped replay ends its runs) share it.
     const runs = runnersOf(services);
     const connections = new Connections(db, services);

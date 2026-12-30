@@ -12,6 +12,9 @@ import { moveStrip, serialised, swapBuses } from '../lib/take.js';
 import { sideOfScreen } from '../lib/roles.js';
 import type { Screen, Side } from '../lib/replay-flow.js';
 import { fail, type Outcome } from '../lib/outcome.js';
+import { hasLayer, setKeyerLayer, type Layer } from '../lib/graphics-keyer.js';
+import { layerAddresses, loadGraphic } from '../lib/graphics-store.js';
+import { limits } from '../lib/switcher.js';
 import type { ReplayHub } from '../lib/replay-hub.js';
 import type { InPoint } from '../lib/replay-state.js';
 import { taiNs } from '../db/types.js';
@@ -26,7 +29,7 @@ const notReady = 'Set TAMS_GATEWAY_URL (and OSC_ACCESS_TOKEN when the gateway is
 
 function toApi(doc: ReplaySetDoc) {
   const { _id, _rev, type: _type, ...rest } = doc;
-  return { ...rest, selector: readSelector(rest.selector), saved: rest.saved !== false, onAir: rest.onAir === 'b' ? ('b' as const) : ('a' as const), clipEndAction: rest.clipEndAction ?? ('freeze' as const), id: _id, rev: _rev ?? '' };
+  return { ...rest, selector: readSelector(rest.selector), saved: rest.saved !== false, dsk1: rest.dsk1 ?? null, dsk2: rest.dsk2 ?? null, onAir: rest.onAir === 'b' ? ('b' as const) : ('a' as const), clipEndAction: rest.clipEndAction ?? ('freeze' as const), id: _id, rev: _rev ?? '' };
 }
 
 /**
@@ -42,6 +45,12 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   const storeOf = (set: Pick<ReplaySetDoc, 'connectionId'>) => connections.clientFor(set.connectionId);
   const storeFailed = (err: unknown) => `The store could not be read: ${err instanceof Error ? err.message : String(err)}`;
 
+  /** Why a layer's graphic cannot be used, or null. */
+  const unknownGraphic = async (...ids: (string | null | undefined)[]) => {
+    for (const id of ids) if (id && !(await loadGraphic(opts.db, id))) return `There is no graphic ${id}.`;
+    return null;
+  };
+
   const load = (id: string): Promise<ReplaySetDoc | null> => loadSet(opts.db, id);
 
   r.get('/replay-sets', {
@@ -54,10 +63,12 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   r.post('/replay-sets', {
     schema: { tags: ['replay-sets'], body: replaySetInput, response: { 201: replaySetSchema, 400: error, 503: error } },
   }, async (req, reply) => {
+    const unknown = await unknownGraphic(req.body.dsk1, req.body.dsk2);
+    if (unknown) return reply.code(400).send({ error: unknown });
     const tams = await connections.clientFor(req.body.connectionId);
     if (!tams) return reply.code(req.body.connectionId ? 400 : 503).send({ error: req.body.connectionId ? 'That TAMS connection does not exist, or it is an OSC gateway and no OSC access token is set.' : notReady });
     const now = new Date().toISOString();
-    const doc: ReplaySetDoc = { _id: `rs-${randomUUID().slice(0, 8)}`, type: 'replay-set', name: req.body.name, gateway: tams.host, selector: req.body.selector, cameras: req.body.cameras, ...(req.body.connectionId && req.body.connectionId !== 'default' ? { connectionId: req.body.connectionId } : {}), ...(req.body.outputUri ? { outputUri: req.body.outputUri } : {}), ...(req.body.saved ? {} : { saved: false }), createdAt: now, updatedAt: now };
+    const doc: ReplaySetDoc = { _id: `rs-${randomUUID().slice(0, 8)}`, type: 'replay-set', name: req.body.name, gateway: tams.host, selector: req.body.selector, cameras: req.body.cameras, ...(req.body.connectionId && req.body.connectionId !== 'default' ? { connectionId: req.body.connectionId } : {}), ...(req.body.outputUri ? { outputUri: req.body.outputUri } : {}), ...(req.body.saved ? {} : { saved: false }), ...(req.body.dsk1 ? { dsk1: req.body.dsk1 } : {}), ...(req.body.dsk2 ? { dsk2: req.body.dsk2 } : {}), createdAt: now, updatedAt: now };
     const saved = await docs.insert(doc);
     return reply.code(201).send(toApi({ ...doc, _rev: saved.rev }));
   });
@@ -70,22 +81,39 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
   });
 
   r.patch('/replay-sets/:id', {
-    schema: { tags: ['replay-sets'], description: 'Rename a set, edit its cameras (a label and an offset each), change its selector, set or remove its output (`outputUri`, `null` removes it) or keep it (`saved`). A new selector is used the next time the set is resolved or started; a replay that is running keeps the cameras it started with. The cameras are kept by key.', params: idParams, body: replaySetPatch, response: { 200: replaySetSchema, 404: error, 409: error } },
+    schema: { tags: ['replay-sets'], description: 'Rename a set, edit its cameras (a label and an offset each), change its selector, set or remove its output (`outputUri`, `null` removes it), keep it (`saved`) or put graphics on its layers (`dsk1`, `dsk2`; `null` takes one off; refused with 409 while the replay runs). A new selector is used the next time the set is resolved or started; a replay that is running keeps the cameras it started with. The cameras are kept by key.', params: idParams, body: replaySetPatch, response: { 200: replaySetSchema, 400: error, 404: error, 409: error, 502: error } },
   }, async (req, reply) => {
     const { rev, ...patch } = req.body;
-    const cur = await load(req.params.id);
-    if (!cur) return reply.code(404).send({ error: 'not found' });
-    if (rev !== undefined && rev !== cur._rev) return reply.code(409).send({ error: 'changed since it was read, reload and retry' });
-    const { outputUri: _old, ...withoutOutput } = cur;
-    const outputUri = patch.outputUri === undefined ? cur.outputUri : (patch.outputUri ?? undefined);
-    const next: ReplaySetDoc = { ...withoutOutput, ...(outputUri !== undefined ? { outputUri } : {}), ...(patch.selector !== undefined ? { selector: patch.selector } : {}), ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.cameras !== undefined ? { cameras: patch.cameras } : {}), ...(patch.saved !== undefined ? { saved: patch.saved } : {}), updatedAt: new Date().toISOString() };
-    try {
-      const saved = await docs.insert(next);
-      return toApi({ ...next, _rev: saved.rev });
-    } catch (err) {
-      if (isConflict(err)) return reply.code(409).send({ error: 'conflict, retry' });
-      throw err;
-    }
+    const unknown = await unknownGraphic(patch.dsk1, patch.dsk2);
+    if (unknown) return reply.code(400).send({ error: unknown });
+    const apply = async (): Promise<Outcome<ReturnType<typeof toApi>, 404 | 409 | 502>> => {
+      const cur = await load(req.params.id);
+      if (!cur) return fail(404, 'not found');
+      if (rev !== undefined && rev !== cur._rev) return fail(409, 'changed since it was read, reload and retry');
+      const dsk1 = patch.dsk1 === undefined ? cur.dsk1 : (patch.dsk1 ?? undefined);
+      const dsk2 = patch.dsk2 === undefined ? cur.dsk2 : (patch.dsk2 ?? undefined);
+      if (strom && (dsk1 !== cur.dsk1 || dsk2 !== cur.dsk2)) {
+        try {
+          if (flowOf(await listFlows(strom), cur._id)) return fail(409, 'The graphics of a replay cannot be changed while it runs. Stop the replay first.');
+        } catch (err) {
+          return fail(502, stromFailed(err));
+        }
+      }
+      const { outputUri: _old, dsk1: _one, dsk2: _two, ...rest } = cur;
+      const outputUri = patch.outputUri === undefined ? cur.outputUri : (patch.outputUri ?? undefined);
+      const next: ReplaySetDoc = { ...rest, ...(outputUri !== undefined ? { outputUri } : {}), ...(dsk1 ? { dsk1 } : {}), ...(dsk2 ? { dsk2 } : {}), ...(patch.selector !== undefined ? { selector: patch.selector } : {}), ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.cameras !== undefined ? { cameras: patch.cameras } : {}), ...(patch.saved !== undefined ? { saved: patch.saved } : {}), updatedAt: new Date().toISOString() };
+      try {
+        const saved = await docs.insert(next);
+        return { ok: true, value: toApi({ ...next, _rev: saved.rev }) };
+      } catch (err) {
+        if (isConflict(err)) return fail(409, 'conflict, retry');
+        throw err;
+      }
+    };
+    // A change of graphics takes its turn in the replay's queue, so it cannot fall between a start's read of the set and its flow.
+    const out = patch.dsk1 === undefined && patch.dsk2 === undefined ? await apply() : await serialised(req.params.id, apply);
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return out.value;
   });
 
   r.delete('/replay-sets/:id', {
@@ -160,7 +188,7 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
 
     const cameras = checked.resolved.cameras.map((c) => ({ key: c.key, label: c.label, flowId: c.flowId }));
     try {
-      const { flowId } = await startReplayFlow(opts.services, { groupId: set._id, name: set.name, onAir: set.onAir === 'b' ? 'b' : 'a', tams, srtUri: req.body.srtUri, liveMarginMs: req.body.liveMarginMs, members: cameras.map((c) => ({ streamId: c.flowId, label: c.label, key: c.key })) }, (m) => req.log.info(m));
+      const { flowId } = await startReplayFlow(opts.services, { groupId: set._id, name: set.name, onAir: set.onAir === 'b' ? 'b' : 'a', tams, srtUri: req.body.srtUri, liveMarginMs: req.body.liveMarginMs, graphics: () => layerAddresses(opts.db, set._id), members: cameras.map((c) => ({ streamId: c.flowId, label: c.label, key: c.key })) }, (m) => req.log.info(m));
       // Remember which camera key each running camera has, so the status can say it. A set edited meanwhile is read again.
       let saved = false;
       for (let attempt = 0; attempt < 2 && !saved; attempt++) {
@@ -262,6 +290,20 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
     return out.value;
   });
 
+  r.put('/replay-sets/:id/dsk', {
+    schema: {
+      tags: ['replay-sets'],
+      description: 'Turn a graphic layer (1 or 2) of a running replay on or off. Both are off when a replay starts. Shared: every client on the state socket hears it as a `change` of `graphics`. 409 when the replay is not running, is not playing, or was started without a graphic on the layer.',
+      params: idParams,
+      body: z.object({ layer: dskLayer, enabled: z.boolean() }),
+      response: { 200: dskReply, 404: error, 409: error, 502: error, 503: error },
+    },
+  }, async (req, reply) => {
+    const out = await setDskLayer(opts, req.params.id, req.body.layer, req.body.enabled);
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return out.value;
+  });
+
   const inPointReply = z.object({ inPoint: inPointShape.nullable() });
 
   r.put('/replay-sets/:id/in-point', {
@@ -291,6 +333,10 @@ export async function replaySetRoutes(app: FastifyInstance, opts: { db: Db; serv
     return out.value;
   });
 }
+
+/** A graphic layer as the route and the socket take it. */
+export const dskLayer = z.union([z.literal(1), z.literal(2)]);
+const dskReply = z.object({ layer: dskLayer, enabled: z.boolean() });
 
 type SetDeps = { db: Db; services: Services };
 type SetStatus = 404 | 409 | 502 | 503;
@@ -436,4 +482,32 @@ export async function clearInPoint(deps: SetDeps & { hub: ReplayHub }, id: strin
   if (!(await loadSet(deps.db, id))) return fail(404, 'not found');
   deps.hub.setInPoint(id, null);
   return { ok: true, value: { inPoint: null } };
+}
+
+/** The body of `PUT /replay-sets/:id/dsk`, which the live socket calls as well: show or hide a layer, keep it with the set and tell its clients. */
+export async function setDskLayer(deps: SetDeps & { hub: ReplayHub }, id: string, layer: Layer, enabled: boolean): Promise<Outcome<{ layer: Layer; enabled: boolean }, SetStatus>> {
+  const { strom } = deps.services;
+  if (!strom) return noStrom();
+  const docs = deps.db.docs as unknown as DocumentScope<ReplaySetDoc>;
+  return serialised<Outcome<{ layer: Layer; enabled: boolean }, SetStatus>>(id, async () => {
+    if (!(await loadSet(deps.db, id))) return fail(404, 'not found');
+    const running = await runningFlow(strom, id);
+    if (!running.ok) return running;
+    const flow = running.value;
+    if (!hasLayer(flow.blocks, layer)) return fail(409, `This replay was started without a graphic on DSK ${layer}.`);
+    await setKeyerLayer(strom, flow.id, layer, enabled, limits.requestMs);
+    for (let attempt = 0; ; attempt++) {
+      const set = await loadSet(deps.db, id);
+      if (!set) return fail(404, 'not found');
+      const before = set.layersOn?.flowId === flow.id ? set.layersOn : { dsk1: false, dsk2: false };
+      const layersOn = { dsk1: before.dsk1, dsk2: before.dsk2, [`dsk${layer}`]: enabled, flowId: flow.id };
+      try {
+        await docs.insert({ ...set, layersOn });
+        deps.hub.setLayersOn(id, layersOn);
+        return { ok: true, value: { layer, enabled } };
+      } catch (err) {
+        if (!isConflict(err) || attempt >= 2) throw err;
+      }
+    }
+  }).catch(failure);
 }

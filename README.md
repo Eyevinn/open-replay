@@ -153,6 +153,17 @@ Either way, create the first instance with: a CouchDB (OSC has one as a service)
 A replay is an in/out range on one angle, as TAI nanoseconds (decimal strings), plus a speed.
 The database and a `type`/`createdAt` index are created on startup.
 
+### Graphics
+
+One graphics list for the installation, and two layers on the program of a replay, DSK 1 and DSK 2 (2 on top).
+
+- `GET`/`POST /api/v1/graphics`, `GET`/`PATCH`/`DELETE /api/v1/graphics/:id`: a graphic is `{name, address}`. An address is `http(s)` (not `localhost` or a private, loopback or link-local IP; DNS names are not resolved) or a PNG, JPEG, GIF or WebP `data:` image of at most 512 KB, as in Open Live; anything else is `400`. An image is shown at its native size, centred, scaled down if larger than the picture. `DELETE` is `409` while a running replay uses the graphic; otherwise it also takes it off the sets that use it.
+- A replay set carries `dsk1` and `dsk2` (a graphic id or `null`), set on `POST` or `PATCH /api/v1/replay-sets/:id` and used when the replay starts. Changing them while the replay runs is `409`.
+- Both layers are off when a replay starts. `PUT /api/v1/replay-sets/:id/dsk` (body `{"layer":1,"enabled":true}`; answers the same) or the socket command `dsk` turns one on or off; `409` when the replay is not running or has no graphic on the layer. The state is `graphics.dsk1`/`graphics.dsk2`, each `{loaded, on}`, on the state socket.
+- Graphics are on the program only (the PGM screen and the SRT output), not on preview, the strip or exported files. A graphic's page is loaded by Strom, not by this service, so one that cannot be reached does not stop a start.
+- **Strom needs Chromium** (the `strom-full` image). A replay whose set has a graphic is refused with `409` on a Strom without the `cefsrc` element. A replay without graphics has nothing extra in its flow and runs on any Strom as before. With a graphic, the flow has a `builtin.vision_mixer` after the switcher's program bus (used for its DSK inputs only) and one `builtin.html_input` per layer, which costs GPU memory and CPU.
+- An OGraf graphic is the address of the OGraf server's renderer page; its text, play and stop are controlled from that server's own controller.
+
 ### The replay's shared state over one WebSocket (ADR-0025)
 
 `GET /api/v1/replay-sets/:id/ws` (a WebSocket upgrade) is one socket per replay set. The server holds the state of the running replay and pushes it, so the Studio, a Stream Deck panel and a script agree at once. It is under `/api/v1`, so it takes `API_KEY` like the rest (`Authorization: Bearer` or `X-API-Key` on the upgrade; a browser cannot set a header on a WebSocket, which is also true of the Strom proxy socket and is open for hosted instances). An unknown replay set is `404`, a wrong key `401`, no `STROM_URL` `503`, all as the answer to the upgrade. Text frames, JSON, one message each.
@@ -176,6 +187,7 @@ The state:
     "pgm": { "side": "a", "input": 0, "mode": { "state": "live", "speed": 1, "behindLiveMs": 1500 }, "clip": null, "setSpeed": 1, "playlist": { "playlistId": "…", "state": "running", "entryId": "…", "index": 0, "total": 3 } },
     "prv": { "side": "b", "input": 0, "mode": { "state": "paused", "speed": 0, "behindLiveMs": 8200 }, "clip": { "id": "clip:1", "camera": 0 }, "setSpeed": 0.5, "playlist": null }
   },
+  "graphics": { "dsk1": { "loaded": true, "on": false }, "dsk2": { "loaded": false, "on": false } },
   "inPoint": { "t": "1800000000000000000", "at": 1800000000000 },
   "clipEndAction": "freeze",
   "playlist": { "playlistId": "…", "state": "running", "entryId": "…", "index": 0, "total": 3 }
@@ -206,6 +218,7 @@ The state:
 | `clip_end_action` | `endAction` (`freeze`/`loop`/`live`) | `PUT /api/v1/replay-sets/:id/clip-end-action` |
 | `set_in_point` | `t` (ns, a string), `at` (epoch ms) | `PUT /api/v1/replay-sets/:id/in-point` |
 | `clear_in_point` | none | `DELETE /api/v1/replay-sets/:id/in-point` |
+| `dsk` | `layer` (1 or 2), `enabled` | `PUT /api/v1/replay-sets/:id/dsk` |
 | `play`, `pause`, `live`, `seek`, `jog`, `uncue` | `screen`, and Strom's fields for the command (`speed`, `to`, `frames`, ...) | `POST /api/v1/groups/:id/playback/command` with `{cmd, ...}` |
 | `cue` | `screen`, and `in` and `out` (raw, optionally with the `clipId` of the clip it is), or `clipId` (and `streamId`, `speed`, `play`, `program`, `secondsAfter`, `endAction`, `keepPosition`) | `POST .../playback/command`, or `PUT /api/v1/groups/:id/playback/clip` |
 

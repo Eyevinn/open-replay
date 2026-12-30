@@ -115,6 +115,10 @@ export const recorderDefinition = (names: string[]) => ({ block: { id: 'builtin.
 export const tamsOutputDefinition = (names: string[]) => ({ block: { id: 'builtin.tams_output', name: 'TAMS Output', exposed_properties: names.map((name) => ({ name, label: name })) } });
 
 export class MockStrom {
+  /** `false` plays a Strom built without Chromium: it has no `cefsrc` element. */
+  chromium = true;
+  /** The bodies of the DSK toggles, in order, with the block they went to. */
+  readonly dskCalls: { flowId: string; block: string; dsk: number; enabled: boolean }[] = [];
   readonly commands: Record<string, unknown>[] = [];
   /** The same commands as `<group> <cmd>`, to tell which group each went to. */
   readonly commandTargets: string[] = [];
@@ -416,6 +420,15 @@ export class MockStrom {
       res.end(JSON.stringify(body));
     };
     if (path === '/api/replay') return send(200, { api_version: 2, features: this.features, groups: [...this.groups.values()].map((g) => ({ flow_id: g.flowId, group: g.name })) });
+    if (path === '/api/elements/cefsrc') return this.chromium ? send(200, { element: { name: 'cefsrc', properties: [] } }) : send(404, { error: "Element 'cefsrc' not found" });
+    const dsk = /^\/api\/flows\/([^/]+)\/blocks\/([^/]+)\/dsk$/.exec(path);
+    if (dsk && req.method === 'POST') {
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      const body = JSON.parse(text) as { dsk: number; enabled: boolean };
+      this.dskCalls.push({ flowId: dsk[1]!, block: dsk[2]!, ...body });
+      return send(200, { message: 'ok', ...body });
+    }
     if (path === '/api/blocks/builtin.media_player') {
       if (this.mediaPlayerStatus !== undefined) return send(this.mediaPlayerStatus, { error: 'mock failure' });
       return this.mediaPlayerProperties ? send(200, mediaPlayerDefinition(this.mediaPlayerProperties)) : send(404, { error: 'Block not found' });
@@ -446,6 +459,10 @@ export class MockStrom {
         if (this.meterFlows.has(g.flowId) && !f.blocks.some((b) => (b as { id: string }).id === 'meter_pgm')) {
           const tracks = Array.from({ length: this.meterTracks }, (_, k) => [`meter_pgm_${k}`, `meter_prv_${k}`]).flat();
           for (const id of ['meter_pgm', 'meter_prv', ...tracks]) f.blocks.push({ id, block_definition_id: 'builtin.meter', properties: { interval: 50 } });
+        }
+        // The graphics blocks of a flow created through the API are listed as they were sent.
+        for (const b of (this.flowBodies.get(g.flowId)?.['blocks'] ?? []) as { id: string }[]) {
+          if (b.id.startsWith('gfx') && !f.blocks.some((x) => (x as { id: string }).id === b.id)) f.blocks.push(b);
         }
         flows.set(g.flowId, f);
       }

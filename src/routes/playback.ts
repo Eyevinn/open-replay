@@ -10,6 +10,7 @@ import { runnersOf } from '../lib/runner-registry.js';
 import { goLiveWhenReady } from '../lib/replay-live.js';
 import { readOnAir, resolveScreen, screenIdOfSide, writeOnAir, type Resolved } from '../lib/roles.js';
 import { fail, type Outcome } from '../lib/outcome.js';
+import { requireKeyer, type LayerAddresses } from '../lib/graphics-keyer.js';
 import { transportBody, transportCommand } from '../lib/live-command.js';
 import { limits, busProperty, localInput, onAirOfProgram, readSwitcher, setSwitcher, SW, switcherInput } from '../lib/switcher.js';
 import { cancelStarts, registerStart, serialised, settleSwitcher, START_TIMING, throwIfStopped, waitPlaying, withTimeout, type Timing } from '../lib/take.js';
@@ -463,6 +464,8 @@ export interface StartRequest {
   onAir?: Side;
   /** How long to wait for the flow to play and the switcher to take its values; the defaults when absent. */
   timing?: Timing;
+  /** The graphics on the layers, read when the start has its turn in the replay's queue, so that a change or delete cannot slip between. */
+  graphics?: () => Promise<LayerAddresses>;
   /** The cameras in mixer order: the TAMS flow, the name shown, and the camera key a clip keeps. */
   members: { streamId: string; label: string; key?: string }[];
 }
@@ -523,9 +526,12 @@ export async function startReplayFlow(services: Services, req: StartRequest, log
       // Before anything is removed or created: a Strom without the two-bus switcher cannot serve PGM and PRV (a `StromTooOldError`).
       await requireSwitcherDefinition(strom, limits.requestMs);
       throwIfStopped(signal);
+      const graphics = (await req.graphics?.()) ?? {};
+      // Only a set with a graphic asks for Chromium: a replay without one starts on any Strom as before.
+      if (Object.keys(graphics).length > 0) await requireKeyer(strom, limits.requestMs);
       // The new flow is built first, so a mistake in the request costs nothing; the old one is removed only right before the new one is created.
       const audioTracks = await programAudioTracks(strom, tams, req.members, log);
-      const flow = buildReplayFlow({ groupId: req.groupId, name: req.name, members: req.members, onAir, audioTracks, ...(liveMarginMs !== undefined ? { liveMarginMs } : {}), ...(req.srtUri ? { srtUri: req.srtUri } : {}) }, tams, encoderPreference);
+      const flow = buildReplayFlow({ groupId: req.groupId, name: req.name, members: req.members, onAir, audioTracks, graphics, ...(liveMarginMs !== undefined ? { liveMarginMs } : {}), ...(req.srtUri ? { srtUri: req.srtUri } : {}) }, tams, encoderPreference);
       throwIfStopped(signal);
       const before = await listFlows(strom);
       const old = new Set([req.groupId, prvGroupOf(req.groupId)].flatMap((gid) => { const f = flowOf(before, gid); return f ? [f.id] : []; }));

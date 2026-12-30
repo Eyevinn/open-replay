@@ -660,7 +660,7 @@ describe('a command in flight when the connection drops', () => {
   });
 
   it('keeps the table open for the next commands: one entry is all a new command needs', () => {
-    expect(Object.keys(COMMANDS).sort()).toEqual(['active_screen', 'clear_in_point', 'clip_end_action', 'cue', 'cut', 'jog', 'live', 'pause', 'play', 'seek', 'set_in_point', 'set_speed', 'take', 'uncue']);
+    expect(Object.keys(COMMANDS).sort()).toEqual(['active_screen', 'clear_in_point', 'clip_end_action', 'cue', 'cut', 'dsk', 'jog', 'live', 'pause', 'play', 'seek', 'set_in_point', 'set_speed', 'take', 'uncue']);
   });
 });
 

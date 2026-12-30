@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { keyerParts, type LayerAddresses } from './graphics-keyer.js';
 import { SW, switcherInput } from './switcher.js';
 
 export { SW };
@@ -27,6 +28,8 @@ export interface PlaybackRequest {
    * media player and the strip switcher (Eyevinn/strom#1664). 0 or left out: one stereo mix, and a flow without any track pads.
    */
   audioTracks?: number;
+  /** The graphics on the program's layers. None: the flow has nothing for graphics. */
+  graphics?: LayerAddresses;
 }
 
 /** The replay group of a studio group's media players. Unique per group, so two replays never share a timeline. */
@@ -169,6 +172,13 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
     { id: METER_PRV, block_definition_id: 'builtin.meter', name: 'Preview meter', properties: { interval: METER_INTERVAL_MS }, position: { x: 1150, y: 1360 } },
     { id: 'whep_prv', block_definition_id: 'builtin.whep_output', name: 'Preview WHEP', properties: { num_audio_tracks: Math.max(1, tracks.length), endpoint_id: endpointOf(base, 'prv') }, position: { x: 1550, y: 1300 } },
   );
+  // Graphics are keyed onto the program picture between the switcher and both program encoders; the sound stays on the switcher.
+  const keyer = keyerParts(req.graphics ?? {}, `${SW}:pgm_out`);
+  const program = keyer?.programFrom ?? `${SW}:pgm_out`;
+  if (keyer) {
+    blocks.push(...keyer.blocks);
+    links.push(...keyer.links);
+  }
   if (req.srtUri) {
     // The program's sound on its way out: the mix through the meter, or one encoder per track straight from the switcher's track pads.
     const air = tracks.length === 0
@@ -180,7 +190,7 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
       { id: 'srt_air', block_definition_id: 'builtin.mpegtssrt_output', name: 'SRT out', properties: { latency: 200, num_audio_tracks: air.length, num_video_tracks: 1, srt_uri: req.srtUri }, position: { x: 1550, y: 420 } },
     );
     links.push(
-      { from: `${SW}:pgm_out`, to: 'q_air:sink' },
+      { from: program, to: 'q_air:sink' },
       { from: 'q_air:src', to: 'enc_air:video_in' },
       { from: 'enc_air:encoded_out', to: 'srt_air:video_in' },
       ...air.flatMap((a, k) => [{ from: a.from, to: `${a.id}:audio_in` }, { from: `${a.id}:encoded_out`, to: `srt_air:audio_in_${k}` }]),
@@ -191,7 +201,7 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
     { from: `${SW}:strip_out`, to: `${STRIP_ENC}:video_in` },
     { from: `${STRIP_ENC}:encoded_out`, to: `${STRIP_WHEP}:video_in` },
     // The same program picture for the browser, from its own lower-bitrate encoder: the SRT encoder is untouched.
-    { from: `${SW}:pgm_out`, to: 'enc_pgm:video_in' },
+    { from: program, to: 'enc_pgm:video_in' },
     { from: 'enc_pgm:encoded_out', to: 'whep_pgm:video_in' },
     // The program's audio goes through the level meter on its way to both encoders: the block is inline (audio_in to audio_out) and fans out like pgm_out.
     { from: `${SW}:audio_pgm_out`, to: `${METER_PGM}:audio_in` },
@@ -201,6 +211,7 @@ export function buildReplayFlow(req: PlaybackRequest, tams: { sourceOf(flowId: s
     { from: `${SW}:audio_prv_out`, to: `${METER_PRV}:audio_in` },
   );
   const elements: Record<string, unknown>[] = !req.srtUri ? [] : [{ id: 'q_air', element_type: 'queue', properties: { leaky: 'downstream', 'max-size-buffers': 0, 'max-size-bytes': 0, 'max-size-time': 1_000_000_000 }, position: [1150, 420] }];
+  if (keyer) elements.push(...keyer.elements);
   // A meter's output left open would fail the flow: one that nothing takes further ends in a fakesink.
   const endInSink = (id: string, position: [number, number]) => {
     elements.push({ id: `end_${id}`, element_type: 'fakesink', properties: { sync: false, async: false }, position });

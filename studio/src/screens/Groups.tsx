@@ -261,6 +261,7 @@ export function Groups({ openNew = false }: { openNew?: boolean }) {
       {wizard && (
         <ReplayWizard
           edit={wizard === 'new' ? undefined : wizard}
+          running={wizard !== 'new' && running.has(wizard.id)}
           onClose={() => setWizard(null)}
           onSaved={(r) => r.sourcesOrOutputChanged && running.has(r.id) && setPending((p) => new Set([...p, r.id]))}
         />

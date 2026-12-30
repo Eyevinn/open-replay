@@ -193,7 +193,7 @@ export function ShortcutsTab() {
         ))}
       </section>
 
-      {list('Playback', singles(['Transport', 'Screens', 'Speed']))}
+      {list('Playback', singles(['Transport', 'Screens', 'Speed', 'Graphics']))}
       {list('Marks, clips and playlist', singles(['Marks and clips', 'Playlist']))}
 
       <section className="panel">

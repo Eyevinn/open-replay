@@ -43,16 +43,17 @@ export function problemLines(report: SetReport): string[] {
   return [...report.problems, ...report.cameras.filter((c) => !c.ok).map((c) => `${c.label}: ${c.message ?? c.reason ?? 'failed the check'}`)]
 }
 
-type SetDoc = Omit<ReplaySet, 'createdAt'> & { createdAt: string; rev?: string }
+/** The API sends `null` for a layer with no graphic. */
+type SetDoc = Omit<ReplaySet, 'createdAt' | 'dsk1' | 'dsk2'> & { dsk1?: string | null; dsk2?: string | null; createdAt: string; rev?: string }
 
-const toSet = (d: SetDoc): ReplaySet => ({ id: d.id, name: d.name, gateway: d.gateway, selector: d.selector, cameras: d.cameras ?? {}, saved: d.saved !== false, ...(d.connectionId ? { connectionId: d.connectionId } : {}), ...(d.outputUri ? { outputUri: d.outputUri } : {}), createdAt: d.createdAt })
+const toSet = (d: SetDoc): ReplaySet => ({ id: d.id, name: d.name, gateway: d.gateway, selector: d.selector, cameras: d.cameras ?? {}, saved: d.saved !== false, ...(d.connectionId ? { connectionId: d.connectionId } : {}), ...(d.outputUri ? { outputUri: d.outputUri } : {}), ...(d.dsk1 ? { dsk1: d.dsk1 } : {}), ...(d.dsk2 ? { dsk2: d.dsk2 } : {}), createdAt: d.createdAt })
 
 export const replaySetsApi = {
   list: async (): Promise<ReplaySet[]> => (await api<SetDoc[]>('/replay-sets')).map(toSet),
-  create: async (name: string, selector: Selector, saved = true, connectionId?: string, outputUri?: string): Promise<ReplaySet> =>
-    toSet(await api<SetDoc>('/replay-sets', { method: 'POST', json: { name, selector, ...(saved ? {} : { saved }), ...(connectionId && connectionId !== 'default' ? { connectionId } : {}), ...(outputUri ? { outputUri } : {}) } })),
+  create: async (name: string, selector: Selector, saved = true, connectionId?: string, outputUri?: string, graphics: { dsk1?: string; dsk2?: string } = {}): Promise<ReplaySet> =>
+    toSet(await api<SetDoc>('/replay-sets', { method: 'POST', json: { name, selector, ...(saved ? {} : { saved }), ...(connectionId && connectionId !== 'default' ? { connectionId } : {}), ...(outputUri ? { outputUri } : {}), ...graphics } })),
   /** `selector` replaces how the cameras are found; `outputUri: null` removes the output. */
-  patch: async (id: string, patch: { name?: string; cameras?: Record<string, CameraEdit>; saved?: boolean; selector?: Selector; outputUri?: string | null }): Promise<ReplaySet> =>
+  patch: async (id: string, patch: { name?: string; cameras?: Record<string, CameraEdit>; saved?: boolean; selector?: Selector; outputUri?: string | null; dsk1?: string | null; dsk2?: string | null }): Promise<ReplaySet> =>
     toSet(await api<SetDoc>(`/replay-sets/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch })),
   /** The API stops a running replay first, so this takes as long as a Stop does. */
   remove: (id: string) => api<void>(`/replay-sets/${encodeURIComponent(id)}`, { method: 'DELETE', timeoutMs: STOP_TIMEOUT_MS }),

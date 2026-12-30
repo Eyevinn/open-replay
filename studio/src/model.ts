@@ -61,11 +61,24 @@ export interface ReplaySet {
   connectionId?: string
   /** Where the replay's program goes (an SRT address); absent: nowhere. Used when the replay is started from the Replays page. */
   outputUri?: string
+  /** The graphic (its id) on each layer of program; absent: none. Fixed while the replay runs. */
+  dsk1?: string
+  dsk2?: string
   createdAt: string
 }
 
 /** What a screen needs to name a replay: its id (the replay's group id) and name. */
 export type GroupRef = Pick<ReplaySet, 'id' | 'name'>
+
+/** A graphic of the installation's one list: a name and the address its layer renders. */
+export interface Graphic {
+  id: string
+  name: string
+  address: string
+}
+
+/** A graphic layer of program: DSK 1 or DSK 2 (2 lies on top). */
+export type DskLayer = 1 | 2
 
 /** A moment on the timeline. */
 export interface Mark {

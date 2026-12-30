@@ -61,6 +61,8 @@ export interface SharedState {
   screens: Record<Screen, SharedScreen>
   /** One per replay set, or null. */
   inPoint: SharedInPoint | null
+  /** The graphic layers of program. `loaded`: the running flow has a graphic on it; `on`: it is shown. A backend from before graphics does not say. */
+  graphics?: Record<'dsk1' | 'dsk2', { loaded: boolean; on: boolean }>
   /** "At clip end": one per replay set, saved with it. */
   clipEndAction: EndAction
   playlist: SharedRun | null

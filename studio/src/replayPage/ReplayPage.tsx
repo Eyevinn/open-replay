@@ -19,6 +19,7 @@ import { OverlayHost } from './overlays'
 import { SpeedFader } from './SpeedFader'
 import { Angles, type AnglesProps } from './Angles'
 import { useShortcuts } from './useShortcuts'
+import { DskButtons, type DskProps } from './DskButtons'
 import { useOutputSettings } from './useOutputSettings'
 import { useViewScreens, type ViewScreens } from './viewScreens'
 import { ViewSwitch } from './ViewSwitch'
@@ -87,6 +88,7 @@ export function ReplayPage({
   take,
   speeds,
   sharedClips,
+  graphics,
   ...viewer
 }: {
   title: string
@@ -145,6 +147,8 @@ export function ReplayPage({
   take?: { run: () => unknown; busy: boolean; onAir: 'a' | 'b' }
   /** The set speeds the replay shares (ADR-0025). A popped-out window does not use them; left out, the page keeps its own. */
   speeds?: SharedSpeeds
+  /** The replay's graphic layers (DSK 1 and 2). Nothing is shown for a layer with no graphic. Not in a popped-out window. */
+  graphics?: DskProps
 } & Partial<Pick<ViewerProps, 'clip' | 'playlist' | 'cued' | 'onAir' | 'marks' | 'clipping'>> & { meterFrame?: MeterFrame }) {
   const { tally, clips: allClips, store } = useData()
   // The API refused the last request for lack of a sign-in (#325). The replay connection to Strom can stay up through that, so it says nothing here.
@@ -621,6 +625,7 @@ export function ReplayPage({
           <h1>{title}</h1>
           <ViewSwitch mode={screens.mode} onChange={screens.setMode} onActivate={screens.activate} />
           <PanelStrip shown={shown} toggle={toggle} marksOn={marksOn} toggleMarks={toggleMarks} hideMenu={hideMenu} toggleHideMenu={toggleHideMenu} popOut={popOut} />
+          {graphics && <DskButtons {...graphics} />}
           <span className="sp" />
           {signedOut ? (
             <span className="rp-pill warn">

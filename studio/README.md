@@ -13,7 +13,7 @@ Early. The Studio reads the **real TAMS store** and runs the replay page for a r
 | Replay (detail) | `#/groups/<id>` | A replay's name, the check of each camera (exists, has video and footage), each camera's label and offset, and Stop replay |
 | Outputs | `#/outputs` | Named SRT destinations to choose from when starting a replay (two Open Live replay slots to begin with) |
 | Replay | `#/replay/<replay id>` | Start the replay of a saved replay, with or without an output (the backend finds and checks the cameras first, and refuses the start naming any that fail). Once it runs: live, scrub, jog, speed, marks, clips and playlists |
-| Settings | `#/settings` | **TAMS stores** (add, test and delete; Default comes from the backend), mark tags, the video and audio transition defaults for new playlists, clear studio data |
+| Settings | `#/settings` | **TAMS stores** (add, test and delete; Default comes from the backend), mark tags, the video and audio transition defaults for new playlists, clear studio data. **Graphics** tab: the list of graphics (name and address; choose DSK 1 and DSK 2 under Edit on a replay; the replay page then has a button for each, with no shortcut until one is set) |
 | New replay (old) | `#/groups/new` | The earlier way: a replay from tags or stream ids. Nothing links to it any more; Streams replaced it |
 
 The old Library, Playlists and Desk screens are gone: clips and playlists are on the replay page. `#/library` and `#/playlists` still open, and go to the replay page when there is exactly one replay, else to Replays.

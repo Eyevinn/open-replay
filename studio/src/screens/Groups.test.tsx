@@ -21,6 +21,8 @@ vi.mock('../state/store', () => ({
 }))
 vi.mock('../lib/replaySetsApi', async (orig) => ({ ...(await orig<typeof import('../lib/replaySetsApi')>()), startReplay: h.start }))
 
+vi.mock('../lib/graphicsApi', () => ({ graphicsApi: { list: vi.fn(async () => [{ id: 'gfx-1', name: 'Score bug', address: 'https://graphics.test/score' }]) } }))
+
 vi.mock('../lib/replayApi', () => ({ runningReplays: h.running, stopReplay: h.stop }))
 
 import { StartRefused } from '../lib/replaySetsApi'
@@ -83,6 +85,24 @@ describe('the replays list', () => {
     expect(screen.getByRole('dialog', { name: 'Edit replay' })).toBeTruthy()
     expect(screen.getByPlaceholderText('Find a source')).toBeTruthy()
     expect(screen.getByText('2 selected')).toBeTruthy()
+  })
+
+  it('Edit on a running replay has the graphics menus disabled, and on a stopped one enabled', async () => {
+    h.running.mockResolvedValue(['rs-1'])
+    render(<Groups />)
+    await screen.findByText('Running')
+    const menus = () => {
+      fireEvent.click(screen.getByRole('button', { name: '3. Output' }))
+      return [1, 2].map((n) => screen.getByLabelText(`DSK ${n}`) as HTMLSelectElement)
+    }
+    // The running replay is listed first.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!)
+    expect(menus().map((m) => m.disabled)).toEqual([true, true])
+    cleanup()
+    render(<Groups />)
+    await screen.findByText('Running')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]!)
+    expect(menus().map((m) => m.disabled)).toEqual([false, false])
   })
 
   it('says changes apply the next time a running replay starts, after an edit changed its output, until it stops', async () => {

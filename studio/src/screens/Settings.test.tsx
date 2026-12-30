@@ -22,6 +22,7 @@ vi.mock('../state/storage', () => ({
   deleteStorageConnection: h.deleteStorage,
   testStorageConnection: h.testStorage,
 }))
+vi.mock('../lib/graphicsApi', () => ({ graphicsApi: { list: vi.fn(async () => [{ id: 'gfx-1', name: 'Score bug', address: 'https://graphics.test/score' }]) } }))
 vi.mock('../lib/api', () => ({ api: vi.fn(async () => h.config) }))
 vi.mock('../state/store', () => ({
   useData: () => ({ settings: h.settings, store: { status: 'ok', streams: [{}, {}] }, connections: h.connections, connectionId: 'default' }),
@@ -57,6 +58,17 @@ describe('the settings screen', () => {
     expect(screen.getByText('Goal')).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Integrations' })).toBeNull()
     expect(screen.queryByText(/Link Open Live/)).toBeNull()
+  })
+})
+
+describe('the Graphics tab', () => {
+  it('opens the list of graphics', async () => {
+    render(<SettingsScreen />)
+    expect(screen.queryByText('Score bug')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'Graphics' }))
+    expect(screen.getByRole('heading', { name: 'Graphics' })).toBeTruthy()
+    expect(await screen.findByText('Score bug')).toBeTruthy()
+    expect(screen.getByRole('form', { name: 'Add a graphic' })).toBeTruthy()
   })
 })
 
